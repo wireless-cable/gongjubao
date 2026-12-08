@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const vscode = require('vscode');
 
 exports.run = async function run() {
-  const extension = vscode.extensions.getExtension('gongjubao.gongjubao');
+  const extension = vscode.extensions.getExtension('wireless-cable.gongjubao');
   assert.ok(extension, 'the installed extension is not visible to the window that loaded it');
 
   // **From the extensions directory, not from source.** If this resolved to the development
@@ -21,7 +21,7 @@ exports.run = async function run() {
   // lives under the `--extensions-dir` the CLI wrote to, in a `<publisher>.<name>-<version>`
   // folder, and a development one is the repository root.
   const path = extension.extensionUri.fsPath;
-  assert.ok(/gongjubao\.gongjubao-\d+\.\d+\.\d+/.test(path),
+  assert.ok(/wireless-cable\.gongjubao-\d+\.\d+\.\d+/.test(path),
     `the extension loaded from ${path}, which is not an installed copy`);
 
   await extension.activate();
@@ -35,11 +35,11 @@ exports.run = async function run() {
 
   // REQ-ARC-045: when the release installs the WSL companion too, it answers from its installed
   // copy (an installed `<publisher>.<name>-<version>` folder, like the extension above).
-  const companion = vscode.extensions.getExtension('gongjubao.gongjubao-companion');
+  const companion = vscode.extensions.getExtension('wireless-cable.gongjubao-companion');
   // Installed with `--companion`, it must be there: a skipped check would pass on a missing one.
   if (process.env.GONGJUBAO_EXPECT_COMPANION === '1') assert.ok(companion, 'the companion was installed but is not visible');
   if (companion) {
-    assert.ok(/gongjubao\.gongjubao-companion-\d+\.\d+\.\d+/.test(companion.extensionUri.fsPath),
+    assert.ok(/wireless-cable\.gongjubao-companion-\d+\.\d+\.\d+/.test(companion.extensionUri.fsPath),
       `the companion loaded from ${companion.extensionUri.fsPath}, which is not an installed copy`);
     const answer = await vscode.commands.executeCommand('gongjubaoCompanion.theme');
     assert.equal(answer && answer.protocol, 1, `the installed companion answered ${JSON.stringify(answer)}`);

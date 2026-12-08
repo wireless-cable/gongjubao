@@ -75,7 +75,7 @@ describe('IT-TW-016 — a row menu acts on the repository under the cursor', fun
   });
 
   it('offers the row menu in the manifest, so the commands are reachable at all', async () => {
-    const manifest = vscode.extensions.getExtension('gongjubao.gongjubao')?.packageJSON as {
+    const manifest = vscode.extensions.getExtension('wireless-cable.gongjubao')?.packageJSON as {
       contributes: { menus: Record<string, { command?: string; when?: string; group?: string }[]> };
     };
     const rows = (manifest.contributes.menus['view/item/context'] ?? [])

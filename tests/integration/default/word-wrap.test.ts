@@ -78,7 +78,7 @@ describe('IT-DIF-107 — Toggle Word Wrap is a session override that never write
   });
 
   it('binds Alt+Z in the three tabs only, where no default binding takes it', async () => {
-    const bindings = (vscode.extensions.getExtension('gongjubao.gongjubao')?.packageJSON as { contributes: { keybindings: { key: string; command: string; when?: string }[] } })
+    const bindings = (vscode.extensions.getExtension('wireless-cable.gongjubao')?.packageJSON as { contributes: { keybindings: { key: string; command: string; when?: string }[] } })
       .contributes.keybindings.filter((binding) => binding.command === 'gongjubao.diffView.toggleWordWrap');
     assert.deepEqual(bindings.map((binding) => [binding.key, binding.when]), [
       ['alt+z', "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"],

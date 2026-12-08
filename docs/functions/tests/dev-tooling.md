@@ -445,7 +445,7 @@ Its own runner label and workspace: 91 573 directories, 61 repositories, plus 20
 
 **Where:** `tools/run-proposed-tests.mjs` (runner), `package.json` scripts `test:proposed`, `test:variants` · **Covers:** REQ-TST-056
 
-Not a test block. The runner writes the proposed manifest, runs `vscode-test --label proposed`, restores the manifest in a `finally`, fails if the committed bytes differ afterwards, and exits with the runner's own code. The `proposed` label in `.vscode-test.mjs:178-181` adds `--enable-proposed-api gongjubao.gongjubao` to the shared launch arguments.
+Not a test block. The runner writes the proposed manifest, runs `vscode-test --label proposed`, restores the manifest in a `finally`, fails if the committed bytes differ afterwards, and exits with the runner's own code. The `proposed` label in `.vscode-test.mjs:178-181` adds `--enable-proposed-api wireless-cable.gongjubao` to the shared launch arguments.
 
 ## Continuous integration
 
@@ -616,7 +616,7 @@ The release job needs only `build` and `validate`, there is no publish job, and 
 
 **Where:** `tools/distribution.test.mjs:299` · **Covers:** REQ-PKG-023
 
-The README contains the three `code --install-extension gongjubao-<version>.vsix` forms (plain, `--force`, `--profile Work`) verbatim, and the GUI path "Install from VSIX…". The release `validate` job runs `tools/check-install.mjs`, and the activation probe loads the installed copy (it contains `gongjubao\.gongjubao-` and calls `extension.activate()`), so the check cannot pass by pointing at the working tree.
+The README contains the three `code --install-extension gongjubao-<version>.vsix` forms (plain, `--force`, `--profile Work`) verbatim, and the GUI path "Install from VSIX…". The release `validate` job runs `tools/check-install.mjs`, and the activation probe loads the installed copy (it contains `wireless-cable\.gongjubao-` and calls `extension.activate()`), so the check cannot pass by pointing at the working tree.
 
 <a id="ut-pkg-023"></a>
 ## UT-PKG-023 — the README install command matches the CI command (comment only)

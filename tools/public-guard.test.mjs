@@ -55,6 +55,17 @@ describe('public guard: no tracked file holds a local pattern', () => {
     expect(named(`${account}/other ${PUBLIC_REPOSITORY}`)).toBe(true);
   });
 
+  it('allows the account as the publisher of the extension IDs and in the manifest, and nowhere else', () => {
+    const [account, name] = PUBLIC_REPOSITORY.split('/');
+    const named = matcher([account]);
+    for (const text of [`code --install-extension ${account}.${name}`, `${account}.${name}-companion`, `${account}.${name}-1.0.1`,
+      `/${account}\\.${name}-\\d+/`, `  "publisher": "${account}",`]) expect(named(text), text).toBe(false);
+    // The control: another name after the account, the private repository's name and another publisher value fail.
+    for (const text of [`${account}.${name}_devel`, `${account}.${name}2`, `${account}.other`, `"publisher": "${account}-x"`, `"author": "${account}"`]) {
+      expect(named(text), text).toBe(true);
+    }
+  });
+
   it('has nothing to match without terms, and appends only new terms', () => {
     expect(matcher(terms('# only a comment\n\n'))).toBeNull();
     dir = mkdtempSync(join(tmpdir(), 'public-guard-'));

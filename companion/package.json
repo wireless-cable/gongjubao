@@ -2,8 +2,8 @@
   "name": "gongjubao-companion",
   "displayName": "GongJuBao Companion",
   "description": "Lets GongJuBao colour its comparison views and show your file icon theme in a remote session (WSL, SSH, Dev Containers): reads the theme, grammars and file icon theme installed on this computer for GongJuBao in the remote, and the signature key files you name in its own two settings. Does nothing on its own.",
-  "version": "1.2.0",
-  "publisher": "gongjubao",
+  "version": "1.2.1",
+  "publisher": "wireless-cable",
   "license": "MIT",
   "repository": {
     "type": "git",

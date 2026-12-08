@@ -14,7 +14,7 @@ import * as vscode from 'vscode';
 describe('IT-DIF-076 — the build uses no proposed API, and stages without one', function () {
   this.timeout(30_000);
 
-  const extension = vscode.extensions.getExtension('gongjubao.gongjubao');
+  const extension = vscode.extensions.getExtension('wireless-cable.gongjubao');
 
   it('declares no API proposal (REQ-PKG-026)', () => {
     assert.equal(

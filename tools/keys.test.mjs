@@ -104,7 +104,7 @@ describe('UT-DIF-055 — the key a tooltip names, and who else takes it', () => 
   it('reads the bindings of the extensions that can outrank ours: not built in, not ours, in the platform\'s key', () => {
     const extensions = [
       { id: 'vscode.builtin', isBuiltin: true, contributes: { keybindings: [{ key: 'ctrl+f5', command: 'builtin.run' }] } },
-      { id: 'gongjubao.gongjubao', isBuiltin: false, contributes: { keybindings: [{ key: 'ctrl+f5', command: 'gongjubao.refreshLog' }] } },
+      { id: 'wireless-cable.gongjubao', isBuiltin: false, contributes: { keybindings: [{ key: 'ctrl+f5', command: 'gongjubao.refreshLog' }] } },
       { id: 'other.one', isBuiltin: false, contributes: { keybindings: [
         { key: 'ctrl+f9', linux: 'ctrl+f5', mac: 'cmd+f5', win: 'ctrl+f6', command: 'other.refresh', when: 'focusedView == x' },
         { key: 'alt+q', command: 'other.plain' },
@@ -115,16 +115,16 @@ describe('UT-DIF-055 — the key a tooltip names, and who else takes it', () => 
       { id: 'other.none', isBuiltin: false, contributes: {} },
       { id: 'other.odd', isBuiltin: false, contributes: { keybindings: [null, 'alt+z'] } },
     ];
-    expect(contributedBindings(extensions, 'gongjubao.gongjubao', 'linux')).toEqual([
+    expect(contributedBindings(extensions, 'wireless-cable.gongjubao', 'linux')).toEqual([
       { key: 'ctrl+f5', command: 'other.refresh', when: 'focusedView == x' },
       { key: 'alt+q', command: 'other.plain' },
       { key: 'alt+s', command: 'other.single' },
     ]);
-    expect(contributedBindings(extensions, 'gongjubao.gongjubao', 'darwin').map((binding) => binding.key))
+    expect(contributedBindings(extensions, 'wireless-cable.gongjubao', 'darwin').map((binding) => binding.key))
       .toEqual(['cmd+f5', 'alt+q', 'cmd+q', 'alt+s']);
-    expect(contributedBindings(extensions, 'gongjubao.gongjubao', 'win32')[0].key).toBe('ctrl+f6');
+    expect(contributedBindings(extensions, 'wireless-cable.gongjubao', 'win32')[0].key).toBe('ctrl+f6');
     // A platform with no key field of its own reads `key`.
-    expect(contributedBindings(extensions, 'gongjubao.gongjubao', 'freebsd')[0].key).toBe('ctrl+f9');
+    expect(contributedBindings(extensions, 'wireless-cable.gongjubao', 'freebsd')[0].key).toBe('ctrl+f9');
   });
 
   it('finds none when nothing else takes the key — the control', () => {

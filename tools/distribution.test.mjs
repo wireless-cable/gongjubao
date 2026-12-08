@@ -316,10 +316,10 @@ describe('CI-PKG-023 — the documented install command is the one CI runs', () 
     // made to pass by pointing it at the working tree, which is what its first run did.
     const probe = read('tools', 'activation-probe.cjs');
     // The path assertion, as the probe spells it — a regex, so the dot is escaped. Matching
-    // the escaped form on purpose: an unescaped `gongjubao.gongjubao-` would also be
+    // the escaped form on purpose: an unescaped `wireless-cable.gongjubao-` would also be
     // satisfied by a comment mentioning it, and this is checking that the assertion is
     // there rather than that the words are.
-    expect(probe).toContain('gongjubao\\.gongjubao-');
+    expect(probe).toContain(`${manifest.publisher}\\.gongjubao-`);
     expect(probe).toContain('extension.activate()');
   });
 });
@@ -330,13 +330,13 @@ describe('UT-PKG-024 — the Dev Container snippet is present and valid', () => 
     const snippet = /\{ "customizations".*\}/.exec(readme);
     expect(snippet, 'the README has no Dev Container snippet').not.toBe(null);
     const parsed = JSON.parse(snippet[0]);
-    expect(parsed.customizations.vscode.extensions).toEqual(['gongjubao.gongjubao']);
+    expect(parsed.customizations.vscode.extensions).toEqual(['wireless-cable.gongjubao']);
   });
 
   it('names the extension by the identifier the manifest produces', () => {
     // `<publisher>.<name>`, which is what a Dev Container resolves against a registry — a
     // snippet naming a different id is a snippet that installs nothing.
-    expect(`${manifest.publisher}.${manifest.name}`).toBe('gongjubao.gongjubao');
+    expect(`${manifest.publisher}.${manifest.name}`).toBe('wireless-cable.gongjubao');
   });
 });
 

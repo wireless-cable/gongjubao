@@ -31,7 +31,7 @@ const TIMEOUT = 30_000;
 
 /**
  * VS Code prefixes a contributed status bar id with the publisher and extension name, so
- * `gongjubao.branch` is rendered as `gongjubao.gongjubao.gongjubao.branch`. Matched
+ * `gongjubao.branch` is rendered as `wireless-cable.gongjubao.gongjubao.branch`. Matched
  * on the suffix, because that prefixing is VS Code's business and has changed before.
  */
 const BRANCH_WIDGET = By.css('[id$="gongjubao.branch"]');

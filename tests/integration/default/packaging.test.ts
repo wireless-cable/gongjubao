@@ -35,7 +35,7 @@ describe('IT-PKG-030 — the walkthrough', function () {
   this.timeout(60_000);
 
   it('is contributed with the steps the requirements name', () => {
-    const extension = vscode.extensions.getExtension('gongjubao.gongjubao');
+    const extension = vscode.extensions.getExtension('wireless-cable.gongjubao');
     assert.ok(extension, 'the extension is not registered in this host');
 
     const walkthroughs = extension.packageJSON.contributes.walkthroughs as ReadonlyArray<{
@@ -55,7 +55,7 @@ describe('IT-PKG-030 — the walkthrough', function () {
   });
 
   it('gives every step a completion event that can actually fire', async () => {
-    const extension = vscode.extensions.getExtension('gongjubao.gongjubao')!;
+    const extension = vscode.extensions.getExtension('wireless-cable.gongjubao')!;
     const [walkthrough] = extension.packageJSON.contributes.walkthroughs as ReadonlyArray<{
       steps: ReadonlyArray<{ id: string; completionEvents: string[] }>;
     }>;
@@ -96,7 +96,7 @@ describe('IT-TEL-001, IT-TEL-002 — a fresh install sends nothing, and there is
     // Read out of the *running host's* copy of the manifest rather than the file on disk:
     // that is the manifest VS Code actually loaded, and it is what would show a stale build
     // still carrying the setting.
-    const extension = vscode.extensions.getExtension('gongjubao.gongjubao')!;
+    const extension = vscode.extensions.getExtension('wireless-cable.gongjubao')!;
     const properties = settingsOf(extension.packageJSON);
 
     // The control: this window really did read a configuration contribution, so an empty
@@ -115,7 +115,7 @@ describe('IT-TEL-001, IT-TEL-002 — a fresh install sends nothing, and there is
     // the extension's exported API is the whole of what it offers, and nothing on it is a
     // reporter, a sender or a telemetry switch. A test that only grepped could be defeated
     // by a computed property name; this could not.
-    const extension = vscode.extensions.getExtension('gongjubao.gongjubao')!;
+    const extension = vscode.extensions.getExtension('wireless-cable.gongjubao')!;
     const exported = extension.exports as Record<string, unknown>;
     const suspects = Object.keys(exported).filter((key) => /telemetry|report|analytics|send/i.test(key));
     assert.deepEqual(suspects, [], `the exported API offers ${suspects.join(', ')}`);

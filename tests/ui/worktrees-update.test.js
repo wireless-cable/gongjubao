@@ -39,8 +39,8 @@ const code = () => join(RESOURCES, 'VSCode-linux-x64', 'bin', 'code');
 const extensions = () => process.env.EXTENSIONS_FOLDER || resolve('.vscode-test', 'ui-extensions');
 const cli = (...args) => execFileSync(code(), [...args, `--extensions-dir=${extensions()}`,
   `--user-data-dir=${join(RESOURCES, 'settings')}`], { encoding: 'utf8', timeout: 120_000 }).trim();
-/** This extension's installed version, from VS Code's CLI (`gongjubao.gongjubao@x.y.z`). */
-const installed = () => (cli('--list-extensions', '--show-versions').split('\n').find((line) => line.startsWith('gongjubao.gongjubao@')) ?? '').split('@')[1];
+/** This extension's installed version, from VS Code's CLI (`wireless-cable.gongjubao@x.y.z`). */
+const installed = () => (cli('--list-extensions', '--show-versions').split('\n').find((line) => line.startsWith('wireless-cable.gongjubao@')) ?? '').split('@')[1];
 // The .vsix's own version, as tools/run-ui-tests.mjs reads it.
 const versionOf = (vsix) => JSON.parse(execFileSync('unzip', ['-p', vsix, 'extension/package.json'], { encoding: 'utf8' })).version;
 

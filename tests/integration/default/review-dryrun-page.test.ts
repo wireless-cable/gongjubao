@@ -239,7 +239,7 @@ describe('review mode: the dry run and its Apply behind the page', function () {
       return { webview, onDidDispose: (listener: () => void) => { closed = listener; return { dispose: () => undefined }; }, dispose };
     };
     // The real extension's folder: the page reads its script and stylesheet from out/ (REQ-ARC-035).
-    const context = { extensionUri: vscode.extensions.getExtension('gongjubao.gongjubao')!.extensionUri, globalStorageUri: vscode.Uri.file(storage), extension: { packageJSON: { version: 'test' } } } as unknown as vscode.ExtensionContext;
+    const context = { extensionUri: vscode.extensions.getExtension('wireless-cable.gongjubao')!.extensionUri, globalStorageUri: vscode.Uri.file(storage), extension: { packageJSON: { version: 'test' } } } as unknown as vscode.ExtensionContext;
     let executor: GitExecutor;
     const panel = new ReviewPanel(context, () => executor, { warn: () => undefined });
     executor = new GitExecutor(path, undefined, () => true, { level: () => 'some', review: (...args) => panel.review(...args) });

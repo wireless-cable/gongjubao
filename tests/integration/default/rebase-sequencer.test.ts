@@ -26,7 +26,7 @@ describe('IT-RWR-047 — git drives our helper, and our helper drives the rebase
 
   let directory: string;
   const helper = () =>
-    join(vscode.extensions.getExtension('gongjubao.gongjubao')!.extensionPath, 'out', 'rebase-helper.js');
+    join(vscode.extensions.getExtension('wireless-cable.gongjubao')!.extensionPath, 'out', 'rebase-helper.js');
 
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), 'gongjubao-rebase-'));

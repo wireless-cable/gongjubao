@@ -123,7 +123,7 @@ describe('IT-GIT-060 — Scalar: Register, Unregister, Reconfigure and Run Maint
   });
 
   it('offers the entries by the row\'s context value, and none without scalar', async () => {
-    const manifest = (vscode.extensions.getExtension('gongjubao.gongjubao')?.packageJSON ?? {}) as { contributes: { menus: Record<string, Array<{ command: string; when?: string }>> } };
+    const manifest = (vscode.extensions.getExtension('wireless-cable.gongjubao')?.packageJSON ?? {}) as { contributes: { menus: Record<string, Array<{ command: string; when?: string }>> } };
     const rows = manifest.contributes.menus['view/item/context'] ?? [];
     assert.match(rows.find((each) => each.command === 'gongjubao.scalarRegister')?.when ?? '', /viewItem =~ \/:unscalar\(:\|\$\)\//);
     for (const command of ['gongjubao.scalarUnregister', 'gongjubao.scalarReconfigure', 'gongjubao.scalarRun']) {

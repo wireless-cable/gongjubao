@@ -1,4 +1,4 @@
 where : container
 pwd   : <DIRECTORY>/decoy
 commit: <40 hex digits> <the message of the commit made in step 7>
-extension: /root/.vscode-server/extensions/gongjubao.gongjubao-<version>
+extension: /root/.vscode-server/extensions/wireless-cable.gongjubao-<version>

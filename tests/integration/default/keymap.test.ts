@@ -36,7 +36,7 @@ describe('IT-CMD-030 — the keymap and the popup, against a live build', functi
   it('registers every command the keymap binds', async () => {
     // A binding for a command the build does not register is a key the user presses to no
     // effect — and the manifest cannot tell, because it declares both halves itself.
-    const extension = vscode.extensions.getExtension('gongjubao.gongjubao');
+    const extension = vscode.extensions.getExtension('wireless-cable.gongjubao');
     assert.ok(extension, 'the extension is installed');
     const bindings: Array<{ command: string; when?: string }> =
       extension.packageJSON.contributes.keybindings;
@@ -52,7 +52,7 @@ describe('IT-CMD-030 — the keymap and the popup, against a live build', functi
     // REQ-CMD-031, read from the installed manifest rather than the source tree — this is the
     // copy VS Code actually loaded. The keymap profile is withdrawn (REQ-CMD-030), so a key
     // is allowed only inside this extension's own views.
-    const extension = vscode.extensions.getExtension('gongjubao.gongjubao');
+    const extension = vscode.extensions.getExtension('wireless-cable.gongjubao');
     const bindings: Array<{ key: string; command: string; when?: string }> =
       extension!.packageJSON.contributes.keybindings;
     // Or an editor key measured free, which the case below holds to this VS Code's defaults.
@@ -75,7 +75,7 @@ describe('IT-CMD-030 — the keymap and the popup, against a live build', functi
     const keys = (await api()).keys;
     const defaults = await keys.defaults();
     assert.ok(defaults.length > 100, 'the control: the defaults were read');
-    const ours = parseBindings(JSON.stringify((vscode.extensions.getExtension('gongjubao.gongjubao')?.packageJSON as { contributes: { keybindings: unknown } }).contributes.keybindings));
+    const ours = parseBindings(JSON.stringify((vscode.extensions.getExtension('wireless-cable.gongjubao')?.packageJSON as { contributes: { keybindings: unknown } }).contributes.keybindings));
     const clashes = findConflicts(ours, defaults)
       .filter((conflict) => conflict.ours.when?.startsWith('editorTextFocus'))
       .map((conflict) => `${conflict.ours.key} ${conflict.ours.command} / ${conflict.other.command}`);

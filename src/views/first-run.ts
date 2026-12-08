@@ -215,7 +215,7 @@ export class FirstRun implements vscode.Disposable {
     }
     if (message.kind === 'vscodeSettings') {
       const query = typeof message.query === 'string' ? message.query.slice(0, 200) : '';
-      await vscode.commands.executeCommand('workbench.action.openSettings', `@ext:gongjubao.gongjubao ${query}`.trim());
+      await vscode.commands.executeCommand('workbench.action.openSettings', `@ext:wireless-cable.gongjubao ${query}`.trim());
       return;
     }
     if (message.kind === 'openOnUpdate') {

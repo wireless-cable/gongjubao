@@ -552,7 +552,7 @@ export interface GongJuBaoApi {
   };
 }
 
-export const EXTENSION_ID = 'gongjubao.gongjubao';
+export const EXTENSION_ID = 'wireless-cable.gongjubao';
 
 /** The workspace folder the `default` configuration opened — a real repository. */
 /**

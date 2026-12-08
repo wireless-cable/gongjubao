@@ -6,6 +6,12 @@ All notable changes to this extension are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-08
+
+- The Marketplace publisher changed, so the extension ID is now `wireless-cable.gongjubao` (was
+  `gongjubao.gongjubao`): uninstall 1.0.0 before you install this version. Settings and key bindings stay.
+- Ships together with **GongJuBao Companion 1.2.1**, now `wireless-cable.gongjubao-companion`; nothing else changed.
+
 ## [1.0.0] - 2026-12-08
 
 The first public release. GongJuBao is a complete Git workspace for VS Code. It needs VS Code 1.145.3 or later

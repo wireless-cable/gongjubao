@@ -88,7 +88,7 @@ describe('IT-DIF-058 — in a remote session, a grammar only this side has colou
       },
     };
     const output = vscode.window.createOutputChannel('IT-DIF-058 remote', { log: true });
-    const own = vscode.extensions.getExtension('gongjubao.gongjubao');
+    const own = vscode.extensions.getExtension('wireless-cable.gongjubao');
     assert.ok(own, 'this extension, for its onig.wasm');
     const registry = new GrammarRegistry(own.extensionPath, output, client as unknown as CompanionClient);
     try {

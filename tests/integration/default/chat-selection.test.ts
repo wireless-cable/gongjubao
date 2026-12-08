@@ -70,7 +70,7 @@ describe('IT-DIF-106 — Add Selection to Chat attaches the working-tree file at
   });
 
   it('binds a key no default binding takes', async () => {
-    const ours = (vscode.extensions.getExtension('gongjubao.gongjubao')?.packageJSON as { contributes: { keybindings: { key: string; mac?: string; command: string }[] } })
+    const ours = (vscode.extensions.getExtension('wireless-cable.gongjubao')?.packageJSON as { contributes: { keybindings: { key: string; mac?: string; command: string }[] } })
       .contributes.keybindings.find((binding) => binding.command === 'gongjubao.diffView.addSelectionToChat');
     assert.ok(ours, 'no keybinding for Add Selection to Chat');
     const defaults = (await vscode.workspace.openTextDocument(vscode.Uri.parse('vscode://defaultsettings/keybindings.json'))).getText();

@@ -78,7 +78,7 @@ try {
   // the exit code. Without this the whole job passes on an empty extensions directory.
   const listed = spawnSync(cli, [...cliArgs, ...isolate, '--list-extensions'], { encoding: 'utf8' });
   const installed = listed.stdout.split('\n').map((line) => line.trim()).filter(Boolean);
-  if (!installed.includes('gongjubao.gongjubao') || (companion && !installed.includes('gongjubao.gongjubao-companion'))) {
+  if (!installed.includes('wireless-cable.gongjubao') || (companion && !installed.includes('wireless-cable.gongjubao-companion'))) {
     console.error(`FAILURE: after --install-extension, --list-extensions reports `
       + `${installed.length ? installed.join(', ') : 'nothing'}`);
     process.exit(1);

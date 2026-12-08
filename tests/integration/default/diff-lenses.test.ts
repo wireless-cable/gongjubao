@@ -235,7 +235,7 @@ describe('IT-DIF-048 — the alignment this editor cannot draw', function () {
   });
 
   it('names both settings in the walkthrough rather than writing them', async () => {
-    const extension = vscode.extensions.getExtension('gongjubao.gongjubao');
+    const extension = vscode.extensions.getExtension('wireless-cable.gongjubao');
     const steps = extension?.packageJSON.contributes?.walkthroughs?.[0]?.steps ?? [];
     const step = steps.find((candidate: { id?: string }) => candidate.id === 'diffSettings');
     assert.ok(step, 'the walkthrough has no step for the diff');

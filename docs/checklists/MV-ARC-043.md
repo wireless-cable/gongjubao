@@ -105,7 +105,7 @@ step 7 were checked against `package.json`. What happens in VS Code's window —
    **You should see** the shape of [`expected-container.txt`](mv-arc-043/expected-container.txt):
    the workspace path `<DIRECTORY>/decoy`, the commit from step 7 with its full hash, and the
    extension's directory under `/root/.vscode-server/extensions/` (its name,
-   `gongjubao.gongjubao-<version>` with the `version` of this checkout's `package.json`, is
+   `wireless-cable.gongjubao-<version>` with the `version` of this checkout's `package.json`, is
    predicted from the manifest, not observed: no agent installed the package into a VS Code
    server).
 

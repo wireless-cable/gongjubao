@@ -119,7 +119,7 @@ describe('IT-APL-010 — Edit commits before rebasing', function () {
   const window = vscode.window as unknown as Record<string, unknown>;
   const saved = { pick: window.showQuickPick, warn: window.showWarningMessage, error: window.showErrorMessage };
   const helper = () =>
-    join(vscode.extensions.getExtension('gongjubao.gongjubao')!.extensionPath, 'out', 'rebase-helper.js');
+    join(vscode.extensions.getExtension('wireless-cable.gongjubao')!.extensionPath, 'out', 'rebase-helper.js');
   let directory: string;
   let errors: string[];
 

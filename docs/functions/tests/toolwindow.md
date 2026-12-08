@@ -204,7 +204,7 @@ The parked streams (second block): each of the three repositories gets a side br
 
 **Where:** `tools/distribution.test.mjs:328` · **Covers:** REQ-PKG-024 (outside this area; test id assigned here by override)
 
-Finds the `{ "customizations": … }` snippet in the README, parses it as JSON, and asserts it lists `gongjubao.gongjubao`. A second case asserts that `<publisher>.<name>` from the manifest is that identifier, so the snippet cannot name an extension that does not exist.
+Finds the `{ "customizations": … }` snippet in the README, parses it as JSON, and asserts it lists `wireless-cable.gongjubao`. A second case asserts that `<publisher>.<name>` from the manifest is that identifier, so the snippet cannot name an extension that does not exist.
 
 <a id="ut-pkg-027"></a>
 ## UT-PKG-027 — the Commit container icon

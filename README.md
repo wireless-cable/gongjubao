@@ -124,7 +124,7 @@ The extension starts when the workspace holds a git repository.
 By its ID:
 
 ```bash
-code --install-extension gongjubao.gongjubao
+code --install-extension wireless-cable.gongjubao
 ```
 
 ### From a .vsix file
@@ -150,7 +150,7 @@ GongJuBao your colour theme, your grammars and your file icon theme. A local win
 To install GongJuBao in a container, add this to `devcontainer.json`:
 
 ```json
-{ "customizations": { "vscode": { "extensions": ["gongjubao.gongjubao"] } } }
+{ "customizations": { "vscode": { "extensions": ["wireless-cable.gongjubao"] } } }
 ```
 
 ## Privacy and network

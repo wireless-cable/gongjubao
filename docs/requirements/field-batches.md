@@ -2508,7 +2508,7 @@ therefore keeps the published artifact clean by construction rather than by trus
 > means. A feature only the proposed variant has would make *"both shall be working"*
 > unfalsifiable, because there would be nothing to compare.
 > **Constraint — one extension id, and the variants swap rather than coexist.** Decided
-> 2026-09-17. Both variants MUST publish under the same `publisher.name`, `gongjubao.gongjubao`,
+> 2026-09-17. Both variants MUST publish under the same `publisher.name`, `wireless-cable.gongjubao`,
 > so only one can be installed at a time and sideloading the proposed `.vsix` replaces the stable
 > one. Separate ids would let both be installed together, and both would then register the same
 > command ids, view containers and settings namespace against one host. The test runners get

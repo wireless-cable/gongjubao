@@ -33,7 +33,14 @@ export function terms(text) {
 
 /** The public repository's own path: a term inside it is allowed there, and only there (not in `<path>_devel`). */
 export const PUBLIC_REPOSITORY = 'wireless-cable/gongjubao';
-const publicRepository = new RegExp(`${escape(PUBLIC_REPOSITORY)}(?![\\w-])`, 'gi');
+const [account, product] = PUBLIC_REPOSITORY.split('/');
+/**
+ * Read as blank: the repository path; the extension ID `<account>.<product>` (also with the dot escaped, as in a
+ * regular expression), not followed by a letter, digit or `_`, so `-companion` and `-<version>` pass; the manifest's
+ * `"publisher": "<account>"`.
+ */
+const publicRepository = new RegExp([`${escape(PUBLIC_REPOSITORY)}(?![\\w-])`, `${escape(account)}\\\\?\\.${escape(product)}(?!\\w)`,
+  `"publisher": "${escape(account)}"`].join('|'), 'gi');
 
 /** A test for one line of text, or null when there is no term. The public repository's path is read as blank. */
 export function matcher(list) {

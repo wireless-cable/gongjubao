@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.2.1]
+
+- Published as `wireless-cable.gongjubao-companion`; no other change.
+
 ## [1.2.0]
 
 - Answers one more question, still protocol 1: the signature key files named in two new settings of its

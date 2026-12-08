@@ -335,7 +335,7 @@ describe('IT-SET-043 — the settings page, every setting, per tab', function ()
   it('lists every declared setting with its text, and the tabs of this window', async () => {
     const welcome = (await api()).firstRunFor(store());
     await welcome.open();
-    const manifest = vscode.extensions.getExtension('gongjubao.gongjubao')!.packageJSON as { contributes: { configuration: { properties: Record<string, { tags?: string[] }> }[] } };
+    const manifest = vscode.extensions.getExtension('wireless-cable.gongjubao')!.packageJSON as { contributes: { configuration: { properties: Record<string, { tags?: string[] }> }[] } };
     // A setting tagged `advanced` (seven, such as log.initialPageSize) is left out, as the Settings editor does.
     const declared = manifest.contributes.configuration.flatMap((group) => Object.entries(group.properties))
       .filter(([, declaredAs]) => !declaredAs.tags?.includes('advanced')).map(([key]) => key);
@@ -396,7 +396,7 @@ describe('IT-SET-043 — the settings page, every setting, per tab', function ()
 
   it('marks what is new and what has a new default since the version last seen, and keeps the marks on demand', async () => {
     const extension = await api();
-    const manifest = vscode.extensions.getExtension('gongjubao.gongjubao')!.packageJSON as { contributes: { configuration: { properties: Record<string, { default?: unknown }> }[] } };
+    const manifest = vscode.extensions.getExtension('wireless-cable.gongjubao')!.packageJSON as { contributes: { configuration: { properties: Record<string, { default?: unknown }> }[] } };
     const defaults: Record<string, unknown> = Object.fromEntries(manifest.contributes.configuration
       .flatMap((group) => Object.entries(group.properties)).map(([key, value]) => [key.replace(/^gongjubao\./, ''), value.default]));
     delete defaults['history.rangeWarningThreshold'];
