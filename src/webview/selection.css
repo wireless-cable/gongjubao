@@ -1,0 +1,6 @@
+/*
+ * A selection in the theme's editor selection colours in every webview, and the selected text in
+ * `--ij-selection-foreground` when the guard (selection.ts) sets one. Imported by base.css and three-way.css.
+ */
+::selection { background: var(--vscode-editor-selectionBackground); color: var(--ij-selection-foreground, inherit); }
+body:not(:focus-within) ::selection { background: var(--vscode-editor-inactiveSelectionBackground, var(--vscode-editor-selectionBackground)); }

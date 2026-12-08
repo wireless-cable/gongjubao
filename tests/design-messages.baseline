@@ -1,0 +1,6 @@
+# DESIGN.md §12 E9 and E14: sites still to fix. A countdown: an entry that passes, or is gone, fails the check until removed.
+# E9: notifications that end on git's own words or a name; E14 (quick picks only): placeholders that describe rather than prompt. Kept as exceptions: scalar.ts; "{0} was left out. {1}" and "Saved the patch … Apply it with: {1}".
+E9 src/apply/apply.ts|{0} was left out. {1}
+E9 src/scalar.ts|git exited with {0}: {1}
+E9 src/scalar.ts|scalar exited with {0}: {1}
+E9 src/stash/operations.ts|Saved the patch to {0}. Apply it with: {1}

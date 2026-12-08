@@ -1,0 +1,5 @@
+[
+{"action":"Change any extension setting","command":null,"access":"GongJuBao: Open Settings, or File > Preferences > Settings and search 'GongJuBao' (one group per area). Applies without a reload","git":false},
+{"action":"Open Settings","command":"gongjubao.openSettings","access":"Command Palette. Opens by itself the first time the extension activates for a user, and after an update (unless unticked); never after a re-enable or a restart of the extension host","git":false},
+{"action":"Override the git executable","command":null,"access":"Settings > GongJuBao > Git: Path (machine scope, not synced)","git":true}
+]

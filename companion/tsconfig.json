@@ -1,0 +1,10 @@
+{
+  "//": "Typecheck only (esbuild emits): the companion and the shared modules it imports from ../src.",
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": []
+}

@@ -1,0 +1,356 @@
+#!/usr/bin/env node
+/**
+ * The functionality reference in `docs/functions/`, assembled and held to the code.
+ *
+ *   node tools/docs.mjs           rebuild docs/functions/REFERENCE.md from its parts, then check
+ *   node tools/docs.mjs --check   check only; fails when REFERENCE.md is stale or anything drifted
+ *
+ * The reference is written per functionality in `docs/functions/_parts/<slug>.md` (the
+ * section) and `<slug>.quickref.json` (its quick-reference rows), with the tests described
+ * in `docs/functions/tests/<slug>.md`. `areas.json` orders the sections; `owners.json` names
+ * the one section a command shared by several is listed under.
+ *
+ * Documentation that nobody is made to update stops being true without anybody noticing,
+ * so this fails the build when:
+ *   - a command in package.json has no quick-reference row, or a row names a command that
+ *     no longer exists, or two sections list the same command;
+ *   - a test ID used as a test title has no entry in a test document;
+ *   - a requirement in REQUIREMENTS.md is not referenced by the reference;
+ *   - a relative link or anchor does not resolve;
+ *   - REFERENCE.md is not what the parts assemble to.
+ */
+
+import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SPEC_PARTS } from './spec.mjs';
+import { refuseUnknown } from './cli-args.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const DOCS = join(ROOT, 'docs', 'functions');
+const PARTS = join(DOCS, '_parts');
+const TESTS = join(DOCS, 'tests');
+const read = (path) => (existsSync(path) ? readFileSync(path, 'utf8') : null);
+const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
+
+/** GitHub's heading anchor: lower-case, punctuation other than `-` and `_` dropped, spaces to `-`. */
+export const anchor = (heading) =>
+  heading.trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-');
+const cell = (text) => String(text ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+
+/** Every command the manifest contributes, with its resolved title. */
+function commands() {
+  const manifest = json(join(ROOT, 'package.json'));
+  const nls = json(join(ROOT, 'package.nls.json'));
+  return manifest.contributes.commands.map((command) => ({
+    id: command.command,
+    title: String(command.title).replace(/^%(.+)%$/, (_, key) => nls[key] ?? key),
+  }));
+}
+
+/**
+ * The test IDs used as test titles, one or several at the head of a title:
+ * `describe('UT-SYN-001 — …'` or `describe('UT-TST-040 / UT-TST-041 — …'`.
+ */
+export function testTitleIds(text) {
+  const ids = [];
+  const head = /\b(?:describe|it|test|suite)(?:\.\w+)?\(\s*['"`]((?:(?:UT|IT|E2E|CI)-[A-Z0-9]+-\d{3}[a-z]?(?:\s*[\/,]\s*)?)+)/g;
+  for (const [, run] of text.matchAll(head)) ids.push(...run.match(/(?:UT|IT|E2E|CI)-[A-Z0-9]+-\d{3}[a-z]?/g));
+  return ids;
+}
+
+function testFiles(dir = ROOT, found = []) {
+  for (const name of readdirSync(dir)) {
+    if (['node_modules', '.git', 'out', 'dist', '.vscode-test', 'coverage', 'docs'].includes(name)) continue;
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) testFiles(path, found);
+    else if (/\.test\.[cm]?[jt]sx?$/.test(name)) found.push(path);
+  }
+  return found;
+}
+
+export function assemble() {
+  const areas = json(join(PARTS, 'areas.json'));
+  const owners = json(join(PARTS, 'owners.json'));
+  const missing = [];
+  const rows = { git: [], other: [] };
+  const sections = [];
+  for (const area of areas) {
+    const part = read(join(PARTS, `${area.slug}.md`));
+    const quickref = read(join(PARTS, `${area.slug}.quickref.json`));
+    if (!part || !quickref || !existsSync(join(TESTS, `${area.slug}.md`))) {
+      missing.push(area.slug);
+      continue;
+    }
+    const heading = part.match(/^## (.+)$/m)?.[1] ?? area.title;
+    sections.push(part.trim());
+    for (const row of JSON.parse(quickref)) {
+      // A command claimed by several sections is listed once, under its owner.
+      if (row.command && owners[row.command] && owners[row.command] !== area.slug) continue;
+      rows[row.git ? 'git' : 'other'].push({ ...row, area: heading, slug: area.slug });
+    }
+  }
+
+  const table = (list) =>
+    [...Map.groupBy(list, (row) => row.area)]
+      .map(([area, group]) =>
+        `### [${area}](#${anchor(area)})\n\n| Action | How to reach it | Command |\n|---|---|---|\n` +
+        group.map((row) => `| ${cell(row.action)} | ${cell(row.access)} | ${row.command ? `\`${row.command}\`` : '—'} |`).join('\n'))
+      .join('\n\n');
+
+  const text = `# gongjubao — functionality reference
+
+Every functionality the extension provides: the quick reference first, then one section per functionality with its requirements, its tests and its workflow. Each functionality's tests are described in [tests/](tests/).
+
+This file is generated by \`node tools/docs.mjs\` from \`docs/functions/_parts/\` — edit the parts, not this file.
+
+## Quick reference — Git actions
+
+${table(rows.git)}
+
+## Quick reference — other actions
+
+${table(rows.other)}
+
+${sections.join('\n\n')}
+`;
+  return { text, rows: [...rows.git, ...rows.other], missing };
+}
+
+/**
+ * The prefixes REQUIREMENTS.md uses and the ones `areas.json` lists, both ways.
+ *
+ * `areas.json` carries a `prefixes` list per section. Unread, a section could claim a prefix no
+ * requirement uses, and a new prefix could appear in REQUIREMENTS.md with no section to own it. `XXX` is §1.1's template and is allowed.
+ */
+export function prefixProblems(requirementIds, areas) {
+  const used = new Set(requirementIds.map((id) => id.split('-')[1]).filter((prefix) => prefix && prefix !== 'XXX'));
+  const listed = new Set(areas.flatMap((area) => area.prefixes ?? []).filter((prefix) => prefix !== 'XXX'));
+  return [
+    ...[...used].filter((prefix) => !listed.has(prefix)).map((prefix) => `${prefix} is used by a requirement and listed by no section in areas.json`),
+    ...[...listed].filter((prefix) => !used.has(prefix)).map((prefix) => `${prefix} is listed in areas.json and used by no requirement`),
+  ];
+}
+
+/**
+ * Code fences longer than `limit` lines, and one left open.
+ *
+ * A fence that is never closed, or closed 550 lines later, swallows every heading after it, and
+ * the anchor check cannot see the headings it has eaten. A fence is a line starting with three backticks or tildes; the same marker
+ * closes it.
+ */
+export function longFences(text, limit = 100) {
+  const problems = [];
+  let open = null;
+  text.split('\n').forEach((line, index) => {
+    const marker = /^\s*(```|~~~)/.exec(line)?.[1];
+    if (!marker) return;
+    if (open === null) open = { marker, line: index + 1 };
+    else if (open.marker === marker) {
+      const span = index + 1 - open.line;
+      if (span > limit) problems.push(`fence opened at line ${open.line} spans ${span} lines`);
+      open = null;
+    }
+  });
+  if (open !== null) problems.push(`fence opened at line ${open.line} is never closed`);
+  return problems;
+}
+
+/**
+ * The words a `Where:` citation's aside says it points at: the first "quoted" text, else the
+ * first backticked span that is not itself a line reference (`:128`, `file.ts:128`, `128`).
+ * A line reference is not in the source as words, so taking it makes the entry unplaceable
+ * (an aside such as "(case one at `:128`)").
+ */
+export function quotedWords(aside) {
+  const spans = [...aside.matchAll(/`([^`]+)`/g)].map((found) => found[1]);
+  return /"([^"]+)"/.exec(aside)?.[1] ?? spans.find((span) => !/^(?:[^\s:]*:)?\d+$/.test(span));
+}
+
+/** The entry's test IDs, from its heading. */
+const entryIds = (entry) => (/^## (.+)$/m.exec(entry)?.[1] ?? '').split(' — ')[0].match(/(?:UT|IT|E2E|CI|MV)-[A-Z0-9]+-\d{3}[a-z]?/g) ?? [];
+
+/**
+ * The line a `Where:` citation must name. A citation that quotes what it points at — `file:12`
+ * (the `it` "does a thing") — names the line holding those words. Otherwise it names a `describe(`/`it(` title
+ * carrying one of the entry's IDs, or, in a file where no title carries one (the ID only in a header or a
+ * `@covers`), a line naming one. Exactly that line: a slack of five lines let 470 of 1 066
+ * citations sit off their test, 54 of them more than five lines away.
+ */
+function citedLine(ids, aside, lines) {
+  const quoted = quotedWords(aside);
+  if (quoted) return (text) => text.includes(quoted);
+  const title = (text) => ids.some((id) => new RegExp(`\\b(?:describe|it|test|suite)(?:\\.\\w+)?\\(\\s*['"\`](?:[A-Z0-9-]+\\s*[\\/,]\\s*)*${id}\\b`).test(text));
+  return lines.some(title) ? title : (text) => ids.some((id) => text.includes(id));
+}
+
+const CITATION = /`([^`\s]+\.(?:m?js|ts|cjs)):(\d+)`((?: \(([^)]*)\))?)/g;
+
+/** Every `Where:` citation that does not name its test's line (`citedLine`), and every file that is gone. */
+export function whereDrift(doc, readSource) {
+  const problems = [];
+  for (const entry of doc.split(/^(?=<a id=")/m)) {
+    const ids = entryIds(entry);
+    const where = /^\*\*Where:\*\*(.*)$/m.exec(entry)?.[1];
+    if (ids.length === 0 || !where) continue;
+    for (const [, path, line, , aside = ''] of where.matchAll(CITATION)) {
+      const source = readSource(path);
+      if (source === null) {
+        problems.push(`${ids[0]}: ${path} does not exist`);
+        continue;
+      }
+      const lines = source.split('\n');
+      if (!citedLine(ids, aside, lines)(lines[Number(line) - 1] ?? '')) problems.push(`${ids[0]}: ${path}:${line} is not its line`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * The `Where:` line numbers, kept by the tool rather than by hand. Each cited `file:line` that is not its test's
+ * line (`citedLine`) moves to the nearest one. `npm run docs` writes the result; `--check` fails until it has been
+ * run, as it does for a stale REFERENCE.md. Returns the document and the citations it could not place.
+ */
+export function refreshWhere(doc, readSource) {
+  const unplaced = [];
+  const out = doc.split(/^(?=<a id=")/m).map((entry) => {
+    const ids = entryIds(entry);
+    if (ids.length === 0) return entry;
+    // An entry citing two blocks of one file has two lines there; each moves to a line the
+    // other has not taken, or both would collapse onto the nearer one.
+    const taken = new Set();
+    return entry.replace(/^(\*\*Where:\*\*)(.*)$/m, (whole, label, rest) => label + rest.replace(CITATION,
+      (ref, path, line, tail, aside = '') => {
+        const source = readSource(path);
+        if (source === null) return ref;
+        const lines = source.split('\n');
+        const wanted = citedLine(ids, aside, lines);
+        const at = Number(line);
+        if (wanted(lines[at - 1] ?? '') && !taken.has(`${path}:${at}`)) {
+          taken.add(`${path}:${at}`);
+          return ref;
+        }
+        let best = null;
+        lines.forEach((text, index) => {
+          if (!wanted(text) || taken.has(`${path}:${index + 1}`)) return;
+          if (best === null || Math.abs(index + 1 - at) < Math.abs(best - at)) best = index + 1;
+        });
+        if (best === null) {
+          unplaced.push(`${ids[0]}: ${path}:${line}`);
+          return ref;
+        }
+        taken.add(`${path}:${best}`);
+        return `\`${path}:${best}\`${tail}`;
+      },
+    ));
+  }).join('');
+  return { doc: out, unplaced };
+}
+
+/**
+ * A code fence in a functionality document that swallows what follows. CommonMark has no
+ * closing fence with text after it, so a sentence appended to one
+ * leaves the block open and the next anchor and heading inside it; and a fence open at the end
+ * of the file swallows the rest.
+ */
+export function fenceProblems(text) {
+  const problems = [];
+  let open = null;
+  text.split('\n').forEach((line, index) => {
+    const found = /^\s*(```|~~~)(.*)$/.exec(line);
+    if (!found) return;
+    const [, marker, rest] = found;
+    if (open === null) {
+      open = { marker, line: index + 1 };
+    } else if (marker === open.marker) {
+      if (rest.trim() === '') open = null;
+      else problems.push(`line ${index + 1}: text after a closing fence, so the block opened at line ${open.line} stays open`);
+    }
+  });
+  if (open !== null) problems.push(`fence opened at line ${open.line} is never closed`);
+  return problems;
+}
+
+export function check(text, rows, missing) {
+  const problems = [];
+  const add = (rule, list) => list.forEach((item) => problems.push(`${rule}: ${item}`));
+
+  add('section missing its part, quick reference or test document', missing);
+
+  const known = commands();
+  const listed = new Map();
+  for (const row of rows) if (row.command) listed.set(row.command, [...(listed.get(row.command) ?? []), row.slug]);
+  add('command without a quick-reference row', known.filter((c) => !listed.has(c.id)).map((c) => `${c.id} (${c.title})`));
+  add('quick-reference row for a command that does not exist', [...listed.keys()].filter((id) => !known.some((c) => c.id === id)));
+  add('command listed by several sections (add it to _parts/owners.json)',
+    [...listed].filter(([, slugs]) => new Set(slugs).size > 1).map(([id, slugs]) => `${id}: ${[...new Set(slugs)].join(', ')}`));
+
+  const testDocs = readdirSync(TESTS).filter((name) => name.endsWith('.md')).map((name) => join(TESTS, name));
+  const documented = new Set(testDocs.flatMap((path) => [...read(path).matchAll(/<a id="([^"]+)"><\/a>/g)].map((m) => m[1])));
+  const coded = new Map();
+  for (const path of testFiles()) for (const id of testTitleIds(readFileSync(path, 'utf8'))) coded.set(id, relative(ROOT, path));
+  add('test without an entry in docs/functions/tests/',
+    [...coded].filter(([id]) => !documented.has(id.toLowerCase())).map(([id, file]) => `${id} (${file})`));
+
+  // The specification is REQUIREMENTS.md and the sections moved out of it whole.
+  const specFiles = [join(ROOT, 'REQUIREMENTS.md'), ...SPEC_PARTS];
+  const specTexts = specFiles.map((path) => [path, readFileSync(path, 'utf8')]);
+  const requirementsText = specTexts.map(([, body]) => body).join('\n');
+  const requirements = [...requirementsText.matchAll(/^> \*\*(REQ-[A-Z0-9]+-\d{3}) \(/gm)].map((m) => m[1]);
+  add('requirement not referenced by the reference', [...new Set(requirements)].filter((id) => !id.startsWith("REQ-XXX-") && !text.includes(id)));
+  add('requirement prefix and areas.json disagree', prefixProblems([...new Set(requirements)], json(join(PARTS, 'areas.json'))));
+  add('REQUIREMENTS.md code fence', specTexts.flatMap(([path, body]) => longFences(body).map((p) => `${relative(ROOT, path)}: ${p}`)));
+
+  // Every functionality document's fences, and every Where: line against its test file.
+  const partDocs = readdirSync(PARTS).filter((name) => name.endsWith('.md')).map((name) => join(PARTS, name));
+  add('code fence', [...partDocs, ...testDocs].flatMap((path) => fenceProblems(read(path)).map((p) => `${relative(ROOT, path)}: ${p}`)));
+  const source = (path) => (existsSync(join(ROOT, path)) ? readFileSync(join(ROOT, path), 'utf8') : null);
+  add('Where: line is not its test\'s line (run `npm run docs`, which moves it)', testDocs.flatMap((path) => whereDrift(read(path), source).map((p) => `${relative(ROOT, path)}: ${p}`)));
+
+  const anchorsOf = (body) => new Set([
+    ...[...body.matchAll(/<a id="([^"]+)"><\/a>/g)].map((m) => m[1]),
+    ...[...body.matchAll(/^#{1,6} (.+)$/gm)].map((m) => anchor(m[1])),
+  ]);
+  const broken = [];
+  // REQUIREMENTS.md too: its own cross-references can break with nothing else to say so.
+  for (const [path, body] of [[join(DOCS, 'REFERENCE.md'), text], ...specTexts, ...testDocs.map((p) => [p, read(p)])]) {
+    for (const [, target] of body.matchAll(/\]\(([^)\s]+)\)/g)) {
+      if (/^[a-z]+:/.test(target)) continue;
+      const [file, hash] = target.split('#');
+      const goal = file ? resolve(dirname(path), file) : path;
+      if (existsSync(goal) && statSync(goal).isDirectory()) continue;
+      const goalBody = goal === join(DOCS, 'REFERENCE.md') ? text : read(goal);
+      if (goalBody === null) broken.push(`${relative(ROOT, path)} → ${target} (no such file)`);
+      else if (hash && goal.endsWith('.md') && !anchorsOf(goalBody).has(hash)) broken.push(`${relative(ROOT, path)} → ${target} (no such anchor)`);
+    }
+  }
+  add('broken link', broken);
+  return problems;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)
+  && !refuseUnknown('docs', process.argv.slice(2), ['--check'], 'node tools/docs.mjs [--check]')) {
+  const checkOnly = process.argv.includes('--check');
+  // Before anything is checked, a write moves every drifted Where: line to its test.
+  if (!checkOnly) {
+    const source = (path) => (existsSync(join(ROOT, path)) ? readFileSync(join(ROOT, path), 'utf8') : null);
+    for (const name of readdirSync(TESTS).filter((file) => file.endsWith('.md'))) {
+      const path = join(TESTS, name);
+      const { doc } = refreshWhere(read(path), source);
+      if (doc !== read(path)) writeFileSync(path, doc);
+    }
+  }
+  const { text, rows, missing } = assemble();
+  const problems = check(text, rows, missing);
+  const target = join(DOCS, 'REFERENCE.md');
+  if (checkOnly) {
+    if (read(target) !== text) problems.push('REFERENCE.md is stale: run `node tools/docs.mjs` and commit the result');
+  } else {
+    writeFileSync(target, text);
+  }
+  for (const problem of problems) console.error(`  ${problem}`);
+  console.log(problems.length
+    ? `docs: ${problems.length} problem(s). Update docs/functions/ (see its _parts/README.md).`
+    : `docs: reference current — ${rows.length} quick-reference rows, every command, test and requirement accounted for.`);
+  process.exit(problems.length ? 1 : 0);
+}

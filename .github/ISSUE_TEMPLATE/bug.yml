@@ -1,0 +1,66 @@
+name: Bug report
+description: Something does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report a security problem here. Use the private report link on the issue chooser page.
+        Remove tokens, passwords and private paths from everything that you paste.
+  - type: input
+    id: extension
+    attributes:
+      label: Version of GongJuBao
+      description: Open the Extensions view, select GongJuBao, and read the version.
+    validations:
+      required: true
+  - type: input
+    id: vscode
+    attributes:
+      label: Version of VS Code
+      description: "Help > About. Example: 1.145.3"
+    validations:
+      required: true
+  - type: input
+    id: git
+    attributes:
+      label: Version of Git
+      description: Run `git --version`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: "Example: Windows 11, macOS 15, Ubuntu 24.04"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to cause the problem
+      placeholder: |
+        1. Open ...
+        2. Select ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Add a screenshot if it helps.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log output (optional)
+      description: |
+        Open the Output panel, select GongJuBao Git Console in the list, and copy the lines from the time of the problem. The text can hold tokens, passwords, user names and private paths. Read it and remove them before you paste it.
+      render: text

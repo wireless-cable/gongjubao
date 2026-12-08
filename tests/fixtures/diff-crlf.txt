@@ -1,0 +1,8 @@
+diff --git a/crlf.txt b/crlf.txt
+index cf9b2a8..bc317a0 100644
+--- a/crlf.txt
++++ b/crlf.txt
+@@ -1,2 +1,2 @@
+ line one
+-line two
++line two changed

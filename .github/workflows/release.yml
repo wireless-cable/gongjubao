@@ -1,0 +1,146 @@
+name: Release
+
+# On a pushed tag v<version>: GongJuBao and the companion built once from the tagged commit, validated and
+# installed, SHA256SUMS, build provenance attestations, and the GitHub release with all of them.
+#
+# REQ-CI-005: the full matrix is the local CI (`node tools/release-local.mjs`), which passes on the commit before
+# it is tagged. This workflow builds each .vsix exactly once and every later job uses those bytes, checked against
+# SHA256SUMS.
+#
+# Nothing is published to a registry: the release is the only distribution channel (REQ-PKG-022).
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build both .vsix once
+    # Runs only in the public repository.
+    if: github.repository == 'wireless-cable/gongjubao'
+    runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.channel.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Tag matches the version in package.json
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      # REQ-PKG-025: an odd minor is a pre-release. `tools/check-channel.mjs` holds the rule (`UT-PKG-025`).
+      - id: channel
+        name: Stable or pre-release, from the version
+        run: node tools/check-channel.mjs --github-output >> "$GITHUB_OUTPUT"
+      # REQ-ARC-045: every release carries GongJuBao and the companion together.
+      - name: Package GongJuBao and the companion
+        env:
+          PRERELEASE: ${{ steps.channel.outputs.prerelease }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          companion=$(node -p "require('./companion/package.json').version")
+          pre=""
+          if [ "$PRERELEASE" = "true" ]; then pre="--pre-release"; fi
+          mkdir dist
+          npx vsce package $pre --out "dist/gongjubao-$version.vsix"
+          (cd companion && npx vsce package --no-dependencies --out "../dist/gongjubao-companion-$companion.vsix")
+      # REQ-PKG-013: no native modules, so exactly one platform-independent GongJuBao VSIX.
+      - name: Exactly one VSIX of GongJuBao, for every platform
+        run: |
+          count=$(find dist -maxdepth 1 -name 'gongjubao-[0-9]*.vsix' | wc -l)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::$count GongJuBao .vsix files were produced; REQ-PKG-013 expects exactly one"
+            exit 1
+          fi
+      - name: Write SHA256SUMS and the release notes
+        run: |
+          (cd dist && sha256sum -- *.vsix > SHA256SUMS && cat SHA256SUMS)
+          node --input-type=module -e "
+            import { readFileSync, writeFileSync } from 'node:fs';
+            import { changelogSection } from './tools/release-local.mjs';
+            const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+            const notes = changelogSection(readFileSync('CHANGELOG.md', 'utf8'), version);
+            if (!notes) { console.error('CHANGELOG.md has no section for ' + version); process.exit(1); }
+            writeFileSync('release-notes.md', notes + '\n');
+          "
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist/
+            release-notes.md
+          if-no-files-found: error
+
+  # REQ-PKG-019 and REQ-PKG-023: the packaged bytes are opened and installed into a downloaded VS Code, which
+  # must activate GongJuBao and reach the companion.
+  validate:
+    name: validate and install both
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: in
+      - name: Verify the files are the ones that were built
+        run: |
+          (cd in/dist && sha256sum -c SHA256SUMS) || { echo "::error::checksum mismatch, a file changed after the build"; exit 1; }
+      # REQ-PKG-011 and REQ-PKG-026 against the packaged bytes: the file list and the manifest inside each .vsix.
+      - name: Validate the packaged manifests and file lists
+        run: |
+          node tools/check-vsix.mjs in/dist/gongjubao-[0-9]*.vsix
+          node tools/check-vsix.mjs in/dist/gongjubao-companion-*.vsix --snapshot tests/companion-vsix-files.snapshot
+      - name: Install both into VS Code and activate
+        run: xvfb-run -a node tools/check-install.mjs in/dist/gongjubao-[0-9]*.vsix --companion in/dist/gongjubao-companion-*.vsix
+
+  # REQ-PKG-022: every tag gets a release with both .vsix.
+  release:
+    name: attest and create the GitHub release
+    needs: [build, validate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: in
+      - name: Verify the files are the ones that were validated
+        run: |
+          (cd in/dist && sha256sum -c SHA256SUMS) || { echo "::error::checksum mismatch, a file changed after the build"; exit 1; }
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: in/dist/*
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          pre=""
+          if [ "$PRERELEASE" = "true" ]; then pre="--prerelease"; fi
+          {
+            cat in/release-notes.md
+            echo
+            echo 'To check a downloaded file, put it in a folder with SHA256SUMS. Then, in that folder, run:'
+            echo
+            echo '    sha256sum -c --ignore-missing SHA256SUMS'
+            echo "    gh attestation verify <file> -R $GITHUB_REPOSITORY"
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md $pre in/dist/*

@@ -1,0 +1,16 @@
+# The global git config the extension under test sees in tier 2 (GIT_CONFIG_GLOBAL, with
+# GIT_CONFIG_NOSYSTEM=1), so no result depends on the developer's own config.
+# Measured on a developer machine: pull.rebase=true and rebase.autostash=true there let a
+# conflicting pull through on its own, and commit.gpgsign=true signed every test commit.
+[user]
+	name = GongJuBao Test
+	email = test@gongjubao.invalid
+[init]
+	defaultBranch = main
+[commit]
+	gpgsign = false
+[tag]
+	gpgsign = false
+[protocol "file"]
+	# Submodule fixtures clone over file paths, which git refuses by default since 2.38.1.
+	allow = always

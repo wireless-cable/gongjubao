@@ -1,0 +1,68 @@
+# Sources and tooling — the bundle is what ships.
+src/**
+tools/**
+tests/**
+mockups/**
+coverage/**
+coverage-tier2/**
+coverage-tier3/**
+test-results/**
+# The knowledge graph is a local analysis cache, not a shipped asset. The packaging gate
+# caught 200-odd of its files on their way into the `.vsix`.
+# The functionality reference is for people working on the extension, not a shipped asset.
+docs/**
+# The local CI's output: release notes and the built .vsix (`tools/release-local.mjs`).
+dist/**
+# The public export's marker (tools/export-public.mjs): it switches checks, it does not ship.
+.public-tree
+.vscode-test/**
+.vscode-test.mjs
+vitest.config.mjs
+eslint.config.mjs
+vitest.mutation.config.mjs
+stryker.config.json
+.stryker-tmp/**
+reports/**
+tsconfig.json
+tsconfig.webview.json
+**/*.map
+**/*.ts
+# The bundle by name, not `!out/**/*.js`. `npm run build` also compiles the tier-2 suite
+# into `out/test/`, and a wildcard negation re-included it — vsce applies negations after
+# the exclusions, so a later `out/test/**` did not take it back. The packaging gate caught
+# four test files on their way into a shipped `.vsix`.
+out/test/**
+!out/extension.js
+# The webview is a second bundle with its own stylesheet (REQ-ARC-034); both ship.
+!out/webview.js
+!out/webview.css
+# The three-pane comparison's bundle and stylesheet (REQ-DIF-050…055).
+!out/three-way.js
+!out/three-way.css
+# The side-by-side comparison's bundle and stylesheet (REQ-DIF-070…075), and the bundled code's
+# licences.
+!out/side-by-side.js
+!out/side-by-side.css
+!out/THIRD-PARTY-NOTICES.txt
+tsconfig.test.json
+
+# Documents that are not the shipped ones.
+BUILD-PLAN.md
+traceability.md
+REQUIREMENTS.md
+DEVELOPING.md
+CONTRIBUTING.md
+CODE_OF_CONDUCT.md
+SECURITY.md
+ACCESSIBILITY.md
+CLAUDE.md
+
+.github/**
+.gitignore
+.claude/**
+assets/*.py
+WORKLOG.md
+graphify-out/**
+
+# The WSL companion is its own package (REQ-ARC-045), built and packaged from companion/.
+companion/**

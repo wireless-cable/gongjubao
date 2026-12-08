@@ -1,0 +1,10 @@
+{
+  "merge-conflict.codeLens.enabled": false,
+  "workbench.startupEditor": "none",
+  "window.commandCenter": false,
+  "gongjubao.blame.presentation": "pane",
+  "gongjubao.blame.colorMode": "author",
+  "gongjubao.diff.everywhere": true,
+  "gongjubao.merge.everywhere": true,
+  "diffEditor.maxFileSize": 1
+}

@@ -1,0 +1,7 @@
+# REQ-TST-054: commands a user can reach that no test names.
+#
+# A countdown, not an exemption. The set may shrink without editing this file; it may
+# not grow. Writing a test must never require editing a baseline, and adding a command
+# to a menu without one must fail — so `--update` is for *recording a reduction*, and
+# a growth is a failure to fix rather than to re-record.
+

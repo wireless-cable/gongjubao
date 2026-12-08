@@ -1,0 +1,231 @@
+/*
+ * The History accordion (REQ-HIS-032).
+ *
+ * Every colour is a VS Code custom property (REQ-ARC-032): a literal here is a theme this
+ * extension has decided for the user, and `tools/check-theme.mjs` fails the build on one.
+ */
+
+@import './base.css';
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground);
+  background: var(--vscode-sideBar-background);
+}
+
+/*
+ * REQ-HIS-023: the tabs are the Log's filter chips (`.filter-chip`, base.css) on one line. Too long for
+ * the view, every chip gives way, its path first (cut at its start, so the file name stays, DESIGN §11's merge
+ * headings: the full text is the tooltip), then the row clips rather than wrap; a focused chip is scrolled into view.
+ */
+#tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+#tabs .filter-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/*
+ * DESIGN §11.9: the active chip shrinks last, so the tab being read keeps its file name longest. The others keep 4em,
+ * a few characters of their name and their ✕: at three times the pace they reached 0 px of path in a 290 px view.
+ */
+#tabs .filter-chip:not(.active) {
+  flex-shrink: 3;
+  min-width: 4em;
+}
+
+/*
+ * DESIGN §11.9, §7.2: the active tab is the pressed toggle, its colours and the icon toggle's 2 px bar, because in the
+ * high contrast themes the pressed fills are the page colour and only a shape tells it from the others.
+ */
+#tabs .filter-chip.active {
+  color: var(--vscode-inputOption-activeForeground);
+  background: var(--vscode-inputOption-activeBackground);
+  border-color: var(--vscode-inputOption-activeBorder, transparent);
+  box-shadow: inset 0 -2px 0 var(--vscode-focusBorder);
+}
+
+body[data-vscode-theme-kind^='vscode-high-contrast'] #tabs .filter-chip.active {
+  box-shadow: inset 0 -2px 0 var(--vscode-inputOption-activeBorder, var(--vscode-contrastBorder));
+}
+
+.tab,
+.tab-close {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.tab {
+  display: flex;
+  min-width: 0;
+}
+
+.tab-prefix,
+.tab-close {
+  flex: none;
+}
+
+/* DESIGN §11.9: the space after "Following:" is kept; as the last character of its own box it collapsed. The text keeps
+   it too, so the tab's text and accessible name stay `Following: path`. */
+.tab-prefix {
+  white-space: pre;
+}
+
+.tab-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+}
+
+.tab:focus-visible,
+.row:focus-visible,
+.tab-close:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.row:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.row[aria-selected='true'] {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+/* The subject is the last thing to lose space, for REQ-LOG-109's reason applied here. */
+.subject {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meta,
+.empty {
+  color: var(--vscode-descriptionForeground);
+  flex: 0 0 auto;
+}
+
+.empty {
+  padding: 8px;
+}
+
+/*
+ * REQ-PERF-012: the row that says the history is bounded, and offers the rest.
+ *
+ * Styled as a control rather than as a message: it is the one thing in this list that does
+ * something when clicked, and a user who reads it as a footnote will wait for a list that
+ * is not coming. Theme tokens only (REQ-A11Y-010).
+ */
+.more {
+  width: 100%;
+  padding: 8px;
+  border: none;
+  border-top: 1px solid var(--vscode-panel-border);
+  background: transparent;
+  color: var(--vscode-textLink-foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.more:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.more:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.rename {
+  color: var(--vscode-gitDecoration-renamedResourceForeground);
+  flex: 0 0 auto;
+}
+
+/* REQ-HIS-027: the second selected revision, marked without being opened. */
+.row.marked {
+  outline: 1px dashed var(--vscode-focusBorder);
+  outline-offset: -2px;
+}
+
+/* The expanded diff. Indented so it reads as belonging to the row above it. */
+.diff {
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size);
+  margin: 0 0 4px 16px;
+  padding: 4px 0;
+  border-left: 2px solid var(--vscode-panel-border);
+  overflow-x: auto;
+  /* Selectable, because REQ-HIS-032's line-level actions are driven by a text selection. */
+  user-select: text;
+}
+
+/*
+ * A diff on its way is an empty panel only its padding high, and the shared indicator's box (about 58 px)
+ * centred on it would cover the opened row and the one under it: room for the box while it waits.
+ */
+.diff[aria-busy='true']:empty {
+  min-height: 64px;
+}
+
+.diff-line {
+  padding: 0 8px;
+  white-space: pre;
+}
+
+.diff-line.added {
+  background: var(--vscode-diffEditor-insertedTextBackground);
+}
+
+.diff-line.removed {
+  background: var(--vscode-diffEditor-removedTextBackground);
+}
+
+.diff-line.hunk,
+.diff-line.meta {
+  color: var(--vscode-descriptionForeground);
+}
+
+.note {
+  margin: 0 8px 4px;
+  color: var(--vscode-descriptionForeground);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* REQ-BLM-034: the revision is listed as usual; the word says blame passes over it. */
+.ignored-mark {
+  color: var(--vscode-descriptionForeground);
+  font-style: italic;
+}

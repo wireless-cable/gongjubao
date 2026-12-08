@@ -1,0 +1,445 @@
+/*
+ * The three-pane comparison (REQ-DIF-050…055).
+ *
+ * The editor's font (REQ-DIF-054) and only theme colours (REQ-ARC-032); a block takes its kind's
+ * colours (REQ-DIF-105, below).
+ */
+@import './selection.css';
+
+body {
+  margin: 0;
+  padding: 0;
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-editor-background);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+#three-way {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.tw-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-sideBar-background);
+}
+
+/*
+ * DESIGN.md §7.2, secondary: in the default dark theme secondaryBackground is transparent, so the
+ * border is the button's only edge. Icon and text 4 px apart, the icon on the text's centre.
+ */
+.tw-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-button-secondaryBorder, transparent);
+  border-radius: 2px;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+
+/*
+ * REQ-DIF-101: every webview toolbar is icons only, the
+ * name in the tooltip and the aria-label (icons.ts), so a toolbar never wraps. The words stay in the page for
+ * nothing but the eye; they are not drawn.
+ */
+.tw-toolbar button.view-button > span { display: none; }
+
+.tw-toolbar button.view-button { padding: 1px 4px; }
+
+.view-icon { flex: none; }
+
+.tw-toolbar button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+
+.tw-toolbar button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
+/*
+ * DESIGN.md §7.2, pressed toggle (Blame, the merge view's Base | Merged): VS Code's own option
+ * toggle colours. In Dark High Contrast their fill is the page's and their border every button's,
+ * so pressed needs a shape too: on the toolbar's icon toggles a 2 px bar under the icon, which
+ * keeps its own icon; a text toggle in the find box gets the `check` icon (`setPressed`).
+ */
+.tw-toolbar button[aria-pressed='true'] {
+  color: var(--vscode-inputOption-activeForeground);
+  background: var(--vscode-inputOption-activeBackground);
+  border-color: var(--vscode-inputOption-activeBorder, transparent);
+}
+/* The bar: focusBorder, except in high contrast, where inputOption-activeBorder is the theme's own edge (outside it, it is about the pressed fill). */
+.tw-toolbar button[aria-pressed='true'] { box-shadow: inset 0 -2px 0 var(--vscode-focusBorder); }
+body[data-vscode-theme-kind^='vscode-high-contrast'] .tw-toolbar button[aria-pressed='true'] {
+  box-shadow: inset 0 -2px 0 var(--vscode-inputOption-activeBorder, var(--vscode-contrastBorder));
+}
+.tw-status { margin-left: 8px; color: var(--vscode-descriptionForeground); }
+
+.tw-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 48px 1fr 48px 1fr;
+}
+
+.tw-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tw-head {
+  margin: 0;
+  padding: 3px 8px;
+  font-size: var(--vscode-font-size);
+  font-weight: 600;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-sideBar-background);
+}
+
+.tw-scroll {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+  scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size);
+  font-weight: var(--vscode-editor-font-weight);
+}
+
+.tw-scroll:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
+/* REQ-DIF-117: a read-only pane tinted under its rows' colours; in high contrast a dashed edge instead. */
+.tw-ro .tw-scroll { background: var(--vscode-gongjubao-readOnlyBackground, transparent); }
+.tw-ro .tw-scroll:not(:focus) { outline: 1px dashed var(--vscode-contrastBorder, transparent); outline-offset: -1px; }
+
+.tw-line {
+  display: flex;
+  white-space: pre;
+  line-height: 1.4;
+}
+
+/* REQ-DIF-107: word wrap, as the host says; the line number stays at the top of its line. */
+[data-wrap='on'] .tw-line, [data-wrap='wordWrapColumn'] .tw-line, [data-wrap='bounded'] .tw-line { white-space: pre-wrap; }
+[data-wrap='on'] .tw-text, [data-wrap='wordWrapColumn'] .tw-text, [data-wrap='bounded'] .tw-text { min-width: 0; overflow-wrap: anywhere; }
+[data-wrap='wordWrapColumn'] .tw-text { flex: none; width: var(--tw-wrap-column); }
+[data-wrap='bounded'] .tw-text { max-width: var(--tw-wrap-column); }
+
+.tw-no {
+  flex: none;
+  width: 4ch;
+  padding-right: 1ch;
+  text-align: right;
+  color: var(--vscode-editorLineNumber-foreground);
+  user-select: none;
+}
+
+/*
+ * REQ-DIF-105: removed, changed and added blocks each in the theme's colour. A line takes
+ * its kind's background and a 3 px bar in VS Code's gutter colour at its left edge, which carries the
+ * kind where a theme sets no background (high contrast). The bar and an insertion line can fall on
+ * one line, so each is a custom property and one box-shadow draws both.
+ */
+.tw-delete,
+.tw-insert,
+.tw-replace,
+.tw-conflict,
+.tw-gap-above,
+.tw-gap-below { box-shadow: var(--tw-bar, 0 0 transparent), var(--tw-gap, 0 0 transparent); }
+.tw-delete {
+  background: var(--vscode-diffEditor-removedLineBackground, transparent);
+  --tw-bar: inset 3px 0 0 var(--vscode-editorGutter-deletedBackground);
+}
+.tw-insert {
+  background: var(--vscode-diffEditor-insertedLineBackground, transparent);
+  --tw-bar: inset 3px 0 0 var(--vscode-editorGutter-addedBackground);
+}
+.tw-replace {
+  background: color-mix(in srgb, var(--vscode-editorGutter-modifiedBackground) 22%, transparent);
+  --tw-bar: inset 3px 0 0 var(--vscode-editorGutter-modifiedBackground);
+}
+.tw-conflict {
+  background: color-mix(in srgb, var(--vscode-mergeEditor-conflict\.unhandledFocused\.border) 14%, transparent);
+  --tw-bar: inset 3px 0 0 var(--vscode-mergeEditor-conflict\.unhandledFocused\.border);
+}
+
+/* Insertion points: where the other side has lines this one lacks (the side-by-side view draws the same), in their kind's colour. */
+.tw-gap-above { --tw-gap: inset 0 1px 0 var(--tw-gap-colour, var(--vscode-editorGutter-addedBackground)); }
+.tw-gap-below { --tw-gap: inset 0 -1px 0 var(--tw-gap-colour, var(--vscode-editorGutter-addedBackground)); }
+.tw-gap-delete { --tw-gap-colour: var(--vscode-editorGutter-deletedBackground); }
+.tw-gap-insert { --tw-gap-colour: var(--vscode-editorGutter-addedBackground); }
+
+/*
+ * REQ-DIF-100: in a changed line the characters that differ stand out and the rest stays
+ * the line's quiet modified colour: the theme's removed or inserted text colour over its gutter colour at 50 %,
+ * which keeps a contrast of at least 1.5 with the line in dark and light themes (E2E-DIF-105). High
+ * contrast themes set no text backgrounds; their dashed text borders mark the characters there.
+ */
+.tw-text-removed {
+  background:
+    linear-gradient(var(--vscode-diffEditor-removedTextBackground, transparent), var(--vscode-diffEditor-removedTextBackground, transparent)),
+    color-mix(in srgb, var(--vscode-editorGutter-deletedBackground) 50%, transparent);
+  outline: 1px dashed var(--vscode-diffEditor-removedTextBorder, transparent);
+  outline-offset: -1px;
+}
+.tw-text-inserted {
+  background:
+    linear-gradient(var(--vscode-diffEditor-insertedTextBackground, transparent), var(--vscode-diffEditor-insertedTextBackground, transparent)),
+    color-mix(in srgb, var(--vscode-editorGutter-addedBackground) 50%, transparent);
+  outline: 1px dashed var(--vscode-diffEditor-insertedTextBorder, transparent);
+  outline-offset: -1px;
+}
+
+.tw-link {
+  width: 48px;
+  height: 100%;
+  margin-top: 0;
+  border-left: 1px solid var(--vscode-panel-border);
+  border-right: 1px solid var(--vscode-panel-border);
+}
+
+/* REQ-DIF-105: each band filled and outlined in its kind's colours; the outline carries it in high contrast. */
+.tw-band { stroke-width: 1px; stroke-opacity: 0.6; }
+.tw-band.tw-delete { fill: var(--vscode-diffEditor-removedLineBackground, none); stroke: var(--vscode-editorGutter-deletedBackground); }
+.tw-band.tw-insert { fill: var(--vscode-diffEditor-insertedLineBackground, none); stroke: var(--vscode-editorGutter-addedBackground); }
+.tw-band.tw-conflict { fill: color-mix(in srgb, var(--vscode-mergeEditor-conflict\.unhandledFocused\.border) 22%, transparent); stroke: var(--vscode-mergeEditor-conflict\.unhandledFocused\.border); }
+.tw-band.tw-replace { fill: color-mix(in srgb, var(--vscode-editorGutter-modifiedBackground) 35%, transparent); stroke: var(--vscode-editorGutter-modifiedBackground); }
+
+/*
+ * REQ-DIF-059: the change map, a strip at a column's right edge that is also its
+ * only vertical scrollbar: `.cmap-scroller` hides the scroller's own (the horizontal one keeps its
+ * height) and `.cmap-view`, the part in view, is the thumb. The marks take the editor's overview
+ * ruler colours at full strength (`calc(alpha * 1000)` makes any visible alpha 1 and keeps a
+ * `transparent` token transparent, where `/ 1` made it opaque); a conflict mark
+ * is full width and a change mark narrower, so the two read apart without colour; a resolved
+ * conflict is dimmed.
+ */
+.cmap-scroller::-webkit-scrollbar:vertical { width: 0; }
+/*
+ * VS Code's webview gives the page `scrollbar-color`, and Chromium then ignores every
+ * `::-webkit-scrollbar` rule (measured in tier 3: the rule above alone left the 15 px bar). So the
+ * mapped scroller goes back to the styled bar, and draws the horizontal one as tall as the native
+ * one was (`--cmap-bar`, measured by `ChangeMap`) in the scrollbar's own colours.
+ */
+.cmap-scroller { scrollbar-color: auto; scrollbar-width: auto; }
+.cmap-scroller::-webkit-scrollbar { height: var(--cmap-bar, 10px); }
+.cmap-scroller::-webkit-scrollbar-corner { background: transparent; }
+.cmap-scroller::-webkit-scrollbar-thumb { background: var(--vscode-scrollbarSlider-background); }
+.cmap-scroller::-webkit-scrollbar-thumb:hover { background: var(--vscode-scrollbarSlider-hoverBackground); }
+.cmap-scroller::-webkit-scrollbar-thumb:active { background: var(--vscode-scrollbarSlider-activeBackground); }
+.cmap-host { position: relative; padding-right: var(--cmap-bar, 12px); }
+.cmap {
+  position: absolute;
+  right: 0;
+  width: var(--cmap-bar, 12px);
+  cursor: pointer;
+  background: var(--vscode-editor-background);
+  border-left: 1px solid var(--vscode-panel-border);
+  box-sizing: border-box;
+}
+.cmap-mark { position: absolute; left: 3px; right: 1px; }
+.cmap-insert { background: rgb(from var(--vscode-editorOverviewRuler-addedForeground, var(--vscode-editorGutter-addedBackground)) r g b / calc(alpha * 1000)); }
+.cmap-delete { background: rgb(from var(--vscode-editorOverviewRuler-deletedForeground, var(--vscode-editorGutter-deletedBackground)) r g b / calc(alpha * 1000)); }
+.cmap-replace { background: rgb(from var(--vscode-editorOverviewRuler-modifiedForeground, var(--vscode-editorGutter-modifiedBackground)) r g b / calc(alpha * 1000)); }
+/* A conflict: the merge editor's own ruler colour (REQ-DIF-105), its id's dots escaped. */
+.cmap-conflict { left: 0; right: 0; background: var(--vscode-mergeEditor-conflict\.unhandled\.minimapOverViewRuler, var(--vscode-mergeEditor-conflict\.unhandledFocused\.border)); }
+.cmap-resolved { opacity: 0.5; }
+.cmap-view {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  background: var(--vscode-scrollbarSlider-background);
+  outline: 1px solid var(--vscode-scrollbarSlider-activeBackground);
+  outline-offset: -1px;
+}
+.cmap:hover .cmap-view { background: var(--vscode-scrollbarSlider-hoverBackground); }
+.cmap-dragging .cmap-view { background: var(--vscode-scrollbarSlider-activeBackground); }
+/* High contrast: the thumb and the horizontal bar's thumb drawn by the contrast border, not by a translucent fill. */
+body[data-vscode-theme-kind^='vscode-high-contrast'] .cmap-view,
+body[data-vscode-theme-kind^='vscode-high-contrast'] .cmap:hover .cmap-view,
+body[data-vscode-theme-kind^='vscode-high-contrast'] .cmap-dragging .cmap-view {
+  background: transparent;
+  outline: 1px solid var(--vscode-contrastBorder);
+}
+body[data-vscode-theme-kind^='vscode-high-contrast'] .cmap-scroller::-webkit-scrollbar-thumb { border: 1px solid var(--vscode-contrastBorder); }
+
+/*
+ * REQ-BLM-030/031: blame beside a comparison's columns, outside the text so no line moves. A run's
+ * band is continuous: each cell fills its line's height. Colours are the editor column's (theme
+ * variables, set per cell from `blame.colorMode`).
+ */
+.blame-gutter { cursor: pointer; }
+.blame-gutter .cm-gutterElement { padding: 0; }
+.blame-cell {
+  box-sizing: content-box;
+  height: 100%;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: pre;
+  color: var(--vscode-editorLineNumber-foreground);
+  font-family: var(--vscode-editor-font-family);
+}
+
+/* REQ-BLM-032: a blame strip, the link band between its two columns (both inwards); the side-by-side diff's too. */
+.tw-strip {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--vscode-panel-border);
+  border-right: 1px solid var(--vscode-panel-border);
+}
+
+.tw-strip-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 48px;
+}
+
+/* The strip's edges carry the rules (the mockup), so none runs through a centred name. */
+.tw-strip-band .tw-link {
+  border: none;
+  pointer-events: none;
+}
+
+.blame-strip {
+  position: absolute;
+  inset: 0;
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size);
+}
+
+.blame-strip .blame-cell {
+  position: absolute;
+  box-sizing: border-box;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+/* 4 px clear of the band's edges, so a name never touches a copy arrow. */
+.blame-strip .blame-l {
+  padding: 0 10px 0 6px;
+}
+
+.blame-strip .blame-r {
+  padding: 0 6px 0 10px;
+  text-align: right;
+}
+
+/* REQ-BLM-033: Not Committed Yet, in the column's colours, in italics, with no band. */
+.blame-strip .blame-nc {
+  font-style: italic;
+}
+
+.blame-strip .blame-c {
+  text-align: center;
+}
+
+/* The caret line's cell while its editor has focus (REQ-BLM-032); the click goes to the cell under it. */
+.blame-strip .blame-caret {
+  position: absolute;
+  box-sizing: border-box;
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+  pointer-events: none;
+}
+/* A column with no blame says so beside its heading; the reason is in the toggle's tooltip. */
+.blame-none { font-weight: normal; color: var(--vscode-descriptionForeground); }
+
+/* REQ-DIF-102 (DESIGN.md 11.1, mockup find-widget.html): VS Code's find widget, one per page, floating
+   4 px under the searched column's heading and 16 px from its right edge; it takes no row, so the columns stay level. */
+:has(> .fw) { position: relative; }
+.fw {
+  position: absolute; right: 16px; z-index: 5; box-sizing: border-box; padding: 4px 4px 4px 22px;
+  display: flex; flex-direction: column; gap: 4px; max-width: calc(100% - 24px);
+  font: 12px/19px var(--vscode-font-family); color: var(--vscode-editorWidget-foreground);
+  background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, transparent));
+  border-radius: 6px; box-shadow: 0 0 8px 2px var(--vscode-widget-shadow);
+}
+.fw .part { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.fw .part[hidden], .fw .msg[hidden], .fw .tg[hidden] { display: none; }
+.fw button { padding: 0; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; cursor: pointer; display: grid; place-items: center; }
+.fw svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.fw svg text { fill: currentColor; stroke: none; font: 600 9px var(--vscode-font-family); }
+.fw .tg { position: absolute; left: 0; top: 0; bottom: 0; width: 18px; border-radius: 5px 0 0 5px; }
+.fw .fi {
+  position: relative; flex: 0 1 230px; width: 230px; min-width: calc(3em + 64px); height: 25px; box-sizing: border-box;
+  display: flex; align-items: center; padding-left: 4px; font-size: 13px; color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px;
+}
+.fw .fi:focus-within { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.fw .fi.bad { border-color: var(--vscode-inputValidation-errorBorder); }
+.fw .fi.bad:focus-within { outline-color: var(--vscode-inputValidation-errorBorder); }
+.fw input { flex: 1; min-width: 0; padding: 0; font: inherit; color: inherit; background: transparent; border: 0; outline: none; }
+.fw input::placeholder { color: var(--vscode-input-placeholderForeground); }
+.fw .opts { display: flex; gap: 1px; padding-right: 2px; flex: none; }
+.fw .opt { width: 20px; height: 20px; box-sizing: border-box; border-radius: 3px; }
+.fw .opt[aria-pressed='true'], .fw .b[aria-pressed='true'] {
+  color: var(--vscode-inputOption-activeForeground); background: var(--vscode-inputOption-activeBackground);
+  border-color: var(--vscode-inputOption-activeBorder, transparent);
+}
+.fw .cnt { flex: none; min-width: 69px; padding-left: 2px; white-space: nowrap; }
+.fw .cnt.none { color: var(--vscode-errorForeground); }
+.fw .b { flex: none; width: 22px; height: 22px; box-sizing: border-box; border-radius: 5px; }
+.fw .b:hover, .fw .tg:hover, .fw .opt:hover { background: var(--vscode-toolbar-hoverBackground); }
+body[data-vscode-theme-kind^='vscode-high-contrast'] .fw .b:hover { background: transparent; border: 1px dashed var(--vscode-contrastActiveBorder); }
+.fw button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+/* Off (DESIGN.md 8.1): aria-disabled at 70 %, still focusable. */
+.fw .b.off { color: color-mix(in srgb, var(--vscode-editorWidget-foreground) 70%, var(--vscode-editorWidget-background)); cursor: default; }
+.fw .b.off:hover { background: transparent; }
+/* A message under a field: VS Code's input validation box. */
+.fw .msg { margin: 0; padding: 2px 6px; font-size: 12px; line-height: 17px; max-width: 290px; box-sizing: border-box; border: 1px solid; white-space: normal; }
+.fw .msg.err { color: var(--vscode-inputValidation-errorForeground, var(--vscode-foreground)); background: var(--vscode-inputValidation-errorBackground); border-color: var(--vscode-inputValidation-errorBorder); }
+.fw .msg.info { color: var(--vscode-editorWidget-foreground); background: var(--vscode-inputValidation-infoBackground); border-color: var(--vscode-inputValidation-infoBorder); }
+/* REQ-DIF-111: the range Find in Selection searches; high contrast leaves findRangeHighlightBackground empty, so an edge there. */
+.cm-findRange, .tw-line.find-range {
+  background: var(--vscode-editor-findRangeHighlightBackground);
+  box-shadow: inset 2px 0 0 var(--vscode-contrastBorder, transparent);
+}
+/* REQ-DIF-112: a match on the change map, a 2 px tick on the strip's right 5 px, ringed so a change mark still
+   shows beside it; the current one spans the strip, 4 px, outlined (size and edge, not colour alone). */
+.cmap-hit {
+  position: absolute; left: 6px; right: 1px; height: 2px; background: var(--vscode-editorOverviewRuler-findMatchForeground);
+  box-shadow: 0 0 0 1px var(--vscode-editor-background); pointer-events: none;
+}
+.cmap-hit-current { left: 0; right: 0; height: 4px; margin-top: -1px; box-shadow: none; outline: 1px solid var(--vscode-foreground); }
+::highlight(find-match) { background-color: var(--vscode-editor-findMatchHighlightBackground); }
+::highlight(find-match-current) { background-color: var(--vscode-editor-findMatchBackground); }
+/* The current match's outline (a highlight cannot draw one): a box over it, placed from its client rects. */
+.find-current-box {
+  position: absolute;
+  pointer-events: none;
+  outline: 1px solid var(--vscode-editor-findMatchBorder, var(--vscode-focusBorder));
+}
+/* High contrast: no fill on the current match, only its outline (contrastActiveBorder when the
+   theme has no findMatchBorder). CodeMirror's selection is the current match while the box is open, and its
+   selection layer, in the theme's selection colour, hid the text; the other matches carry a dotted mark in findMatchHighlightBorder. */
+body[data-vscode-theme-kind^='vscode-high-contrast'] .cm-editor:has(.cm-searchMatch-selected) .cm-selectionBackground { background: transparent; }
+body[data-vscode-theme-kind^='vscode-high-contrast'] .cm-editor .cm-content .cm-searchMatch.cm-searchMatch-selected,
+body[data-vscode-theme-kind^='vscode-high-contrast'] .find-current-box {
+  background: transparent;
+  outline-color: var(--vscode-editor-findMatchBorder, var(--vscode-contrastActiveBorder));
+}
+body[data-vscode-theme-kind^='vscode-high-contrast'] .cm-editor .cm-content .cm-searchMatch:not(.cm-searchMatch-selected) {
+  background: transparent;
+  outline: 1px dotted var(--vscode-editor-findMatchHighlightBorder, var(--vscode-contrastActiveBorder));
+}
+body[data-vscode-theme-kind^='vscode-high-contrast'] ::highlight(find-match) {
+  background-color: transparent;
+  text-decoration: underline dotted var(--vscode-editor-findMatchHighlightBorder, var(--vscode-contrastActiveBorder));
+}
+body[data-vscode-theme-kind^='vscode-high-contrast'] ::highlight(find-match-current) { background-color: transparent; text-decoration: none; }
+/* No caret in the three-pane view: the current match's line takes the line highlight instead. */
+.tw-line.find-match-current { background-color: var(--vscode-editor-lineHighlightBackground); }
+/* CodeMirror's own match colours are scoped (`.ͼN .cm-searchMatch`) and injected after this sheet; three classes beat them. */
+.cm-editor .cm-content .cm-searchMatch { background-color: var(--vscode-editor-findMatchHighlightBackground); }
+.cm-editor .cm-content .cm-searchMatch.cm-searchMatch-selected {
+  background-color: var(--vscode-editor-findMatchBackground);
+  outline: 1px solid var(--vscode-editor-findMatchBorder, var(--vscode-focusBorder));
+}

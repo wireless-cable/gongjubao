@@ -1,0 +1,77 @@
+/*
+ * The Changes page (REQ-CMT-090…092) on the shared tree page (`tree.css`): the status letter
+ * at the right end in its theme colour, the partly staged band and mark (REQ-CMT-096), and REQ-CMT-091: Staged sits on a shaded band tinted
+ * with the colour git uses for added files, and a thin line separates it from what follows.
+ */
+@import './tree.css';
+
+/*
+ * The band's strength is the page's (`band.ts`): as strong as 14 % while every text on it keeps 4.5:1. Below the hover
+ * and the selection (`:where`), which come first now that `tree.css` is imported above this.
+ */
+:where(.row).staged {
+  background: color-mix(in srgb, var(--vscode-gitDecoration-addedResourceForeground) var(--band, 0%), transparent);
+}
+
+/*
+ * REQ-CMT-096 (the same kind of tint as Staged's; another colour): a file staged and changed
+ * again on Staged's band in the modified colour, as strong as keeps every text the row draws at 4.5:1 (`--partial-band`, per status, from
+ * `bandStrength` as `--band` is). After the band, so it wins over it; below the hover and the selection, as the band is.
+ */
+:where(.row).partial {
+  background: color-mix(in srgb, var(--vscode-gitDecoration-modifiedResourceForeground) var(--partial-band, 0%), transparent);
+}
+
+/* Its mark beside the status letter, in the same colour, so the colour is not the only sign. */
+.partial-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--vscode-gitDecoration-modifiedResourceForeground);
+}
+
+.partial-mark svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* REQ-CNF-035: the operation header's Abort is always there, not only on hover. */
+.row[data-kind='operation'] .actions {
+  display: inline-flex;
+}
+
+/* Abort is a word on a secondary button (DESIGN.md 7.2), not a glyph that reads as close. */
+.action.text {
+  align-items: center;
+  box-sizing: border-box;
+  height: 18px;
+  padding: 0 6px;
+  /* The 2026 themes draw a secondary button as its border on a clear fill (button.secondaryBorder, measured). */
+  border: 1px solid var(--vscode-button-secondaryBorder, transparent);
+  border-radius: 2px;
+  font: inherit;
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+}
+
+.action.text:hover,
+.action.text:focus-visible {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+/* A conflict row keeps its file name; the type gives way first. */
+.row[data-vscode-context*='"viewItem":"file.conflicted'] .label {
+  flex: 0 1 auto;
+}
+
+/* A shadow, not a border, so the row stays 22 px. */
+.row.divider {
+  box-shadow: inset 0 1px 0 var(--vscode-gitDecoration-addedResourceForeground);
+}
+
+/* A font icon is a character: centred in the 16 px box, its size the theme's (REQ-CMT-093). */
+.theme-font {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}

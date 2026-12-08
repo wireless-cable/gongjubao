@@ -1,0 +1,3 @@
+diff --git a/binary.bin b/binary.bin
+index fa7a9e0..822433c 100644
+Binary files a/binary.bin and b/binary.bin differ

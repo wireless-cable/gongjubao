@@ -1,0 +1,19 @@
+<!--
+  The Commit container's icon (REQ-PKG-027).
+
+  The extension's own logo reduced to what survives 24 px in an activity bar: one lane, a
+  branch leaving it, and the hollow ring that means a merge — the same distinction the graph
+  itself draws (REQ-LOG-006). Reported from the field as "the checkmark is not a fun icon".
+
+  `currentColor` throughout, because VS Code tints an activity-bar icon with the theme's
+  foreground and an icon carrying its own colours ignores the theme and the active state
+  alike. The logo's blue, green and purple are therefore gone on purpose.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+  <path d="M7 5.5 V18.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M7 12 L16 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="7" cy="4.5" r="2.4" fill="currentColor"/>
+  <circle cx="7" cy="19.5" r="2.4" fill="currentColor"/>
+  <circle cx="7" cy="12" r="2.1" stroke="currentColor" stroke-width="1.6"/>
+  <circle cx="17" cy="7.5" r="2.4" fill="currentColor"/>
+</svg>

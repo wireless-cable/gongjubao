@@ -1,0 +1,8 @@
+{
+  "merge-conflict.codeLens.enabled": false,
+  "workbench.startupEditor": "none",
+  "window.commandCenter": false,
+  "gongjubao.diff.viewer": "native",
+  "gongjubao.diff.everywhere": false,
+  "gongjubao.merge.everywhere": false
+}

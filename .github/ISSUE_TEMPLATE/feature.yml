@@ -1,0 +1,42 @@
+name: Feature request
+description: Propose a new function or a change to one.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: Remove tokens, passwords and private paths from everything that you paste.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What can you not do now, or what is hard to do?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Other ways to solve it (optional)
+  - type: input
+    id: extension
+    attributes:
+      label: Version of GongJuBao
+    validations:
+      required: true
+  - type: input
+    id: vscode
+    attributes:
+      label: Version of VS Code
+  - type: input
+    id: git
+    attributes:
+      label: Version of Git
+  - type: input
+    id: os
+    attributes:
+      label: Operating system

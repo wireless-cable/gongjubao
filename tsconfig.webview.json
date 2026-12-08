@@ -1,0 +1,13 @@
+{
+  "//": "The webview runs in a browser context, not the extension host: it has DOM and no `vscode` module, which is the opposite of tsconfig.json. Separate rather than a widened base, because giving the extension host `lib: DOM` lets a `document` reference compile in code that will never have one.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "experimentalDecorators": false,
+    "useDefineForClassFields": false,
+    "types": []
+  },
+  "//include": "Only the entry point. TypeScript follows its imports, so the pure core modules the webview actually uses are checked in a browser context — while the node-only ones it does not import stay out.",
+  "exclude": [],
+  "include": ["src/webview/**/*.ts"]
+}

@@ -1,0 +1,128 @@
+## Stash and patches
+
+**Requirements:** REQ-SHV-001, REQ-SHV-002, REQ-SHV-003, REQ-SHV-004, REQ-SHV-005, REQ-SHV-006, REQ-SHV-007, REQ-SHV-020, REQ-SHV-021, REQ-SHV-022, REQ-SHV-023, REQ-CMT-083
+
+**Tests:** IT-SHV-001, IT-SHV-002, IT-SHV-004, IT-SHV-025, IT-SHV-007, IT-SHV-023, IT-SHV-021, UT-SHV-001, UT-SHV-002, UT-SHV-003, UT-SHV-004, UT-SHV-005, UT-SHV-006, UT-SHV-007, UT-SHV-020, UT-SHV-021, UT-SHV-022, UT-SHV-023, IT-SHV-027, IT-SHV-005, UT-CMT-083, IT-CMT-083
+
+Stashes are Git's own; the reference implementation's shelf (an IDE-private store) is deliberately not reproduced. The one thing a shelf adds, setting aside a subset of changes, is covered by patch files that `git apply` understands. Everything here is driven from the Command Palette and runs as a chain of quick picks and input boxes, not a single dialog. Commands need a repository; with several open, the one named by the caller is used, otherwise you are asked to pick (never silently the first).
+
+### Stash changes
+
+| Command | What it does |
+|---|---|
+| **Stash Changes…** | Asks for a message (placeholder shows the auto message), then a multi-select pick (checkboxes) of two options, **Keep index** and **Include untracked files**, both off to begin with. It runs `git stash push [--keep-index] [--include-untracked] [-m message]`; with both off that is a plain `git stash push`. Escape at either step cancels (confirming the pick with nothing ticked does not). Also in the Explorer right-click Git submenu. |
+| **Stash…** (a Changes row: the inline icon on an unstaged file, folder or section row (REQ-CMT-081), and the context menu of any row but a conflicted one) | REQ-CMT-083: stashes that row's files, one stash per repository: a file row the file, a folder row the changes under it, a section row its files. Asks for a message (*Stash message (leave empty for the default)*; empty takes the auto message, `<branch>: stashed at YYYY-MM-DD HH:MM` in local time, which the placeholder shows; Escape cancels) and runs `git stash push [--include-untracked] -m <message> --:(literal)<path>…`; `--include-untracked` is added when the row holds an untracked file, which git would otherwise refuse, and each path is `:(literal)` because `stash push` runs without literal pathspecs (below), so `star*.txt` is that file only. Says *Stashed README.md as stash@{0}.* or *Stashed 3 files from src as stash@{0}.* |
+| **Stash All…** (the Changes title bar; also the Command Palette) | REQ-CMT-083: stashes every repository with changes. Asks for a message, then **Tracked files only** or **Include untracked files** (`--include-untracked`, named in the pick), and runs `git stash push [--include-untracked] -m <message>` in each (tracked only skips a repository whose changes are all untracked). Says *Stashed the changes of 2 repositories, each as stash@{0}: app, lib.*, with one repository *Stashed the changes of app as stash@{0}.*, or *There are no changes to stash.* |
+| **Stash Silently** | No prompt. Message is generated: `<branch>: stashed at YYYY-MM-DD HH:MM` (UTC), or `Stashed at …` on a detached HEAD. Plain `git stash push -m …`: untracked files stay where they are. |
+
+- Untracked files are stashed only when **Include untracked files** is ticked, as `git stash` itself does; they then leave the working tree and come back on pop. (Until 2026-10-08 every stash included them, and under the literal pathspecs below they were stashed but also left on disk, so the pop failed with "could not restore untracked files from stash".)
+- `git stash push` is the one stash command that runs with `GIT_LITERAL_PATHSPECS=0`, set by `pathspecEnvFor` in the executor. Git removes what it stashed through a `:/` pathspec, which literal mode reads as a file named `:/`. Apply, pop and branch work the same either way, and every other git command keeps literal pathspecs (see the executor table in *Repositories and the Git engine*). This covers every stash the extension makes, including the automatic stash before a smart checkout (branches) and before a history rewrite (rewrite).
+- An empty message omits `-m`, so git writes its own.
+- A failed stash shows the warning "Could not stash: ..." with git's last error line. On success the repository is rescanned.
+
+```mermaid
+flowchart TD
+  A["Stash Changes"] --> B["Input box: message"]
+  B -->|"Escape"| Z["Nothing stashed"]
+  B --> C["Multi-select: Keep index, Include untracked files"]
+  C -->|"Escape"| Z
+  C --> D["git stash push, with the ticked flags and -m"]
+  D --> E["Runs with GIT_LITERAL_PATHSPECS=0"]
+  E -->|"fails"| F["Warning: Could not stash"]
+  E -->|"succeeds"| G["Rescan"]
+```
+
+### Show Git Stash and unstash
+
+**Show Git Stash** (palette, also in the Explorer Git submenu) lists stashes as a quick pick: first message line, `stash@{n}`, branch (or "detached HEAD") and date. With no stashes it says "There are no stashes." Picking one opens the **Unstash Changes** pick, titled *Unstash Changes — stash@{n}*. With more than one repository open the title names the one acted on: *Unstash Changes in &lt;repository&gt; — stash@{n}*, with the repository's label (IT-SHV-004):
+
+| Choice | Effect |
+|---|---|
+| Apply Stash | `git stash apply`, stash stays |
+| Pop Stash | `git stash pop`, stash dropped on success |
+| Branch | Asks for a branch name, runs `git stash branch`; git applies and drops the stash itself, so Pop is not offered |
+| Show Diff | Opens the stash's own change as a diff document: the stash against the commit it was made on |
+| Compare with Local | Opens the stash against the working tree as a diff document |
+| Drop | Confirmation, then `git stash drop` |
+| Clear | Confirmation, then `git stash clear` |
+
+Apply and Pop then ask "Working tree only" or "Reinstate index" (`--index`). Note the pair: `--keep-index` belongs to stash creation and is about what stays behind; `--index` belongs to apply/pop and is about what comes back.
+
+**Safety**
+- Drop is a modal in the words the action is labelled with (the reference implementation says Remove): "Drop Stash <commit>?" (by its commit: the position it was picked at is somebody else's once anything else stashes), the detail `"<subject>". Its changes are kept nowhere else.`, button **Drop Stash**; the same question as Drop Stash on a message that kept an entry. Clear is a modal in the same shape: "Clear All Stashes?", the detail "<count> stashes. This cannot be undone." ("1 stash" for one), button **Clear All Stashes**; declined, nothing is cleared. A failed drop says "Could not drop the stash <commit>: …".
+- Drop, Pop and Branch act on the picked stash's position as it is when they run, found again by its commit, so a stash made after the list was shown is never dropped or popped in its place; if the picked stash is gone, nothing is done and that is said. Clear does nothing, and says so, if the list changed after the count was shown.
+- If an apply or pop conflicts, git leaves the stash in the list; the extension checks it is still there and shows a warning that the stash was kept. If it is gone, the warning is the generic "Could not apply ...".
+
+**Show Diff** compares the stash with the commit it was taken on (`git diff stash@{n}^ stash@{n}`); **Compare with Local** compares the stash with the working tree (`git diff stash@{n}`). Both go through `stashDiffArgs`. Until (decision 10) one *View* entry did one of the two, chosen by the setting `gongjubao.stash.diffBase`. (Until 2026-10-08 `local` ran `git stash show --patch`, which is the parent diff again.)
+
+```mermaid
+flowchart TD
+  A["Show Git Stash"] --> B{"Any stashes?"}
+  B -->|"no"| C["Info: There are no stashes"]
+  B -->|"yes"| D["Pick a stash"]
+  D --> E["Unstash Changes pick"]
+  E -->|"Apply or Pop"| F["Working tree only or Reinstate index"]
+  F --> G["git stash apply or pop"]
+  G -->|"conflict"| H{"Stash still in list?"}
+  H -->|"yes"| I["Warning: stash kept"]
+  H -->|"no"| J["Warning: could not apply"]
+  E -->|"Branch"| K["Name, git stash branch"]
+  E -->|"Show Diff or Compare with Local"| L["Diff document"]
+  E -->|"Drop or Clear"| M["Modal confirm, then git stash drop or clear"]
+```
+
+### Create patch
+
+**Create Patch…** and **Create Patch to Clipboard** (palette, and the Git operations popup) patch the working tree's changes.
+
+**Save Patch…** is the commit's action in the Log's commit menu and in a file's History menu. *Normal* writes `git format-patch -1 --stdout --binary <hash>`, so `git am <file>` on a checkout of the parent recreates the commit with its author and message. *Reverse* writes `git diff -R` of the commit, for `git apply`. A commit's change is against its first parent, or the empty tree for a root commit (Create Patch from a commit too); before 2026-11-02 a root gave "There is nothing to put in a patch.". From a file's History the patch holds that file's change only (`-- <path>`). Before 2026-10-12 the History's Create Patch read the Changes view's selection instead. The save dialog proposes `<short hash>-<subject slug>.patch` in the repository root. The success message repeats the apply command with a **Copy Command** action.
+
+**Copy Diff** (`gongjubao.copyCommitPatch`, REQ-SHV-023) sits beside it and puts on the clipboard the text *Normal* would save (`git format-patch -1 --stdout --binary <hash>`, with the same scope), without asking anything; the status bar says "Copied the diff of <short hash> (<n> lines); paste it into git am or git apply", however large it is (the second half is what the menu item's tooltip said before the menus became VS Code's own, which have no tooltips). In a file's History both come twice (C): **Copy Diff for This File** and **Save Patch for This File…** cover that file's change (`-- <path>`), **Copy Diff for Whole Commit** and **Save Patch for Whole Commit…** every file of the commit. The Log, which has no single file, offers plain **Copy Diff** and **Save Patch…**, on one selected commit, for the whole commit.
+
+1. Pick "Normal" or "Reverse" (`-R`, applying it undoes the change).
+2. The patch is produced by `git diff --binary`. Local changes use `git diff HEAD` (staged and unstaged together). If files are selected in the Changes view, only those are included; otherwise everything. Binary files are always included.
+3. Empty result: "There is nothing to put in a patch."
+4. Clipboard variant copies and reports "Copied a patch of N files." The file variant opens a Save dialog (`.patch` / `.diff`, default `changes.patch` in the repository root) and reports "Wrote N files to ...".
+
+There is no base-directory option in the code (the spec lists one); see the notes.
+
+```mermaid
+flowchart TD
+  A["Create Patch or Create Patch to Clipboard"] --> B["Pick Normal or Reverse"]
+  B --> C["git diff --binary, optionally one commit or selected files"]
+  C --> D{"Empty?"}
+  D -->|"yes"| E["Info: nothing to put in a patch"]
+  D -->|"no"| F{"Clipboard?"}
+  F -->|"yes"| G["Copy and report file count"]
+  F -->|"no"| H["Save dialog, write file"]
+```
+
+### Apply patch
+
+**Apply Patch…** (file picker, `.patch` / `.diff`) and **Apply Patch from Clipboard**.
+
+1. Not a patch (no affected files found): warning "That does not look like a patch." and nothing is written.
+2. Preview: a quick pick "Apply to N files" / "Cancel" with the first five file names as placeholder. Nothing is written until you accept.
+3. Base-path correction: strip levels `-p1` upward are each tried with `git apply --check`; the first that fits is used. This is automatic, not a per-file editor.
+4. If a level fits, the patch is applied and "Applied N files." is shown.
+5. If none fits, each file is checked on its own. Nothing fitting: warning naming the failed files. Some fitting: a modal "Failed to apply patch to file(s): …" with the detail "Abort and Rollback applying patch or Skip this file?" and one button, **Skip** (apply the rest with `--include`). Cancel or Escape is the abort, and writes nothing.
+6. After a skip, an info message "Applied N files; skipped M." carries the detail "Other changes from the patch have been applied successfully, would you like to rollback them?" and a **Rollback** button, which reverses exactly the applied files with `git apply -R`. Ignoring the message keeps them.
+
+Because `git apply` is atomic, reaching the partial-apply dialog means nothing has been written yet, which is why the modal asks to abort or skip and offers no rollback; the rollback question comes only after the rest has been applied.
+
+```mermaid
+flowchart TD
+  A["Apply Patch or from Clipboard"] --> B{"Files found in patch?"}
+  B -->|"no"| C["Warning: does not look like a patch"]
+  B -->|"yes"| D["Preview: Apply to N files or Cancel"]
+  D -->|"Cancel"| Z["Nothing written"]
+  D -->|"Apply"| E["Try strip levels with git apply --check"]
+  E -->|"a level fits"| F["git apply, Applied N files"]
+  E -->|"none fits"| G["Check each file alone"]
+  G -->|"none can apply"| H["Warning naming failures"]
+  G -->|"some can"| I["Modal: abort or skip"]
+  I -->|"Cancel"| Z
+  I -->|"Skip"| J["Apply the rest with --include"]
+  J --> K["Info: rollback them? with Rollback button"]
+  K -->|"Rollback"| L["git apply -R on the applied files"]
+```

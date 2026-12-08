@@ -1,0 +1,15 @@
+{
+  "//": "Tier 2 (REQ-TST-020). Separate from tsconfig.json because these run inside a real Extension Development Host: CommonJS, mocha globals, and a real `vscode` module rather than none.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "out/test",
+    "module": "node16",
+    "moduleResolution": "node16",
+    "types": ["node", "mocha"],
+    "noEmit": false
+  },
+  "//include": "`src` is here so a tier-2 test may import the pure domain layer. REQ-TST-001 bans tier 1 from spawning git and requires tier 2 to assert side effects by running git directly; it says nothing about imports. The earlier `rootDir` of `tests/integration` made importing impossible, and that gap is exactly how `filterArgs` shipped emitting `--all` after `--end-of-options` — every test asserted the argument list and none ran git with it.",
+  "exclude": ["src/webview/**"],
+  "include": ["tests/integration/**/*.ts", "src/**/*.ts"]
+}

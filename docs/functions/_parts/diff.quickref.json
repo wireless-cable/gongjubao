@@ -1,0 +1,308 @@
+[
+  {
+    "action": "Show Diff",
+    "command": "gongjubao.showDiff",
+    "access": "Command Palette · Ctrl+D while the Changes view is focused · Git submenu of the editor and Explorer context menus",
+    "git": true
+  },
+  {
+    "action": "Compare with Branch or Tag…",
+    "command": "gongjubao.compareWithBranch",
+    "access": "Command Palette · right-click a file in Changes (Revisions group) · Git submenu of the editor and Explorer context menus · log file or commit menu",
+    "git": true
+  },
+  {
+    "action": "Compare with Revision",
+    "command": "gongjubao.compareWithRevision",
+    "access": "Command Palette · right-click a file in Changes (Revisions group) · Git submenu of the editor and Explorer context menus · log file or commit menu",
+    "git": true
+  },
+  {
+    "action": "Compare with Latest Repository Version",
+    "command": "gongjubao.compareWithLatest",
+    "access": "Command Palette · log file or commit menu",
+    "git": true
+  },
+  {
+    "action": "Compare with Local",
+    "command": "gongjubao.compareWithLocal",
+    "access": "Command Palette · log file or commit menu (compares the clicked commit)",
+    "git": true
+  },
+  {
+    "action": "Compare Before with Local",
+    "command": "gongjubao.compareBeforeWithLocal",
+    "access": "Command Palette · log file or commit menu (compares the commit's parent)",
+    "git": true
+  },
+  {
+    "action": "Compare Versions",
+    "command": "gongjubao.compareVersions",
+    "access": "Command Palette · select two commits in the log · history view two-revision compare",
+    "git": true
+  },
+  {
+    "action": "Open Compared File",
+    "command": "gongjubao.openComparedFile",
+    "access": "Click a file in the Compare view, or its right-click menu (not in the Command Palette)",
+    "git": true
+  },
+  {
+    "action": "Close Comparison",
+    "command": "gongjubao.closeComparison",
+    "access": "The close button or right-click menu of a root in the Compare view (not in the Command Palette)",
+    "git": false
+  },
+  {
+    "action": "Change Ref…",
+    "command": "gongjubao.compare.changeRef",
+    "access": "The branch button or right-click menu of a root in the Compare view (not in the Command Palette)",
+    "git": true
+  },
+  {
+    "action": "Widen to Repository",
+    "command": "gongjubao.compare.widen",
+    "access": "Right-click a root narrowed to a folder in the Compare view (not in the Command Palette)",
+    "git": true
+  },
+  {
+    "action": "Close All",
+    "command": "gongjubao.compare.closeAll",
+    "access": "The Compare view's title bar · Command Palette while a comparison is open",
+    "git": false
+  },
+  {
+    "action": "Collapse All",
+    "command": "gongjubao.compare.collapseAll",
+    "access": "The Compare view's title bar · Command Palette while a comparison is open",
+    "git": false
+  },
+  {
+    "action": "View as List",
+    "command": "gongjubao.compare.viewAsList",
+    "access": "The Compare view's title bar menu while it shows a tree · Command Palette while a comparison is open",
+    "git": false
+  },
+  {
+    "action": "View as Tree",
+    "command": "gongjubao.compare.viewAsTree",
+    "access": "The Compare view's title bar menu while it shows a list · Command Palette while a comparison is open",
+    "git": false
+  },
+  {
+    "action": "Show Diff in New Window",
+    "command": "gongjubao.showDiffInNewWindow",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Compare with Clipboard",
+    "command": "gongjubao.compareWithClipboard",
+    "access": "Command Palette · Git submenu of the editor context menu (when text is selected)",
+    "git": false
+  },
+  {
+    "action": "Show Diff for This Change",
+    "command": "gongjubao.showDiffForChange",
+    "access": "Command Palette · Git submenu of the editor context menu · right-click a line number in the editor",
+    "git": true
+  },
+  {
+    "action": "Compare HEAD, Staged and Local Version",
+    "command": "gongjubao.compareThreeVersions",
+    "access": "Right-click a file in Changes (Compare group; not on a conflicted file, which opens the merge view instead) · hidden from the Command Palette · opens one three-pane tab, or the side-by-side view when gongjubao.diff.threeWayViewer is sideBySide",
+    "git": true
+  },
+  {
+    "action": "Compare with Staged Version",
+    "command": "gongjubao.compareWithStaged",
+    "access": "Right-click a file in Changes (Compare group) · hidden from the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Compare with HEAD Version",
+    "command": "gongjubao.compareStagedWithHead",
+    "access": "Right-click a file in Changes (Compare group) · hidden from the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Compare with Local Version",
+    "command": "gongjubao.compareStagedWithLocal",
+    "access": "Right-click a file in Changes (Compare group) · hidden from the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Show Staged Version",
+    "command": "gongjubao.showStagedVersion",
+    "access": "Right-click a file in Changes (Show group) · hidden from the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Show Local Version",
+    "command": "gongjubao.showLocalVersion",
+    "access": "Right-click a file in Changes (Open group) · hidden from the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Compare Three Versions",
+    "command": "gongjubao.showThreeWay",
+    "access": "Command Palette (the three-pane tab for a caller that names a path and three revisions; defaults to HEAD, base and theirs; conflict colouring on)",
+    "git": true
+  },
+  {
+    "action": "Apply This Hunk",
+    "command": "gongjubao.applyHunk",
+    "access": "Command Palette · Git submenu of the editor context menu inside a history diff (hidden when the comparison already lies in HEAD)",
+    "git": true
+  },
+  {
+    "action": "Revert This Hunk",
+    "command": "gongjubao.revertHunk",
+    "access": "Command Palette · Git submenu of the editor context menu inside a history diff (hidden when the comparison is ahead of HEAD)",
+    "git": true
+  },
+  {
+    "action": "Diff: Ignore Changes…",
+    "command": "gongjubao.setIgnorePolicy",
+    "access": "Command Palette",
+    "git": false
+  },
+  {
+    "action": "Open in External Diff Tool",
+    "command": "gongjubao.externalDiff",
+    "access": "Command Palette (needs a configured tool)",
+    "git": true
+  },
+  {
+    "action": "Open in External Merge Tool",
+    "command": "gongjubao.externalMerge",
+    "access": "Command Palette (needs a configured tool)",
+    "git": true
+  },
+  {
+    "action": "Stage or Rollback a hunk from the diff lens",
+    "command": null,
+    "access": "Click the Stage or Rollback CodeLens above a change in a working-tree diff (runs Stage This Change or Rollback This Change)",
+    "git": true
+  },
+  {
+    "action": "Stage or unstage one added line from the diff lens",
+    "command": null,
+    "access": "Click the circle checkbox above an added line in a working-tree diff; setting gongjubao.diff.stageLineLens (default on)",
+    "git": true
+  },
+  {
+    "action": "Stage selected lines in a diff",
+    "command": null,
+    "access": "Select lines in a working-tree diff, then Stage Selected Lines (Git submenu, line-number context menu, Command Palette, or Ctrl+Alt+Shift+A in the editor); command id is gongjubao.stageSelectedRanges, listed with commit and staging",
+    "git": true
+  },
+  {
+    "action": "Compare with Current",
+    "command": "gongjubao.compareWithCurrent",
+    "access": "Command Palette (acts on a branch or ref passed from the branches popup)",
+    "git": true
+  },
+  {
+    "action": "Show Diff with Working Tree",
+    "command": "gongjubao.showDiffWithWorkingTree",
+    "access": "Command Palette (acts on a branch or ref passed from the branches popup)",
+    "git": true
+  },
+  {
+    "action": "Previous Change",
+    "command": "gongjubao.diffView.previousChange",
+    "access": "Alt+Up in the side-by-side diff or the three-column view · toolbar button · Command Palette while one is in front",
+    "git": false
+  },
+  {
+    "action": "Next Change",
+    "command": "gongjubao.diffView.nextChange",
+    "access": "Alt+Down in the side-by-side diff or the three-column view · toolbar button · Command Palette while one is in front",
+    "git": false
+  },
+  {
+    "action": "Copy to Left",
+    "command": "gongjubao.diffView.copyToLeft",
+    "access": "Alt+Left in the side-by-side diff: the right side's block under the caret replaces the left's · toolbar button · Command Palette",
+    "git": false
+  },
+  {
+    "action": "Copy to Right",
+    "command": "gongjubao.diffView.copyToRight",
+    "access": "Alt+Right in the side-by-side diff: the left side's block under the caret replaces the right's · toolbar button · Command Palette",
+    "git": false
+  },
+  {
+    "action": "Apply All Changes from Left",
+    "command": "gongjubao.diffView.applyAllFromLeft",
+    "access": "toolbar button in the side-by-side diff (no key): the right side becomes the left, through git when it is the index · Command Palette",
+    "git": false
+  },
+  {
+    "action": "Apply All Changes from Right",
+    "command": "gongjubao.diffView.applyAllFromRight",
+    "access": "toolbar button in the side-by-side diff (no key): the left side becomes the right, through git when it is the index · Command Palette",
+    "git": false
+  },
+  {
+    "action": "Show Commit of the Caret's Line",
+    "command": "gongjubao.diffView.showLineCommit",
+    "access": "Alt+Enter in the side-by-side diff: the commit of the caret line's blame, read out; says why when there is none · Command Palette",
+    "git": false
+  },
+  {
+    "action": "Toggle Word Wrap",
+    "command": "gongjubao.diffView.toggleWordWrap",
+    "access": "Alt+Z in the side-by-side diff, the three-pane view and the merge view: wraps or unwraps all three for this session, never writing editor.wordWrap (REQ-DIF-107) · Command Palette there",
+    "git": false
+  },
+  {
+    "action": "Add Selection to Chat",
+    "command": "gongjubao.diffView.addSelectionToChat",
+    "access": "while chat is available: the side-by-side diff's toolbar button and right-click menu, Ctrl+Alt+Shift+C (macOS Cmd+Alt+Shift+C) · Command Palette",
+    "git": false
+  },
+  {
+    "action": "Switch to VS Code's Diff Editor",
+    "command": "gongjubao.diff.switchToNative",
+    "access": "The ⇄ button in the side-by-side diff's title bar: the same two documents in VS Code's diff editor, same group, typed text carried over unsaved (REQ-DIF-104) · Command Palette there",
+    "git": false
+  },
+  {
+    "action": "Open File",
+    "command": "gongjubao.diff.openFile",
+    "access": "The go-to-file button left of ⇄ in the side-by-side diff's title bar, while a column is a working-tree file that exists: that file in a text editor, with the cursor on the diff's cursor or top line (REQ-DIF-121) · Command Palette there",
+    "git": false
+  },
+  {
+    "action": "Show only the changes not staged yet in the staging diff",
+    "command": null,
+    "access": "The Unstaged Changes Only toggle right after Blame in the toolbar of the diff opened from the Changes view: pressed, Index ↔ Working Tree with the arrows; not pressed (the default), HEAD ↔ Working Tree with the boxes; kept per tab (REQ-DIF-122)",
+    "git": false
+  },
+  {
+    "action": "Switch to the Side-by-Side View",
+    "command": "gongjubao.diff.switchToSideBySide",
+    "access": "The ⇄ button in VS Code's text diff's title bar (not for untitled documents): the same comparison side-by-side (REQ-DIF-104) · Command Palette there",
+    "git": false
+  },
+  {
+    "action": "Switch to VS Code's Merge Editor",
+    "command": "gongjubao.merge.switchToNative",
+    "access": "The ⇄ button in the merge view's title bar (always shown; with git.enabled off it says why and offers the setting): the file in VS Code's merge editor; asks first with unsaved resolution work (REQ-DIF-104) · Command Palette there",
+    "git": false
+  },
+  {
+    "action": "Open in VS Code's Merge Editor",
+    "command": "gongjubao.merge.openNative",
+    "access": "A conflict row's right-click menu in Changes: the file in VS Code's merge editor, through the built-in Git extension; with git.enabled off it says why and offers the setting (REQ-DIF-104) · not in the Command Palette",
+    "git": false
+  },
+  {
+    "action": "Switch to GongJuBao's Merge View",
+    "command": "gongjubao.merge.switchToOurs",
+    "access": "The ⇄ button in VS Code's merge editor's title bar: the file in the merge view; asks first with unsaved resolution work (REQ-DIF-104) · Command Palette there",
+    "git": false
+  }
+]

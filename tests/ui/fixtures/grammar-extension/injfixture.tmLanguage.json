@@ -1,0 +1,8 @@
+{
+  "scopeName": "source.injfixture",
+  "patterns": [
+    { "match": "#.*$", "name": "comment.line.number-sign.injfixture" },
+    { "match": "\\b(rule|load)\\b", "name": "keyword.control.injfixture" },
+    { "match": "\"[^\"]*\"", "name": "string.quoted.double.injfixture" }
+  ]
+}

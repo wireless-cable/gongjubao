@@ -1,0 +1,128 @@
+[
+ {
+  "action": "Update Project",
+  "command": "gongjubao.updateProject",
+  "access": "Command Palette · Update Project button in the Repositories view title bar · right-click a repository row",
+  "git": true
+ },
+ {
+  "action": "Fetch",
+  "command": "gongjubao.fetch",
+  "access": "Command Palette · Fetch button in the Repositories view title bar · right-click a repository row · Explorer right-click, Git submenu",
+  "git": true
+ },
+ {
+  "action": "Fetch All Remotes",
+  "command": "gongjubao.fetchAllRemotes",
+  "access": "Command Palette · Repositories view title bar overflow menu",
+  "git": true
+ },
+ {
+  "action": "Pull…",
+  "command": "gongjubao.pull",
+  "access": "Command Palette · Pull button in the Repositories view title bar · right-click a repository row · Explorer right-click, Git submenu · branch chip row Pull into Current Using Merge",
+  "git": true
+ },
+ {
+  "action": "Pull All Repositories",
+  "command": "gongjubao.pullAll",
+  "access": "with two or more repositories: Command Palette · Repositories view title bar overflow menu · All Repositories in the repository picker Pull… opens",
+  "git": true
+ },
+ {
+  "action": "Continue Pull with Rebase in All Repositories",
+  "command": "gongjubao.continuePullRebase",
+  "access": "Continue in the warning that lists a pull's conflicts · Command Palette",
+  "git": true
+ },
+ {
+  "action": "Cancel Pull with Rebase in All Repositories",
+  "command": "gongjubao.cancelPullRebase",
+  "access": "Cancel Pull in the warning that lists a pull's conflicts · Cancel on the pull's progress notification · Command Palette",
+  "git": true
+ },
+ {
+  "action": "Push…",
+  "command": "gongjubao.push",
+  "access": "Command Palette · Push button in the Repositories view title bar · right-click a repository row · Explorer right-click, Git submenu · local-branch chip row Push",
+  "git": true
+ },
+ {
+  "action": "Force Push…",
+  "command": "gongjubao.forcePush",
+  "access": "Command Palette · Repositories view title bar overflow menu · right-click a repository row",
+  "git": true
+ },
+ {
+  "action": "Push All up to Here…",
+  "command": "gongjubao.pushUpToCommit",
+  "access": "Command Palette · right-click a commit in the Log, Publish group (disabled with a reason when already pushed or off the current branch)",
+  "git": true
+ },
+ {
+  "action": "Add Commits to Remote Branch…",
+  "command": "gongjubao.addCommitsToRemoteBranch",
+  "access": "Command Palette · right-click one or more commits in the Log, Publish group",
+  "git": true
+ },
+ {
+  "action": "Push Tag",
+  "command": "gongjubao.pushTag",
+  "access": "Command Palette (opens the Tags manager when no tag is given) · right-click a tag chip",
+  "git": true
+ },
+ {
+  "action": "Update (fast-forward current branch)",
+  "command": "gongjubao.update",
+  "access": "Command Palette · right-click a local branch chip, Update",
+  "git": true
+ },
+ {
+  "action": "Commit and Push",
+  "command": "gongjubao.commitAndPush",
+  "access": "Command Palette",
+  "git": true
+ },
+ {
+  "action": "Change the target branch in the push review",
+  "command": null,
+  "access": "Row in the Push review quick pick (after Push… or Force Push…)",
+  "git": true
+ },
+ {
+  "action": "Choose tags to push in the push review",
+  "command": null,
+  "access": "Push tags… row in the Push review quick pick",
+  "git": true
+ },
+ {
+  "action": "Update and Retry after a rejected push",
+  "command": null,
+  "access": "Warning notification shown when a push is rejected as non-fast-forward",
+  "git": true
+ },
+ {
+  "action": "Force push anyway after a rejected push",
+  "command": null,
+  "access": "Warning notification shown when a push is rejected, offered only on unprotected branches",
+  "git": true
+ },
+ {
+  "action": "Smart Pull / Force Pull / Don't Pull",
+  "command": null,
+  "access": "Modal \"Your local changes to N files would be overwritten by pull.\" shown when a pull would overwrite local changes",
+  "git": true
+ },
+ {
+  "action": "View Commits (Update Info)",
+  "command": null,
+  "access": "Button on the Update Project result notification when files arrived",
+  "git": true
+ },
+ {
+  "action": "Automatic fetch",
+  "command": null,
+  "access": "Setting gongjubao.autoFetch.intervalSeconds (3600 by default; 0 is off)",
+  "git": true
+ }
+]

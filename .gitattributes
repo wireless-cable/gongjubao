@@ -1,0 +1,18 @@
+# Git's `core.autocrlf=true` is the default on Windows, so without this every text file
+# checks out with CRLF there and any tool that splits on "\n" sees a trailing "\r". That
+# is not hypothetical: it broke the packaging snapshot comparison on windows-latest.
+#
+# Normalise to LF in the repository and in the working tree, on every platform. The tools
+# tolerate CRLF anyway (belt and braces), but a deterministic checkout means a file's
+# bytes are the same everywhere, which is what the .vsix snapshot actually asserts.
+* text=auto eol=lf
+
+# Everything below is a file whose exact bytes are the point, so no conversion may touch
+# it. `tests/fixtures/` holds recorded git output replayed as test input: diff-crlf.txt
+# exists precisely to carry carriage returns, and REQ-TST-010 asserts they survive. The
+# rule above stripped them on checkout — the fixture passed locally on an old working
+# tree and failed on all three platforms in CI.
+tests/fixtures/** -text
+tests/**/*.snapshot -text
+*.png binary
+*.vsix binary

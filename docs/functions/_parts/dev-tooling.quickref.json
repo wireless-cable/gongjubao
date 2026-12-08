@@ -1,0 +1,338 @@
+[
+  {
+    "action": "Bundle for publishing (vsce prepublish hook)",
+    "command": null,
+    "access": "npm run vscode:prepublish",
+    "git": false
+  },
+  {
+    "action": "Build all bundles and compile the tier-2 suite",
+    "command": null,
+    "access": "npm run build",
+    "git": false
+  },
+  {
+    "action": "Rebuild on change",
+    "command": null,
+    "access": "npm run watch",
+    "git": false
+  },
+  {
+    "action": "Type-check extension, webview and tests",
+    "command": null,
+    "access": "npm run typecheck",
+    "git": false
+  },
+  {
+    "action": "Re-capture parser fixtures from real git",
+    "command": null,
+    "access": "npm run fixtures",
+    "git": true
+  },
+  {
+    "action": "Run the local CI and build the release package; with --publish, tag and create the GitHub release",
+    "command": null,
+    "access": "npm run release (local CI and package) · npm run release -- --publish",
+    "git": true
+  },
+  {
+    "action": "Recreate a repository stopped mid-merge, with every conflict type, to test by hand",
+    "command": null,
+    "access": "npm run conflict-repo (builds ~/Projects/testprojects/conflicts from nothing on every run)",
+    "git": true
+  },
+  {
+    "action": "Check architecture rules",
+    "command": null,
+    "access": "npm run check:architecture",
+    "git": false
+  },
+  {
+    "action": "Check layer imports",
+    "command": null,
+    "access": "npm run check:lint",
+    "git": false
+  },
+  {
+    "action": "Check settings contract and command surface",
+    "command": null,
+    "access": "npm run check:manifest",
+    "git": false
+  },
+  {
+    "action": "Check tier boundaries and non-empty suites",
+    "command": null,
+    "access": "npm run check:tiers",
+    "git": false
+  },
+  {
+    "action": "Print the traceability summary and fail on gaps",
+    "command": null,
+    "access": "npm run traceability",
+    "git": false
+  },
+  {
+    "action": "Write the traceability report to traceability.md",
+    "command": null,
+    "access": "npm run traceability:report",
+    "git": false
+  },
+  {
+    "action": "Run tier-1 unit tests with coverage",
+    "command": null,
+    "access": "npm run test",
+    "git": false
+  },
+  {
+    "action": "Run the full local gate sequence",
+    "command": null,
+    "access": "npm run check",
+    "git": true
+  },
+  {
+    "action": "Build, package once and compare with the snapshot",
+    "command": null,
+    "access": "npm run check:package",
+    "git": false
+  },
+  {
+    "action": "Install the dev/CI environment (tier 3 driver and Stryker, into tools/dev-env)",
+    "command": null,
+    "access": "npm run install:dev",
+    "git": false
+  },
+  {
+    "action": "Run tier-3 UI tests",
+    "command": null,
+    "access": "npm run test:ui",
+    "git": false
+  },
+  {
+    "action": "Make the README's screenshots in docs/images/ (tier 3, off screen)",
+    "command": null,
+    "access": "npm run shots",
+    "git": false
+  },
+  {
+    "action": "Check tracked filenames are legal on Windows",
+    "command": null,
+    "access": "npm run check:filenames",
+    "git": false
+  },
+  {
+    "action": "Build, then run tier-2 integration tests (default label)",
+    "command": null,
+    "access": "npm run test:integration",
+    "git": false
+  },
+  {
+    "action": "Build, then run the default label's two halves side by side",
+    "command": null,
+    "access": "npm run test:default",
+    "git": false
+  },
+  {
+    "action": "Check the coverage floor and print layer figures",
+    "command": null,
+    "access": "npm run check:coverage",
+    "git": false
+  },
+  {
+    "action": "Check webview CSS uses only theme colours",
+    "command": null,
+    "access": "npm run check:theme",
+    "git": false
+  },
+  {
+    "action": "Check webview buttons against the design rules",
+    "command": null,
+    "access": "npm run check:design",
+    "git": false
+  },
+  {
+    "action": "Check notification endings and quick pick prompts (DESIGN.md E9, E14)",
+    "command": null,
+    "access": "npm run check:design-messages",
+    "git": false
+  },
+  {
+    "action": "Check localisation of UI strings",
+    "command": null,
+    "access": "npm run check:l10n",
+    "git": false
+  },
+  {
+    "action": "Check for raw control bytes in tracked source",
+    "command": null,
+    "access": "npm run check:encoding",
+    "git": true
+  },
+  {
+    "action": "Check that no tracked file holds a term of the local patterns file",
+    "command": null,
+    "access": "npm run check:public-guard",
+    "git": true
+  },
+  {
+    "action": "Check every reachable command is exercised by a test",
+    "command": null,
+    "access": "npm run check:reachable",
+    "git": false
+  },
+  {
+    "action": "Check that exported code is called from somewhere in src/",
+    "command": null,
+    "access": "npm run check:orphans (`--update` rewrites tests/orphans.baseline)",
+    "git": false
+  },
+  {
+    "action": "Check performance against the committed baseline",
+    "command": null,
+    "access": "npm run check:perf",
+    "git": false
+  },
+  {
+    "action": "Run mutation testing on the safety core",
+    "command": null,
+    "access": "npm run check:mutation",
+    "git": false
+  },
+  {
+    "action": "Build, then run the six workspace-shape labels",
+    "command": null,
+    "access": "npm run test:shapes",
+    "git": false
+  },
+  {
+    "action": "Print the release channel for the current version",
+    "command": null,
+    "access": "node tools/check-channel.mjs [--github-output]",
+    "git": false
+  },
+  {
+    "action": "Validate a built .vsix",
+    "command": null,
+    "access": "node tools/check-vsix.mjs <file.vsix>",
+    "git": false
+  },
+  {
+    "action": "Install a .vsix the documented way and assert it activates",
+    "command": null,
+    "access": "node tools/check-install.mjs <file.vsix>",
+    "git": false
+  },
+  {
+    "action": "Re-take the performance baseline",
+    "command": null,
+    "access": "node tools/check-perf.mjs --update",
+    "git": false
+  },
+  {
+    "action": "Record a reduction in the unexercised-commands baseline",
+    "command": null,
+    "access": "node tools/check-reachable.mjs --update",
+    "git": false
+  },
+  {
+    "action": "Rewrite the packaged file-list snapshot",
+    "command": null,
+    "access": "node tools/check-package.mjs --update",
+    "git": false
+  },
+  {
+    "action": "Prove the theme checker can fail",
+    "command": null,
+    "access": "node tools/check-theme.mjs --self-test",
+    "git": false
+  },
+  {
+    "action": "Print every requirement row, or fail on unbuilt packages too",
+    "command": null,
+    "access": "node tools/traceability.mjs --full | --require-tests",
+    "git": false
+  },
+  {
+    "action": "Run one tier-2 label alone",
+    "command": null,
+    "access": "npx vscode-test --label <name>",
+    "git": false
+  },
+  {
+    "action": "Release: verify, build, validate, attach, optionally publish",
+    "command": null,
+    "access": "Push a tag vX.Y.Z (GitHub Actions release workflow)",
+    "git": false
+  },
+  {
+    "action": "Re-take the performance baseline on the CI runner",
+    "command": null,
+    "access": "Run the Performance baseline workflow by hand (workflow_dispatch)",
+    "git": false
+  },
+  {
+    "action": "Check the functionality reference against the code (commands, test IDs, requirements, links, stale REFERENCE.md)",
+    "command": null,
+    "access": "npm run check:docs",
+    "git": false
+  },
+  {
+    "action": "Rebuild docs/functions/REFERENCE.md from its parts, then check",
+    "command": null,
+    "access": "node tools/docs.mjs (or npm run docs)",
+    "git": false
+  },
+  {
+    "action": "Rebuild the code map for agents (docs/map/)",
+    "command": null,
+    "access": "npm run map",
+    "git": false
+  },
+  {
+    "action": "Write docs/SETTINGS.md, every setting and its generated table of contents, from the manifest",
+    "command": null,
+    "access": "npm run settings-doc",
+    "git": false
+  },
+  {
+    "action": "Check docs/SETTINGS.md is current (part of npm run check)",
+    "command": null,
+    "access": "npm run check:settings-doc",
+    "git": false
+  },
+  {
+    "action": "Write the generated table of contents of DEVELOPING.md",
+    "command": null,
+    "access": "npm run toc",
+    "git": false
+  },
+  {
+    "action": "Check the generated tables of contents are current (part of npm run check)",
+    "command": null,
+    "access": "npm run check:toc",
+    "git": false
+  },
+  {
+    "action": "Check the code map is current (part of npm run check)",
+    "command": null,
+    "access": "npm run check:map",
+    "git": false
+  },
+  {
+    "action": "Summarise a V8 heap snapshot without Chrome: largest groups, the class that holds them, largest strings, retainer chains",
+    "command": null,
+    "access": "node --max-old-space-size=4096 tools/heap-summary.mjs <file.heapsnapshot>",
+    "git": false
+  },
+  {
+    "action": "Dump Diagnostics",
+    "command": "gongjubao.dumpDiagnostics",
+    "access": "Command Palette",
+    "git": false
+  },
+  {
+    "action": "Write the test report (HTML page and Markdown summary) from the last run's results",
+    "command": null,
+    "access": "node tools/test-report.mjs [--results <dir>] [--html <file>] [--markdown <file>] [--title <text>]",
+    "git": false
+  }
+]

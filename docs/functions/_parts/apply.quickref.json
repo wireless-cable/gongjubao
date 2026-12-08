@@ -1,0 +1,38 @@
+[
+ {
+  "action": "Merge a branch",
+  "command": "gongjubao.merge",
+  "access": "Command Palette (Merge\u2026) \u00b7 right-click or title bar of the Repositories view \u00b7 Explorer Git menu",
+  "git": true
+ },
+ {
+  "action": "Rebase onto a new base",
+  "command": "gongjubao.rebase",
+  "access": "Command Palette (Rebase\u2026) \u00b7 right-click or title bar of the Repositories view \u00b7 Explorer Git menu",
+  "git": true
+ },
+ {
+  "action": "Cherry-pick commits",
+  "command": "gongjubao.cherryPick",
+  "access": "Right-click commit(s) in the Log (Apply group, any selection size) \u00b7 not in the Command Palette",
+  "git": true
+ },
+ {
+  "action": "Revert commits",
+  "command": "gongjubao.revertCommit",
+  "access": "Right-click commit(s) in the Log (Rewrite group) \u00b7 file history commit menu \u00b7 Revert Commit button on a refused-rewrite warning \u00b7 not in the Command Palette",
+  "git": true
+ },
+ {
+  "action": "Merge into Current (branch row, chip or popup)",
+  "command": "gongjubao.mergeIntoCurrent",
+  "access": "Branch row or chip in the Log, branch popup; also Command Palette",
+  "git": true
+ },
+ {
+  "action": "Rebase Current onto Selected (branch row, chip or popup)",
+  "command": "gongjubao.rebaseOnto",
+  "access": "Branch row or chip in the Log, branch popup; also Command Palette",
+  "git": true
+ }
+]

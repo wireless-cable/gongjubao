@@ -1,0 +1,30 @@
+{
+  "note": "CI-PERF-006 (REQ-CI-006). Milliseconds, median of nine runs. Re-take with `node tools/check-perf.mjs --update` on the runner class the gate runs on — a baseline from other hardware is not a baseline, it is a different machine. Without node 24 installed: `npx -y node@24 tools/check-perf.mjs --update`.",
+  "measuredOn": "linux x64 · node v24",
+  "workload": 100000,
+  "tolerance": 0.2,
+  "workloads": {
+    "graphLayout": "layout of 100 000 commits, a merge every 50th joining 11 rows down",
+    "resolve61": "PathResolver.resolve of 100 000 paths at 61 repositories",
+    "entriesFor5k61": "entriesFor of 5 000 status entries at 61 repositories",
+    "entriesFor100k61": "entriesFor of 100 000 status entries at 61 repositories",
+    "parseStatus100k": "parseStatus of 100 000 porcelain v2 records",
+    "serialiseIndex100k": "serialiseIndex of 100 000 commit-index records",
+    "parseIndex100k": "parseIndex of the same 100 000 records",
+    "queryIndex100k": "queryIndexText for a text filter over those records",
+    "visibleWindow10m": "visibleWindow called 10 000 000 times",
+    "alignLines": "lineChunks ×20 of two 5 000-line sides, an edit every 25 lines"
+  },
+  "benchmarks": {
+    "graphLayout": 49.3,
+    "resolve61": 33.8,
+    "entriesFor5k61": 3.4,
+    "entriesFor100k61": 94.2,
+    "parseStatus100k": 51.4,
+    "serialiseIndex100k": 63.7,
+    "parseIndex100k": 80.9,
+    "queryIndex100k": 18.9,
+    "visibleWindow10m": 81.2,
+    "alignLines": 39.2
+  }
+}

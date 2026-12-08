@@ -1,0 +1,230 @@
+[
+  {
+    "action": "Show Ignored Files",
+    "command": "gongjubao.toggleIgnoredFiles",
+    "access": "Command Palette · Changes view title menu (toggles group), while ignored files are hidden",
+    "git": true
+  },
+  {
+    "action": "Hide Ignored Files",
+    "command": "gongjubao.hideIgnoredFiles",
+    "access": "Command Palette · Changes view title menu (toggles group), while ignored files are shown",
+    "git": true
+  },
+  {
+    "action": "View as List",
+    "command": "gongjubao.toggleFlattenTree",
+    "access": "Command Palette · Changes view title menu (toggles group), while the tree groups by directory (the default)",
+    "git": true
+  },
+  {
+    "action": "View as Tree",
+    "command": "gongjubao.viewAsTree",
+    "access": "Command Palette · Changes view title menu (toggles group), while the list is flat",
+    "git": true
+  },
+  {
+    "action": "Stage",
+    "command": "gongjubao.stage",
+    "access": "the row's inline + icon on hover, or right-click a file, or a folder or section row in Unstaged or Unversioned Files, in Changes · Explorer Git menu · Space on the row (not in the palette list)",
+    "git": true
+  },
+  {
+    "action": "Unstage",
+    "command": "gongjubao.unstage",
+    "access": "right-click a file, or a folder or section row in Staged, in Changes · the row's inline − icon · Space on a Staged row (not in the palette list)",
+    "git": true
+  },
+  {
+    "action": "Stage All",
+    "command": "gongjubao.stageAll",
+    "access": "Command Palette · Changes view title button",
+    "git": true
+  },
+  {
+    "action": "Stage All Tracked",
+    "command": "gongjubao.stageAllTracked",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Hide from Changes",
+    "command": "gongjubao.hideFromChanges",
+    "access": "right-click a file or folder in Changes (not in the Command Palette)",
+    "git": false
+  },
+  {
+    "action": "Delete… (an unversioned file)",
+    "command": "gongjubao.deleteUntracked",
+    "access": "an Unversioned Files row's inline trash icon on hover, or right-click it, in Changes (not in the Command Palette)",
+    "git": false
+  },
+  {
+    "action": "Hidden Changes…",
+    "command": "gongjubao.hiddenChanges",
+    "access": "Changes view title button (while something is hidden) and … menu · Command Palette",
+    "git": false
+  },
+  {
+    "action": "Compare HEAD, Staged and Local Version",
+    "command": "gongjubao.compareThreeVersions",
+    "access": "right-click a file in Changes (not on a conflicted file, which opens the merge view instead); not in the palette list",
+    "git": true
+  },
+  {
+    "action": "Show Staged Version",
+    "command": "gongjubao.showStagedVersion",
+    "access": "right-click a file in Changes; not in the palette list",
+    "git": true
+  },
+  {
+    "action": "Show Local Version",
+    "command": "gongjubao.showLocalVersion",
+    "access": "right-click a file in Changes (first entry), or the file row's first inline icon, Open File (go-to-file); not in the palette list",
+    "git": false
+  },
+  {
+    "action": "Compare with Staged Version",
+    "command": "gongjubao.compareWithStaged",
+    "access": "right-click a file in Changes; not in the palette list",
+    "git": true
+  },
+  {
+    "action": "Compare with HEAD Version",
+    "command": "gongjubao.compareStagedWithHead",
+    "access": "right-click a file in Changes; also what clicking a Staged row opens",
+    "git": true
+  },
+  {
+    "action": "Compare with Local Version",
+    "command": "gongjubao.compareStagedWithLocal",
+    "access": "right-click a file in Changes; not in the palette list",
+    "git": true
+  },
+  {
+    "action": "Stage Selected Lines",
+    "command": "gongjubao.stageSelectedRanges",
+    "access": "Command Palette · Ctrl+Alt+Shift+A in an editor · editor Git submenu · gutter line-number menu",
+    "git": true
+  },
+  {
+    "action": "Stage This Change",
+    "command": "gongjubao.stageChange",
+    "access": "Command Palette · Ctrl+Alt+A in an editor · editor Git submenu · gutter line-number menu · inline change widget",
+    "git": true
+  },
+  {
+    "action": "Unstage This Change",
+    "command": "gongjubao.unstageChange",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Open Commit Message",
+    "command": "gongjubao.openCommitMessage",
+    "access": "Command Palette · Changes view title button",
+    "git": false
+  },
+  {
+    "action": "Insert Message from History",
+    "command": "gongjubao.insertMessageFromHistory",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Generate Commit Message",
+    "command": "gongjubao.generateCommitMessage",
+    "access": "Command Palette · the Message view's ✨ button",
+    "git": false
+  },
+  {
+    "action": "Select Commit Message Model…",
+    "command": "gongjubao.selectCommitMessageModel",
+    "access": "Command Palette · Generate's error line",
+    "git": false
+  },
+  {
+    "action": "Add Sign-off",
+    "command": "gongjubao.toggleSignOff",
+    "access": "Command Palette · Changes view title menu (message group), while the message has no sign-off line",
+    "git": true
+  },
+  {
+    "action": "Remove Sign-off",
+    "command": "gongjubao.removeSignOff",
+    "access": "Command Palette · Changes view title menu (message group), while it has one",
+    "git": true
+  },
+  {
+    "action": "Amend Last Commit",
+    "command": "gongjubao.toggleAmend",
+    "access": "Command Palette · Changes view title menu (message group), while not amending",
+    "git": true
+  },
+  {
+    "action": "Stop Amending",
+    "command": "gongjubao.stopAmending",
+    "access": "Command Palette · Changes view title menu (message group), while amending",
+    "git": true
+  },
+  {
+    "action": "Show Commit Signing Status",
+    "command": "gongjubao.showSigningStatus",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Commit",
+    "command": "gongjubao.commit",
+    "access": "Command Palette · Ctrl+K while the Changes view is focused · Changes view title button",
+    "git": true
+  },
+  {
+    "action": "Commit and Push",
+    "command": "gongjubao.commitAndPush",
+    "access": "Command Palette · the Message view's Commit menu",
+    "git": true
+  },
+  {
+    "action": "Commit and Force Push (with Lease)…",
+    "command": "gongjubao.commitAndForcePush",
+    "access": "Command Palette · the Message view's Commit menu (off on a protected branch)",
+    "git": true
+  },
+  {
+    "action": "Commit Empty",
+    "command": "gongjubao.commitEmpty",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Commit without Running Hooks",
+    "command": "gongjubao.commitNoVerify",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Rollback",
+    "command": "gongjubao.rollback",
+    "access": "Command Palette · Ctrl+Alt+Z while the Changes view is focused · a Changes row's inline discard icon on hover · right-click a file in Changes · editor Git submenu · Explorer Git menu",
+    "git": true
+  },
+  {
+    "action": "Open the diff of a changed file",
+    "command": null,
+    "access": "click a file row in Changes (Unstaged row opens index against working tree, Staged row opens HEAD against index)",
+    "git": true
+  },
+  {
+    "action": "Stage or unstage the focused row with Space",
+    "command": null,
+    "access": "Space on a file, directory or section row in Changes: an unstaged or partly staged row is staged, a staged one unstaged (the row checkboxes are gone)",
+    "git": true
+  },
+  {
+    "action": "Refresh Changes",
+    "command": "gongjubao.refreshChanges",
+    "access": "Command Palette (when a repository exists) · the Changes view title bar (refresh icon)",
+    "git": true
+  }
+]

@@ -1,0 +1,101 @@
+/*
+ * The settings page (REQ-SET-043): docs/design/mockups/settings-page.html, VS Code's own Settings
+ * editor rows. Every colour a theme variable (REQ-ARC-032).
+ */
+@import './base.css';
+
+body { margin: 0; padding: 0; color: var(--vscode-foreground); background: var(--vscode-editor-background);
+  font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); }
+button { font: inherit; }
+
+.w-banner { padding: 18px 24px; background: var(--vscode-banner-background, var(--vscode-editorWidget-background));
+  color: var(--vscode-banner-foreground, var(--vscode-foreground)); border-bottom: 1px solid var(--vscode-panel-border); }
+.w-banner h1 { margin: 0 0 4px; font-size: 1.6em; font-weight: 600; }
+.w-banner .w-version { font-size: 0.55em; font-weight: normal; opacity: 0.8; margin-left: 8px; }
+.w-banner p { margin: 0 0 4px; max-width: 60em; }
+.w-acts { margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+/* The bar: search, the two filters, the storage tabs. */
+.s-bar { position: sticky; top: 0; z-index: 1; display: flex; flex-direction: column; gap: 6px; padding: 10px 24px 0;
+  background: var(--vscode-editor-background); border-bottom: 1px solid var(--vscode-panel-border); }
+.s-search { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 0; background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent); }
+.s-search:focus-within { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.s-search-input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; border: 0; outline: none; font: inherit;
+  color: var(--vscode-input-foreground); background: transparent; }
+.s-search-input::placeholder { color: var(--vscode-input-placeholderForeground); }
+.s-count { color: var(--vscode-descriptionForeground); font-size: 12px; padding: 0 6px; white-space: nowrap; }
+.s-opt { min-width: 22px; height: 22px; padding: 0 5px; border-radius: 3px; border: 1px solid transparent; cursor: pointer;
+  color: var(--vscode-foreground); background: transparent; font-size: 12px; }
+.s-opt:hover { background: var(--vscode-toolbar-hoverBackground); }
+.s-opt[aria-pressed='true'] { background: var(--vscode-inputOption-activeBackground); border-color: var(--vscode-inputOption-activeBorder);
+  color: var(--vscode-inputOption-activeForeground); }
+.s-opt:focus-visible, .s-tab:focus-visible, .s-button:focus-visible, .s-link:focus-visible, .s-toc-item:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.s-tabs { display: flex; gap: 18px; align-items: flex-end; }
+.s-tab { padding: 6px 0 5px; border: 0; border-bottom: 1px solid transparent; background: transparent; cursor: pointer;
+  color: var(--vscode-descriptionForeground); font-size: 11px; text-transform: uppercase; letter-spacing: 0.02em; }
+.s-tab[aria-selected='true'] { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); }
+.s-tools { margin-left: auto; display: flex; gap: 2px; padding-bottom: 3px; }
+
+/* The table of contents beside the rows; folded away in a narrow tab. */
+.s-body { display: grid; grid-template-columns: 200px minmax(0, 1fr); }
+.s-toc { position: sticky; top: 74px; align-self: start; display: flex; flex-direction: column; padding: 10px 0 10px 16px;
+  border-right: 1px solid var(--vscode-panel-border); }
+.s-toc-item { text-align: left; height: 22px; padding: 0 8px; border: 0; background: transparent; cursor: pointer; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
+.s-toc-item:hover { color: var(--vscode-foreground); }
+.s-toc-item .n, .gh .n { opacity: 0.8; font-weight: normal; font-size: 0.85em; }
+@media (max-width: 600px) { .s-body { grid-template-columns: minmax(0, 1fr); } .s-toc { display: none; } }
+
+.s-rows { padding: 4px 24px 24px; min-width: 0; }
+.s-group { margin-top: 10px; }
+.gh { margin: 14px 0 2px; font-size: 1.25em; font-weight: 600; color: var(--vscode-settings-headerForeground, var(--vscode-foreground)); }
+.w-note { margin: 2px 0 6px; color: var(--vscode-descriptionForeground); }
+.w-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; flex-wrap: wrap; }
+kbd { font-family: var(--vscode-editor-font-family); background: var(--vscode-keybindingLabel-background); color: var(--vscode-keybindingLabel-foreground);
+  border: 1px solid var(--vscode-keybindingLabel-border); padding: 1px 4px; border-radius: 3px; }
+
+/* One setting: VS Code's Settings row, the modified bar on the left. */
+.s { position: relative; padding: 10px 12px 12px 14px; margin-left: -14px; }
+.s:hover { background: var(--vscode-settings-rowHoverBackground, transparent); }
+.s.mod::before { content: ''; position: absolute; left: 4px; top: 12px; bottom: 12px; width: 2px; background: var(--vscode-settings-modifiedItemIndicator, var(--vscode-focusBorder)); }
+.s-hd { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.s-ttl { margin: 0; font-size: 1em; font-weight: 600; }
+.chip { display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border-radius: 2px; font-size: 11px;
+  border: 1px solid var(--vscode-panel-border); color: var(--vscode-descriptionForeground); }
+.chip.new { border-color: var(--vscode-contrastBorder, transparent); background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.s-src { font-size: 12px; color: var(--vscode-descriptionForeground); }
+.s-d { margin: 3px 0 6px; max-width: 64em; color: var(--vscode-descriptionForeground); }
+.s-d code { font-family: var(--vscode-editor-font-family); color: var(--vscode-textPreformat-foreground, var(--vscode-foreground)); }
+.s-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.s-ctl.off { opacity: 0.6; }
+.s-hint { color: var(--vscode-descriptionForeground); font-size: 12px; }
+.s-field { height: 24px; box-sizing: border-box; min-width: 0; width: 300px; max-width: 100%; padding: 0 6px; font: inherit;
+  color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); }
+.s-field.num { width: 120px; }
+select.s-field { color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border-color: var(--vscode-dropdown-border); }
+.s-field:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.s-field[aria-invalid='true'] { border-color: var(--vscode-inputValidation-errorBorder); }
+.s-error { flex-basis: 100%; max-width: 300px; box-sizing: border-box; padding: 3px 6px; font-size: 12px;
+  background: var(--vscode-inputValidation-errorBackground); color: var(--vscode-inputValidation-errorForeground, var(--vscode-foreground));
+  border: 1px solid var(--vscode-inputValidation-errorBorder); }
+.s-error[hidden] { display: none; }
+.s-list { width: 440px; max-width: 100%; }
+.s-item { min-height: 24px; display: flex; align-items: center; gap: 6px; padding: 0 6px; font-family: var(--vscode-editor-font-family); font-size: 12px; }
+.s-item:hover { background: var(--vscode-list-hoverBackground); }
+.s-item-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.s-add { margin-top: 4px; padding: 0; font-family: inherit; }
+.s-checks { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; }
+.s-button { padding: 3px 10px; border-radius: 2px; cursor: pointer; color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground); border: 1px solid var(--vscode-button-secondaryBorder, var(--vscode-contrastBorder, transparent)); }
+.s-button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.s-button.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.s-button.small { padding: 0 6px; font-size: 11px; }
+.s-reset { margin-left: auto; }
+.s-link { padding: 0; border: 0; background: transparent; cursor: pointer; color: var(--vscode-textLink-foreground); }
+.s-link:hover { text-decoration: underline; }
+.vscode-high-contrast .s-link, .vscode-high-contrast-light .s-link { text-decoration: underline; }
+.s-note { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; margin: 6px 0 0; padding: 6px 8px; max-width: 60em;
+  border-left: 2px solid var(--vscode-editorInfo-foreground); background: var(--vscode-textCodeBlock-background); }
+.s-empty { padding: 20px 0; color: var(--vscode-descriptionForeground); }

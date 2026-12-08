@@ -1,0 +1,21 @@
+# Review mode: uses of EXEMPT.<name>, one line per use (`<file>|<name>`). Each runs a
+# command without a page at every level; check:architecture fails on a use not listed
+# here (REQ-RVW-003).
+src/conflicts/operations.ts|backupRefs
+src/conflicts/operations.ts|backupRefs
+src/conflicts/operations.ts|backupRefs
+src/branches/manage.ts|backupRefs
+src/branches/manage.ts|backupRefs
+src/branches/manage.ts|backupRefs
+src/branches/manage.ts|backupRefs
+src/branches/manage.ts|backupRefs
+src/branches/manage.ts|backupRefs
+src/sync/update.ts|backupRefs
+src/sync/update.ts|backupRefs
+src/branches/create.ts|backupRefs
+src/rewrite/operations.ts|backupRefs
+src/log/view.ts|commitGraph
+src/rewrite/operations.ts|rebasePlanCapture
+src/sync/fetch.ts|autoFetch
+src/review/sandbox.ts|dryRunSandbox
+src/review/sandbox.ts|dryRunSandbox

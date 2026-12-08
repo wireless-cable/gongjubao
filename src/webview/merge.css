@@ -1,0 +1,120 @@
+/*
+ * The merge view (REQ-CNF-040…044): the three-way merge layout in the side-by-side diff's design —
+ * its columns, headings, toolbar and link bands — with the merged text between the two sides.
+ * Every colour is a theme variable (REQ-ARC-032); a side is tinted by kind and a conflict takes the merge
+ * editor's conflict colour (REQ-DIF-105, three-way.css).
+ */
+@import './side-by-side.css';
+
+#merge {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  position: relative;
+}
+
+.mg-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr) 56px minmax(0, 1fr);
+}
+
+.mg-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Base | Merged: a flex row like the toolbar, so its buttons sit on the others' centre, not a text baseline 1 px off. */
+.mg-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/*
+ * The write indicator, first in Base | Merged with no width (its gap taken back), its ring and
+ * badge drawn left of the toggle over the file's empty end, out of the flow; the file's name and More Actions, centred,
+ * do not move. Its bar is the toolbar's (base.css).
+ */
+.mg-toggle > .waiting-inline {
+  width: 0;
+  padding: 0;
+  margin-right: -4px;
+}
+
+.mg-toggle > .waiting-inline[hidden] {
+  display: none;
+}
+
+.mg-toggle > .waiting-inline .waiting-row {
+  position: absolute;
+  transform: translate(calc(-100% - 8px), -50%);
+  white-space: nowrap;
+}
+
+.mg-file {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+
+/* DESIGN.md §7.2, primary: Save and Stage and its menu; `.tw-toolbar button` would win over a bare class. */
+.tw-toolbar button.mg-primary {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border-color: var(--vscode-button-border, transparent);
+}
+
+.tw-toolbar button.mg-primary:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+/* REQ-CNF-047: Save shows only while a CONFLICT is left; `.tw-toolbar button` sets display, which beats the UA's [hidden]. */
+.tw-toolbar button[hidden] { display: none; }
+
+.mg-box {
+  /* No vertical margin: CodeMirror measures a block widget's own height, so a margin is height it does
+     not know about, and every line after the box sat 4 px lower than its height map said. */
+  margin: 0;
+  padding: 6px 8px;
+  border: 2px solid var(--vscode-mergeEditor-conflict\.unhandledFocused\.border);
+  background: color-mix(in srgb, var(--vscode-mergeEditor-conflict\.unhandledFocused\.border) 14%, transparent);
+  color: var(--vscode-editor-foreground);
+  font-family: var(--vscode-editor-font-family);
+}
+
+.mg-box-title {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--vscode-editorWarning-foreground);
+}
+
+.mg-box-state {
+  color: var(--vscode-descriptionForeground);
+}
+
+/* A conflict past the diff's bound (LINEAR_STEPS): it may hold unchanged lines. */
+.mg-box-note {
+  color: var(--vscode-editorWarning-foreground);
+}
+
+.mg-box pre {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+
+/* A taken or denied side: the pressed toggle's colours (DESIGN.md §7.2). */
+.side-by-side-arrow[aria-pressed='true'] {
+  color: var(--vscode-inputOption-activeForeground);
+  background: var(--vscode-inputOption-activeBackground);
+  border-color: var(--vscode-inputOption-activeBorder, transparent);
+}
+
+.mg-hidden {
+  display: none;
+}

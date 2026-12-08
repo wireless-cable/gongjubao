@@ -1,0 +1,6 @@
+{
+  "name": "MV-ARC-043",
+  "build": { "dockerfile": "Dockerfile" },
+  "workspaceMount": "source=${localWorkspaceFolder},target=@CONTAINER_PATH@,type=bind",
+  "workspaceFolder": "@CONTAINER_PATH@"
+}

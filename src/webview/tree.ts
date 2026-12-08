@@ -1,0 +1,441 @@
+/**
+ * A tree page (Changes, Branches and Worktrees): the host (`src/views/tree-page.ts`) sends
+ * the visible rows, already worded by the tree's own items; this draws them as an ARIA tree with one tab stop
+ * (`aria-activedescendant`), and sends back what the user does: a selection, an open, an expand, a row action. The
+ * right-click menu is VS Code's own, read from each row's `data-vscode-context`. Every string goes in through
+ * `textContent`.
+ *
+ * Keys, as a VS Code tree has them: Up/Down (Shift extends), Home/End, PageUp/PageDown, Left closes or goes to the
+ * parent, Right opens or goes to the first child, and typing a name jumps to the next row starting with it.
+ * - `select` (Changes): a click or an arrow selects, Enter opens, Ctrl+A selects all; Space is the page's own.
+ * - `choose` and `single` (Branches; Worktrees): a click, Space or Enter chooses a row or, chosen,
+ *   unchooses it; Ctrl+click and Ctrl+Space add or remove one; Shift extends; arrows move only the focus; Escape
+ *   unchooses every row. A chosen row is shaded; the focus is only the ring, so the two never look alike.
+ */
+
+import { choose, keptPlace, rowContext, type FromTreePage, type RowAction, type PickMode, type ToTreePage, type TreeRow } from '../core/tree-page';
+import { icon } from './icons';
+import { liveRegion } from './waiting';
+
+interface VsCodeApi { postMessage(message: unknown): void }
+declare function acquireVsCodeApi(): VsCodeApi;
+
+export interface TreeApi {
+  post(message: unknown): void;
+  /** Focus a row; `only` makes it the whole selection, as a plain click or arrow key does in `select`. */
+  focus(id: string, only: boolean): void;
+}
+
+/** A page's own parts of a row, around the shared twistie, glyph, label, description and actions. */
+export interface TreeHooks<R extends TreeRow> {
+  /** After the twistie (the Changes view's box). */
+  lead?(row: R, api: TreeApi): HTMLElement[];
+  /** Instead of the row's glyph (the user's file icon theme). */
+  glyph?(row: R): HTMLElement | null;
+  /** After the actions (the status letter). */
+  trail?(row: R): HTMLElement[];
+  /** Classes and properties of the row element. */
+  dress?(row: R, item: HTMLDivElement): void;
+  /** Space on the focused row in `select` mode. */
+  space?(row: R, api: TreeApi): void;
+  /** Each rows message, before it is drawn. */
+  received?(message: ToTreePage<R>): void;
+  /**
+   * Whether the focused row, gone from a redraw, left because the user asked (REQ-CMT-097): only then does the selection
+   * go on to the next row. Without it, it always does.
+   */
+  asked?(gone: R): boolean;
+}
+
+export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+  const created = document.createElement(tag);
+  if (className) created.className = className;
+  if (text !== undefined) created.textContent = text;
+  return created;
+}
+
+/** A theme colour id as the CSS variable VS Code gives the page. */
+export const themeColour = (id: string) => `var(--vscode-${id.replace(/\./g, '-')})`;
+
+/** A row's height (`tree.css`), the rows drawn past either edge of the view, and up to how many rows are all drawn. */
+const ROW = 22;
+const OVERSCAN = 30;
+const WHOLE = 200;
+
+export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElement, hooks: TreeHooks<R> = {}): TreeApi {
+  const vscode = acquireVsCodeApi();
+  const post = (message: FromTreePage | Record<string, unknown>) => vscode.postMessage(message);
+
+  let rows: R[] = [];
+  let actionTable: Record<string, RowAction[]> = {};
+  let mode: PickMode = 'select';
+  let selected = new Set<string>();
+  let focused: string | null = null;
+  /** Shift-extension starts here. */
+  let anchor: string | null = null;
+  // REQ-TW-033: the filter in words, on a tinted strip above the rows (tree.css); a change is read out.
+  const filterStrip = element('div', 'filtered');
+  filterStrip.hidden = true;
+  tree.before(filterStrip);
+  let filterShown: string | null | undefined;
+
+  const domId = (id: string) => `row-${encodeURIComponent(id)}`;
+  const indexOf = (id: string | null) => rows.findIndex((row) => row.id === id);
+  const choosing = () => mode !== 'select';
+
+  /**
+   * Past `WHOLE` rows only the rows in view and `OVERSCAN` either side are elements, between two spacers
+   * that keep the scroll height (5 000 rows were 80 000 elements, drawn again on every key). The rows in `drawn` are
+   * `rows[start…]`.
+   */
+  let start = 0;
+  let drawn: HTMLDivElement[] = [];
+  const above = element('div', 'pad');
+  const below = element('div', 'pad');
+  for (const pad of [above, below]) pad.setAttribute('role', 'none');
+
+  /** The rows again, from a rows message: the slice in view, then the focused row brought into it. */
+  function draw(): void {
+    tree.dataset.mode = mode;
+    slice();
+    restyle();
+  }
+
+  function slice(): void {
+    if (rows.length <= WHOLE) {
+      start = 0;
+      drawn = rows.map(rowElement);
+      tree.replaceChildren(...drawn);
+      return;
+    }
+    const first = Math.floor(tree.scrollTop / ROW);
+    start = Math.max(0, first - OVERSCAN);
+    const end = Math.min(rows.length, first + Math.ceil(tree.clientHeight / ROW) + 1 + OVERSCAN);
+    above.style.height = `${start * ROW}px`;
+    below.style.height = `${(rows.length - end) * ROW}px`;
+    drawn = rows.slice(start, end).map(rowElement);
+    tree.replaceChildren(above, ...drawn, below);
+  }
+
+  /** The selection and the focus, on the rows' elements as they are: a key or a click redraws no row. */
+  function restyle(): void {
+    const at = indexOf(focused);
+    if (at >= 0 && tree.clientHeight > 0) {
+      const top = at * ROW;
+      if (top < tree.scrollTop) tree.scrollTop = top;
+      else if (top + ROW > tree.scrollTop + tree.clientHeight) tree.scrollTop = top + ROW - tree.clientHeight;
+      if (at < start || at >= start + drawn.length) slice();
+    }
+    drawn.forEach((item, index) => mark(item, rows[start + index]!));
+    tree.setAttribute('aria-activedescendant', at >= 0 && focused !== null ? domId(focused) : '');
+  }
+
+  let sliding = false;
+  tree.addEventListener('scroll', () => {
+    if (rows.length <= WHOLE || sliding) return;
+    sliding = true;
+    requestAnimationFrame(() => {
+      sliding = false;
+      const first = Math.floor(tree.scrollTop / ROW);
+      const last = first + Math.ceil(tree.clientHeight / ROW);
+      if ((first < start + OVERSCAN / 2 && start > 0) || (last > start + drawn.length - OVERSCAN / 2 && start + drawn.length < rows.length)) {
+        slice();
+        drawn.forEach((item, index) => mark(item, rows[start + index]!));
+      }
+    });
+  });
+
+  /** What the selection and the focus set on a row's element. */
+  function mark(item: HTMLDivElement, row: R): void {
+    item.setAttribute('aria-selected', String(selected.has(row.id)));
+    // `listMultiSelection` as a tree sets it, for the menus' `when` clauses: several chosen, this row among them.
+    item.dataset.vscodeContext = JSON.stringify({ ...rowContext(row.id, row.viewItem), listMultiSelection: selected.size > 1 && selected.has(row.id) });
+    item.classList.toggle('selected', selected.has(row.id));
+    item.classList.toggle('focused', row.id === focused);
+  }
+
+  function rowElement(row: R): HTMLDivElement {
+    const item = element('div', 'row');
+    item.id = domId(row.id);
+    item.setAttribute('role', 'treeitem');
+    item.setAttribute('aria-level', String(row.level));
+    item.setAttribute('aria-posinset', String(row.position));
+    item.setAttribute('aria-setsize', String(row.siblings));
+    item.setAttribute('aria-label', row.name);
+    if (row.expanded !== null) item.setAttribute('aria-expanded', String(row.expanded));
+    item.title = row.tooltip;
+    item.style.setProperty('--level', String(row.level - 1));
+    hooks.dress?.(row, item);
+
+    const twistie = element('span', 'twistie');
+    if (row.expanded !== null) {
+      const chevron = icon('chevron');
+      if (chevron) twistie.append(chevron);
+      twistie.classList.toggle('open', row.expanded);
+      twistie.addEventListener('click', (event) => {
+        event.stopPropagation();
+        post({ type: 'expand', id: row.id, open: !row.expanded });
+      });
+    }
+    item.append(twistie, ...(hooks.lead?.(row, api) ?? []));
+    const own = hooks.glyph?.(row);
+    if (own) item.append(own);
+    else if (row.icon) {
+      const glyph = icon(row.icon);
+      if (glyph) {
+        glyph.classList.add('glyph');
+        // `loading~spin` on the native tree: a row still being asked turns, so the view never looks stuck.
+        if (row.icon === 'loading') glyph.classList.add('spin');
+        if (row.iconColour) glyph.style.color = themeColour(row.iconColour);
+        item.append(glyph);
+      }
+    }
+    const label = element('span', row.highlight ? 'label highlight' : 'label', row.label);
+    if (row.labelColour) label.style.color = themeColour(row.labelColour);
+    item.append(label);
+    if (row.description) item.append(element('span', 'description', row.description));
+    item.append(element('span', 'spacer'));
+
+    const actions = element('span', 'actions');
+    // Own keys only: the table came through JSON, so `constructor` would read Object's.
+    for (const action of Object.hasOwn(actionTable, row.viewItem) ? actionTable[row.viewItem]! : []) {
+      const button = element('button', 'action');
+      button.type = 'button';
+      button.tabIndex = -1;
+      button.title = action.title;
+      button.setAttribute('aria-label', action.title);
+      button.dataset.command = action.command;
+      const glyph = action.text ? null : icon(action.icon);
+      if (action.text) {
+        button.classList.add('text');
+        button.textContent = action.text;
+      } else if (glyph) button.append(glyph);
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        post({ type: 'action', command: action.command, id: row.id });
+      });
+      actions.append(button);
+    }
+    item.append(actions, ...(hooks.trail?.(row) ?? []));
+
+    item.addEventListener('click', (event) => {
+      if (choosing()) {
+        pick(row, event.ctrlKey || event.metaKey, event.shiftKey);
+        return;
+      }
+      if (event.shiftKey) extendTo(row.id);
+      else if (event.ctrlKey || event.metaKey) {
+        if (selected.has(row.id)) selected.delete(row.id); else selected.add(row.id);
+        focus(row.id, false);
+      } else {
+        focus(row.id, true);
+        post({ type: 'open', id: row.id });
+      }
+    });
+    // A right-click on a row outside the selection selects it, as in a tree, so the menu acts on that row. A chosen
+    // row filters the Log, so a right-click there only focuses: the menu acts on the row without refiltering.
+    item.addEventListener('contextmenu', () => {
+      focus(row.id, !choosing() && !selected.has(row.id));
+    });
+    return item;
+  }
+
+  /**
+   * A click, Space or Enter in `choose` and `single` mode. A row that cannot be chosen (a section, a
+   * folder) opens or closes instead, or runs its own command (Retry).
+   */
+  function pick(row: R, add: boolean, extend: boolean): void {
+    focused = row.id;
+    if (!row.choosable) {
+      if (row.expanded !== null) post({ type: 'expand', id: row.id, open: !row.expanded });
+      else if (row.opens) post({ type: 'open', id: row.id });
+      restyle();
+      return;
+    }
+    if (extend && mode === 'choose') {
+      extendTo(row.id);
+      return;
+    }
+    selected = new Set(choose([...selected], row.id, mode as Exclude<PickMode, 'select'>, add));
+    anchor = row.id;
+    restyle();
+    sendSelection();
+  }
+
+  function sendSelection(): void {
+    // In row order; a chosen row in a closed folder stays chosen, after them.
+    const shown = rows.filter((row) => selected.has(row.id)).map((row) => row.id);
+    post({ type: 'select', ids: [...shown, ...[...selected].filter((id) => !shown.includes(id))], focus: focused });
+  }
+
+  function focus(id: string, only: boolean): void {
+    focused = id;
+    if (only) {
+      selected = new Set([id]);
+      anchor = id;
+    }
+    restyle();
+    if (only || !choosing()) sendSelection();
+  }
+
+  function extendTo(id: string): void {
+    const from = indexOf(anchor ?? focused ?? id);
+    const to = indexOf(id);
+    const [low, high] = from <= to ? [from, to] : [to, from];
+    selected = new Set(rows.slice(Math.max(low, 0), high + 1).filter((row) => !choosing() || row.choosable).map((row) => row.id));
+    focused = id;
+    restyle();
+    sendSelection();
+  }
+
+  const api: TreeApi = { post, focus };
+
+  let typed = '';
+  let typedAt = 0;
+
+  tree.addEventListener('keydown', (event) => {
+    const at = indexOf(focused);
+    const row = rows[at];
+    const move = (index: number) => {
+      const target = rows[Math.min(Math.max(index, 0), rows.length - 1)];
+      if (!target) return;
+      if (event.shiftKey && (!choosing() || mode === 'choose')) extendTo(target.id);
+      else if (choosing()) {
+        focused = target.id;
+        restyle();
+      } else focus(target.id, true);
+    };
+    const page = Math.max(1, Math.floor(tree.clientHeight / 22) - 1);
+    switch (event.key) {
+      case 'ArrowDown': move(at < 0 ? 0 : at + 1); break;
+      case 'ArrowUp': move(at < 0 ? 0 : at - 1); break;
+      case 'Home': move(0); break;
+      case 'End': move(rows.length - 1); break;
+      case 'PageDown': move(at + page); break;
+      case 'PageUp': move(at - page); break;
+      case 'ArrowRight':
+        if (!row) return;
+        if (row.expanded === false) post({ type: 'expand', id: row.id, open: true });
+        else if (row.expanded === true) move(at + 1);
+        break;
+      case 'ArrowLeft': {
+        if (!row) return;
+        if (row.expanded === true) { post({ type: 'expand', id: row.id, open: false }); break; }
+        const parent = rows.slice(0, at).reverse().find((each) => each.level < row.level);
+        if (parent) {
+          if (choosing()) {
+            focused = parent.id;
+            restyle();
+          } else focus(parent.id, true);
+        }
+        break;
+      }
+      case 'Enter':
+      case ' ':
+        if (!row) return;
+        if (choosing()) pick(row, event.ctrlKey || event.metaKey, false);
+        else if (event.key === 'Enter') post({ type: 'open', id: row.id });
+        else hooks.space?.(row, api);
+        break;
+      case 'Escape':
+        if (!choosing() || selected.size === 0) return;
+        selected = new Set();
+        restyle();
+        sendSelection();
+        break;
+      default:
+        if (!choosing() && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+          selected = new Set(rows.map((each) => each.id));
+          restyle();
+          sendSelection();
+          break;
+        }
+        // Type to jump: the next row whose label starts with what was typed in the last second.
+        if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          typed = Date.now() - typedAt > 1000 ? event.key : typed + event.key;
+          typedAt = Date.now();
+          const order = [...rows.slice(at + (typed.length === 1 ? 1 : 0)), ...rows.slice(0, at + (typed.length === 1 ? 1 : 0))];
+          const hit = order.find((each) => each.label.toLowerCase().startsWith(typed.toLowerCase()));
+          if (hit) {
+            if (choosing()) {
+              focused = hit.id;
+              restyle();
+            } else focus(hit.id, true);
+          }
+          break;
+        }
+        return;
+    }
+    event.preventDefault();
+  });
+
+  // Focused from nothing (a click into the page), the first row in view, not the first row: going to the top
+  // scrolled the page away from where the user was.
+  tree.addEventListener('focus', () => {
+    if (focused !== null || !rows[0]) return;
+    const inView = rows[Math.min(Math.ceil(tree.scrollTop / ROW), rows.length - 1)]!;
+    if (choosing()) {
+      focused = rows.find((each) => selected.has(each.id))?.id ?? inView.id;
+      restyle();
+    } else focus(inView.id, true);
+  });
+
+  window.addEventListener('message', (event: MessageEvent<ToTreePage<R>>) => {
+    const message = event.data;
+    if (message?.type !== 'rows') return;
+    // REQ-CMT-097: the place the user is at, before the rows change under it.
+    const before = rows.map((row) => row.id);
+    const scrolled = tree.scrollTop;
+    const wasSelected = focused !== null && selected.has(focused);
+    const previous = rows;
+    rows = message.rows;
+    actionTable = message.actions;
+    mode = message.mode;
+    hooks.received?.(message);
+    tree.setAttribute('aria-label', message.filtered ? `${message.label}, ${message.filtered}` : message.label);
+    filterStrip.hidden = message.filtered === null;
+    filterStrip.textContent = message.filtered ?? '';
+    if (filterShown !== undefined && filterShown !== message.filtered) liveRegion().textContent = message.filtered ?? 'Not filtered';
+    filterShown = message.filtered;
+    // What is still there stays selected and focused, as a tree keeps it by id across a refresh; the host's own
+    // selection (a reveal) replaces it.
+    const ids = new Map(rows.map((row, index) => [row.id, index]));
+    if (message.selected) {
+      selected = new Set(message.selected);
+      if (message.focus !== undefined) focused = message.focus;
+      anchor = focused;
+    }
+    // A staged file's row is gone from where it was (its staged row is another one, above): the rows in view stay where
+    // they are on screen, and the focus, and with it the selection, is the row now in its place, not the top's.
+    const kept = message.selected || before.length === 0 ? null
+      : keptPlace(before, ids, Math.floor(scrolled / ROW), Math.floor((scrolled + tree.clientHeight - 1) / ROW), focused);
+    const moved = kept !== null && kept.focus !== focused && wasSelected && kept.focus !== null && !choosing()
+      && (hooks.asked === undefined || previous.some((row) => row.id === focused && hooks.asked!(row)));
+    if (kept) focused = kept.focus;
+    if (moved) selected = new Set([focused!]);
+    selected = new Set([...selected].filter((id) => ids.has(id) || choosing()));
+    if (focused !== null && !ids.has(focused)) focused = null;
+    tree.hidden = message.empty !== null;
+    empty.hidden = message.empty === null;
+    if (message.empty) {
+      const text = element('p', undefined, message.empty.text);
+      const links = message.empty.links.map((link) => {
+        const button = element('button', 'link', link.label);
+        button.type = 'button';
+        button.addEventListener('click', () => post({ type: 'link', command: link.command }));
+        return button;
+      });
+      empty.replaceChildren(text, ...links);
+    }
+    draw();
+    if (kept && !tree.hidden) {
+      tree.scrollTop = scrolled + kept.shift * ROW;
+      if (rows.length > WHOLE) slice();
+      restyle();
+      if (moved) sendSelection();
+    }
+  });
+
+  post({ type: 'ready' });
+  return api;
+}

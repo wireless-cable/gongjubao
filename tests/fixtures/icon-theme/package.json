@@ -1,0 +1,13 @@
+{
+  "name": "gongjubao-fixture-icons",
+  "displayName": "GongJuBao fixture icon theme",
+  "description": "IT-CMT-093: a file icon theme for the default label's window, loaded by .vscode-test.mjs (and IT-ARC-045's, in the companion label); IT-DIF-055: another extension's binding on the Log's Ctrl+F5, in its platform key.",
+  "version": "0.0.0",
+  "publisher": "gongjubao-tests",
+  "private": true,
+  "engines": { "vscode": "^1.138.0" },
+  "contributes": {
+    "iconThemes": [{ "id": "gongjubao-fixture-icons", "label": "GongJuBao fixture icons", "path": "./theme.json" }],
+    "keybindings": [{ "key": "ctrl+f9", "linux": "ctrl+f5", "win": "ctrl+f5", "mac": "ctrl+f5", "command": "gongjubao-fixture.refresh", "when": "focusedView == gongjubao.graph" }]
+  }
+}

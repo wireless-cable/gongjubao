@@ -1,0 +1,134 @@
+[
+ {
+  "action": "Undo Commit…",
+  "command": "gongjubao.undoCommit",
+  "access": "Right-click a commit in the Log, Rewrite group (needs one commit, on the current branch) · Command Palette: acts on the Log's selected commit, or says \"Select a commit in the Log first.\"",
+  "git": true
+ },
+ {
+  "action": "Drop Commits",
+  "command": "gongjubao.dropCommits",
+  "access": "Right-click a commit in the Log, Rewrite group (any selection on the current branch) · Command Palette entry exists but does nothing without a selection",
+  "git": true
+ },
+ {
+  "action": "Reset Current Branch to Here…",
+  "command": "gongjubao.resetToHere",
+  "access": "Right-click a commit in the Log, Rewrite group (one commit) · Command Palette (resets to HEAD)",
+  "git": true
+ },
+ {
+  "action": "Edit Commit Message…",
+  "command": "gongjubao.editCommitMessage",
+  "access": "Right-click a commit in the Log, Rewrite group (one commit, current branch) · F2 or Shift+F6 in the focused Log with one commit selected · Command Palette: acts on the Log's selected commit, or says \"Select a commit in the Log first.\"",
+  "git": true
+ },
+ {
+  "action": "Modify Commit…",
+  "command": "gongjubao.modifyCommit",
+  "access": "Right-click a commit in the Log, Rewrite group after Edit Commit Message… (one commit, current branch, not a merge or the first commit) · Command Palette: acts on the Log's selected commit. Stops with the commit's changes staged on its parent; Commit (the message view's Amend) then commits them in its place and replays the later commits",
+  "git": true
+ },
+ {
+  "action": "Squash Commits…",
+  "command": "gongjubao.squashCommits",
+  "access": "Right-click a commit in the Log, Rewrite group (selection on the current branch) · Command Palette entry reports an empty selection",
+  "git": true
+ },
+ {
+  "action": "Fixup…",
+  "command": "gongjubao.fixupTo",
+  "access": "Right-click a commit in the Log, Rewrite group (one commit, not a merge) · also listed in the file-history commit menu (inferred from file-history.ts) · Command Palette entry reports an empty selection",
+  "git": true
+ },
+ {
+  "action": "Squash Into…",
+  "command": "gongjubao.squashInto",
+  "access": "Right-click a commit in the Log, Rewrite group (one commit, not a merge) · also listed in the file-history commit menu (inferred from file-history.ts) · Command Palette entry reports an empty selection",
+  "git": true
+ },
+ {
+  "action": "Interactively Rebase from Here…",
+  "command": "gongjubao.interactiveRebase",
+  "access": "Right-click a commit in the Log, Rewrite group (one commit, current branch) · Command Palette: acts on the Log's selected commit, or says \"Select a commit in the Log first.\"",
+  "git": true
+ },
+ {
+  "action": "Extract Selected Changes to Separate Commit…",
+  "command": "gongjubao.extractSelectedChanges",
+  "access": "Command Palette title only; needs a commit and file paths as arguments, no menu found in the manifest · from the palette it says \"Select files in a commit's changed files in the Log, then run this from their menu.\"",
+  "git": true
+ },
+ {
+  "action": "Drop Selected Changes",
+  "command": "gongjubao.dropSelectedChanges",
+  "access": "Command Palette title only; needs a commit and file paths as arguments, no menu found in the manifest · from the palette it says \"Select files in a commit's changed files in the Log, then run this from their menu.\"",
+  "git": true
+ },
+ {
+  "action": "Restore (recovery point)",
+  "command": null,
+  "access": "Button on the completion notification of any rewrite action, this session only",
+  "git": true
+ },
+ {
+  "action": "Restore previous HEAD",
+  "command": null,
+  "access": "Button on the notification after Reset Current Branch to Here…",
+  "git": true
+ },
+ {
+  "action": "Undo reword",
+  "command": null,
+  "access": "Undo button on the notification after Edit Commit Message…",
+  "git": true
+ },
+ {
+  "action": "Edit again",
+  "command": null,
+  "access": "Edit again button on the notification after Edit Commit Message…",
+  "git": true
+ },
+ {
+  "action": "Stash and Continue",
+  "command": null,
+  "access": "Button in the modal shown when a rewrite is refused for a dirty working tree",
+  "git": true
+ },
+ {
+  "action": "Change a row's action in the rebase editor",
+  "command": null,
+  "access": "Dropdown on a row in the Rebasing Commits panel (Pick, Reword, Edit, Squash, Fixup, Drop)",
+  "git": true
+ },
+ {
+  "action": "Reorder rebase rows",
+  "command": null,
+  "access": "Drag a row in the Rebasing Commits panel, or focus a row and press Alt+Up / Alt+Down",
+  "git": true
+ },
+ {
+  "action": "View Git Commands",
+  "command": null,
+  "access": "Button in the Rebasing Commits panel",
+  "git": true
+ },
+ {
+  "action": "Reset rebase plan",
+  "command": null,
+  "access": "Reset button in the Rebasing Commits panel",
+  "git": true
+ },
+ {
+  "action": "Start Rebasing",
+  "command": null,
+  "access": "Button in the Rebasing Commits panel",
+  "git": true
+ },
+ {
+  "action": "Cancel the rebase editor",
+  "command": null,
+  "access": "Esc or close the Rebasing Commits tab; an edited plan asks Discard / Continue Rebasing",
+  "git": true
+ }
+]

@@ -1,0 +1,32 @@
+[
+ {
+  "action": "VCS Operations Popup",
+  "command": "gongjubao.operationsPopup",
+  "access": "Command Palette \u00b7 when a repository is open; no default key",
+  "git": true
+ },
+ {
+  "action": "Open the Git submenu in the editor",
+  "command": null,
+  "access": "Right-click in the editor, Git submenu (when a repository is open)",
+  "git": true
+ },
+ {
+  "action": "Open the Git submenu in the Explorer",
+  "command": null,
+  "access": "Right-click a file in the Explorer, Git submenu (when a repository is open)",
+  "git": true
+ },
+ {
+  "action": "Close an in-webview menu",
+  "command": null,
+  "access": "Escape, click outside, move focus away, resize, or scroll the surface beneath",
+  "git": false
+ },
+ {
+  "action": "Choose a row of an in-webview menu",
+  "command": null,
+  "access": "Right-click in the graph or merge webview, then arrow keys and Enter or click",
+  "git": true
+ }
+]

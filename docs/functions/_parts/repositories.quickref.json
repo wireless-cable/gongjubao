@@ -1,0 +1,98 @@
+[
+  {
+    "action": "Add Repository…",
+    "command": "gongjubao.addRepository",
+    "access": "Command Palette (when a folder is open) · the Repositories view title bar's … menu",
+    "git": true
+  },
+  {
+    "action": "Remove Repository from Workspace",
+    "command": "gongjubao.removeRepository",
+    "access": "Command Palette (when a repository exists) · right-click a repository in the Repositories view",
+    "git": true
+  },
+  {
+    "action": "Search Repositories",
+    "command": "gongjubao.searchRepositories",
+    "access": "Command Palette (when a repository exists) · the Repositories view title bar's … menu",
+    "git": false
+  },
+  {
+    "action": "Filter by Repository…",
+    "command": "gongjubao.setRepositoryScope",
+    "access": "Command Palette (only when more than one repository is open)",
+    "git": false
+  },
+  {
+    "action": "Unshallow Repository",
+    "command": "gongjubao.unshallowRepository",
+    "access": "Command Palette (only while a repository is shallow)",
+    "git": true
+  },
+  {
+    "action": "Scalar: Register",
+    "command": "gongjubao.scalarRegister",
+    "access": "Repositories view row (scalar installed, repository not registered)",
+    "git": true
+  },
+  {
+    "action": "Scalar: Unregister",
+    "command": "gongjubao.scalarUnregister",
+    "access": "Repositories view row (registered with Scalar)",
+    "git": true
+  },
+  {
+    "action": "Scalar: Reconfigure",
+    "command": "gongjubao.scalarReconfigure",
+    "access": "Repositories view row (registered with Scalar)",
+    "git": true
+  },
+  {
+    "action": "Scalar: Run Maintenance…",
+    "command": "gongjubao.scalarRun",
+    "access": "Repositories view row (registered with Scalar)",
+    "git": true
+  },
+  {
+    "action": "Clone with Scalar…",
+    "command": "gongjubao.scalarClone",
+    "access": "Command Palette and the Repositories view's title menu (scalar installed)",
+    "git": true
+  },
+  {
+    "action": "Initialize Repository…",
+    "command": "gongjubao.initRepository",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Clone Repository…",
+    "command": "gongjubao.cloneRepository",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Raise the Limit (directory ceiling offer)",
+    "command": null,
+    "access": "Warning message that appears when repository discovery stops at the directory ceiling; button Raise the Limit or Show the Log",
+    "git": true
+  },
+  {
+    "action": "Automatic repository discovery and rescan",
+    "command": null,
+    "access": "Runs on activation and when a .git is created or deleted; no user action. Configure with gongjubao.repositories.* settings",
+    "git": true
+  },
+  {
+    "action": "Automatic state refresh on file or .git changes",
+    "command": null,
+    "access": "Runs when a file in the workspace or a watched file in the git directory changes; no user action",
+    "git": true
+  },
+  {
+    "action": "Disable the Built-in Git Extension for This Workspace",
+    "command": "gongjubao.disableBuiltInGit",
+    "access": "Command Palette",
+    "git": true
+  }
+]

@@ -1,0 +1,45 @@
+node_modules
+out/
+dist/
+*.vsix
+.vscode-test/
+coverage/
+coverage-tier2/
+coverage-tier3/
+traceability.md
+tests/workspaces/scratch/
+tests/workspaces/scratch-sha256/
+tests/workspaces/default-*/
+tests/workspaces/insiders-*/
+tests/workspaces/minimum-*/
+tests/workspaces/sha256Reftable-*/
+tests/workspaces/untrusted/
+tests/workspaces/parent/
+tests/workspaces/containing/
+tests/workspaces/multi-root/
+tests/workspaces/nested/
+tests/workspaces/perf/
+tests/workspaces/perf.scale
+tests/workspaces/*-remote.git/
+tests/workspaces/browsed.code-workspace
+
+# Claude Code project settings are tracked since Q7 (2026-10-11): the hooks and the deny-read
+# list are the project's agent setup. Personal choices (plugins) live in settings.local.json.
+.claude/settings.local.json
+
+# Mutation testing (REQ-CI-007). Stryker's sandbox and its HTML report; the score that
+# matters is the threshold in stryker.config.json, which is committed.
+.stryker-tmp/
+reports/
+
+# Compiled output never belongs beside its source: `src/` holds TypeScript and CSS only.
+# `src/core/log/layout.js` and its map sat here from WP-3.1 until audit D1, imported by nothing.
+src/**/*.js
+src/**/*.js.map
+# The knowledge graph is a local cache that graphify rebuilds (Q2, 2026-10-11): kept on disk
+# for the hooks, never tracked.
+
+# graphify was dropped (Q2 (b), 2026-10-11), but sessions started before that still run its hooks
+# and recreate this directory; neither tracked nor packaged until every session has restarted.
+graphify-out/
+test-results/

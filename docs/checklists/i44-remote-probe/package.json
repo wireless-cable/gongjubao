@@ -1,0 +1,15 @@
+{
+  "name": "i44-remote-probe",
+  "displayName": "I44 Remote Probe",
+  "description": "Reports, from the extension host it runs in, which theme and grammar extensions are visible and whether their files can be read.",
+  "version": "0.0.1",
+  "publisher": "gongjubao-probe",
+  "license": "MIT",
+  "engines": { "vscode": "^1.90.0" },
+  "extensionKind": ["workspace"],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [{ "command": "i44probe.report", "title": "I44 Probe: Report Theme and Grammar Sources" }]
+  }
+}

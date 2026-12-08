@@ -1,0 +1,7 @@
+{
+  "merge-conflict.codeLens.enabled": false,
+  "workbench.startupEditor": "none",
+  "window.commandCenter": false,
+  "gongjubao.log.initialPageSize": 500,
+  "gongjubao.log.commitGraph": "off"
+}

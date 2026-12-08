@@ -1,0 +1,282 @@
+/*
+ * A tree page: a tree drawn as VS Code draws a list, shared by the Changes, Branches and Worktrees
+ * views. Rows 22 px, the indent 8 px per level, the selection and focus colours of a list, and the row's actions on
+ * hover and keyboard focus. In Branches and Worktrees a chosen row is shaded, with a bar on its left edge
+ * and a bold label (the shade, no funnel icon); the keyboard focus is only the ring.
+ */
+@import './base.css';
+
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  color: var(--vscode-foreground);
+  background: var(--vscode-sideBar-background);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+/*
+ * REQ-TW-033: a filtered page's header strip, the filter in words on the filtered colour at 22 % (DESIGN
+ * §5, a line background), with a line of it below; the rows below it are shorter by its 22 px.
+ */
+.filtered {
+  box-sizing: border-box;
+  height: 22px;
+  line-height: 21px;
+  padding: 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--vscode-gongjubao-filteredView) 22%, transparent);
+  border-bottom: 1px solid var(--vscode-gongjubao-filteredView);
+}
+
+.filtered:not([hidden]) ~ .tree {
+  height: calc(100% - 22px);
+}
+
+.tree {
+  outline: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  height: 100%;
+  scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
+}
+
+/* The native tree's spacing, its labels at 51/81/89/97 px for levels 1–4. */
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px 0 calc(8px + var(--level) * 8px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* Indent guides on hover, as the native tree draws them (one per ancestor). */
+.row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 16px;
+  width: calc(var(--level) * 8px);
+  background: repeating-linear-gradient(to right, var(--vscode-tree-indentGuidesStroke) 0 1px, transparent 1px 8px);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tree:hover .row::before {
+  opacity: 1;
+}
+
+.row:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+/* High contrast has no hover colour; the native tree outlines the row, dashed. */
+body[data-vscode-theme-kind^='vscode-high-contrast'] .row:hover {
+  outline: 1px dashed var(--vscode-contrastActiveBorder);
+  outline-offset: -1px;
+}
+
+.row.selected {
+  color: var(--vscode-list-inactiveSelectionForeground);
+  background: var(--vscode-list-inactiveSelectionBackground);
+}
+
+.tree:focus .row.selected {
+  color: var(--vscode-list-activeSelectionForeground);
+  background: var(--vscode-list-activeSelectionBackground);
+}
+
+.tree:focus .row.focused {
+  outline: 1px solid var(--vscode-list-focusOutline);
+  outline-offset: -1px;
+}
+
+.twistie {
+  display: inline-flex;
+  width: 16px;
+  flex: none;
+  margin-right: 2px;
+}
+
+.twistie.open svg {
+  transform: rotate(90deg);
+}
+
+.theme-icon,
+.glyph {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 2px;
+}
+
+/* A theme's glyph stays in its 16 px, whatever its size. */
+.theme-icon {
+  overflow: hidden;
+}
+
+/* The label gives way first, with an ellipsis; the box, icon, actions and letter keep their room. */
+.label {
+  min-width: 0;
+  flex: 0 1000 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--status, inherit);
+}
+
+/* The Compare view's root: its description (folder and count) gives way before the label. */
+.row[data-vscode-context*='"viewItem":"compareRoot'] .label {
+  flex: 0 1 auto;
+}
+
+/* The Compare view's deleted file (DESIGN §11.6). */
+.row.struck .label {
+  text-decoration: line-through;
+}
+
+/* The status letter, at least 16 px; `D!` (deleted from disk, still in the index: REQ-CMT-011) takes what it needs. */
+.status {
+  flex: none;
+  min-width: 16px;
+  text-align: center;
+}
+
+.tree:focus .row.selected .label {
+  color: inherit;
+}
+
+/* An action row's label, all of it, in the list's highlight. */
+.label.highlight {
+  color: var(--vscode-list-highlightForeground);
+  font-weight: bold;
+}
+
+.description {
+  min-width: 0;
+  flex: 0 1000 auto;
+  color: var(--vscode-descriptionForeground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row.selected .description {
+  color: inherit;
+}
+
+.spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+/* After the label, the actions give way too; the letter never does. */
+.actions {
+  display: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  gap: 2px;
+}
+
+.row:hover .actions,
+.tree:focus .row.focused .actions {
+  display: inline-flex;
+}
+
+.action {
+  display: inline-flex;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.action:hover,
+.action:focus-visible {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+#empty {
+  padding: 8px 16px;
+}
+
+/* A welcome view's command link is a full-width primary button. */
+#empty .link {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 300px;
+  margin: 8px auto 0;
+  padding: 4px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 2px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+#empty .link:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+#empty .link:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+/* A chosen row, whether the view has focus or not, so what filters is always visible. */
+.tree:not([data-mode='select']) .row.selected,
+.tree:not([data-mode='select']):focus .row.selected {
+  color: inherit;
+  background: color-mix(in srgb, var(--vscode-charts-blue) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--vscode-charts-blue);
+}
+
+.tree:not([data-mode='select']) .row.selected .label {
+  font-weight: 600;
+}
+
+.tree:not([data-mode='select']) .row.selected .description {
+  color: var(--vscode-descriptionForeground);
+}
+
+/*
+ * High contrast: no tint; a 4 px bar and the theme's border, both drawn as shadows so the outline stays the focus
+ * ring's alone (an outline here hides the ring on a chosen, focused row).
+ */
+body[data-vscode-theme-kind^='vscode-high-contrast'] .tree:not([data-mode='select']) .row.selected {
+  background: transparent;
+  box-shadow: inset 4px 0 0 var(--vscode-charts-blue), inset 0 0 0 1px var(--vscode-contrastBorder);
+}
+
+/* A row still being asked (the native tree's `loading~spin`): the glyph turns, as a codicon with `~spin` does. */
+.glyph.spin {
+  animation: tree-spin 1.5s steps(30) infinite;
+}
+
+@keyframes tree-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glyph.spin {
+    animation: none;
+  }
+}

@@ -1,0 +1,3 @@
+Captured from real git by tools/capture-fixtures.mjs
+git version 2.55.0
+Do not hand-edit: re-run the script instead (REQ-TST-010).

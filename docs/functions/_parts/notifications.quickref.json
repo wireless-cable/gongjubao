@@ -1,0 +1,7 @@
+[
+{"action":"Show Git Console","command":"gongjubao.showConsole","access":"Command Palette (when a repository is open) · also the \"Show details in console\" action on a notification","git":false},
+{"action":"Clear Git Console","command":"gongjubao.clearConsole","access":"Command Palette (when a repository is open)","git":false},
+{"action":"Copy Git Console to Clipboard","command":"gongjubao.copyConsole","access":"Command Palette (when a repository is open)","git":false},
+{"action":"Show details in console (notification action)","command":null,"access":"Click the action on a failure or multi-repository notification","git":false},
+{"action":"Cancel a running operation","command":null,"access":"Cancel button on the progress notification of fetch, pull, push, update, unshallow, apply and rewrite operations","git":true}
+]

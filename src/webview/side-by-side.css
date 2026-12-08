@@ -1,0 +1,313 @@
+/*
+ * The side-by-side two-column comparison (REQ-DIF-070…075). The colours, headings, toolbar and
+ * link bands are the three-pane view's (REQ-DIF-051, 052), so the two read as one design.
+ */
+@import './three-way.css';
+@import './base.css';
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+#side-by-side {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  position: relative;
+}
+
+/* In place of a comparison too large to read, centred over the empty columns. */
+.side-by-side-too-large {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px;
+  text-align: center;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-foreground);
+  z-index: 10;
+}
+
+.side-by-side-too-large button {
+  padding: 4px 14px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: 1px solid var(--vscode-button-border, transparent);
+  cursor: pointer;
+}
+
+.side-by-side-too-large button:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+/* Diff Anyway off while the sides load: base.css, with every off control (DESIGN §8.1). */
+
+.side-by-side-too-large button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.side-by-side-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr);
+}
+
+.side-by-side-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.side-by-side-column .cm-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-editor-background);
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size);
+  font-weight: var(--vscode-editor-font-weight);
+}
+
+.side-by-side-column .cm-scroller {
+  font-family: inherit;
+  line-height: 1.4;
+}
+
+.side-by-side-column .cm-gutters {
+  color: var(--vscode-editorLineNumber-foreground);
+  background: var(--vscode-editorGutter-background);
+  border-right: 1px solid var(--vscode-panel-border);
+}
+
+.side-by-side-column .cm-activeLine {
+  background: var(--vscode-editor-lineHighlightBackground);
+}
+
+.side-by-side-column .cm-cursor {
+  border-left-color: var(--vscode-editorCursor-foreground);
+}
+
+.side-by-side-column .cm-editor.cm-focused {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+/*
+ * REQ-DIF-117: a read-only column's text and gutter tinted with the contributed
+ * `gongjubao.readOnlyBackground`, laid on the editor's own background, so the selection, the active line, the diff
+ * colours and the find marks all paint over it. In high contrast the tint is transparent and a dashed
+ * `contrastBorder` edge marks the column (empty in the other themes); the focus ring replaces it while focused.
+ */
+.side-by-side-column.side-by-side-ro .cm-editor {
+  background: linear-gradient(var(--vscode-gongjubao-readOnlyBackground, transparent), var(--vscode-gongjubao-readOnlyBackground, transparent)), var(--vscode-editor-background);
+}
+
+.side-by-side-column.side-by-side-ro .cm-gutters {
+  background-image: linear-gradient(var(--vscode-gongjubao-readOnlyBackground, transparent), var(--vscode-gongjubao-readOnlyBackground, transparent));
+}
+
+.side-by-side-column.side-by-side-ro .cm-editor:not(.cm-focused) {
+  outline: 1px dashed var(--vscode-contrastBorder, transparent);
+  outline-offset: -1px;
+}
+
+.side-by-side-readonly::after {
+  content: ' (read-only)';
+  color: var(--vscode-descriptionForeground);
+}
+
+.side-by-side-link {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.side-by-side-link .tw-link {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+}
+
+/* REQ-BLM-032: the blame strip, the link band between its two columns (both inwards). */
+.side-by-side-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 56px;
+}
+
+.side-by-side-band .tw-link {
+  pointer-events: none;
+  /* The strip's edges carry the rules (the mockup), so none runs through a centred name. */
+  border: none;
+}
+
+.side-by-side-link {
+  border-left: 1px solid var(--vscode-panel-border);
+  border-right: 1px solid var(--vscode-panel-border);
+}
+
+.side-by-side-arrows {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.side-by-side-arrow {
+  position: absolute;
+  pointer-events: auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  font: inherit;
+  line-height: 16px;
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-button-secondaryBorder, var(--vscode-panel-border));
+  cursor: pointer;
+}
+
+.side-by-side-arrow:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.side-by-side-arrow:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
+.side-by-side-from-a {
+  left: 0;
+}
+
+.side-by-side-from-b {
+  right: 0;
+}
+
+/*
+ * REQ-DIF-103: the boxes on the band's right edge, where ← was. The block's box at the
+ * edge, its line boxes below it in the same column; VS Code's checkbox colours. A box changed and not yet written carries
+ * a dot (written when the window loses focus).
+ */
+.side-by-side-box-wrap {
+  position: absolute;
+  pointer-events: auto;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+}
+
+.side-by-side-box {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  box-sizing: border-box;
+  /* VS Code's checkbox: a native one inverts in dark and HC themes. */
+  appearance: none;
+  border: 1px solid var(--vscode-checkbox-border);
+  border-radius: 3px;
+  background: var(--vscode-checkbox-background);
+  cursor: pointer;
+}
+
+/* The tick and the dash, in the checkbox foreground, over the box; the input keeps the clicks. */
+.side-by-side-box-mark {
+  position: absolute;
+  inset: 0;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.side-by-side-box-mark path {
+  display: none;
+  stroke: var(--vscode-checkbox-foreground);
+}
+
+.side-by-side-box:checked + .side-by-side-box-mark .tick,
+.side-by-side-box:indeterminate + .side-by-side-box-mark .dash {
+  display: inline;
+}
+
+.side-by-side-box:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+/* 4 px from the band's edge, so the pending dot's 2 px past the box stay inside the band (it clips). */
+.side-by-side-box-block-at {
+  right: 4px;
+}
+
+/* In the block's column; the block's box sits one row above (side-by-side.ts). */
+.side-by-side-box-line-at {
+  right: 4px;
+}
+
+/* DESIGN 11.7: a line box on another block's box row, at the band's left edge instead. */
+.side-by-side-box-line-at.side-by-side-box-aside {
+  right: auto;
+  left: 4px;
+}
+
+/* DESIGN 11.7: on its own block's → row, between the → (0–18 px) and the block boxes (36–52 px). */
+.side-by-side-box-line-at.side-by-side-box-aside.side-by-side-box-by-arrow {
+  left: 19px;
+}
+
+/* Not staged yet: a 6 px dot at the box's top right. */
+.side-by-side-box-pending::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vscode-editorWarning-foreground);
+  pointer-events: none;
+}
+
+/*
+ * Not staged yet: a badge in VS Code's badge colours, right after the Local column's title.
+ * No taller than the title's line, so nothing moves.
+ */
+.side-by-side-pending {
+  margin-left: 6px;
+  padding: 0 5px;
+  /* As VS Code's badges: in High Contrast the background is the page's, the border is the edge. */
+  border: 1px solid var(--vscode-contrastBorder, transparent);
+  border-radius: 11px;
+  font-size: 10px;
+  /* 12 px high with the border (the mockup), no taller than the title's text. */
+  line-height: 10px;
+  display: inline-block;
+  white-space: nowrap;
+  vertical-align: 1px;
+  color: var(--vscode-badge-foreground);
+  background: var(--vscode-badge-background);
+}
+
+/* `display` above outranks the hidden attribute's own rule: nothing pending, nothing drawn. */
+.side-by-side-pending[hidden] {
+  display: none;
+}
+
+/* `openMenu` (icons.ts): placed by `presentMenu`; the look is the shared `.ij-menu` (base.css, DESIGN §7.4). */
+.side-by-side-menu {
+  position: fixed;
+  z-index: 10;
+}

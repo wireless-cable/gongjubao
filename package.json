@@ -1,0 +1,5371 @@
+{
+  "name": "gongjubao",
+  "displayName": "%extension.displayName%",
+  "description": "%extension.description%",
+  "version": "1.0.0",
+  "publisher": "gongjubao",
+  "private": true,
+  "engines": {
+    "vscode": "^1.145.3",
+    "node": ">=22.12"
+  },
+  "categories": [
+    "SCM Providers"
+  ],
+  "keywords": [
+    "git",
+    "scm",
+    "commit graph",
+    "blame",
+    "rebase",
+    "merge",
+    "monorepo",
+    "multi-root",
+    "source control"
+  ],
+  "icon": "assets/icon.png",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wireless-cable/gongjubao.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wireless-cable/gongjubao/issues"
+  },
+  "homepage": "https://github.com/wireless-cable/gongjubao#readme",
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "workspaceContains:.git"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Read-only Git surfaces (log, history, diff, blame) work in an untrusted workspace. Every mutating command is disabled, and repository-configured hooks and core.fsmonitor helpers are never executed."
+    },
+    "virtualWorkspaces": false
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "contributes": {
+    "colors": [
+      {
+        "id": "gongjubao.graphLane1",
+        "description": "%color.gongjubao.graphLane1.description%",
+        "defaults": {
+          "dark": "charts.blue",
+          "light": "charts.blue",
+          "highContrast": "charts.blue",
+          "highContrastLight": "charts.blue"
+        }
+      },
+      {
+        "id": "gongjubao.graphLane2",
+        "description": "%color.gongjubao.graphLane2.description%",
+        "defaults": {
+          "dark": "charts.green",
+          "light": "charts.green",
+          "highContrast": "charts.green",
+          "highContrastLight": "charts.green"
+        }
+      },
+      {
+        "id": "gongjubao.graphLane3",
+        "description": "%color.gongjubao.graphLane3.description%",
+        "defaults": {
+          "dark": "charts.orange",
+          "light": "charts.orange",
+          "highContrast": "charts.orange",
+          "highContrastLight": "charts.orange"
+        }
+      },
+      {
+        "id": "gongjubao.graphLane4",
+        "description": "%color.gongjubao.graphLane4.description%",
+        "defaults": {
+          "dark": "charts.purple",
+          "light": "charts.purple",
+          "highContrast": "charts.purple",
+          "highContrastLight": "charts.purple"
+        }
+      },
+      {
+        "id": "gongjubao.graphLane5",
+        "description": "%color.gongjubao.graphLane5.description%",
+        "defaults": {
+          "dark": "charts.red",
+          "light": "charts.red",
+          "highContrast": "charts.red",
+          "highContrastLight": "charts.red"
+        }
+      },
+      {
+        "id": "gongjubao.graphLane6",
+        "description": "%color.gongjubao.graphLane6.description%",
+        "defaults": {
+          "dark": "charts.yellow",
+          "light": "charts.yellow",
+          "highContrast": "charts.yellow",
+          "highContrastLight": "charts.yellow"
+        }
+      },
+      {
+        "id": "gongjubao.blameBand1",
+        "description": "%color.gongjubao.blameBand1.description%",
+        "defaults": {
+          "dark": "#3794FF20",
+          "light": "#1A85FF1A",
+          "highContrast": "#3794FF40",
+          "highContrastLight": "#1A85FF22"
+        }
+      },
+      {
+        "id": "gongjubao.blameBand2",
+        "description": "%color.gongjubao.blameBand2.description%",
+        "defaults": {
+          "dark": "#89D18520",
+          "light": "#388A341A",
+          "highContrast": "#89D18540",
+          "highContrastLight": "#388A3422"
+        }
+      },
+      {
+        "id": "gongjubao.blameBand3",
+        "description": "%color.gongjubao.blameBand3.description%",
+        "defaults": {
+          "dark": "#D1861620",
+          "light": "#D186161A",
+          "highContrast": "#D1861640",
+          "highContrastLight": "#D1861622"
+        }
+      },
+      {
+        "id": "gongjubao.blameBand4",
+        "description": "%color.gongjubao.blameBand4.description%",
+        "defaults": {
+          "dark": "#B180D720",
+          "light": "#652D901A",
+          "highContrast": "#B180D740",
+          "highContrastLight": "#652D9022"
+        }
+      },
+      {
+        "id": "gongjubao.blameBand5",
+        "description": "%color.gongjubao.blameBand5.description%",
+        "defaults": {
+          "dark": "#F14C4C20",
+          "light": "#E514001A",
+          "highContrast": "#F14C4C40",
+          "highContrastLight": "#E5140022"
+        }
+      },
+      {
+        "id": "gongjubao.blameBand6",
+        "description": "%color.gongjubao.blameBand6.description%",
+        "defaults": {
+          "dark": "#CCA70020",
+          "light": "#BF88031A",
+          "highContrast": "#CCA70040",
+          "highContrastLight": "#BF880322"
+        }
+      },
+      {
+        "id": "gongjubao.blameRevisionBackground",
+        "description": "%color.gongjubao.blameRevisionBackground.description%",
+        "defaults": {
+          "dark": "#C586C02E",
+          "light": "#AF00DB1F",
+          "highContrast": "#C586C040",
+          "highContrastLight": "#AF00DB33"
+        }
+      },
+      {
+        "id": "gongjubao.blameAuthor1",
+        "description": "%color.gongjubao.blameAuthor1.description%",
+        "defaults": {
+          "dark": "symbolIcon.variableForeground",
+          "light": "terminal.ansiBlue",
+          "highContrast": "symbolIcon.variableForeground",
+          "highContrastLight": "textLink.foreground"
+        }
+      },
+      {
+        "id": "gongjubao.blameAuthor2",
+        "description": "%color.gongjubao.blameAuthor2.description%",
+        "defaults": {
+          "dark": "charts.green",
+          "light": "gitDecoration.renamedResourceForeground",
+          "highContrast": "terminal.ansiBrightGreen",
+          "highContrastLight": "terminal.ansiGreen"
+        }
+      },
+      {
+        "id": "gongjubao.blameAuthor3",
+        "description": "%color.gongjubao.blameAuthor3.description%",
+        "defaults": {
+          "dark": "symbolIcon.classForeground",
+          "light": "scmGraph.foreground3",
+          "highContrast": "gitDecoration.modifiedResourceForeground",
+          "highContrastLight": "editorBracketHighlight.foreground3"
+        }
+      },
+      {
+        "id": "gongjubao.blameAuthor4",
+        "description": "%color.gongjubao.blameAuthor4.description%",
+        "defaults": {
+          "dark": "debugTokenExpression.name",
+          "light": "charts.purple",
+          "highContrast": "charts.purple",
+          "highContrastLight": "charts.purple"
+        }
+      },
+      {
+        "id": "gongjubao.blameAuthor5",
+        "description": "%color.gongjubao.blameAuthor5.description%",
+        "defaults": {
+          "dark": "debugTokenExpression.error",
+          "light": "debugTokenExpression.string",
+          "highContrast": "editorError.foreground",
+          "highContrastLight": "debugTokenExpression.string"
+        }
+      },
+      {
+        "id": "gongjubao.blameAuthor6",
+        "description": "%color.gongjubao.blameAuthor6.description%",
+        "defaults": {
+          "dark": "terminal.ansiYellow",
+          "light": "list.warningForeground",
+          "highContrast": "terminal.ansiBrightYellow",
+          "highContrastLight": "charts.yellow"
+        }
+      },
+      {
+        "id": "gongjubao.readOnlyBackground",
+        "description": "%color.gongjubao.readOnlyBackground.description%",
+        "defaults": {
+          "dark": "#ffffff08",
+          "light": "#00000008",
+          "highContrast": "#00000000",
+          "highContrastLight": "#00000000"
+        }
+      },
+      {
+        "id": "gongjubao.filteredView",
+        "description": "%color.gongjubao.filteredView.description%",
+        "defaults": {
+          "dark": "charts.blue",
+          "light": "charts.blue",
+          "highContrast": "charts.blue",
+          "highContrastLight": "charts.blue"
+        }
+      },
+      {
+        "id": "gongjubao.logFilterBranch",
+        "description": "%color.gongjubao.logFilterBranch.description%",
+        "defaults": {
+          "dark": "charts.green",
+          "light": "charts.green",
+          "highContrast": "charts.green",
+          "highContrastLight": "charts.green"
+        }
+      },
+      {
+        "id": "gongjubao.logFilterUser",
+        "description": "%color.gongjubao.logFilterUser.description%",
+        "defaults": {
+          "dark": "charts.purple",
+          "light": "charts.purple",
+          "highContrast": "charts.purple",
+          "highContrastLight": "charts.purple"
+        }
+      },
+      {
+        "id": "gongjubao.logFilterDate",
+        "description": "%color.gongjubao.logFilterDate.description%",
+        "defaults": {
+          "dark": "charts.orange",
+          "light": "charts.orange",
+          "highContrast": "charts.orange",
+          "highContrastLight": "charts.orange"
+        }
+      },
+      {
+        "id": "gongjubao.logFilterPath",
+        "description": "%color.gongjubao.logFilterPath.description%",
+        "defaults": {
+          "dark": "charts.yellow",
+          "light": "charts.yellow",
+          "highContrast": "charts.yellow",
+          "highContrastLight": "charts.yellow"
+        }
+      },
+      {
+        "id": "gongjubao.logFilterText",
+        "description": "%color.gongjubao.logFilterText.description%",
+        "defaults": {
+          "dark": "terminal.ansiCyan",
+          "light": "terminal.ansiCyan",
+          "highContrast": "terminal.ansiCyan",
+          "highContrastLight": "terminal.ansiCyan"
+        }
+      },
+      {
+        "id": "gongjubao.logFilterSignature",
+        "description": "%color.gongjubao.logFilterSignature.description%",
+        "defaults": {
+          "dark": "charts.red",
+          "light": "charts.red",
+          "highContrast": "charts.red",
+          "highContrastLight": "charts.red"
+        }
+      }
+    ],
+    "configuration": [
+      {
+        "id": "gongjubao.review",
+        "title": "%configuration.review.title%",
+        "order": 1,
+        "properties": {
+          "gongjubao.reviewMode": {
+            "type": "string",
+            "enum": [
+              "none",
+              "some",
+              "all"
+            ],
+            "default": "none",
+            "scope": "machine",
+            "enumDescriptions": [
+              "%configuration.gongjubao.reviewMode.none%",
+              "%configuration.gongjubao.reviewMode.some%",
+              "%configuration.gongjubao.reviewMode.all%"
+            ],
+            "markdownDescription": "%configuration.gongjubao.reviewMode.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.repositories",
+        "title": "%configuration.repositories.title%",
+        "order": 2,
+        "properties": {
+          "gongjubao.git.path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null,
+            "scope": "machine",
+            "markdownDescription": "%configuration.gongjubao.git.path.description%"
+          },
+          "gongjubao.repositories.autoDiscover": {
+            "type": "boolean",
+            "default": true,
+            "scope": "resource",
+            "tags": [
+              "advanced"
+            ],
+            "markdownDescription": "%configuration.gongjubao.repositories.autoDiscover.description%"
+          },
+          "gongjubao.repositories.exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "**/node_modules/**"
+            ],
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.repositories.exclude.description%"
+          },
+          "gongjubao.repositories.maxDepth": {
+            "minimum": 0,
+            "type": "number",
+            "default": 6,
+            "scope": "resource",
+            "tags": [
+              "advanced"
+            ],
+            "markdownDescription": "%configuration.gongjubao.repositories.maxDepth.description%"
+          },
+          "gongjubao.repositories.maxDirectories": {
+            "minimum": 1,
+            "type": "number",
+            "default": 200000,
+            "scope": "resource",
+            "tags": [
+              "advanced"
+            ],
+            "markdownDescription": "%configuration.gongjubao.repositories.maxDirectories.description%"
+          },
+          "gongjubao.changes.groupByRepository": {
+            "type": "boolean",
+            "default": false,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.changes.groupByRepository.description%"
+          },
+          "gongjubao.scalar.backgroundMaintenance": {
+            "type": "boolean",
+            "default": true,
+            "scope": "machine",
+            "markdownDescription": "%configuration.gongjubao.scalar.backgroundMaintenance.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.commit",
+        "title": "%configuration.commit.title%",
+        "order": 3,
+        "properties": {
+          "gongjubao.warnAboutCrlf": {
+            "type": "boolean",
+            "default": true,
+            "scope": "resource",
+            "tags": [
+              "advanced"
+            ],
+            "markdownDescription": "%configuration.gongjubao.warnAboutCrlf.description%"
+          },
+          "gongjubao.warnAboutDetachedHead": {
+            "type": "boolean",
+            "default": true,
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.warnAboutDetachedHead.description%"
+          },
+          "gongjubao.warnAboutLargeFilesMb": {
+            "minimum": 1,
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": 50,
+            "scope": "resource",
+            "tags": [
+              "advanced"
+            ],
+            "markdownDescription": "%configuration.gongjubao.warnAboutLargeFilesMb.description%"
+          },
+          "gongjubao.warnAboutBadFileNames": {
+            "type": "boolean",
+            "default": true,
+            "scope": "resource",
+            "tags": [
+              "advanced"
+            ],
+            "markdownDescription": "%configuration.gongjubao.warnAboutBadFileNames.description%"
+          },
+          "gongjubao.signOffCommits": {
+            "type": "boolean",
+            "default": false,
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.signOffCommits.description%"
+          },
+          "gongjubao.commitMessagePrompt": {
+            "type": "string",
+            "default": "",
+            "scope": "application",
+            "editPresentation": "multilineText",
+            "markdownDescription": "%configuration.gongjubao.commitMessagePrompt.description%"
+          },
+          "gongjubao.runGitHooks": {
+            "type": "boolean",
+            "default": true,
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.runGitHooks.description%"
+          },
+          "gongjubao.openGitWithCommit": {
+            "type": "boolean",
+            "default": true,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.openGitWithCommit.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.push",
+        "title": "%configuration.push.title%",
+        "order": 4,
+        "properties": {
+          "gongjubao.updateMethod": {
+            "type": "string",
+            "enum": [
+              "merge",
+              "rebase",
+              "branchDefault"
+            ],
+            "enumDescriptions": [
+              "%configuration.gongjubao.updateMethod.enumDescriptions.0%",
+              "%configuration.gongjubao.updateMethod.enumDescriptions.1%",
+              "%configuration.gongjubao.updateMethod.enumDescriptions.2%"
+            ],
+            "default": "branchDefault",
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.updateMethod.description%"
+          },
+          "gongjubao.pullDefault": {
+            "type": "string",
+            "enum": [
+              "rebaseAutostash",
+              "branchDefault"
+            ],
+            "enumDescriptions": [
+              "%configuration.gongjubao.pullDefault.rebaseAutostash%",
+              "%configuration.gongjubao.pullDefault.branchDefault%"
+            ],
+            "default": "rebaseAutostash",
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.pullDefault.description%"
+          },
+          "gongjubao.protectedBranches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "main",
+              "master",
+              "release/*"
+            ],
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.protectedBranches.description%"
+          },
+          "gongjubao.useSafeForcePush": {
+            "type": "boolean",
+            "default": true,
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.useSafeForcePush.description%"
+          },
+          "gongjubao.commitAndPush.pushDialog": {
+            "type": "string",
+            "enum": [
+              "always",
+              "protectedOnly",
+              "never"
+            ],
+            "enumDescriptions": [
+              "%configuration.gongjubao.commitAndPush.pushDialog.always%",
+              "%configuration.gongjubao.commitAndPush.pushDialog.protectedOnly%",
+              "%configuration.gongjubao.commitAndPush.pushDialog.never%"
+            ],
+            "default": "always",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.commitAndPush.pushDialog.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.fetch",
+        "title": "%configuration.fetch.title%",
+        "order": 5,
+        "properties": {
+          "gongjubao.autoFetch.intervalSeconds": {
+            "type": "number",
+            "default": 3600,
+            "minimum": 0,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.autoFetch.intervalSeconds.description%"
+          },
+          "gongjubao.parallelSyncJobs": {
+            "type": "integer",
+            "default": 4,
+            "minimum": 1,
+            "maximum": 16,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.parallelSyncJobs.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.branches",
+        "title": "%configuration.branches.title%",
+        "order": 6,
+        "properties": {
+          "gongjubao.cherryPick.addSuffix": {
+            "type": "string",
+            "enum": [
+              "protectedBranches",
+              "always",
+              "never"
+            ],
+            "enumDescriptions": [
+              "%configuration.gongjubao.cherryPick.addSuffix.enumDescriptions.0%",
+              "%configuration.gongjubao.cherryPick.addSuffix.enumDescriptions.1%",
+              "%configuration.gongjubao.cherryPick.addSuffix.enumDescriptions.2%"
+            ],
+            "default": "protectedBranches",
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.cherryPick.addSuffix.description%"
+          },
+          "gongjubao.confirmDropCommits": {
+            "type": "boolean",
+            "default": true,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.confirmDropCommits.description%"
+          },
+          "gongjubao.branchOperationsOnAllRoots": {
+            "type": "boolean",
+            "default": false,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.branchOperationsOnAllRoots.description%"
+          },
+          "gongjubao.branches.groupByPrefix": {
+            "type": "boolean",
+            "default": true,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.branches.groupByPrefix.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.log",
+        "title": "%configuration.log.title%",
+        "order": 7,
+        "properties": {
+          "gongjubao.log.initialPageSize": {
+            "minimum": 1,
+            "type": "number",
+            "default": 1000,
+            "scope": "window",
+            "tags": [
+              "advanced"
+            ],
+            "markdownDescription": "%configuration.gongjubao.log.initialPageSize.description%"
+          },
+          "gongjubao.log.dateFormat": {
+            "type": "string",
+            "enum": [
+              "absolute",
+              "relative"
+            ],
+            "default": "absolute",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.dateFormat.description%"
+          },
+          "gongjubao.signatures.allowedSigners": {
+            "restricted": true,
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "%configuration.gongjubao.signatures.allowedSigners.description%"
+          },
+          "gongjubao.signatures.gpgKeyFiles": {
+            "restricted": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "default": [],
+            "scope": "machine",
+            "markdownDescription": "%configuration.gongjubao.signatures.gpgKeyFiles.description%"
+          },
+          "gongjubao.log.hostVerification": {
+            "restricted": true,
+            "type": "string",
+            "enum": [
+              "off",
+              "github"
+            ],
+            "enumDescriptions": [
+              "%configuration.gongjubao.log.hostVerification.off%",
+              "%configuration.gongjubao.log.hostVerification.github%"
+            ],
+            "default": "off",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.hostVerification.description%"
+          },
+          "gongjubao.log.commitGraph": {
+            "type": "string",
+            "enum": [
+              "off",
+              "ask",
+              "on"
+            ],
+            "enumDescriptions": [
+              "%configuration.gongjubao.log.commitGraph.off%",
+              "%configuration.gongjubao.log.commitGraph.ask%",
+              "%configuration.gongjubao.log.commitGraph.on%"
+            ],
+            "default": "ask",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.commitGraph.description%"
+          },
+          "gongjubao.log.indexing.enabled": {
+            "type": "boolean",
+            "default": true,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.indexing.enabled.description%"
+          },
+          "gongjubao.log.indexing.maxCommits": {
+            "minimum": 0,
+            "type": "number",
+            "default": 500000,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.indexing.maxCommits.description%"
+          },
+          "gongjubao.log.compactReferences": {
+            "type": "boolean",
+            "default": true,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.compactReferences.description%"
+          },
+          "gongjubao.log.showAgentCheckpoints": {
+            "type": "boolean",
+            "default": false,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.showAgentCheckpoints.description%"
+          },
+          "gongjubao.log.showTagNames": {
+            "type": "boolean",
+            "default": true,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.showTagNames.description%"
+          },
+          "gongjubao.log.compactGraph": {
+            "type": "boolean",
+            "default": true,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.compactGraph.description%"
+          },
+          "gongjubao.log.collapseLinearBranches": {
+            "type": "boolean",
+            "default": false,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.collapseLinearBranches.description%"
+          },
+          "gongjubao.preferCommitDate": {
+            "type": "boolean",
+            "default": false,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.preferCommitDate.description%"
+          },
+          "gongjubao.log.signatureTint": {
+            "type": "boolean",
+            "default": false,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.signatureTint.description%"
+          },
+          "gongjubao.log.diffPreview.location": {
+            "type": "string",
+            "enum": [
+              "right",
+              "bottom",
+              "off"
+            ],
+            "default": "right",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.diffPreview.location.description%"
+          },
+          "gongjubao.log.hiddenColumns": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "author",
+                "date",
+                "hash"
+              ]
+            },
+            "default": [],
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.hiddenColumns.description%"
+          },
+          "gongjubao.log.groupChangedFiles": {
+            "type": "string",
+            "enum": [
+              "directory",
+              "flat"
+            ],
+            "default": "directory",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.log.groupChangedFiles.description%"
+          },
+          "gongjubao.log.issuePattern": {
+            "restricted": true,
+            "type": "string",
+            "default": "",
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.log.issuePattern.description%"
+          },
+          "gongjubao.log.issueUrl": {
+            "restricted": true,
+            "type": "string",
+            "default": "",
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.log.issueUrl.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.history",
+        "title": "%configuration.history.title%",
+        "order": 8,
+        "properties": {
+          "gongjubao.history.rangeWarningThreshold": {
+            "minimum": 0,
+            "type": "number",
+            "default": 1000,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.history.rangeWarningThreshold.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.openOnRemote",
+        "title": "%configuration.openOnRemote.title%",
+        "order": 9,
+        "properties": {
+          "gongjubao.openOnRemote.hosts": {
+            "restricted": true,
+            "type": "object",
+            "default": {},
+            "scope": "resource",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "bitbucketServer",
+                "bitbucketCloud",
+                "github",
+                "gitlab",
+                "azureDevOps",
+                "gitea"
+              ]
+            },
+            "markdownDescription": "%configuration.gongjubao.openOnRemote.hosts.description%"
+          },
+          "gongjubao.openOnRemote.template": {
+            "restricted": true,
+            "type": "string",
+            "default": "",
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.openOnRemote.template.description%"
+          },
+          "gongjubao.openOnRemote.commitTemplate": {
+            "restricted": true,
+            "type": "string",
+            "default": "",
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.openOnRemote.commitTemplate.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.blame",
+        "title": "%configuration.blame.title%",
+        "order": 10,
+        "properties": {
+          "gongjubao.blame.colorMode": {
+            "type": "string",
+            "enum": [
+              "order",
+              "author",
+              "hide"
+            ],
+            "default": "author",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.blame.colorMode.description%"
+          },
+          "gongjubao.blame.presentation": {
+            "type": "string",
+            "enum": [
+              "column",
+              "pane",
+              "currentLine"
+            ],
+            "enumDescriptions": [
+              "%configuration.gongjubao.blame.presentation.column%",
+              "%configuration.gongjubao.blame.presentation.pane%",
+              "%configuration.gongjubao.blame.presentation.currentLine%"
+            ],
+            "default": "column",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.blame.presentation.description%"
+          },
+          "gongjubao.blame.nameFormat": {
+            "type": "string",
+            "enum": [
+              "full",
+              "first",
+              "last",
+              "initials",
+              "email"
+            ],
+            "default": "full",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.blame.nameFormat.description%"
+          },
+          "gongjubao.blame.ignoreWhitespace": {
+            "type": "boolean",
+            "default": false,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.blame.ignoreWhitespace.description%"
+          },
+          "gongjubao.blame.detectMoves": {
+            "type": "string",
+            "enum": [
+              "off",
+              "withinFile",
+              "acrossFiles"
+            ],
+            "enumDescriptions": [
+              "%configuration.gongjubao.blame.detectMoves.off%",
+              "%configuration.gongjubao.blame.detectMoves.withinFile%",
+              "%configuration.gongjubao.blame.detectMoves.acrossFiles%"
+            ],
+            "default": "off",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.blame.detectMoves.description%"
+          },
+          "gongjubao.blame.showHash": {
+            "type": "boolean",
+            "default": false,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.blame.showHash.description%"
+          },
+          "gongjubao.blame.showTime": {
+            "type": "boolean",
+            "default": false,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.blame.showTime.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.diff",
+        "title": "%configuration.diff.title%",
+        "order": 11,
+        "properties": {
+          "gongjubao.diff.stageLineLens": {
+            "type": "boolean",
+            "default": true,
+            "scope": "resource",
+            "markdownDescription": "%configuration.gongjubao.diff.stageLineLens.description%"
+          },
+          "gongjubao.diff.ignorePolicy": {
+            "type": "string",
+            "enum": [
+              "none",
+              "trim",
+              "whitespace",
+              "whitespaceAndEmptyLines"
+            ],
+            "default": "none",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.diff.ignorePolicy.description%"
+          },
+          "gongjubao.diff.showBlame": {
+            "type": "boolean",
+            "default": false,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.diff.showBlame.description%"
+          },
+          "gongjubao.diff.threeWayViewer": {
+            "type": "string",
+            "enum": [
+              "webview",
+              "external"
+            ],
+            "default": "webview",
+            "scope": "machine",
+            "markdownDescription": "%configuration.gongjubao.diff.threeWayViewer.description%"
+          },
+          "gongjubao.diff.viewer": {
+            "type": "string",
+            "enum": [
+              "side-by-side",
+              "native"
+            ],
+            "enumDescriptions": [
+              "%configuration.gongjubao.diff.viewer.side-by-side%",
+              "%configuration.gongjubao.diff.viewer.native%"
+            ],
+            "default": "side-by-side",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.diff.viewer.description%"
+          },
+          "gongjubao.diff.everywhere": {
+            "type": "boolean",
+            "default": true,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.diff.everywhere.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.merge",
+        "title": "%configuration.merge.title%",
+        "order": 12,
+        "properties": {
+          "gongjubao.merge.everywhere": {
+            "type": "boolean",
+            "default": true,
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.merge.everywhere.description%"
+          },
+          "gongjubao.merge.incomingSide": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right"
+            ],
+            "enumDescriptions": [
+              "%configuration.gongjubao.merge.incomingSide.left%",
+              "%configuration.gongjubao.merge.incomingSide.right%"
+            ],
+            "default": "right",
+            "scope": "window",
+            "markdownDescription": "%configuration.gongjubao.merge.incomingSide.description%"
+          }
+        }
+      },
+      {
+        "id": "gongjubao.externalTools",
+        "title": "%configuration.externalTools.title%",
+        "order": 13,
+        "properties": {
+          "gongjubao.externalTools.diff": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "default": [],
+            "scope": "machine",
+            "markdownDescription": "%configuration.gongjubao.externalTools.diff.description%"
+          },
+          "gongjubao.externalTools.merge": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "default": [],
+            "scope": "machine",
+            "markdownDescription": "%configuration.gongjubao.externalTools.merge.description%"
+          }
+        }
+      }
+    ],
+    "configurationDefaults": {
+      "[git-commit]": {
+        "files.trimTrailingWhitespace": false,
+        "files.trimFinalNewlines": false,
+        "files.insertFinalNewline": false,
+        "editor.formatOnSave": false,
+        "editor.quickSuggestions": {
+          "other": "off",
+          "comments": "off",
+          "strings": "off"
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "gongjubao.showGitPanel",
+        "title": "%command.gongjubao.showGitPanel.title%",
+        "category": "%command.gongjubao.showGitPanel.category%"
+      },
+      {
+        "command": "gongjubao.showCommitView",
+        "title": "%command.gongjubao.showCommitView.title%",
+        "category": "%command.gongjubao.showCommitView.category%"
+      },
+      {
+        "command": "gongjubao.toggleIgnoredFiles",
+        "title": "%command.gongjubao.toggleIgnoredFiles.title%",
+        "category": "%command.gongjubao.toggleIgnoredFiles.category%"
+      },
+      {
+        "command": "gongjubao.hideIgnoredFiles",
+        "title": "%command.gongjubao.hideIgnoredFiles.title%",
+        "category": "%command.gongjubao.toggleIgnoredFiles.category%"
+      },
+      {
+        "command": "gongjubao.toggleFlattenTree",
+        "title": "%command.gongjubao.toggleFlattenTree.title%",
+        "category": "%command.gongjubao.toggleFlattenTree.category%"
+      },
+      {
+        "command": "gongjubao.viewAsTree",
+        "title": "%command.gongjubao.viewAsTree.title%",
+        "category": "%command.gongjubao.toggleFlattenTree.category%"
+      },
+      {
+        "command": "gongjubao.openSettings",
+        "title": "%command.gongjubao.openSettings.title%",
+        "category": "%command.gongjubao.openSettings.category%"
+      },
+      {
+        "command": "gongjubao.openComparedFile",
+        "title": "%command.gongjubao.openComparedFile.title%",
+        "category": "%command.gongjubao.openComparedFile.category%"
+      },
+      {
+        "command": "gongjubao.closeComparison",
+        "title": "%command.gongjubao.closeComparison.title%",
+        "category": "%command.gongjubao.closeComparison.category%",
+        "icon": "$(close)"
+      },
+      {
+        "command": "gongjubao.compare.changeRef",
+        "title": "%command.gongjubao.compare.changeRef.title%",
+        "category": "%command.gongjubao.compare.changeRef.category%",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "gongjubao.compare.widen",
+        "title": "%command.gongjubao.compare.widen.title%",
+        "category": "%command.gongjubao.compare.widen.category%"
+      },
+      {
+        "command": "gongjubao.compare.closeAll",
+        "title": "%command.gongjubao.compare.closeAll.title%",
+        "category": "%command.gongjubao.compare.closeAll.category%",
+        "icon": "$(close-all)"
+      },
+      {
+        "command": "gongjubao.compare.collapseAll",
+        "title": "%command.gongjubao.compare.collapseAll.title%",
+        "category": "%command.gongjubao.compare.collapseAll.category%",
+        "icon": "$(collapse-all)"
+      },
+      {
+        "command": "gongjubao.compare.viewAsList",
+        "title": "%command.gongjubao.compare.viewAsList.title%",
+        "category": "%command.gongjubao.compare.viewAsList.category%"
+      },
+      {
+        "command": "gongjubao.compare.viewAsTree",
+        "title": "%command.gongjubao.compare.viewAsTree.title%",
+        "category": "%command.gongjubao.compare.viewAsTree.category%"
+      },
+      {
+        "command": "gongjubao.stage",
+        "title": "%command.gongjubao.stage.title%",
+        "category": "%command.gongjubao.stage.category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "gongjubao.unstage",
+        "title": "%command.gongjubao.unstage.title%",
+        "category": "%command.gongjubao.unstage.category%",
+        "icon": "$(remove)"
+      },
+      {
+        "command": "gongjubao.stashRow",
+        "title": "%command.gongjubao.stashRow.title%",
+        "category": "%command.gongjubao.stashRow.category%",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "gongjubao.deleteUntracked",
+        "title": "%command.gongjubao.deleteUntracked.title%",
+        "category": "%command.gongjubao.deleteUntracked.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "gongjubao.stashAll",
+        "title": "%command.gongjubao.stashAll.title%",
+        "category": "%command.gongjubao.stashAll.category%",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "gongjubao.hideFromChanges",
+        "title": "%command.gongjubao.hideFromChanges.title%",
+        "category": "%command.gongjubao.hideFromChanges.category%",
+        "icon": "$(eye-closed)"
+      },
+      {
+        "command": "gongjubao.hiddenChanges",
+        "title": "%command.gongjubao.hiddenChanges.title%",
+        "category": "%command.gongjubao.hiddenChanges.category%",
+        "icon": "$(eye-closed)"
+      },
+      {
+        "command": "gongjubao.refreshChanges",
+        "title": "%command.gongjubao.refreshChanges.title%",
+        "category": "%command.gongjubao.refreshChanges.category%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gongjubao.stageAll",
+        "title": "%command.gongjubao.stageAll.title%",
+        "category": "%command.gongjubao.stageAll.category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "gongjubao.stageAllTracked",
+        "title": "%command.gongjubao.stageAllTracked.title%",
+        "category": "%command.gongjubao.stageAllTracked.category%"
+      },
+      {
+        "command": "gongjubao.compareThreeVersions",
+        "title": "%command.gongjubao.compareThreeVersions.title%",
+        "category": "%command.gongjubao.compareThreeVersions.category%"
+      },
+      {
+        "command": "gongjubao.showStagedVersion",
+        "title": "%command.gongjubao.showStagedVersion.title%",
+        "category": "%command.gongjubao.showStagedVersion.category%"
+      },
+      {
+        "command": "gongjubao.showLocalVersion",
+        "title": "%command.gongjubao.showLocalVersion.title%",
+        "category": "%command.gongjubao.showLocalVersion.category%"
+      },
+      {
+        "command": "gongjubao.compareWithStaged",
+        "title": "%command.gongjubao.compareWithStaged.title%",
+        "category": "%command.gongjubao.compareWithStaged.category%"
+      },
+      {
+        "command": "gongjubao.compareStagedWithHead",
+        "title": "%command.gongjubao.compareStagedWithHead.title%",
+        "category": "%command.gongjubao.compareStagedWithHead.category%"
+      },
+      {
+        "command": "gongjubao.compareStagedWithLocal",
+        "title": "%command.gongjubao.compareStagedWithLocal.title%",
+        "category": "%command.gongjubao.compareStagedWithLocal.category%"
+      },
+      {
+        "command": "gongjubao.compareWithCurrent",
+        "title": "%command.gongjubao.compareWithCurrent.title%",
+        "category": "%command.gongjubao.compareWithCurrent.category%"
+      },
+      {
+        "command": "gongjubao.checkoutAndRebase",
+        "title": "%command.gongjubao.checkoutAndRebase.title%",
+        "category": "%command.gongjubao.checkoutAndRebase.category%"
+      },
+      {
+        "command": "gongjubao.showDiffWithWorkingTree",
+        "title": "%command.gongjubao.showDiffWithWorkingTree.title%",
+        "category": "%command.gongjubao.showDiffWithWorkingTree.category%"
+      },
+      {
+        "command": "gongjubao.rebaseOnto",
+        "title": "%command.gongjubao.rebaseOnto.title%",
+        "category": "%command.gongjubao.rebaseOnto.category%"
+      },
+      {
+        "command": "gongjubao.mergeIntoCurrent",
+        "title": "%command.gongjubao.mergeIntoCurrent.title%",
+        "category": "%command.gongjubao.mergeIntoCurrent.category%"
+      },
+      {
+        "command": "gongjubao.update",
+        "title": "%command.gongjubao.update.title%",
+        "category": "%command.gongjubao.update.category%"
+      },
+      {
+        "command": "gongjubao.renameBranch",
+        "title": "%command.gongjubao.renameBranch.title%",
+        "category": "%command.gongjubao.renameBranch.category%"
+      },
+      {
+        "command": "gongjubao.deleteBranch",
+        "title": "%command.gongjubao.deleteBranch.title%",
+        "category": "%command.gongjubao.deleteBranch.category%"
+      },
+      {
+        "command": "gongjubao.deleteRemoteBranch",
+        "title": "%command.gongjubao.deleteRemoteBranch.title%",
+        "category": "%command.gongjubao.deleteRemoteBranch.category%"
+      },
+      {
+        "command": "gongjubao.deleteTag",
+        "title": "%command.gongjubao.deleteTag.title%",
+        "category": "%command.gongjubao.deleteTag.category%"
+      },
+      {
+        "command": "gongjubao.pushTag",
+        "title": "%command.gongjubao.pushTag.title%",
+        "category": "%command.gongjubao.pushTag.category%"
+      },
+      {
+        "command": "gongjubao.pushUpToCommit",
+        "title": "%command.gongjubao.pushUpToCommit.title%",
+        "category": "%command.gongjubao.pushUpToCommit.category%"
+      },
+      {
+        "command": "gongjubao.addCommitsToRemoteBranch",
+        "title": "%command.gongjubao.addCommitsToRemoteBranch.title%",
+        "category": "%command.gongjubao.addCommitsToRemoteBranch.category%"
+      },
+      {
+        "command": "gongjubao.showBranches",
+        "title": "%command.gongjubao.showBranches.title%",
+        "category": "%command.gongjubao.showBranches.category%",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "gongjubao.showOperationActions",
+        "title": "%command.gongjubao.showOperationActions.title%",
+        "category": "%command.gongjubao.showOperationActions.category%"
+      },
+      {
+        "command": "gongjubao.setRepositoryScope",
+        "title": "%command.gongjubao.setRepositoryScope.title%",
+        "category": "%command.gongjubao.setRepositoryScope.category%"
+      },
+      {
+        "command": "gongjubao.disableBuiltInGit",
+        "title": "%command.gongjubao.disableBuiltInGit.title%",
+        "category": "%command.gongjubao.disableBuiltInGit.category%"
+      },
+      {
+        "command": "gongjubao.unshallowRepository",
+        "title": "%command.gongjubao.unshallowRepository.title%",
+        "category": "%command.gongjubao.unshallowRepository.category%"
+      },
+      {
+        "command": "gongjubao.scalarRegister",
+        "title": "%command.gongjubao.scalarRegister.title%",
+        "category": "%command.gongjubao.scalarRegister.category%"
+      },
+      {
+        "command": "gongjubao.scalarUnregister",
+        "title": "%command.gongjubao.scalarUnregister.title%",
+        "category": "%command.gongjubao.scalarUnregister.category%"
+      },
+      {
+        "command": "gongjubao.scalarReconfigure",
+        "title": "%command.gongjubao.scalarReconfigure.title%",
+        "category": "%command.gongjubao.scalarReconfigure.category%"
+      },
+      {
+        "command": "gongjubao.scalarRun",
+        "title": "%command.gongjubao.scalarRun.title%",
+        "category": "%command.gongjubao.scalarRun.category%"
+      },
+      {
+        "command": "gongjubao.scalarClone",
+        "title": "%command.gongjubao.scalarClone.title%",
+        "category": "%command.gongjubao.scalarClone.category%"
+      },
+      {
+        "command": "gongjubao.initRepository",
+        "title": "%command.gongjubao.initRepository.title%",
+        "category": "%command.gongjubao.initRepository.category%"
+      },
+      {
+        "command": "gongjubao.cloneRepository",
+        "title": "%command.gongjubao.cloneRepository.title%",
+        "category": "%command.gongjubao.cloneRepository.category%"
+      },
+      {
+        "command": "gongjubao.showConsole",
+        "title": "%command.gongjubao.showConsole.title%",
+        "category": "%command.gongjubao.showConsole.category%"
+      },
+      {
+        "command": "gongjubao.setReviewMode",
+        "title": "%command.gongjubao.setReviewMode.title%",
+        "category": "%command.gongjubao.setReviewMode.category%"
+      },
+      {
+        "command": "gongjubao.dumpDiagnostics",
+        "title": "%command.gongjubao.dumpDiagnostics.title%",
+        "category": "%command.gongjubao.dumpDiagnostics.category%"
+      },
+      {
+        "command": "gongjubao.clearConsole",
+        "title": "%command.gongjubao.clearConsole.title%",
+        "category": "%command.gongjubao.clearConsole.category%"
+      },
+      {
+        "command": "gongjubao.copyConsole",
+        "title": "%command.gongjubao.copyConsole.title%",
+        "category": "%command.gongjubao.copyConsole.category%"
+      },
+      {
+        "command": "gongjubao.showDiff",
+        "title": "%command.gongjubao.showDiff.title%",
+        "category": "%command.gongjubao.showDiff.category%"
+      },
+      {
+        "command": "gongjubao.compareWithBranch",
+        "title": "%command.gongjubao.compareWithBranch.title%",
+        "category": "%command.gongjubao.compareWithBranch.category%"
+      },
+      {
+        "command": "gongjubao.compareWithRemote",
+        "title": "%command.gongjubao.compareWithRemote.title%",
+        "category": "%command.gongjubao.compareWithRemote.category%",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "gongjubao.compareWithRevision",
+        "title": "%command.gongjubao.compareWithRevision.title%",
+        "category": "%command.gongjubao.compareWithRevision.category%"
+      },
+      {
+        "command": "gongjubao.compareWithLatest",
+        "title": "%command.gongjubao.compareWithLatest.title%",
+        "category": "%command.gongjubao.compareWithLatest.category%"
+      },
+      {
+        "command": "gongjubao.compareWithLocal",
+        "title": "%command.gongjubao.compareWithLocal.title%",
+        "category": "%command.gongjubao.compareWithLocal.category%"
+      },
+      {
+        "command": "gongjubao.compareBeforeWithLocal",
+        "title": "%command.gongjubao.compareBeforeWithLocal.title%",
+        "category": "%command.gongjubao.compareBeforeWithLocal.category%"
+      },
+      {
+        "command": "gongjubao.compareVersions",
+        "title": "%command.gongjubao.compareVersions.title%",
+        "category": "%command.gongjubao.compareVersions.category%"
+      },
+      {
+        "command": "gongjubao.showDiffInNewWindow",
+        "title": "%command.gongjubao.showDiffInNewWindow.title%",
+        "category": "%command.gongjubao.showDiffInNewWindow.category%"
+      },
+      {
+        "command": "gongjubao.compareWithClipboard",
+        "title": "%command.gongjubao.compareWithClipboard.title%",
+        "category": "%command.gongjubao.compareWithClipboard.category%"
+      },
+      {
+        "command": "gongjubao.stageSelectedRanges",
+        "title": "%command.gongjubao.stageSelectedRanges.title%",
+        "category": "%command.gongjubao.stageSelectedRanges.category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "gongjubao.unstageChange",
+        "title": "%command.gongjubao.unstageChange.title%",
+        "category": "%command.gongjubao.unstageChange.category%",
+        "icon": "$(remove)"
+      },
+      {
+        "command": "gongjubao.stageChange",
+        "title": "%command.gongjubao.stageChange.title%",
+        "category": "%command.gongjubao.stageChange.category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "gongjubao.openCommitMessage",
+        "title": "%command.gongjubao.openCommitMessage.title%",
+        "category": "%command.gongjubao.openCommitMessage.category%",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "gongjubao.insertMessageFromHistory",
+        "title": "%command.gongjubao.insertMessageFromHistory.title%",
+        "category": "%command.gongjubao.insertMessageFromHistory.category%"
+      },
+      {
+        "command": "gongjubao.toggleSignOff",
+        "title": "%command.gongjubao.toggleSignOff.title%",
+        "category": "%command.gongjubao.toggleSignOff.category%"
+      },
+      {
+        "command": "gongjubao.removeSignOff",
+        "title": "%command.gongjubao.removeSignOff.title%",
+        "category": "%command.gongjubao.toggleSignOff.category%"
+      },
+      {
+        "command": "gongjubao.toggleAmend",
+        "title": "%command.gongjubao.toggleAmend.title%",
+        "category": "%command.gongjubao.toggleAmend.category%"
+      },
+      {
+        "command": "gongjubao.stopAmending",
+        "title": "%command.gongjubao.stopAmending.title%",
+        "category": "%command.gongjubao.toggleAmend.category%"
+      },
+      {
+        "command": "gongjubao.showSigningStatus",
+        "title": "%command.gongjubao.showSigningStatus.title%",
+        "category": "%command.gongjubao.showSigningStatus.category%"
+      },
+      {
+        "command": "gongjubao.commit",
+        "title": "%command.gongjubao.commit.title%",
+        "category": "%command.gongjubao.commit.category%",
+        "icon": "$(check)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "gongjubao.commitAndPush",
+        "title": "%command.gongjubao.commitAndPush.title%",
+        "category": "%command.gongjubao.commitAndPush.category%",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "gongjubao.commitAndForcePush",
+        "title": "%command.gongjubao.commitAndForcePush.title%",
+        "category": "%command.gongjubao.commitAndForcePush.category%",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "gongjubao.generateCommitMessage",
+        "title": "%command.gongjubao.generateCommitMessage.title%",
+        "category": "%command.gongjubao.generateCommitMessage.category%",
+        "icon": "$(sparkle)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "gongjubao.selectCommitMessageModel",
+        "title": "%command.gongjubao.selectCommitMessageModel.title%",
+        "category": "%command.gongjubao.selectCommitMessageModel.category%"
+      },
+      {
+        "command": "gongjubao.commitEmpty",
+        "title": "%command.gongjubao.commitEmpty.title%",
+        "category": "%command.gongjubao.commitEmpty.category%",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "gongjubao.commitNoVerify",
+        "title": "%command.gongjubao.commitNoVerify.title%",
+        "category": "%command.gongjubao.commitNoVerify.category%",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "gongjubao.rollback",
+        "title": "%command.gongjubao.rollback.title%",
+        "category": "%command.gongjubao.rollback.category%",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "gongjubao.nextChange",
+        "title": "%command.gongjubao.nextChange.title%",
+        "category": "%command.gongjubao.nextChange.category%"
+      },
+      {
+        "command": "gongjubao.previousChange",
+        "title": "%command.gongjubao.previousChange.title%",
+        "category": "%command.gongjubao.previousChange.category%"
+      },
+      {
+        "command": "gongjubao.rollbackChange",
+        "title": "%command.gongjubao.rollbackChange.title%",
+        "category": "%command.gongjubao.rollbackChange.category%",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "gongjubao.showDiffForChange",
+        "title": "%command.gongjubao.showDiffForChange.title%",
+        "category": "%command.gongjubao.showDiffForChange.category%"
+      },
+      {
+        "command": "gongjubao.copyPreviousContent",
+        "title": "%command.gongjubao.copyPreviousContent.title%",
+        "category": "%command.gongjubao.copyPreviousContent.category%"
+      },
+      {
+        "command": "gongjubao.addToGitignore",
+        "title": "%command.gongjubao.addToGitignore.title%",
+        "category": "%command.gongjubao.addToGitignore.category%"
+      },
+      {
+        "command": "gongjubao.addToExclude",
+        "title": "%command.gongjubao.addToExclude.title%",
+        "category": "%command.gongjubao.addToExclude.category%"
+      },
+      {
+        "command": "gongjubao.fetch",
+        "title": "%command.gongjubao.fetch.title%",
+        "category": "%command.gongjubao.fetch.category%",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "gongjubao.fetchAllRemotes",
+        "title": "%command.gongjubao.fetchAllRemotes.title%",
+        "category": "%command.gongjubao.fetchAllRemotes.category%"
+      },
+      {
+        "command": "gongjubao.pull",
+        "title": "%command.gongjubao.pull.title%",
+        "category": "%command.gongjubao.pull.category%",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "gongjubao.pullAll",
+        "title": "%command.gongjubao.pullAll.title%",
+        "category": "%command.gongjubao.pullAll.category%"
+      },
+      {
+        "command": "gongjubao.continuePullRebase",
+        "title": "%command.gongjubao.continuePullRebase.title%",
+        "category": "%command.gongjubao.continuePullRebase.category%"
+      },
+      {
+        "command": "gongjubao.cancelPullRebase",
+        "title": "%command.gongjubao.cancelPullRebase.title%",
+        "category": "%command.gongjubao.cancelPullRebase.category%"
+      },
+      {
+        "command": "gongjubao.updateProject",
+        "title": "%command.gongjubao.updateProject.title%",
+        "category": "%command.gongjubao.updateProject.category%",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "gongjubao.push",
+        "title": "%command.gongjubao.push.title%",
+        "category": "%command.gongjubao.push.category%",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "gongjubao.forcePush",
+        "title": "%command.gongjubao.forcePush.title%",
+        "category": "%command.gongjubao.forcePush.category%"
+      },
+      {
+        "command": "gongjubao.createBranch",
+        "title": "%command.gongjubao.createBranch.title%",
+        "category": "%command.gongjubao.createBranch.category%"
+      },
+      {
+        "command": "gongjubao.checkoutRevision",
+        "title": "%command.gongjubao.checkoutRevision.title%",
+        "category": "%command.gongjubao.checkoutRevision.category%"
+      },
+      {
+        "command": "gongjubao.switchBranch",
+        "title": "%command.gongjubao.switchBranch.title%",
+        "category": "%command.gongjubao.switchBranch.category%",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "gongjubao.resetLayout",
+        "title": "%command.gongjubao.resetLayout.title%",
+        "category": "%command.gongjubao.resetLayout.category%"
+      },
+      {
+        "command": "gongjubao.recoverCommits",
+        "title": "%command.gongjubao.recoverCommits.title%",
+        "category": "%command.gongjubao.recoverCommits.category%"
+      },
+      {
+        "command": "gongjubao.checkoutBranch",
+        "title": "%command.gongjubao.checkoutBranch.title%",
+        "category": "%command.gongjubao.checkoutBranch.category%"
+      },
+      {
+        "command": "gongjubao.createTag",
+        "title": "%command.gongjubao.createTag.title%",
+        "category": "%command.gongjubao.createTag.category%"
+      },
+      {
+        "command": "gongjubao.manageTags",
+        "title": "%command.gongjubao.manageTags.title%",
+        "category": "%command.gongjubao.manageTags.category%"
+      },
+      {
+        "command": "gongjubao.manageRemotes",
+        "title": "%command.gongjubao.manageRemotes.title%",
+        "category": "%command.gongjubao.manageRemotes.category%"
+      },
+      {
+        "command": "gongjubao.pruneRemote",
+        "title": "%command.gongjubao.pruneRemote.title%",
+        "category": "%command.gongjubao.pruneRemote.category%"
+      },
+      {
+        "command": "gongjubao.createWorktree",
+        "title": "%command.gongjubao.createWorktree.title%",
+        "category": "%command.gongjubao.createWorktree.category%",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "gongjubao.deleteMergedBranches",
+        "title": "%command.gongjubao.deleteMergedBranches.title%",
+        "category": "%command.gongjubao.deleteMergedBranches.category%"
+      },
+      {
+        "command": "gongjubao.pruneWorktrees",
+        "title": "%command.gongjubao.pruneWorktrees.title%",
+        "category": "%command.gongjubao.pruneWorktrees.category%"
+      },
+      {
+        "command": "gongjubao.refreshWorktrees",
+        "title": "%command.gongjubao.refreshWorktrees.title%",
+        "category": "%command.gongjubao.refreshWorktrees.category%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gongjubao.removeWorktree",
+        "title": "%command.gongjubao.removeWorktree.title%",
+        "category": "%command.gongjubao.removeWorktree.category%"
+      },
+      {
+        "command": "gongjubao.openWorktree",
+        "title": "%command.gongjubao.openWorktree.title%",
+        "category": "%command.gongjubao.openWorktree.category%"
+      },
+      {
+        "command": "gongjubao.changeSparseFolders",
+        "title": "%command.gongjubao.changeSparseFolders.title%",
+        "category": "%command.gongjubao.changeSparseFolders.category%"
+      },
+      {
+        "command": "gongjubao.merge",
+        "title": "%command.gongjubao.merge.title%",
+        "category": "%command.gongjubao.merge.category%"
+      },
+      {
+        "command": "gongjubao.rebase",
+        "title": "%command.gongjubao.rebase.title%",
+        "category": "%command.gongjubao.rebase.category%"
+      },
+      {
+        "command": "gongjubao.cherryPick",
+        "title": "%command.gongjubao.cherryPick.title%",
+        "category": "%command.gongjubao.cherryPick.category%"
+      },
+      {
+        "command": "gongjubao.revertCommit",
+        "title": "%command.gongjubao.revertCommit.title%",
+        "category": "%command.gongjubao.revertCommit.category%"
+      },
+      {
+        "command": "gongjubao.goToRef",
+        "title": "%command.gongjubao.goToRef.title%",
+        "category": "%command.gongjubao.goToRef.category%"
+      },
+      {
+        "command": "gongjubao.goToParent",
+        "title": "%command.gongjubao.goToParent.title%",
+        "category": "%command.gongjubao.goToParent.category%"
+      },
+      {
+        "command": "gongjubao.goToChild",
+        "title": "%command.gongjubao.goToChild.title%",
+        "category": "%command.gongjubao.goToChild.category%"
+      },
+      {
+        "command": "gongjubao.focusTextFilter",
+        "title": "%command.gongjubao.focusTextFilter.title%",
+        "category": "%command.gongjubao.focusTextFilter.category%",
+        "icon": "$(search)"
+      },
+      {
+        "command": "gongjubao.openAnotherLogTab",
+        "title": "%command.gongjubao.openAnotherLogTab.title%",
+        "category": "%command.gongjubao.openAnotherLogTab.category%"
+      },
+      {
+        "command": "gongjubao.resetLogFilters",
+        "title": "%command.gongjubao.resetLogFilters.title%",
+        "category": "%command.gongjubao.resetLogFilters.category%",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "gongjubao.filterByBranch",
+        "title": "%command.gongjubao.filterByBranch.title%",
+        "category": "%command.gongjubao.filterByBranch.category%",
+        "icon": "$(repo-forked)"
+      },
+      {
+        "command": "gongjubao.filterByUser",
+        "title": "%command.gongjubao.filterByUser.title%",
+        "category": "%command.gongjubao.filterByUser.category%",
+        "icon": "$(account)"
+      },
+      {
+        "command": "gongjubao.filterByDate",
+        "title": "%command.gongjubao.filterByDate.title%",
+        "category": "%command.gongjubao.filterByDate.category%",
+        "icon": "$(calendar)"
+      },
+      {
+        "command": "gongjubao.toggleCompactGraph",
+        "title": "%command.gongjubao.toggleCompactGraph.title%",
+        "category": "%command.gongjubao.toggleCompactGraph.category%"
+      },
+      {
+        "command": "gongjubao.toggleCollapseLinearBranches",
+        "title": "%command.gongjubao.toggleCollapseLinearBranches.title%",
+        "category": "%command.gongjubao.filterByDate.category%",
+        "icon": "$(fold)"
+      },
+      {
+        "command": "gongjubao.expandLinearBranches",
+        "title": "%command.gongjubao.expandLinearBranches.title%",
+        "category": "%command.gongjubao.filterByDate.category%",
+        "icon": "$(unfold)"
+      },
+      {
+        "command": "gongjubao.filterByPath",
+        "title": "%command.gongjubao.filterByPath.title%",
+        "category": "%command.gongjubao.filterByDate.category%",
+        "icon": "$(folder)"
+      },
+      {
+        "command": "gongjubao.filterBySignature",
+        "title": "%command.gongjubao.filterBySignature.title%",
+        "category": "%command.gongjubao.filterBySignature.category%",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "gongjubao.toggleHighlighter",
+        "title": "%command.gongjubao.toggleHighlighter.title%",
+        "category": "%command.gongjubao.toggleHighlighter.category%"
+      },
+      {
+        "command": "gongjubao.refreshLog",
+        "title": "%command.gongjubao.refreshLog.title%",
+        "category": "%command.gongjubao.refreshLog.category%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gongjubao.showBigRepositories",
+        "title": "%command.gongjubao.showBigRepositories.title%",
+        "category": "%command.gongjubao.showBigRepositories.category%"
+      },
+      {
+        "command": "gongjubao.resumeIndexing",
+        "title": "%command.gongjubao.resumeIndexing.title%",
+        "category": "%command.gongjubao.resumeIndexing.category%"
+      },
+      {
+        "command": "gongjubao.copyRevisionNumber",
+        "title": "%command.gongjubao.copyRevisionNumber.title%",
+        "category": "%command.gongjubao.copyRevisionNumber.category%"
+      },
+      {
+        "command": "gongjubao.showHistory",
+        "title": "%command.gongjubao.showHistory.title%",
+        "category": "%command.gongjubao.showHistory.category%"
+      },
+      {
+        "command": "gongjubao.toggleHistoryAllBranches",
+        "title": "%command.gongjubao.toggleHistoryAllBranches.title%",
+        "category": "%command.gongjubao.toggleHistoryAllBranches.category%",
+        "icon": "$(source-control)"
+      },
+      {
+        "command": "gongjubao.showCurrentBranchInHistory",
+        "title": "%command.gongjubao.showCurrentBranchInHistory.title%",
+        "category": "%command.gongjubao.toggleHistoryAllBranches.category%",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "gongjubao.showHistoryForSelection",
+        "title": "%command.gongjubao.showHistoryForSelection.title%",
+        "category": "%command.gongjubao.showHistoryForSelection.category%"
+      },
+      {
+        "command": "gongjubao.historyUpToHere",
+        "title": "%command.gongjubao.historyUpToHere.title%",
+        "category": "%command.gongjubao.historyUpToHere.category%"
+      },
+      {
+        "command": "gongjubao.historyCherryPickChange",
+        "title": "%command.gongjubao.historyCherryPickChange.title%",
+        "category": "%command.gongjubao.historyCherryPickChange.category%"
+      },
+      {
+        "command": "gongjubao.historyCherryPickLines",
+        "title": "%command.gongjubao.historyCherryPickLines.title%",
+        "category": "%command.gongjubao.historyCherryPickLines.category%"
+      },
+      {
+        "command": "gongjubao.historyRevertChange",
+        "title": "%command.gongjubao.historyRevertChange.title%",
+        "category": "%command.gongjubao.historyRevertChange.category%"
+      },
+      {
+        "command": "gongjubao.historyRevertLines",
+        "title": "%command.gongjubao.historyRevertLines.title%",
+        "category": "%command.gongjubao.historyRevertLines.category%"
+      },
+      {
+        "command": "gongjubao.historyCompareVersions",
+        "title": "%command.gongjubao.historyCompareVersions.title%",
+        "category": "%command.gongjubao.historyCompareVersions.category%"
+      },
+      {
+        "command": "gongjubao.historyCopyFilePatch",
+        "title": "%command.gongjubao.historyCopyFilePatch.title%",
+        "category": "%command.gongjubao.historyCopyFilePatch.category%"
+      },
+      {
+        "command": "gongjubao.historySaveFilePatch",
+        "title": "%command.gongjubao.historySaveFilePatch.title%",
+        "category": "%command.gongjubao.historySaveFilePatch.category%"
+      },
+      {
+        "command": "gongjubao.historyBlameRevision",
+        "title": "%command.gongjubao.historyBlameRevision.title%",
+        "category": "%command.gongjubao.historyBlameRevision.category%"
+      },
+      {
+        "command": "gongjubao.logShowAuthorColumn",
+        "title": "%command.gongjubao.logShowAuthorColumn.title%",
+        "category": "%command.gongjubao.logShowAuthorColumn.category%"
+      },
+      {
+        "command": "gongjubao.logHideAuthorColumn",
+        "title": "%command.gongjubao.logHideAuthorColumn.title%",
+        "category": "%command.gongjubao.logHideAuthorColumn.category%"
+      },
+      {
+        "command": "gongjubao.logShowDateColumn",
+        "title": "%command.gongjubao.logShowDateColumn.title%",
+        "category": "%command.gongjubao.logShowDateColumn.category%"
+      },
+      {
+        "command": "gongjubao.logHideDateColumn",
+        "title": "%command.gongjubao.logHideDateColumn.title%",
+        "category": "%command.gongjubao.logHideDateColumn.category%"
+      },
+      {
+        "command": "gongjubao.logShowHashColumn",
+        "title": "%command.gongjubao.logShowHashColumn.title%",
+        "category": "%command.gongjubao.logShowHashColumn.category%"
+      },
+      {
+        "command": "gongjubao.logHideHashColumn",
+        "title": "%command.gongjubao.logHideHashColumn.title%",
+        "category": "%command.gongjubao.logHideHashColumn.category%"
+      },
+      {
+        "command": "gongjubao.logResetColumns",
+        "title": "%command.gongjubao.logResetColumns.title%",
+        "category": "%command.gongjubao.logResetColumns.category%"
+      },
+      {
+        "command": "gongjubao.showAllAffected",
+        "title": "%command.gongjubao.showAllAffected.title%",
+        "category": "%command.gongjubao.showAllAffected.category%"
+      },
+      {
+        "command": "gongjubao.showRepositoryAtRevision",
+        "title": "%command.gongjubao.showRepositoryAtRevision.title%",
+        "category": "%command.gongjubao.showRepositoryAtRevision.category%"
+      },
+      {
+        "command": "gongjubao.showFileAtRevision",
+        "title": "%command.gongjubao.showFileAtRevision.title%",
+        "category": "%command.gongjubao.showFileAtRevision.category%"
+      },
+      {
+        "command": "gongjubao.openAtRevision",
+        "title": "%command.gongjubao.openAtRevision.title%",
+        "category": "%command.gongjubao.showFileAtRevision.category%"
+      },
+      {
+        "command": "gongjubao.revertFile",
+        "title": "%command.gongjubao.revertFile.title%",
+        "category": "%command.gongjubao.showFileAtRevision.category%"
+      },
+      {
+        "command": "gongjubao.applyFileChanges",
+        "title": "%command.gongjubao.applyFileChanges.title%",
+        "category": "%command.gongjubao.showFileAtRevision.category%"
+      },
+      {
+        "command": "gongjubao.copyPath",
+        "title": "%command.gongjubao.copyPath.title%",
+        "category": "%command.gongjubao.showFileAtRevision.category%"
+      },
+      {
+        "command": "gongjubao.getVersion",
+        "title": "%command.gongjubao.getVersion.title%",
+        "category": "%command.gongjubao.getVersion.category%"
+      },
+      {
+        "command": "gongjubao.openOnRemote",
+        "title": "%command.gongjubao.openOnRemote.title%",
+        "category": "%command.gongjubao.openOnRemote.category%"
+      },
+      {
+        "command": "gongjubao.copyLinkToRemote",
+        "title": "%command.gongjubao.copyLinkToRemote.title%",
+        "category": "%command.gongjubao.copyLinkToRemote.category%"
+      },
+      {
+        "command": "gongjubao.openCommitOnRemote",
+        "title": "%command.gongjubao.openCommitOnRemote.title%",
+        "category": "%command.gongjubao.openCommitOnRemote.category%"
+      },
+      {
+        "command": "gongjubao.copyCommitLink",
+        "title": "%command.gongjubao.copyCommitLink.title%",
+        "category": "%command.gongjubao.copyCommitLink.category%"
+      },
+      {
+        "command": "gongjubao.openPullRequest",
+        "title": "%command.gongjubao.openPullRequest.title%",
+        "category": "%command.gongjubao.openPullRequest.category%"
+      },
+      {
+        "command": "gongjubao.setPullRequestToken",
+        "title": "%command.gongjubao.setPullRequestToken.title%",
+        "category": "%command.gongjubao.setPullRequestToken.category%"
+      },
+      {
+        "command": "gongjubao.clearPullRequestToken",
+        "title": "%command.gongjubao.clearPullRequestToken.title%",
+        "category": "%command.gongjubao.clearPullRequestToken.category%"
+      },
+      {
+        "command": "gongjubao.selectInLog",
+        "title": "%command.gongjubao.selectInLog.title%",
+        "category": "%command.gongjubao.selectInLog.category%"
+      },
+      {
+        "command": "gongjubao.annotate",
+        "title": "%command.gongjubao.annotate.title%",
+        "category": "%command.gongjubao.annotate.category%"
+      },
+      {
+        "command": "gongjubao.annotateFromMenu",
+        "title": "%command.gongjubao.annotateFromMenu.title%",
+        "category": "%command.gongjubao.annotateFromMenu.category%"
+      },
+      {
+        "command": "gongjubao.hideAnnotationsFromMenu",
+        "title": "%command.gongjubao.hideAnnotationsFromMenu.title%",
+        "category": "%command.gongjubao.hideAnnotationsFromMenu.category%"
+      },
+      {
+        "command": "gongjubao.hideAnnotations",
+        "title": "%command.gongjubao.hideAnnotations.title%",
+        "category": "%command.gongjubao.hideAnnotations.category%"
+      },
+      {
+        "command": "gongjubao.copyCommitDetails",
+        "title": "%command.gongjubao.copyCommitDetails.title%",
+        "category": "%command.gongjubao.copyCommitDetails.category%"
+      },
+      {
+        "command": "gongjubao.annotateRevision",
+        "title": "%command.gongjubao.annotateRevision.title%",
+        "category": "%command.gongjubao.annotateRevision.category%"
+      },
+      {
+        "command": "gongjubao.annotatePreviousRevision",
+        "title": "%command.gongjubao.annotatePreviousRevision.title%",
+        "category": "%command.gongjubao.annotatePreviousRevision.category%"
+      },
+      {
+        "command": "gongjubao.hideRevision",
+        "title": "%command.gongjubao.hideRevision.title%",
+        "category": "%command.gongjubao.hideRevision.category%"
+      },
+      {
+        "command": "gongjubao.addToIgnoreRevsFile",
+        "title": "%command.gongjubao.addToIgnoreRevsFile.title%",
+        "category": "%command.gongjubao.addToIgnoreRevsFile.category%"
+      },
+      {
+        "command": "gongjubao.ignoreRevisionForSession",
+        "title": "%command.gongjubao.ignoreRevisionForSession.title%",
+        "category": "%command.gongjubao.ignoreRevisionForSession.category%"
+      },
+      {
+        "command": "gongjubao.restoreHiddenRevisions",
+        "title": "%command.gongjubao.restoreHiddenRevisions.title%",
+        "category": "%command.gongjubao.restoreHiddenRevisions.category%"
+      },
+      {
+        "command": "gongjubao.showMergeSources",
+        "title": "%command.gongjubao.showMergeSources.title%",
+        "category": "%command.gongjubao.showMergeSources.category%"
+      },
+      {
+        "command": "gongjubao.showCommitDiffForFile",
+        "title": "%command.gongjubao.showCommitDiffForFile.title%",
+        "category": "%command.gongjubao.showCommitDiffForFile.category%"
+      },
+      {
+        "command": "gongjubao.showCommitDetails",
+        "title": "%command.gongjubao.showCommitDetails.title%",
+        "category": "%command.gongjubao.showCommitDetails.category%"
+      },
+      {
+        "command": "gongjubao.externalDiff",
+        "title": "%command.gongjubao.externalDiff.title%",
+        "category": "%command.gongjubao.externalDiff.category%"
+      },
+      {
+        "command": "gongjubao.externalMerge",
+        "title": "%command.gongjubao.externalMerge.title%",
+        "category": "%command.gongjubao.externalMerge.category%"
+      },
+      {
+        "command": "gongjubao.setIgnorePolicy",
+        "title": "%command.gongjubao.setIgnorePolicy.title%",
+        "category": "%command.gongjubao.setIgnorePolicy.category%"
+      },
+      {
+        "command": "gongjubao.showThreeWay",
+        "title": "%command.gongjubao.showThreeWay.title%",
+        "category": "%command.gongjubao.showThreeWay.category%"
+      },
+      {
+        "command": "gongjubao.addRepository",
+        "title": "%command.gongjubao.addRepository.title%",
+        "category": "%command.gongjubao.addRepository.category%",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "gongjubao.removeRepository",
+        "title": "%command.gongjubao.removeRepository.title%",
+        "category": "%command.gongjubao.removeRepository.category%"
+      },
+      {
+        "command": "gongjubao.searchRepositories",
+        "title": "%command.gongjubao.searchRepositories.title%",
+        "category": "%command.gongjubao.searchRepositories.category%",
+        "icon": "$(search)"
+      },
+      {
+        "command": "gongjubao.searchWorktrees",
+        "title": "%command.gongjubao.searchWorktrees.title%",
+        "category": "%command.gongjubao.searchWorktrees.category%",
+        "icon": "$(search)"
+      },
+      {
+        "command": "gongjubao.undoCommit",
+        "title": "%command.gongjubao.undoCommit.title%",
+        "category": "%command.gongjubao.undoCommit.category%"
+      },
+      {
+        "command": "gongjubao.dropCommits",
+        "title": "%command.gongjubao.dropCommits.title%",
+        "category": "%command.gongjubao.dropCommits.category%"
+      },
+      {
+        "command": "gongjubao.resetToHere",
+        "title": "%command.gongjubao.resetToHere.title%",
+        "category": "%command.gongjubao.resetToHere.category%"
+      },
+      {
+        "command": "gongjubao.editCommitMessage",
+        "title": "%command.gongjubao.editCommitMessage.title%",
+        "category": "%command.gongjubao.editCommitMessage.category%"
+      },
+      {
+        "command": "gongjubao.modifyCommit",
+        "title": "%command.gongjubao.modifyCommit.title%",
+        "category": "%command.gongjubao.modifyCommit.category%"
+      },
+      {
+        "command": "gongjubao.squashCommits",
+        "title": "%command.gongjubao.squashCommits.title%",
+        "category": "%command.gongjubao.squashCommits.category%"
+      },
+      {
+        "command": "gongjubao.fixupTo",
+        "title": "%command.gongjubao.fixupTo.title%",
+        "category": "%command.gongjubao.fixupTo.category%"
+      },
+      {
+        "command": "gongjubao.squashInto",
+        "title": "%command.gongjubao.squashInto.title%",
+        "category": "%command.gongjubao.squashInto.category%"
+      },
+      {
+        "command": "gongjubao.interactiveRebase",
+        "title": "%command.gongjubao.interactiveRebase.title%",
+        "category": "%command.gongjubao.interactiveRebase.category%"
+      },
+      {
+        "command": "gongjubao.extractSelectedChanges",
+        "title": "%command.gongjubao.extractSelectedChanges.title%",
+        "category": "%command.gongjubao.extractSelectedChanges.category%"
+      },
+      {
+        "command": "gongjubao.dropSelectedChanges",
+        "title": "%command.gongjubao.dropSelectedChanges.title%",
+        "category": "%command.gongjubao.dropSelectedChanges.category%"
+      },
+      {
+        "command": "gongjubao.resolveConflicts",
+        "title": "%command.gongjubao.resolveConflicts.title%",
+        "category": "%command.gongjubao.resolveConflicts.category%"
+      },
+      {
+        "command": "gongjubao.acceptYours",
+        "title": "%command.gongjubao.acceptYours.title%",
+        "category": "%command.gongjubao.acceptYours.category%"
+      },
+      {
+        "command": "gongjubao.acceptTheirs",
+        "title": "%command.gongjubao.acceptTheirs.title%",
+        "category": "%command.gongjubao.acceptTheirs.category%"
+      },
+      {
+        "command": "gongjubao.abortOperation",
+        "title": "%command.gongjubao.abortOperation.title%",
+        "category": "%command.gongjubao.abortOperation.category%",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "gongjubao.keepModified",
+        "title": "%command.gongjubao.keepModified.title%",
+        "category": "%command.gongjubao.keepModified.category%"
+      },
+      {
+        "command": "gongjubao.keepDeleted",
+        "title": "%command.gongjubao.keepDeleted.title%",
+        "category": "%command.gongjubao.keepDeleted.category%"
+      },
+      {
+        "command": "gongjubao.continueOperation",
+        "title": "%command.gongjubao.continueOperation.title%",
+        "category": "%command.gongjubao.continueOperation.category%"
+      },
+      {
+        "command": "gongjubao.filterByConflicted",
+        "title": "%command.gongjubao.filterByConflicted.title%",
+        "category": "%command.gongjubao.filterByConflicted.category%"
+      },
+      {
+        "command": "gongjubao.openMergeEditor",
+        "title": "%command.gongjubao.openMergeEditor.title%",
+        "category": "%command.gongjubao.openMergeEditor.category%"
+      },
+      {
+        "command": "gongjubao.resolveChunk",
+        "title": "%command.gongjubao.resolveChunk.title%",
+        "category": "%command.gongjubao.resolveChunk.category%"
+      },
+      {
+        "command": "gongjubao.stashChanges",
+        "title": "%command.gongjubao.stashChanges.title%",
+        "category": "%command.gongjubao.stashChanges.category%"
+      },
+      {
+        "command": "gongjubao.stashSilently",
+        "title": "%command.gongjubao.stashSilently.title%",
+        "category": "%command.gongjubao.stashSilently.category%"
+      },
+      {
+        "command": "gongjubao.showStash",
+        "title": "%command.gongjubao.showStash.title%",
+        "category": "%command.gongjubao.showStash.category%"
+      },
+      {
+        "command": "gongjubao.createPatch",
+        "title": "%command.gongjubao.createPatch.title%",
+        "category": "%command.gongjubao.createPatch.category%"
+      },
+      {
+        "command": "gongjubao.createPatchToClipboard",
+        "title": "%command.gongjubao.createPatchToClipboard.title%",
+        "category": "%command.gongjubao.createPatchToClipboard.category%"
+      },
+      {
+        "command": "gongjubao.saveCommitPatch",
+        "title": "%command.gongjubao.saveCommitPatch.title%",
+        "category": "%command.gongjubao.saveCommitPatch.category%"
+      },
+      {
+        "command": "gongjubao.copyCommitPatch",
+        "title": "%command.gongjubao.copyCommitPatch.title%",
+        "category": "%command.gongjubao.copyCommitPatch.category%"
+      },
+      {
+        "command": "gongjubao.applyPatch",
+        "title": "%command.gongjubao.applyPatch.title%",
+        "category": "%command.gongjubao.applyPatch.category%"
+      },
+      {
+        "command": "gongjubao.applyPatchFromClipboard",
+        "title": "%command.gongjubao.applyPatchFromClipboard.title%",
+        "category": "%command.gongjubao.applyPatchFromClipboard.category%"
+      },
+      {
+        "command": "gongjubao.operationsPopup",
+        "title": "%command.gongjubao.operationsPopup.title%",
+        "category": "%command.gongjubao.operationsPopup.category%"
+      },
+      {
+        "command": "gongjubao.applyHunk",
+        "title": "%command.gongjubao.applyHunk.title%",
+        "category": "%command.gongjubao.applyHunk.category%"
+      },
+      {
+        "command": "gongjubao.revertHunk",
+        "title": "%command.gongjubao.revertHunk.title%",
+        "category": "%command.gongjubao.revertHunk.category%"
+      },
+      {
+        "command": "gongjubao.closeBrowsedRevision",
+        "title": "%command.gongjubao.closeBrowsedRevision.title%",
+        "category": "%command.gongjubao.closeBrowsedRevision.category%"
+      },
+      {
+        "command": "gongjubao.diffView.previousChange",
+        "title": "%command.gongjubao.diffView.previousChange.title%",
+        "category": "%command.gongjubao.diffView.previousChange.category%"
+      },
+      {
+        "command": "gongjubao.diffView.nextChange",
+        "title": "%command.gongjubao.diffView.nextChange.title%",
+        "category": "%command.gongjubao.diffView.nextChange.category%"
+      },
+      {
+        "command": "gongjubao.diffView.copyToLeft",
+        "title": "%command.gongjubao.diffView.copyToLeft.title%",
+        "category": "%command.gongjubao.diffView.copyToLeft.category%"
+      },
+      {
+        "command": "gongjubao.diffView.toggleWordWrap",
+        "title": "%command.gongjubao.diffView.toggleWordWrap.title%",
+        "category": "%command.gongjubao.diffView.toggleWordWrap.category%"
+      },
+      {
+        "command": "gongjubao.diffView.copyToRight",
+        "title": "%command.gongjubao.diffView.copyToRight.title%",
+        "category": "%command.gongjubao.diffView.copyToRight.category%"
+      },
+      {
+        "command": "gongjubao.diffView.applyAllFromLeft",
+        "title": "%command.gongjubao.diffView.applyAllFromLeft.title%",
+        "category": "%command.gongjubao.diffView.applyAllFromLeft.category%"
+      },
+      {
+        "command": "gongjubao.diffView.applyAllFromRight",
+        "title": "%command.gongjubao.diffView.applyAllFromRight.title%",
+        "category": "%command.gongjubao.diffView.applyAllFromRight.category%"
+      },
+      {
+        "command": "gongjubao.diffView.showLineCommit",
+        "title": "%command.gongjubao.diffView.showLineCommit.title%",
+        "category": "%command.gongjubao.diffView.showLineCommit.category%"
+      },
+      {
+        "command": "gongjubao.diffView.addSelectionToChat",
+        "title": "%command.gongjubao.diffView.addSelectionToChat.title%",
+        "category": "%command.gongjubao.diffView.addSelectionToChat.category%",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "gongjubao.merge.previousConflict",
+        "title": "%command.gongjubao.merge.previousConflict.title%",
+        "category": "%command.gongjubao.merge.previousConflict.category%"
+      },
+      {
+        "command": "gongjubao.merge.nextConflict",
+        "title": "%command.gongjubao.merge.nextConflict.title%",
+        "category": "%command.gongjubao.merge.nextConflict.category%"
+      },
+      {
+        "command": "gongjubao.merge.acceptLeft",
+        "title": "%command.gongjubao.merge.acceptLeft.title%",
+        "category": "%command.gongjubao.merge.acceptLeft.category%"
+      },
+      {
+        "command": "gongjubao.merge.acceptRight",
+        "title": "%command.gongjubao.merge.acceptRight.title%",
+        "category": "%command.gongjubao.merge.acceptRight.category%"
+      },
+      {
+        "command": "gongjubao.merge.acceptBoth",
+        "title": "%command.gongjubao.merge.acceptBoth.title%",
+        "category": "%command.gongjubao.merge.acceptBoth.category%"
+      },
+      {
+        "command": "gongjubao.diff.switchToNative",
+        "title": "%command.gongjubao.diff.switchToNative.title%",
+        "category": "%command.gongjubao.diff.switchToNative.category%",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "gongjubao.diff.openFile",
+        "title": "%command.gongjubao.diff.openFile.title%",
+        "category": "%command.gongjubao.diff.openFile.category%",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "gongjubao.diff.switchToSideBySide",
+        "title": "%command.gongjubao.diff.switchToSideBySide.title%",
+        "category": "%command.gongjubao.diff.switchToSideBySide.category%",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "gongjubao.merge.openNative",
+        "title": "%command.gongjubao.merge.openNative.title%",
+        "category": "%command.gongjubao.merge.openNative.category%"
+      },
+      {
+        "command": "gongjubao.merge.switchToNative",
+        "title": "%command.gongjubao.merge.switchToNative.title%",
+        "category": "%command.gongjubao.merge.switchToNative.category%",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "gongjubao.merge.switchToOurs",
+        "title": "%command.gongjubao.merge.switchToOurs.title%",
+        "category": "%command.gongjubao.merge.switchToOurs.category%",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "gongjubao.branchList.refresh",
+        "title": "%command.gongjubao.branchList.refresh.title%",
+        "category": "%command.gongjubao.branchList.refresh.category%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gongjubao.branchList.collapseAll",
+        "title": "%command.gongjubao.branchList.collapseAll.title%",
+        "category": "%command.gongjubao.branchList.collapseAll.category%",
+        "icon": "$(collapse-all)"
+      },
+      {
+        "command": "gongjubao.branchList.refreshRemote",
+        "title": "%command.gongjubao.branchList.refreshRemote.title%",
+        "category": "%command.gongjubao.branchList.refreshRemote.category%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gongjubao.branchList.copyName",
+        "title": "%command.gongjubao.branchList.copyName.title%",
+        "category": "%command.gongjubao.branchList.copyName.category%"
+      },
+      {
+        "command": "gongjubao.copyBranchName",
+        "title": "%command.gongjubao.copyBranchName.title%",
+        "category": "%command.gongjubao.copyBranchName.category%"
+      },
+      {
+        "command": "gongjubao.openBranchOnRemote",
+        "title": "%command.gongjubao.openBranchOnRemote.title%",
+        "category": "%command.gongjubao.openBranchOnRemote.category%"
+      },
+      {
+        "command": "gongjubao.openPullRequestForBranch",
+        "title": "%command.gongjubao.openPullRequestForBranch.title%",
+        "category": "%command.gongjubao.openPullRequestForBranch.category%"
+      },
+      {
+        "command": "gongjubao.branchList.rename",
+        "title": "%command.gongjubao.branchList.rename.title%",
+        "category": "%command.gongjubao.branchList.rename.category%"
+      },
+      {
+        "command": "gongjubao.branchList.fetchBranch",
+        "title": "%command.gongjubao.branchList.fetchBranch.title%",
+        "category": "%command.gongjubao.branchList.fetchBranch.category%"
+      },
+      {
+        "command": "gongjubao.branchList.fetchAndCheckout",
+        "title": "%command.gongjubao.branchList.fetchAndCheckout.title%",
+        "category": "%command.gongjubao.branchList.fetchAndCheckout.category%"
+      },
+      {
+        "command": "gongjubao.branchList.compare",
+        "title": "%command.gongjubao.branchList.compare.title%",
+        "category": "%command.gongjubao.branchList.compare.category%"
+      },
+      {
+        "command": "gongjubao.branchList.search",
+        "title": "%command.gongjubao.branchList.search.title%",
+        "category": "%command.gongjubao.branchList.search.category%",
+        "icon": "$(search)"
+      },
+      {
+        "command": "gongjubao.branchList.groupByPrefix",
+        "title": "%command.gongjubao.branchList.groupByPrefix.title%",
+        "category": "%command.gongjubao.branchList.groupByPrefix.category%"
+      },
+      {
+        "command": "gongjubao.branchList.ungroup",
+        "title": "%command.gongjubao.branchList.ungroup.title%",
+        "category": "%command.gongjubao.branchList.ungroup.category%"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "gongjubao.git",
+        "label": "Git"
+      },
+      {
+        "id": "gongjubao.explorerGit",
+        "label": "Git"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "gongjubao.showThreeWay",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.stashRow",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.deleteUntracked",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.stashAll",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.hideFromChanges",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.hiddenChanges",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.refreshChanges",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.scalarRegister",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.scalarUnregister",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.scalarReconfigure",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.scalarRun",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.scalarClone",
+          "when": "gongjubao.scalarAvailable"
+        },
+        {
+          "command": "gongjubao.saveCommitPatch",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.copyCommitPatch",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.addToIgnoreRevsFile",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.ignoreRevisionForSession",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.openComparedFile",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.closeComparison",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.compare.changeRef",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.compare.widen",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.compare.closeAll",
+          "when": "gongjubao.comparing"
+        },
+        {
+          "command": "gongjubao.compare.collapseAll",
+          "when": "gongjubao.comparing"
+        },
+        {
+          "command": "gongjubao.compare.viewAsList",
+          "when": "gongjubao.comparing && !gongjubao.compareFlat"
+        },
+        {
+          "command": "gongjubao.compare.viewAsTree",
+          "when": "gongjubao.comparing && gongjubao.compareFlat"
+        },
+        {
+          "command": "gongjubao.showCommitDiffForFile",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.showGitPanel",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.showCommitView",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.toggleIgnoredFiles",
+          "when": "gongjubao.hasRepository && !gongjubao.changesShowIgnored"
+        },
+        {
+          "command": "gongjubao.hideIgnoredFiles",
+          "when": "gongjubao.hasRepository && gongjubao.changesShowIgnored"
+        },
+        {
+          "command": "gongjubao.toggleFlattenTree",
+          "when": "gongjubao.hasRepository && !gongjubao.changesFlat"
+        },
+        {
+          "command": "gongjubao.viewAsTree",
+          "when": "gongjubao.hasRepository && gongjubao.changesFlat"
+        },
+        {
+          "command": "gongjubao.stageAll",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.stageAllTracked",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.stage",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.unstage",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.compareThreeVersions",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.showStagedVersion",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.showLocalVersion",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.compareWithStaged",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.compareStagedWithHead",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.compareStagedWithLocal",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.showBranches",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.showOperationActions",
+          "when": "gongjubao.operationInProgress != none"
+        },
+        {
+          "command": "gongjubao.setRepositoryScope",
+          "when": "gongjubao.repositoryCount > 1"
+        },
+        {
+          "command": "gongjubao.disableBuiltInGit",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.unshallowRepository",
+          "when": "gongjubao.repositoryShallow"
+        },
+        {
+          "command": "gongjubao.showConsole",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.clearConsole",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.copyConsole",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.showDiff",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.compareWithBranch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.compareWithRemote",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.compareWithRevision",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.compareWithLatest",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.compareWithLocal",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.compareBeforeWithLocal",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.compareVersions",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.showDiffInNewWindow",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.compareWithClipboard",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.stageSelectedRanges",
+          "when": "gongjubao.hasRepository && editorIsOpen"
+        },
+        {
+          "command": "gongjubao.stageChange",
+          "when": "gongjubao.hasRepository && editorIsOpen"
+        },
+        {
+          "command": "gongjubao.openCommitMessage",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.insertMessageFromHistory",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.toggleSignOff",
+          "when": "gongjubao.hasRepository && !gongjubao.messageSignedOff"
+        },
+        {
+          "command": "gongjubao.removeSignOff",
+          "when": "gongjubao.hasRepository && gongjubao.messageSignedOff"
+        },
+        {
+          "command": "gongjubao.toggleAmend",
+          "when": "gongjubao.hasRepository && !gongjubao.messageAmending && !gongjubao.messageModifying"
+        },
+        {
+          "command": "gongjubao.stopAmending",
+          "when": "gongjubao.hasRepository && gongjubao.messageAmending && !gongjubao.messageModifying"
+        },
+        {
+          "command": "gongjubao.showSigningStatus",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.commit",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.commitAndPush",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.commitAndForcePush",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.generateCommitMessage",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.selectCommitMessageModel",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.commitEmpty",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.commitNoVerify",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.rollback",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.nextChange",
+          "when": "gongjubao.hasRepository && editorIsOpen"
+        },
+        {
+          "command": "gongjubao.previousChange",
+          "when": "gongjubao.hasRepository && editorIsOpen"
+        },
+        {
+          "command": "gongjubao.rollbackChange",
+          "when": "gongjubao.hasRepository && editorIsOpen"
+        },
+        {
+          "command": "gongjubao.annotate",
+          "when": "gongjubao.hasRepository && editorIsOpen && !gongjubao.blameVisible"
+        },
+        {
+          "command": "gongjubao.annotateFromMenu",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.hideAnnotationsFromMenu",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.copyRevisionNumber",
+          "when": "gongjubao.hasRepository && editorIsOpen && gongjubao.blameVisible"
+        },
+        {
+          "command": "gongjubao.hideAnnotations",
+          "when": "gongjubao.hasRepository && editorIsOpen && gongjubao.blameVisible"
+        },
+        {
+          "command": "gongjubao.copyCommitDetails",
+          "when": "gongjubao.hasRepository && editorIsOpen && gongjubao.blameVisible"
+        },
+        {
+          "command": "gongjubao.showDiffForChange",
+          "when": "gongjubao.hasRepository && editorIsOpen"
+        },
+        {
+          "command": "gongjubao.copyPreviousContent",
+          "when": "gongjubao.hasRepository && editorIsOpen"
+        },
+        {
+          "command": "gongjubao.addToGitignore",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.addToExclude",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.fetch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.fetchAllRemotes",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.pull",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.pullAll",
+          "when": "gongjubao.repositoryCount > 1"
+        },
+        {
+          "command": "gongjubao.continuePullRebase",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.cancelPullRebase",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.updateProject",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.push",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.forcePush",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.createBranch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.checkoutRevision",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.switchBranch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.recoverCommits",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.checkoutBranch",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.createTag",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.manageTags",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.manageRemotes",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.pruneRemote",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.createWorktree",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.pruneWorktrees",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.deleteMergedBranches",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.refreshWorktrees",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.removeWorktree",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.changeSparseFolders",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.openWorktree",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.merge",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.rebase",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.cherryPick",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.revertCommit",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.showHistory",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.toggleHistoryAllBranches",
+          "when": "gongjubao.hasRepository && !gongjubao.historyAllBranches"
+        },
+        {
+          "command": "gongjubao.showCurrentBranchInHistory",
+          "when": "gongjubao.hasRepository && gongjubao.historyAllBranches"
+        },
+        {
+          "command": "gongjubao.showHistoryForSelection",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.searchRepositories",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.searchWorktrees",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.acceptYours",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.acceptTheirs",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.keepModified",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.abortOperation",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.merge.openNative",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.keepDeleted",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.resolveConflicts",
+          "when": "gongjubao.hasConflicts"
+        },
+        {
+          "command": "gongjubao.continueOperation",
+          "when": "gongjubao.hasConflicts"
+        },
+        {
+          "command": "gongjubao.filterByConflicted",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.openMergeEditor",
+          "when": "gongjubao.hasConflicts"
+        },
+        {
+          "command": "gongjubao.resolveChunk",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.stashChanges",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.stashSilently",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.showStash",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.createPatch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.createPatchToClipboard",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.applyPatch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.applyPatchFromClipboard",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.operationsPopup",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.applyHunk",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.revertHunk",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.closeBrowsedRevision",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.addRepository",
+          "when": "workspaceFolderCount != 0"
+        },
+        {
+          "command": "gongjubao.removeRepository",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.openOnRemote",
+          "when": "gongjubao.hasRepository && gongjubao.hasRemote"
+        },
+        {
+          "command": "gongjubao.copyLinkToRemote",
+          "when": "gongjubao.hasRepository && gongjubao.hasRemote"
+        },
+        {
+          "command": "gongjubao.openCommitOnRemote",
+          "when": "gongjubao.hasRepository && gongjubao.hasRemote"
+        },
+        {
+          "command": "gongjubao.copyCommitLink",
+          "when": "gongjubao.hasRepository && gongjubao.hasRemote"
+        },
+        {
+          "command": "gongjubao.openPullRequest",
+          "when": "gongjubao.hasRepository && gongjubao.hasRemote"
+        },
+        {
+          "command": "gongjubao.setPullRequestToken",
+          "when": "gongjubao.hasRepository && gongjubao.hasRemote"
+        },
+        {
+          "command": "gongjubao.clearPullRequestToken",
+          "when": "gongjubao.hasRepository && gongjubao.hasRemote"
+        },
+        {
+          "command": "gongjubao.filterByBranch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.filterByUser",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.filterByDate",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.filterByPath",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.toggleCompactGraph",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.toggleCollapseLinearBranches",
+          "when": "gongjubao.hasRepository && !config.gongjubao.log.collapseLinearBranches"
+        },
+        {
+          "command": "gongjubao.expandLinearBranches",
+          "when": "gongjubao.hasRepository && config.gongjubao.log.collapseLinearBranches"
+        },
+        {
+          "command": "gongjubao.focusTextFilter",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.resetLogFilters",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.refreshLog",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.filterBySignature",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.diffView.previousChange",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff' || activeWebviewPanelId == 'gongjubao.threeWay'"
+        },
+        {
+          "command": "gongjubao.diffView.nextChange",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff' || activeWebviewPanelId == 'gongjubao.threeWay'"
+        },
+        {
+          "command": "gongjubao.diffView.toggleWordWrap",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff' || activeWebviewPanelId == 'gongjubao.threeWay' || activeWebviewPanelId == 'gongjubao.mergeEditor'"
+        },
+        {
+          "command": "gongjubao.diffView.copyToLeft",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+        },
+        {
+          "command": "gongjubao.diffView.copyToRight",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+        },
+        {
+          "command": "gongjubao.diffView.applyAllFromLeft",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+        },
+        {
+          "command": "gongjubao.diffView.applyAllFromRight",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+        },
+        {
+          "command": "gongjubao.diffView.showLineCommit",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+        },
+        {
+          "command": "gongjubao.diffView.addSelectionToChat",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff' && gongjubao.chatAvailable"
+        },
+        {
+          "command": "gongjubao.merge.previousConflict",
+          "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+        },
+        {
+          "command": "gongjubao.merge.nextConflict",
+          "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+        },
+        {
+          "command": "gongjubao.merge.acceptLeft",
+          "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+        },
+        {
+          "command": "gongjubao.merge.acceptRight",
+          "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+        },
+        {
+          "command": "gongjubao.merge.acceptBoth",
+          "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+        },
+        {
+          "command": "gongjubao.diff.switchToNative",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+        },
+        {
+          "command": "gongjubao.diff.openFile",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff' && gongjubao.diffWorkingFile"
+        },
+        {
+          "command": "gongjubao.diff.switchToSideBySide",
+          "when": "isInDiffEditor && !isInEmbeddedDiffEditor && resourceScheme != untitled"
+        },
+        {
+          "command": "gongjubao.merge.switchToNative",
+          "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+        },
+        {
+          "command": "gongjubao.merge.switchToOurs",
+          "when": "isMergeEditor"
+        },
+        {
+          "command": "gongjubao.branchList.refresh",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.branchList.collapseAll",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.branchList.refreshRemote",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.branchList.copyName",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.copyBranchName",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.openBranchOnRemote",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.openPullRequestForBranch",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.branchList.rename",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.branchList.fetchBranch",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.branchList.fetchAndCheckout",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.branchList.compare",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.branchList.search",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.branchList.groupByPrefix",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.branchList.ungroup",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.compareWithCurrent",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.checkoutAndRebase",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.showDiffWithWorkingTree",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.rebaseOnto",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.mergeIntoCurrent",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.update",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.deleteBranch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.deleteRemoteBranch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.addCommitsToRemoteBranch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.deleteTag",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.dropCommits",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.editCommitMessage",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.modifyCommit",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.fixupTo",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.goToChild",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.goToParent",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.interactiveRebase",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.pushTag",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.pushUpToCommit",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.renameBranch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.resetToHere",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.showRepositoryAtRevision",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.squashCommits",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.squashInto",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.undoCommit",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.historyCherryPickChange",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.historyCherryPickLines",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.historyRevertChange",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.historyRevertLines",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.historyCompareVersions",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.historyCopyFilePatch",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.historySaveFilePatch",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.historyBlameRevision",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.logShowAuthorColumn",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.logHideAuthorColumn",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.logShowDateColumn",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.logHideDateColumn",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.logShowHashColumn",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.logHideHashColumn",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.logResetColumns",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.getVersion",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.showFileAtRevision",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.showAllAffected",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.selectInLog",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.openAtRevision",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.copyPath",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.revertFile",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.applyFileChanges",
+          "when": "gongjubao.hasRepository"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "gongjubao.scalarRegister",
+          "when": "view == gongjubao.repositories && viewItem =~ /:unscalar(:|$)/",
+          "group": "4_scalar@1"
+        },
+        {
+          "command": "gongjubao.scalarUnregister",
+          "when": "view == gongjubao.repositories && viewItem =~ /:scalar(:|$)/",
+          "group": "4_scalar@2"
+        },
+        {
+          "command": "gongjubao.scalarReconfigure",
+          "when": "view == gongjubao.repositories && viewItem =~ /:scalar(:|$)/",
+          "group": "4_scalar@3"
+        },
+        {
+          "command": "gongjubao.scalarRun",
+          "when": "view == gongjubao.repositories && viewItem =~ /:scalar(:|$)/",
+          "group": "4_scalar@4"
+        },
+        {
+          "command": "gongjubao.switchBranch",
+          "group": "inline@1",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.updateProject",
+          "group": "1_sync@1",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.fetch",
+          "group": "1_sync@2",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.pull",
+          "group": "1_sync@3",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.push",
+          "group": "1_sync@4",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.forcePush",
+          "group": "1_sync@5",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.compareWithRemote",
+          "group": "1_sync@6",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.merge",
+          "group": "2_apply@1",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.rebase",
+          "group": "2_apply@2",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.showBranches",
+          "group": "3_branches@1",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.createBranch",
+          "group": "3_branches@2",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.checkoutRevision",
+          "group": "3_branches@3",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.copyBranchName",
+          "group": "3_branches@4",
+          "when": "view == gongjubao.repositories"
+        },
+        {
+          "command": "gongjubao.openBranchOnRemote",
+          "group": "3_branches@5",
+          "when": "view == gongjubao.repositories && viewItem =~ /:linkable(:|$)/"
+        },
+        {
+          "command": "gongjubao.openPullRequestForBranch",
+          "group": "3_branches@6",
+          "when": "view == gongjubao.repositories && viewItem =~ /:linkable(:|$)/"
+        },
+        {
+          "command": "gongjubao.unshallowRepository",
+          "when": "view == gongjubao.repositories && viewItem =~ /:shallow$/",
+          "group": "1_sync@9"
+        },
+        {
+          "command": "gongjubao.removeRepository",
+          "when": "view == gongjubao.repositories",
+          "group": "9_registry@1"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "gongjubao.scalarClone",
+          "when": "view == gongjubao.repositories && gongjubao.scalarAvailable",
+          "group": "3_scalar@1"
+        },
+        {
+          "command": "gongjubao.stageAll",
+          "when": "view == gongjubao.changes",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gongjubao.stashAll",
+          "when": "view == gongjubao.changes",
+          "group": "navigation@3"
+        },
+        {
+          "command": "gongjubao.hiddenChanges",
+          "when": "view == gongjubao.changes && gongjubao.hasHiddenChanges",
+          "group": "navigation@4"
+        },
+        {
+          "command": "gongjubao.refreshChanges",
+          "when": "view == gongjubao.changes",
+          "group": "navigation@5"
+        },
+        {
+          "command": "gongjubao.hiddenChanges",
+          "when": "view == gongjubao.changes",
+          "group": "3_hidden@1"
+        },
+        {
+          "command": "gongjubao.toggleHistoryAllBranches",
+          "when": "view == gongjubao.history && !gongjubao.historyAllBranches",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gongjubao.showCurrentBranchInHistory",
+          "when": "view == gongjubao.history && gongjubao.historyAllBranches",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gongjubao.toggleIgnoredFiles",
+          "when": "view == gongjubao.changes && !gongjubao.changesShowIgnored",
+          "group": "1_toggles@1"
+        },
+        {
+          "command": "gongjubao.hideIgnoredFiles",
+          "when": "view == gongjubao.changes && gongjubao.changesShowIgnored",
+          "group": "1_toggles@1"
+        },
+        {
+          "command": "gongjubao.toggleFlattenTree",
+          "when": "view == gongjubao.changes && !gongjubao.changesFlat",
+          "group": "1_toggles@2"
+        },
+        {
+          "command": "gongjubao.viewAsTree",
+          "when": "view == gongjubao.changes && gongjubao.changesFlat",
+          "group": "1_toggles@2"
+        },
+        {
+          "command": "gongjubao.openCommitMessage",
+          "when": "view == gongjubao.changes",
+          "group": "navigation@0"
+        },
+        {
+          "command": "gongjubao.toggleAmend",
+          "when": "view == gongjubao.changes && !gongjubao.messageAmending && !gongjubao.messageModifying",
+          "group": "2_message@1"
+        },
+        {
+          "command": "gongjubao.stopAmending",
+          "when": "view == gongjubao.changes && gongjubao.messageAmending && !gongjubao.messageModifying",
+          "group": "2_message@1"
+        },
+        {
+          "command": "gongjubao.toggleSignOff",
+          "when": "view == gongjubao.changes && !gongjubao.messageSignedOff",
+          "group": "2_message@2"
+        },
+        {
+          "command": "gongjubao.removeSignOff",
+          "when": "view == gongjubao.changes && gongjubao.messageSignedOff",
+          "group": "2_message@2"
+        },
+        {
+          "command": "gongjubao.commit",
+          "when": "view == gongjubao.changes",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gongjubao.fetch",
+          "when": "view == gongjubao.repositories",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gongjubao.pull",
+          "when": "view == gongjubao.repositories",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gongjubao.fetchAllRemotes",
+          "when": "view == gongjubao.repositories",
+          "group": "1_sync@1"
+        },
+        {
+          "command": "gongjubao.pullAll",
+          "when": "view == gongjubao.repositories && gongjubao.repositoryCount > 1",
+          "group": "1_sync@2"
+        },
+        {
+          "command": "gongjubao.updateProject",
+          "when": "view == gongjubao.repositories",
+          "group": "navigation@0"
+        },
+        {
+          "command": "gongjubao.push",
+          "when": "view == gongjubao.repositories",
+          "group": "navigation@3"
+        },
+        {
+          "command": "gongjubao.forcePush",
+          "when": "view == gongjubao.repositories",
+          "group": "1_sync@3"
+        },
+        {
+          "command": "gongjubao.showBranches",
+          "when": "view == gongjubao.repositories",
+          "group": "navigation@4"
+        },
+        {
+          "command": "gongjubao.createBranch",
+          "when": "view == gongjubao.repositories",
+          "group": "1_sync@4"
+        },
+        {
+          "command": "gongjubao.checkoutRevision",
+          "when": "view == gongjubao.repositories",
+          "group": "1_sync@5"
+        },
+        {
+          "command": "gongjubao.recoverCommits",
+          "when": "view == gongjubao.repositories",
+          "group": "2_recover@1"
+        },
+        {
+          "command": "gongjubao.createWorktree",
+          "when": "view == gongjubao.worktrees",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gongjubao.refreshWorktrees",
+          "when": "view == gongjubao.worktrees",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gongjubao.pruneWorktrees",
+          "when": "view == gongjubao.worktrees",
+          "group": "1_prune@1"
+        },
+        {
+          "command": "gongjubao.merge",
+          "when": "view == gongjubao.repositories",
+          "group": "2_apply@1"
+        },
+        {
+          "command": "gongjubao.rebase",
+          "when": "view == gongjubao.repositories",
+          "group": "2_apply@2"
+        },
+        {
+          "command": "gongjubao.searchRepositories",
+          "when": "view == gongjubao.repositories",
+          "group": "0_repositories@2"
+        },
+        {
+          "command": "gongjubao.searchWorktrees",
+          "when": "view == gongjubao.worktrees",
+          "group": "navigation@9"
+        },
+        {
+          "command": "gongjubao.addRepository",
+          "when": "view == gongjubao.repositories",
+          "group": "0_repositories@1"
+        },
+        {
+          "command": "gongjubao.filterByBranch",
+          "when": "view == gongjubao.graph",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gongjubao.filterByUser",
+          "when": "view == gongjubao.graph",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gongjubao.filterByDate",
+          "when": "view == gongjubao.graph",
+          "group": "navigation@3"
+        },
+        {
+          "command": "gongjubao.filterByPath",
+          "when": "view == gongjubao.graph",
+          "group": "navigation@4"
+        },
+        {
+          "command": "gongjubao.toggleCollapseLinearBranches",
+          "when": "view == gongjubao.graph && !config.gongjubao.log.collapseLinearBranches",
+          "group": "navigation@8"
+        },
+        {
+          "command": "gongjubao.expandLinearBranches",
+          "when": "view == gongjubao.graph && config.gongjubao.log.collapseLinearBranches",
+          "group": "navigation@8"
+        },
+        {
+          "command": "gongjubao.focusTextFilter",
+          "when": "view == gongjubao.graph",
+          "group": "navigation@6"
+        },
+        {
+          "command": "gongjubao.resetLogFilters",
+          "when": "view == gongjubao.graph",
+          "group": "navigation@7"
+        },
+        {
+          "command": "gongjubao.refreshLog",
+          "when": "view == gongjubao.graph",
+          "group": "navigation@9"
+        },
+        {
+          "command": "gongjubao.compareWithRemote",
+          "when": "view == gongjubao.graph",
+          "group": "navigation@10"
+        },
+        {
+          "command": "gongjubao.filterBySignature",
+          "when": "view == gongjubao.graph",
+          "group": "navigation@5"
+        },
+        {
+          "command": "gongjubao.fetch",
+          "when": "view == gongjubao.branches",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gongjubao.branchList.search",
+          "when": "view == gongjubao.branches",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gongjubao.branchList.collapseAll",
+          "when": "view == gongjubao.branches",
+          "group": "navigation@9"
+        },
+        {
+          "command": "gongjubao.branchList.refresh",
+          "when": "view == gongjubao.branches",
+          "group": "1_refresh@1"
+        },
+        {
+          "command": "gongjubao.branchList.refreshRemote",
+          "when": "view == gongjubao.branches",
+          "group": "1_refresh@2"
+        },
+        {
+          "command": "gongjubao.createBranch",
+          "when": "view == gongjubao.branches",
+          "group": "2_create@1"
+        },
+        {
+          "command": "gongjubao.pruneRemote",
+          "when": "view == gongjubao.branches",
+          "group": "4_cleanup@1"
+        },
+        {
+          "command": "gongjubao.deleteMergedBranches",
+          "when": "view == gongjubao.branches",
+          "group": "4_cleanup@2"
+        },
+        {
+          "command": "gongjubao.branchList.groupByPrefix",
+          "when": "view == gongjubao.branches && !config.gongjubao.branches.groupByPrefix",
+          "group": "3_view@1"
+        },
+        {
+          "command": "gongjubao.branchList.ungroup",
+          "when": "view == gongjubao.branches && config.gongjubao.branches.groupByPrefix",
+          "group": "3_view@1"
+        },
+        {
+          "command": "gongjubao.compare.collapseAll",
+          "when": "view == gongjubao.compare",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gongjubao.compare.closeAll",
+          "when": "view == gongjubao.compare",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gongjubao.compare.viewAsList",
+          "when": "view == gongjubao.compare && !gongjubao.compareFlat",
+          "group": "1_toggles@1"
+        },
+        {
+          "command": "gongjubao.compare.viewAsTree",
+          "when": "view == gongjubao.compare && gongjubao.compareFlat",
+          "group": "1_toggles@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "submenu": "gongjubao.git",
+          "when": "gongjubao.hasRepository",
+          "group": "gongjubao@1"
+        }
+      ],
+      "gongjubao.git": [
+        {
+          "command": "gongjubao.showHistory",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "1_history@1"
+        },
+        {
+          "command": "gongjubao.showHistoryForSelection",
+          "when": "gongjubao.hasRepository && editorHasSelection",
+          "group": "1_history@2"
+        },
+        {
+          "command": "gongjubao.showDiff",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "2_compare@1"
+        },
+        {
+          "command": "gongjubao.compareWithBranch",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "2_compare@2"
+        },
+        {
+          "command": "gongjubao.compareWithRevision",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "2_compare@3"
+        },
+        {
+          "command": "gongjubao.compareWithClipboard",
+          "when": "gongjubao.hasRepository && editorHasSelection",
+          "group": "2_compare@4"
+        },
+        {
+          "command": "gongjubao.stageChange",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "3_change@1"
+        },
+        {
+          "command": "gongjubao.stageSelectedRanges",
+          "when": "gongjubao.hasRepository && editorHasSelection",
+          "group": "3_change@2"
+        },
+        {
+          "command": "gongjubao.rollbackChange",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "3_change@3"
+        },
+        {
+          "command": "gongjubao.showDiffForChange",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "3_change@4"
+        },
+        {
+          "command": "gongjubao.copyPreviousContent",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "3_change@5"
+        },
+        {
+          "command": "gongjubao.rollback",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "4_revert@1"
+        },
+        {
+          "command": "gongjubao.addToGitignore",
+          "when": "gongjubao.activeFileUntracked && resourceScheme == file",
+          "group": "5_ignore@1"
+        },
+        {
+          "command": "gongjubao.addToExclude",
+          "when": "gongjubao.activeFileUntracked && resourceScheme == file",
+          "group": "5_ignore@2"
+        },
+        {
+          "command": "gongjubao.applyHunk",
+          "when": "resourceScheme == gongjubao-git && gongjubao.hunkAction != revert",
+          "group": "3_change@6"
+        },
+        {
+          "command": "gongjubao.revertHunk",
+          "when": "resourceScheme == gongjubao-git && gongjubao.hunkAction != apply",
+          "group": "3_change@7"
+        },
+        {
+          "command": "gongjubao.openOnRemote",
+          "when": "gongjubao.hasRepository && gongjubao.hasRemote && resourceScheme == file",
+          "group": "6_remote@1"
+        },
+        {
+          "command": "gongjubao.copyLinkToRemote",
+          "when": "gongjubao.hasRepository && gongjubao.hasRemote && resourceScheme == file",
+          "group": "6_remote@2"
+        }
+      ],
+      "editor/lineNumber/context": [
+        {
+          "command": "gongjubao.annotateFromMenu",
+          "when": "gongjubao.hasRepository && resourceScheme == file && !gongjubao.blameVisible",
+          "group": "0_blame@1"
+        },
+        {
+          "command": "gongjubao.hideAnnotationsFromMenu",
+          "when": "gongjubao.hasRepository && resourceScheme == file && gongjubao.blameVisible",
+          "group": "0_blame@1"
+        },
+        {
+          "command": "gongjubao.copyRevisionNumber",
+          "when": "gongjubao.hasRepository && resourceScheme == file && gongjubao.blameVisible",
+          "group": "0_blame@2"
+        },
+        {
+          "command": "gongjubao.copyCommitDetails",
+          "when": "gongjubao.hasRepository && resourceScheme == file && gongjubao.blameVisible",
+          "group": "0_blame@3"
+        },
+        {
+          "command": "gongjubao.openCommitOnRemote",
+          "when": "gongjubao.hasRepository && resourceScheme == file && gongjubao.blameVisible && gongjubao.hasRemote",
+          "group": "0_blame@4"
+        },
+        {
+          "command": "gongjubao.copyCommitLink",
+          "when": "gongjubao.hasRepository && resourceScheme == file && gongjubao.blameVisible && gongjubao.hasRemote",
+          "group": "0_blame@5"
+        },
+        {
+          "command": "gongjubao.openPullRequest",
+          "when": "gongjubao.hasRepository && resourceScheme == file && gongjubao.blameVisible && gongjubao.hasRemote",
+          "group": "0_blame@6"
+        },
+        {
+          "command": "gongjubao.rollbackChange",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "1_change@1"
+        },
+        {
+          "command": "gongjubao.showDiffForChange",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "1_change@2"
+        },
+        {
+          "command": "gongjubao.copyPreviousContent",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "1_change@3"
+        },
+        {
+          "command": "gongjubao.stageChange",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "1_change@4"
+        },
+        {
+          "command": "gongjubao.stageSelectedRanges",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "1_change@5"
+        }
+      ],
+      "scm/change/title": [
+        {
+          "command": "gongjubao.stageChange",
+          "when": "gongjubao.hasRepository && originalResource =~ /^gongjubao-git:/",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gongjubao.rollbackChange",
+          "when": "gongjubao.hasRepository && originalResource =~ /^gongjubao-git:/",
+          "group": "navigation@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "submenu": "gongjubao.explorerGit",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "7_modification@1"
+        }
+      ],
+      "gongjubao.explorerGit": [
+        {
+          "command": "gongjubao.stage",
+          "when": "gongjubao.hasRepository",
+          "group": "1_file@1"
+        },
+        {
+          "command": "gongjubao.annotate",
+          "when": "gongjubao.hasRepository",
+          "group": "2_inspect@1"
+        },
+        {
+          "command": "gongjubao.showDiff",
+          "when": "gongjubao.hasRepository",
+          "group": "2_inspect@2"
+        },
+        {
+          "command": "gongjubao.compareWithRevision",
+          "when": "gongjubao.hasRepository",
+          "group": "2_inspect@3"
+        },
+        {
+          "command": "gongjubao.compareWithBranch",
+          "when": "gongjubao.hasRepository",
+          "group": "2_inspect@4"
+        },
+        {
+          "command": "gongjubao.showHistory",
+          "when": "gongjubao.hasRepository",
+          "group": "2_inspect@5"
+        },
+        {
+          "command": "gongjubao.rollback",
+          "when": "gongjubao.hasRepository",
+          "group": "3_undo@1"
+        },
+        {
+          "command": "gongjubao.push",
+          "when": "gongjubao.hasRepository",
+          "group": "4_sync@1"
+        },
+        {
+          "command": "gongjubao.pull",
+          "when": "gongjubao.hasRepository",
+          "group": "4_sync@2"
+        },
+        {
+          "command": "gongjubao.fetch",
+          "when": "gongjubao.hasRepository",
+          "group": "4_sync@3"
+        },
+        {
+          "command": "gongjubao.merge",
+          "when": "gongjubao.hasRepository",
+          "group": "5_apply@1"
+        },
+        {
+          "command": "gongjubao.rebase",
+          "when": "gongjubao.hasRepository",
+          "group": "5_apply@2"
+        },
+        {
+          "command": "gongjubao.showBranches",
+          "when": "gongjubao.hasRepository",
+          "group": "6_refs@1"
+        },
+        {
+          "command": "gongjubao.createBranch",
+          "when": "gongjubao.hasRepository",
+          "group": "6_refs@2"
+        },
+        {
+          "command": "gongjubao.createTag",
+          "when": "gongjubao.hasRepository",
+          "group": "6_refs@3"
+        },
+        {
+          "command": "gongjubao.stashChanges",
+          "when": "gongjubao.hasRepository",
+          "group": "7_stash@1"
+        },
+        {
+          "command": "gongjubao.showStash",
+          "when": "gongjubao.hasRepository",
+          "group": "7_stash@2"
+        },
+        {
+          "command": "gongjubao.manageRemotes",
+          "when": "gongjubao.hasRepository",
+          "group": "8_remotes@1"
+        },
+        {
+          "command": "gongjubao.openOnRemote",
+          "when": "gongjubao.hasRepository && gongjubao.hasRemote",
+          "group": "8_remotes@2"
+        },
+        {
+          "command": "gongjubao.copyLinkToRemote",
+          "when": "gongjubao.hasRepository && gongjubao.hasRemote",
+          "group": "8_remotes@3"
+        },
+        {
+          "command": "gongjubao.addToGitignore",
+          "when": "gongjubao.hasRepository",
+          "group": "9_ignore@1"
+        },
+        {
+          "command": "gongjubao.addToExclude",
+          "when": "gongjubao.hasRepository",
+          "group": "9_ignore@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "gongjubao.diff.openFile",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff' && gongjubao.diffWorkingFile",
+          "group": "navigation@89"
+        },
+        {
+          "command": "gongjubao.diff.switchToNative",
+          "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'",
+          "group": "navigation@90"
+        },
+        {
+          "command": "gongjubao.diff.switchToSideBySide",
+          "when": "isInDiffEditor && !isInEmbeddedDiffEditor && resourceScheme != untitled",
+          "group": "navigation@91"
+        },
+        {
+          "command": "gongjubao.merge.switchToNative",
+          "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'",
+          "group": "navigation@92"
+        },
+        {
+          "command": "gongjubao.merge.switchToOurs",
+          "when": "isMergeEditor",
+          "group": "navigation@93"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "gongjubao.deleteUntracked",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file|directory|section)\\.unversioned$/",
+          "group": "5_rollback@2"
+        },
+        {
+          "command": "gongjubao.stashRow",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file|directory|section)\\.(?!conflict)/",
+          "group": "6_stash@1"
+        },
+        {
+          "command": "gongjubao.stage",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file\\.\\w+(\\.partial)?$|(directory|section)\\.(unstaged|unversioned|staged\\.partial))/",
+          "group": "1_stage@1"
+        },
+        {
+          "command": "gongjubao.unstage",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file\\.\\w+\\.(staged|partial)$|(directory|section)\\.staged)/",
+          "group": "1_stage@2"
+        },
+        {
+          "command": "gongjubao.compareThreeVersions",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^file\\.(?!conflicted)/",
+          "group": "2_compare@1"
+        },
+        {
+          "command": "gongjubao.compareWithStaged",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "2_compare@2"
+        },
+        {
+          "command": "gongjubao.compareStagedWithHead",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "2_compare@3"
+        },
+        {
+          "command": "gongjubao.compareStagedWithLocal",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "2_compare@4"
+        },
+        {
+          "command": "gongjubao.showLocalVersion",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "3_show@1"
+        },
+        {
+          "command": "gongjubao.showStagedVersion",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "3_show@2"
+        },
+        {
+          "command": "gongjubao.compareWithBranch",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "4_revisions@1"
+        },
+        {
+          "command": "gongjubao.compareWithRevision",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "4_revisions@2"
+        },
+        {
+          "command": "gongjubao.rollback",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "5_rollback@1"
+        },
+        {
+          "command": "gongjubao.addToGitignore",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^file\\.unversioned/",
+          "group": "6_ignore@1"
+        },
+        {
+          "command": "gongjubao.addToExclude",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^file\\.unversioned/",
+          "group": "6_ignore@2"
+        },
+        {
+          "command": "gongjubao.hideFromChanges",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file|directory)\\./",
+          "group": "6_ignore@9"
+        },
+        {
+          "command": "gongjubao.acceptYours",
+          "when": "webviewId == 'gongjubao.changes' && viewItem == file.conflicted",
+          "group": "conflict@1"
+        },
+        {
+          "command": "gongjubao.acceptTheirs",
+          "when": "webviewId == 'gongjubao.changes' && viewItem == file.conflicted",
+          "group": "conflict@2"
+        },
+        {
+          "command": "gongjubao.openMergeEditor",
+          "when": "webviewId == 'gongjubao.changes' && viewItem == file.conflicted",
+          "group": "conflict@3"
+        },
+        {
+          "command": "gongjubao.merge.openNative",
+          "when": "webviewId == 'gongjubao.changes' && viewItem == file.conflicted",
+          "group": "conflict@4"
+        },
+        {
+          "command": "gongjubao.abortOperation",
+          "when": "webviewId == 'gongjubao.changes' && viewItem == operation",
+          "group": "operation@1"
+        },
+        {
+          "command": "gongjubao.keepModified",
+          "when": "webviewId == 'gongjubao.changes' && viewItem == file.conflicted.deletion",
+          "group": "conflict@1"
+        },
+        {
+          "command": "gongjubao.keepDeleted",
+          "when": "webviewId == 'gongjubao.changes' && viewItem == file.conflicted.deletion",
+          "group": "conflict@2"
+        },
+        {
+          "command": "gongjubao.openOnRemote",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "9_remote@1"
+        },
+        {
+          "command": "gongjubao.copyLinkToRemote",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "9_remote@2"
+        },
+        {
+          "command": "gongjubao.createBranch",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "8_branch@1"
+        },
+        {
+          "command": "gongjubao.switchBranch",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "8_branch@2"
+        },
+        {
+          "command": "gongjubao.openWorktree",
+          "when": "webviewId == 'gongjubao.worktrees' && viewItem =~ /^worktree(\\.prunable|\\.main)?$/",
+          "group": "1_open@1"
+        },
+        {
+          "command": "gongjubao.changeSparseFolders",
+          "when": "webviewId == 'gongjubao.worktrees' && viewItem == worktree",
+          "group": "1_open@2"
+        },
+        {
+          "command": "gongjubao.removeWorktree",
+          "when": "webviewId == 'gongjubao.worktrees' && viewItem =~ /^worktree(\\.prunable|\\.main)?$/",
+          "group": "2_delete@1"
+        },
+        {
+          "command": "gongjubao.checkoutBranch",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(LocalBranch|RemoteBranch)$/ && !listMultiSelection",
+          "group": "1_switch@1"
+        },
+        {
+          "command": "gongjubao.openWorktree",
+          "when": "webviewId == 'gongjubao.branches' && viewItem == branchListWorktreeBranch && !listMultiSelection",
+          "group": "1_switch@2"
+        },
+        {
+          "command": "gongjubao.createBranch",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(Head|Detached|LocalBranch|WorktreeBranch|RemoteBranch)$/ && !listMultiSelection",
+          "group": "1_switch@3"
+        },
+        {
+          "command": "gongjubao.checkoutAndRebase",
+          "when": "webviewId == 'gongjubao.branches' && viewItem == branchListLocalBranch && !listMultiSelection",
+          "group": "1_switch@4"
+        },
+        {
+          "command": "gongjubao.pull",
+          "when": "webviewId == 'gongjubao.branches' && viewItem == branchListHead",
+          "group": "2_sync@1"
+        },
+        {
+          "command": "gongjubao.update",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(LocalBranch|WorktreeBranch)$/",
+          "group": "2_sync@2"
+        },
+        {
+          "command": "gongjubao.push",
+          "when": "webviewId == 'gongjubao.branches' && viewItem == branchListHead",
+          "group": "2_sync@3"
+        },
+        {
+          "command": "gongjubao.fetch",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(RemoteBranch|Section)$/",
+          "group": "2_sync@4"
+        },
+        {
+          "command": "gongjubao.branchList.fetchBranch",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchListServerBranch/",
+          "group": "2_sync@5"
+        },
+        {
+          "command": "gongjubao.branchList.fetchAndCheckout",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchListServerBranch/ && !listMultiSelection",
+          "group": "2_sync@6"
+        },
+        {
+          "command": "gongjubao.branchList.refreshRemote",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchListServer(Failed)?$/",
+          "group": "2_sync@7"
+        },
+        {
+          "command": "gongjubao.rebaseOnto",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(LocalBranch|WorktreeBranch|RemoteBranch)$/ && !listMultiSelection",
+          "group": "3_apply@1"
+        },
+        {
+          "command": "gongjubao.mergeIntoCurrent",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(LocalBranch|WorktreeBranch|RemoteBranch)$/ && !listMultiSelection",
+          "group": "3_apply@2"
+        },
+        {
+          "command": "gongjubao.branchList.compare",
+          "when": "webviewId == 'gongjubao.branches' && listMultiSelection",
+          "group": "4_compare@0"
+        },
+        {
+          "command": "gongjubao.compareWithCurrent",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(LocalBranch|WorktreeBranch|RemoteBranch|ServerBranch\\.fetched)$/ && !listMultiSelection",
+          "group": "4_compare@1"
+        },
+        {
+          "command": "gongjubao.showDiffWithWorkingTree",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(LocalBranch|WorktreeBranch|RemoteBranch|ServerBranch\\.fetched)$/ && !listMultiSelection",
+          "group": "4_compare@2"
+        },
+        {
+          "command": "gongjubao.branchList.copyName",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(Head|LocalBranch|WorktreeBranch|RemoteBranch|ServerBranch)/",
+          "group": "5_edit@1"
+        },
+        {
+          "command": "gongjubao.branchList.rename",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(Head|LocalBranch|WorktreeBranch)$/ && !listMultiSelection",
+          "group": "5_edit@2"
+        },
+        {
+          "command": "gongjubao.deleteBranch",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(LocalBranch)$/",
+          "group": "5_edit@3"
+        },
+        {
+          "command": "gongjubao.deleteRemoteBranch",
+          "when": "webviewId == 'gongjubao.branches' && viewItem =~ /^branchList(RemoteBranch|ServerBranch\\.fetched)$/",
+          "group": "5_edit@4"
+        },
+        {
+          "command": "gongjubao.openComparedFile",
+          "when": "webviewId == 'gongjubao.compare' && viewItem =~ /^compared\\.file\\./",
+          "group": "1_open@1"
+        },
+        {
+          "command": "gongjubao.compare.changeRef",
+          "when": "webviewId == 'gongjubao.compare' && viewItem =~ /^compareRoot/",
+          "group": "1_compare@1"
+        },
+        {
+          "command": "gongjubao.compare.widen",
+          "when": "webviewId == 'gongjubao.compare' && viewItem == compareRoot.folder",
+          "group": "1_compare@2"
+        },
+        {
+          "command": "gongjubao.closeComparison",
+          "when": "webviewId == 'gongjubao.compare' && viewItem =~ /^compareRoot/",
+          "group": "9_close@1"
+        },
+        {
+          "command": "gongjubao.copyRevisionNumber",
+          "when": "webviewSection == logCommit",
+          "group": "1_inspect@1"
+        },
+        {
+          "command": "gongjubao.copyCommitPatch",
+          "when": "webviewSection == logCommit && logSelection == 1",
+          "group": "1_inspect@2"
+        },
+        {
+          "command": "gongjubao.saveCommitPatch",
+          "when": "webviewSection == logCommit && logSelection == 1",
+          "group": "1_inspect@3"
+        },
+        {
+          "command": "gongjubao.compareVersions",
+          "when": "webviewSection == logCommit && logSelection == 2",
+          "group": "1_inspect@4"
+        },
+        {
+          "command": "gongjubao.compareWithLocal",
+          "when": "webviewSection == logCommit && logSelection == 1",
+          "group": "1_inspect@5"
+        },
+        {
+          "command": "gongjubao.addToIgnoreRevsFile",
+          "when": "webviewSection == logCommit",
+          "group": "1_inspect@6"
+        },
+        {
+          "command": "gongjubao.ignoreRevisionForSession",
+          "when": "webviewSection == logCommit",
+          "group": "1_inspect@7"
+        },
+        {
+          "command": "gongjubao.cherryPick",
+          "when": "webviewSection == logCommit",
+          "group": "2_apply@1"
+        },
+        {
+          "command": "gongjubao.checkoutRevision",
+          "when": "webviewSection == logCommit && logSelection == 1",
+          "group": "3_browse@1"
+        },
+        {
+          "command": "gongjubao.showRepositoryAtRevision",
+          "when": "webviewSection == logCommit && logSelection == 1",
+          "group": "3_browse@2"
+        },
+        {
+          "command": "gongjubao.resetToHere",
+          "when": "webviewSection == logCommit && logSelection == 1 && gongjubao.operationInProgress == none",
+          "group": "4_rewrite@1"
+        },
+        {
+          "command": "gongjubao.revertCommit",
+          "when": "webviewSection == logCommit",
+          "group": "4_rewrite@2"
+        },
+        {
+          "command": "gongjubao.undoCommit",
+          "when": "webviewSection == logCommit && logSelection == 1 && gongjubao.operationInProgress == none",
+          "group": "4_rewrite@3"
+        },
+        {
+          "command": "gongjubao.editCommitMessage",
+          "when": "webviewSection == logCommit && logSelection == 1 && gongjubao.operationInProgress == none",
+          "group": "4_rewrite@4"
+        },
+        {
+          "command": "gongjubao.modifyCommit",
+          "when": "webviewSection == logCommit && logSelection == 1 && gongjubao.operationInProgress == none && !logMerge",
+          "group": "4_rewrite@5"
+        },
+        {
+          "command": "gongjubao.fixupTo",
+          "when": "webviewSection == logCommit && logSelection == 1 && gongjubao.operationInProgress == none && !logMerge",
+          "group": "4_rewrite@6"
+        },
+        {
+          "command": "gongjubao.squashInto",
+          "when": "webviewSection == logCommit && logSelection == 1 && gongjubao.operationInProgress == none && !logMerge",
+          "group": "4_rewrite@7"
+        },
+        {
+          "command": "gongjubao.dropCommits",
+          "when": "webviewSection == logCommit && gongjubao.operationInProgress == none",
+          "group": "4_rewrite@8"
+        },
+        {
+          "command": "gongjubao.squashCommits",
+          "when": "webviewSection == logCommit && gongjubao.operationInProgress == none",
+          "group": "4_rewrite@9"
+        },
+        {
+          "command": "gongjubao.interactiveRebase",
+          "when": "webviewSection == logCommit && logSelection == 1 && gongjubao.operationInProgress == none",
+          "group": "4_rewrite@10"
+        },
+        {
+          "command": "gongjubao.pushUpToCommit",
+          "when": "webviewSection == logCommit && logSelection == 1 && logTip != unpushed && logTip != unpublished",
+          "group": "5_publish@1"
+        },
+        {
+          "command": "gongjubao.push",
+          "when": "webviewSection == logCommit && logSelection == 1 && logTip =~ /^(unpushed|unpublished)$/",
+          "group": "5_publish@1"
+        },
+        {
+          "command": "gongjubao.addCommitsToRemoteBranch",
+          "when": "webviewSection == logCommit",
+          "group": "5_publish@2"
+        },
+        {
+          "command": "gongjubao.createBranch",
+          "when": "webviewSection == logCommit && logSelection == 1",
+          "group": "6_create@1"
+        },
+        {
+          "command": "gongjubao.createTag",
+          "when": "webviewSection == logCommit && logSelection == 1",
+          "group": "6_create@2"
+        },
+        {
+          "command": "gongjubao.goToParent",
+          "when": "webviewSection == logCommit && logSelection == 1",
+          "group": "7_navigate@1"
+        },
+        {
+          "command": "gongjubao.goToChild",
+          "when": "webviewSection == logCommit && logSelection == 1",
+          "group": "7_navigate@2"
+        },
+        {
+          "command": "gongjubao.openCommitOnRemote",
+          "when": "webviewSection == logCommit && logSelection == 1 && gongjubao.hasRemote",
+          "group": "8_open@1"
+        },
+        {
+          "command": "gongjubao.copyCommitLink",
+          "when": "webviewSection == logCommit && logSelection == 1 && gongjubao.hasRemote",
+          "group": "8_open@2"
+        },
+        {
+          "command": "gongjubao.openPullRequest",
+          "when": "webviewSection == logCommit && logSelection == 1 && gongjubao.hasRemote",
+          "group": "8_open@3"
+        },
+        {
+          "command": "gongjubao.checkoutBranch",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@1"
+        },
+        {
+          "command": "gongjubao.createBranch",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@2"
+        },
+        {
+          "command": "gongjubao.checkoutAndRebase",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@3"
+        },
+        {
+          "command": "gongjubao.compareWithCurrent",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@4"
+        },
+        {
+          "command": "gongjubao.showDiffWithWorkingTree",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@5"
+        },
+        {
+          "command": "gongjubao.rebaseOnto",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@6"
+        },
+        {
+          "command": "gongjubao.mergeIntoCurrent",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@7"
+        },
+        {
+          "command": "gongjubao.pull",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@8"
+        },
+        {
+          "command": "gongjubao.update",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@9"
+        },
+        {
+          "command": "gongjubao.push",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@10"
+        },
+        {
+          "command": "gongjubao.renameBranch",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@11"
+        },
+        {
+          "command": "gongjubao.deleteBranch",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@12"
+        },
+        {
+          "command": "gongjubao.copyBranchName",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/",
+          "group": "1_ref@13"
+        },
+        {
+          "command": "gongjubao.openBranchOnRemote",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/ && gongjubao.remoteLinkable",
+          "group": "1_ref@14"
+        },
+        {
+          "command": "gongjubao.openPullRequestForBranch",
+          "when": "webviewSection == logRef && logRefKind =~ /^(head|localBranch)$/ && gongjubao.remoteLinkable",
+          "group": "1_ref@15"
+        },
+        {
+          "command": "gongjubao.checkoutBranch",
+          "when": "webviewSection == logRef && logRefKind =~ /^(remoteBranch)$/",
+          "group": "2_ref@1"
+        },
+        {
+          "command": "gongjubao.createBranch",
+          "when": "webviewSection == logRef && logRefKind =~ /^(remoteBranch)$/",
+          "group": "2_ref@2"
+        },
+        {
+          "command": "gongjubao.compareWithCurrent",
+          "when": "webviewSection == logRef && logRefKind =~ /^(remoteBranch)$/",
+          "group": "2_ref@3"
+        },
+        {
+          "command": "gongjubao.showDiffWithWorkingTree",
+          "when": "webviewSection == logRef && logRefKind =~ /^(remoteBranch)$/",
+          "group": "2_ref@4"
+        },
+        {
+          "command": "gongjubao.mergeIntoCurrent",
+          "when": "webviewSection == logRef && logRefKind =~ /^(remoteBranch)$/",
+          "group": "2_ref@5"
+        },
+        {
+          "command": "gongjubao.pull",
+          "when": "webviewSection == logRef && logRefKind =~ /^(remoteBranch)$/",
+          "group": "2_ref@6"
+        },
+        {
+          "command": "gongjubao.deleteRemoteBranch",
+          "when": "webviewSection == logRef && logRefKind =~ /^(remoteBranch)$/",
+          "group": "2_ref@7"
+        },
+        {
+          "command": "gongjubao.copyBranchName",
+          "when": "webviewSection == logRef && logRefKind =~ /^(remoteBranch)$/",
+          "group": "2_ref@8"
+        },
+        {
+          "command": "gongjubao.openBranchOnRemote",
+          "when": "webviewSection == logRef && logRefKind =~ /^(remoteBranch)$/ && gongjubao.remoteLinkable",
+          "group": "2_ref@9"
+        },
+        {
+          "command": "gongjubao.openPullRequestForBranch",
+          "when": "webviewSection == logRef && logRefKind =~ /^(remoteBranch)$/ && gongjubao.remoteLinkable",
+          "group": "2_ref@10"
+        },
+        {
+          "command": "gongjubao.checkoutRevision",
+          "when": "webviewSection == logRef && logRefKind =~ /^(tag)$/",
+          "group": "3_ref@1"
+        },
+        {
+          "command": "gongjubao.deleteTag",
+          "when": "webviewSection == logRef && logRefKind =~ /^(tag)$/",
+          "group": "3_ref@2"
+        },
+        {
+          "command": "gongjubao.pushTag",
+          "when": "webviewSection == logRef && logRefKind =~ /^(tag)$/",
+          "group": "3_ref@3"
+        },
+        {
+          "command": "gongjubao.historyCherryPickChange",
+          "when": "webviewSection == historyRow && !historyLines",
+          "group": "1_change@1"
+        },
+        {
+          "command": "gongjubao.historyCherryPickLines",
+          "when": "webviewSection == historyRow && historyLines",
+          "group": "1_change@2"
+        },
+        {
+          "command": "gongjubao.historyRevertChange",
+          "when": "webviewSection == historyRow && !historyLines",
+          "group": "1_change@3"
+        },
+        {
+          "command": "gongjubao.historyRevertLines",
+          "when": "webviewSection == historyRow && historyLines",
+          "group": "1_change@4"
+        },
+        {
+          "command": "gongjubao.historyCompareVersions",
+          "when": "webviewSection == historyRow && historyCompare",
+          "group": "1_change@5"
+        },
+        {
+          "command": "gongjubao.copyRevisionNumber",
+          "when": "webviewSection == historyRow",
+          "group": "2_inspect@1"
+        },
+        {
+          "command": "gongjubao.historyCopyFilePatch",
+          "when": "webviewSection == historyRow",
+          "group": "2_inspect@2"
+        },
+        {
+          "command": "gongjubao.copyCommitPatch",
+          "when": "webviewSection == historyRow",
+          "group": "2_inspect@3"
+        },
+        {
+          "command": "gongjubao.historySaveFilePatch",
+          "when": "webviewSection == historyRow",
+          "group": "2_inspect@4"
+        },
+        {
+          "command": "gongjubao.saveCommitPatch",
+          "when": "webviewSection == historyRow",
+          "group": "2_inspect@5"
+        },
+        {
+          "command": "gongjubao.getVersion",
+          "when": "webviewSection == historyRow",
+          "group": "3_show@1"
+        },
+        {
+          "command": "gongjubao.showFileAtRevision",
+          "when": "webviewSection == historyRow",
+          "group": "3_show@2"
+        },
+        {
+          "command": "gongjubao.compareWithLocal",
+          "when": "webviewSection == historyRow",
+          "group": "3_show@3"
+        },
+        {
+          "command": "gongjubao.showCommitDiffForFile",
+          "when": "webviewSection == historyRow",
+          "group": "3_show@4"
+        },
+        {
+          "command": "gongjubao.showDiffInNewWindow",
+          "when": "webviewSection == historyRow",
+          "group": "3_show@5"
+        },
+        {
+          "command": "gongjubao.showAllAffected",
+          "when": "webviewSection == historyRow",
+          "group": "3_show@6"
+        },
+        {
+          "command": "gongjubao.historyBlameRevision",
+          "when": "webviewSection == historyRow",
+          "group": "4_blame@1"
+        },
+        {
+          "command": "gongjubao.addToIgnoreRevsFile",
+          "when": "webviewSection == historyRow",
+          "group": "4_blame@2"
+        },
+        {
+          "command": "gongjubao.ignoreRevisionForSession",
+          "when": "webviewSection == historyRow",
+          "group": "4_blame@3"
+        },
+        {
+          "command": "gongjubao.selectInLog",
+          "when": "webviewSection == historyRow",
+          "group": "5_navigate@1"
+        },
+        {
+          "command": "gongjubao.revertCommit",
+          "when": "webviewSection == historyRow",
+          "group": "6_rewrite@1"
+        },
+        {
+          "command": "gongjubao.fixupTo",
+          "when": "webviewSection == historyRow && gongjubao.operationInProgress == none",
+          "group": "6_rewrite@2"
+        },
+        {
+          "command": "gongjubao.squashInto",
+          "when": "webviewSection == historyRow && gongjubao.operationInProgress == none",
+          "group": "6_rewrite@3"
+        },
+        {
+          "command": "gongjubao.createTag",
+          "when": "webviewSection == historyRow",
+          "group": "7_create@1"
+        },
+        {
+          "command": "gongjubao.openCommitOnRemote",
+          "when": "webviewSection == historyRow && gongjubao.hasRemote",
+          "group": "8_remote@1"
+        },
+        {
+          "command": "gongjubao.copyCommitLink",
+          "when": "webviewSection == historyRow && gongjubao.hasRemote",
+          "group": "8_remote@2"
+        },
+        {
+          "command": "gongjubao.openPullRequest",
+          "when": "webviewSection == historyRow && gongjubao.hasRemote",
+          "group": "8_remote@3"
+        },
+        {
+          "command": "gongjubao.showCommitDiffForFile",
+          "when": "webviewSection == logFile",
+          "group": "1_show@1"
+        },
+        {
+          "command": "gongjubao.compareWithLocal",
+          "when": "webviewSection == logFile && !logFileDeleted",
+          "group": "1_show@2"
+        },
+        {
+          "command": "gongjubao.showFileAtRevision",
+          "when": "webviewSection == logFile && !logFileDeleted",
+          "group": "1_show@3"
+        },
+        {
+          "command": "gongjubao.showHistory",
+          "when": "webviewSection == logFile",
+          "group": "1_show@4"
+        },
+        {
+          "command": "gongjubao.historyBlameRevision",
+          "when": "webviewSection == logFile && !logFileDeleted",
+          "group": "1_show@5"
+        },
+        {
+          "command": "gongjubao.copyPath",
+          "when": "webviewSection == logFile",
+          "group": "2_copy@1"
+        },
+        {
+          "command": "gongjubao.historySaveFilePatch",
+          "when": "webviewSection == logFile",
+          "group": "2_copy@2"
+        },
+        {
+          "command": "gongjubao.revertFile",
+          "when": "webviewSection == logFile && !logFileDeleted",
+          "group": "3_apply@1"
+        },
+        {
+          "command": "gongjubao.applyFileChanges",
+          "when": "webviewSection == logFile",
+          "group": "3_apply@2"
+        },
+        {
+          "command": "gongjubao.logShowAuthorColumn",
+          "when": "webviewSection == logColumns && !logColumnAuthor",
+          "group": "1_columns@1"
+        },
+        {
+          "command": "gongjubao.logHideAuthorColumn",
+          "when": "webviewSection == logColumns && logColumnAuthor",
+          "group": "1_columns@2"
+        },
+        {
+          "command": "gongjubao.logShowDateColumn",
+          "when": "webviewSection == logColumns && !logColumnDate",
+          "group": "1_columns@3"
+        },
+        {
+          "command": "gongjubao.logHideDateColumn",
+          "when": "webviewSection == logColumns && logColumnDate",
+          "group": "1_columns@4"
+        },
+        {
+          "command": "gongjubao.logShowHashColumn",
+          "when": "webviewSection == logColumns && !logColumnHash",
+          "group": "1_columns@5"
+        },
+        {
+          "command": "gongjubao.logHideHashColumn",
+          "when": "webviewSection == logColumns && logColumnHash",
+          "group": "1_columns@6"
+        },
+        {
+          "command": "gongjubao.logResetColumns",
+          "when": "webviewSection == logColumns",
+          "group": "2_layout@1"
+        },
+        {
+          "command": "gongjubao.diffView.addSelectionToChat",
+          "when": "webviewId == 'gongjubao.sideBySideDiff' && webviewSection == sideBySideText && gongjubao.chatAvailable",
+          "group": "1_chat@1"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "gongjubao-commit",
+          "title": "%viewsContainer.gongjubao-commit.title%",
+          "icon": "assets/commit.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "gongjubao-git",
+          "title": "%viewsContainer.gongjubao-git.title%",
+          "icon": "$(git-branch)"
+        }
+      ]
+    },
+    "views": {
+      "gongjubao-git": [
+        {
+          "id": "gongjubao.repositories",
+          "name": "%view.gongjubao.repositories.name%",
+          "initialSize": 1
+        },
+        {
+          "id": "gongjubao.branches",
+          "name": "%view.gongjubao.branches.name%",
+          "initialSize": 1,
+          "type": "webview"
+        },
+        {
+          "id": "gongjubao.worktrees",
+          "name": "%view.gongjubao.worktrees.name%",
+          "initialSize": 1,
+          "type": "webview"
+        },
+        {
+          "id": "gongjubao.graph",
+          "name": "%view.gongjubao.graph.name%",
+          "type": "webview",
+          "initialSize": 7
+        }
+      ],
+      "gongjubao-commit": [
+        {
+          "id": "gongjubao.changes",
+          "name": "%view.gongjubao.changes.name%",
+          "initialSize": 3,
+          "type": "webview"
+        },
+        {
+          "id": "gongjubao.compare",
+          "name": "%view.gongjubao.compare.name%",
+          "type": "webview",
+          "initialSize": 1
+        },
+        {
+          "id": "gongjubao.message",
+          "name": "%view.gongjubao.message.name%",
+          "type": "webview",
+          "initialSize": 1
+        },
+        {
+          "id": "gongjubao.history",
+          "name": "%view.gongjubao.history.name%",
+          "type": "webview",
+          "initialSize": 3
+        },
+        {
+          "id": "gongjubao.changeCount",
+          "name": "%view.gongjubao.changeCount.name%",
+          "when": "false"
+        }
+      ]
+    },
+    "viewsWelcome": [],
+    "walkthroughs": [
+      {
+        "id": "gongjubao.gettingStarted",
+        "title": "%walkthrough.gongjubao.gettingStarted.title%",
+        "description": "%walkthrough.gongjubao.gettingStarted.description%",
+        "when": "true",
+        "steps": [
+          {
+            "id": "gitPanel",
+            "title": "%walkthrough.step.gitPanel.title%",
+            "description": "%walkthrough.step.gitPanel.description%",
+            "media": {
+              "markdown": "assets/walkthrough/tool-window.md",
+              "altText": "%walkthrough.step.gitPanel.altText%"
+            },
+            "completionEvents": [
+              "onView:gongjubao.graph"
+            ]
+          },
+          {
+            "id": "commitView",
+            "title": "%walkthrough.step.commitView.title%",
+            "description": "%walkthrough.step.commitView.description%",
+            "media": {
+              "markdown": "assets/walkthrough/commit.md",
+              "altText": "%walkthrough.step.commitView.altText%"
+            },
+            "completionEvents": [
+              "onView:gongjubao.changes"
+            ]
+          },
+          {
+            "id": "branchesPopup",
+            "title": "%walkthrough.step.branchesPopup.title%",
+            "description": "%walkthrough.step.branchesPopup.description%",
+            "media": {
+              "markdown": "assets/walkthrough/branches.md",
+              "altText": "%walkthrough.step.branchesPopup.altText%"
+            },
+            "completionEvents": [
+              "onCommand:gongjubao.showBranches"
+            ]
+          },
+          {
+            "id": "diffSettings",
+            "title": "%walkthrough.step.diffSettings.title%",
+            "description": "%walkthrough.step.diffSettings.description%",
+            "media": {
+              "markdown": "assets/walkthrough/diff.md",
+              "altText": "%walkthrough.step.diffSettings.altText%"
+            },
+            "completionEvents": [
+              "onCommand:gongjubao.showDiff"
+            ]
+          }
+        ]
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "gongjubao.showDiff",
+        "key": "ctrl+d",
+        "mac": "cmd+d",
+        "when": "focusedView == gongjubao.changes"
+      },
+      {
+        "command": "gongjubao.commit",
+        "key": "ctrl+k",
+        "mac": "cmd+k",
+        "when": "focusedView == gongjubao.changes"
+      },
+      {
+        "command": "gongjubao.rollback",
+        "key": "ctrl+alt+z",
+        "mac": "cmd+alt+z",
+        "when": "focusedView == gongjubao.changes"
+      },
+      {
+        "command": "gongjubao.goToParent",
+        "key": "right",
+        "when": "focusedView == gongjubao.graph"
+      },
+      {
+        "command": "gongjubao.goToChild",
+        "key": "left",
+        "when": "focusedView == gongjubao.graph"
+      },
+      {
+        "command": "gongjubao.focusTextFilter",
+        "key": "ctrl+l",
+        "when": "focusedView == gongjubao.graph"
+      },
+      {
+        "command": "gongjubao.refreshLog",
+        "key": "ctrl+f5",
+        "when": "focusedView == gongjubao.graph"
+      },
+      {
+        "command": "gongjubao.showAllAffected",
+        "key": "alt+shift+a",
+        "when": "focusedView == gongjubao.history"
+      },
+      {
+        "command": "gongjubao.editCommitMessage",
+        "key": "f2",
+        "when": "focusedView == gongjubao.graph && gongjubao.logSelectionSize == 1"
+      },
+      {
+        "command": "gongjubao.editCommitMessage",
+        "key": "shift+f6",
+        "when": "focusedView == gongjubao.graph && gongjubao.logSelectionSize == 1"
+      },
+      {
+        "key": "alt+up",
+        "command": "gongjubao.diffView.previousChange",
+        "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+      },
+      {
+        "key": "alt+up",
+        "command": "gongjubao.diffView.previousChange",
+        "when": "activeWebviewPanelId == 'gongjubao.threeWay'"
+      },
+      {
+        "key": "alt+down",
+        "command": "gongjubao.diffView.nextChange",
+        "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+      },
+      {
+        "key": "alt+down",
+        "command": "gongjubao.diffView.nextChange",
+        "when": "activeWebviewPanelId == 'gongjubao.threeWay'"
+      },
+      {
+        "key": "alt+left",
+        "command": "gongjubao.diffView.copyToLeft",
+        "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+      },
+      {
+        "key": "alt+right",
+        "command": "gongjubao.diffView.copyToRight",
+        "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+      },
+      {
+        "key": "alt+z",
+        "command": "gongjubao.diffView.toggleWordWrap",
+        "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+      },
+      {
+        "key": "alt+z",
+        "command": "gongjubao.diffView.toggleWordWrap",
+        "when": "activeWebviewPanelId == 'gongjubao.threeWay'"
+      },
+      {
+        "key": "alt+z",
+        "command": "gongjubao.diffView.toggleWordWrap",
+        "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+      },
+      {
+        "key": "alt+enter",
+        "command": "gongjubao.diffView.showLineCommit",
+        "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff'"
+      },
+      {
+        "key": "ctrl+alt+shift+c",
+        "mac": "cmd+alt+shift+c",
+        "command": "gongjubao.diffView.addSelectionToChat",
+        "when": "activeWebviewPanelId == 'gongjubao.sideBySideDiff' && gongjubao.chatAvailable"
+      },
+      {
+        "key": "alt+up",
+        "command": "gongjubao.merge.previousConflict",
+        "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+      },
+      {
+        "key": "alt+down",
+        "command": "gongjubao.merge.nextConflict",
+        "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+      },
+      {
+        "key": "alt+left",
+        "command": "gongjubao.merge.acceptLeft",
+        "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+      },
+      {
+        "key": "alt+right",
+        "command": "gongjubao.merge.acceptRight",
+        "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+      },
+      {
+        "key": "alt+b",
+        "command": "gongjubao.merge.acceptBoth",
+        "when": "activeWebviewPanelId == 'gongjubao.mergeEditor'"
+      },
+      {
+        "key": "ctrl+alt+a",
+        "command": "gongjubao.stageChange",
+        "when": "editorTextFocus && gongjubao.hasRepository"
+      },
+      {
+        "key": "ctrl+alt+z",
+        "command": "gongjubao.rollbackChange",
+        "when": "editorTextFocus && gongjubao.hasRepository"
+      },
+      {
+        "key": "ctrl+alt+shift+a",
+        "command": "gongjubao.stageSelectedRanges",
+        "when": "editorTextFocus && gongjubao.hasRepository"
+      },
+      {
+        "command": "gongjubao.branchList.copyName",
+        "key": "ctrl+c",
+        "mac": "cmd+c",
+        "when": "focusedView == gongjubao.branches"
+      },
+      {
+        "command": "gongjubao.branchList.rename",
+        "key": "f2",
+        "when": "focusedView == gongjubao.branches"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "node tools/build.mjs --production",
+    "build": "node tools/build.mjs",
+    "watch": "node tools/build.mjs --watch",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.webview.json --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p companion/tsconfig.json --noEmit",
+    "fixtures": "node tools/capture-fixtures.mjs",
+    "check:architecture": "node tools/check-architecture.mjs",
+    "check:lint": "eslint --max-warnings 0 src",
+    "check:manifest": "node tools/check-manifest.mjs",
+    "check:tiers": "node tools/check-tiers.mjs",
+    "traceability": "node tools/traceability.mjs",
+    "traceability:report": "node tools/traceability.mjs --out traceability.md",
+    "test": "vitest run --coverage",
+    "check": "npm run typecheck && npm run check:architecture && npm run check:lint && npm run check:manifest && npm run check:theme && npm run check:design && npm run check:design-messages && npm run check:l10n && npm run check:tiers && npm run check:reachable && npm run check:orphans && npm run check:filenames && npm run check:encoding && npm run check:public-guard && npm run check:docs && npm run check:map && npm run check:settings-doc && npm run check:toc && npm run traceability && npm run check:package && npm test && npm run check:coverage && npm run check:offline",
+    "check:package": "npm run build && node tools/check-package.mjs",
+    "test:ui": "node tools/run-ui-tests.mjs",
+    "shots": "E2E_README_SHOTS=docs/images node tools/run-ui-tests.mjs --suite fresh/readme-shots.test.js",
+    "check:filenames": "node tools/check-filenames.mjs",
+    "test:integration": "npm run build && tools/offscreen.sh npx vscode-test --label default",
+    "test:default": "npm run build && node tools/test-halves.mjs default",
+    "check:coverage": "node tools/check-coverage.mjs",
+    "check:offline": "node tools/check-offline.mjs",
+    "check:theme": "node tools/check-theme.mjs",
+    "check:design": "node tools/check-design.mjs",
+    "check:design-messages": "node tools/check-design-messages.mjs",
+    "check:l10n": "node tools/check-l10n.mjs",
+    "check:encoding": "node tools/check-encoding.mjs",
+    "check:public-guard": "node tools/public-guard.mjs",
+    "check:docs": "node tools/docs.mjs --check",
+    "check:map": "node tools/map.mjs --check",
+    "map": "node tools/map.mjs",
+    "settings-doc": "node tools/settings-doc.mjs",
+    "check:settings-doc": "node tools/settings-doc.mjs --check",
+    "toc": "node tools/toc.mjs",
+    "check:toc": "node tools/toc.mjs --check",
+    "docs": "node tools/docs.mjs",
+    "check:reachable": "node tools/check-reachable.mjs",
+    "check:orphans": "node tools/check-orphans.mjs",
+    "conflict-repo": "node tools/testprojects.mjs conflicts",
+    "release": "node tools/release-local.mjs",
+    "check:perf": "node tools/check-perf.mjs",
+    "check:mutation": "node tools/dev-env/node_modules/@stryker-mutator/core/bin/stryker.js run",
+    "test:shapes": "npm run build && node tools/run-shape-labels.mjs",
+    "install:dev": "npm --prefix tools/dev-env ci"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.11.1",
+    "@codemirror/search": "^6.7.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.14",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.20.5",
+    "@types/vscode": "~1.145.0",
+    "@typescript-eslint/parser": "^8.71.2",
+    "@vitest/coverage-v8": "^4.1.11",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.0.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.13.0",
+    "js-yaml": "^5.4.1",
+    "jsonc-parser": "^3.3.1",
+    "mocha": "^12.0.3",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.11",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.3.2"
+  },
+  "overrides": {
+    "@vscode/test-cli": {
+      "mocha": "$mocha"
+    }
+  }
+}

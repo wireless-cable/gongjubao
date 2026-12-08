@@ -1,0 +1,62 @@
+{
+  "name": "gongjubao-companion",
+  "displayName": "GongJuBao Companion",
+  "description": "Lets GongJuBao colour its comparison views and show your file icon theme in a remote session (WSL, SSH, Dev Containers): reads the theme, grammars and file icon theme installed on this computer for GongJuBao in the remote, and the signature key files you name in its own two settings. Does nothing on its own.",
+  "version": "1.2.0",
+  "publisher": "gongjubao",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wireless-cable/gongjubao.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wireless-cable/gongjubao/issues"
+  },
+  "homepage": "https://github.com/wireless-cable/gongjubao#readme",
+  "engines": {
+    "vscode": "^1.145.3"
+  },
+  "categories": ["Other"],
+  "extensionKind": ["ui"],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onCommand:gongjubaoCompanion.theme",
+    "onCommand:gongjubaoCompanion.grammars",
+    "onCommand:gongjubaoCompanion.grammar",
+    "onCommand:gongjubaoCompanion.iconTheme",
+    "onCommand:gongjubaoCompanion.icons",
+    "onCommand:gongjubaoCompanion.signatureKeys"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "GongJuBao Companion",
+      "properties": {
+        "gongjubaoCompanion.allowedSignersFile": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "ignoreSync": true,
+          "markdownDescription": "An SSH allowed-signers file on this computer, for GongJuBao in a remote window (WSL, a container, SSH). Your git config does not change. See *What it reads and what it does not* in the README."
+        },
+        "gongjubaoCompanion.gpgKeyFiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "default": [],
+          "scope": "application",
+          "ignoreSync": true,
+          "markdownDescription": "GPG public key files on this computer, for GongJuBao in a remote window (WSL, a container, SSH). Your git config and your `~/.gnupg` do not change. See *What it reads and what it does not* in the README."
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": true
+  },
+  "scripts": {
+    "vscode:prepublish": "node ../tools/build.mjs --production"
+  }
+}

@@ -1,0 +1,152 @@
+[
+  {
+    "action": "Show History",
+    "command": "gongjubao.showHistory",
+    "access": "Command Palette · right-click a file or folder in the Explorer, Git submenu · right-click in the editor, Git submenu (file scheme) · \"Show History\" on a file in the Log's changed-files pane",
+    "git": true
+  },
+  {
+    "action": "Show All Branches in History",
+    "command": "gongjubao.toggleHistoryAllBranches",
+    "access": "History view title bar (source-control icon) · Command Palette, while History follows the current branch",
+    "git": true
+  },
+  {
+    "action": "Show Current Branch in History",
+    "command": "gongjubao.showCurrentBranchInHistory",
+    "access": "History view title bar (branch icon) · Command Palette, while History shows every branch",
+    "git": true
+  },
+  {
+    "action": "Show History for Selection",
+    "command": "gongjubao.showHistoryForSelection",
+    "access": "Command Palette (active editor) · right-click in the editor with a selection, Git submenu",
+    "git": true
+  },
+  {
+    "action": "History Up to Here",
+    "command": "gongjubao.historyUpToHere",
+    "access": "Command Palette only; needs a commit hash and a path from the calling surface, so bare it does nothing",
+    "git": true
+  },
+  {
+    "action": "Show All Affected Files",
+    "command": "gongjubao.showAllAffected",
+    "access": "Command Palette · Alt+Shift+A while the History view is focused",
+    "git": true
+  },
+  {
+    "action": "Show Repository at Revision",
+    "command": "gongjubao.showRepositoryAtRevision",
+    "access": "Command Palette (uses the Log's selected commit) · right-click a commit in the Log, Browse group",
+    "git": true
+  },
+  {
+    "action": "Close Repository at Revision",
+    "command": "gongjubao.closeBrowsedRevision",
+    "access": "Command Palette · Close It button on the notification shown after Show Repository at Revision",
+    "git": false
+  },
+  {
+    "action": "Show File at Revision",
+    "command": "gongjubao.showFileAtRevision",
+    "access": "Command Palette (does nothing without a hash and path) · right-click a File History row · right-click a changed file in the Log's details pane",
+    "git": true
+  },
+  {
+    "action": "Open File at This Revision",
+    "command": "gongjubao.openAtRevision",
+    "access": "Command Palette (does nothing without a hash and path) · the same act as Show File at Revision",
+    "git": true
+  },
+  {
+    "action": "Get Version",
+    "command": "gongjubao.getVersion",
+    "access": "Command Palette (does nothing without a hash and path); no menu or button reaches it in the code",
+    "git": true
+  },
+  {
+    "action": "Select a file inside a commit in the Log",
+    "command": null,
+    "access": "Click a file in the Log's changed-files list: its diff opens and History retargets to the file's whole history, revealing the Commit container",
+    "git": true
+  },
+  {
+    "action": "Follow the active editor",
+    "command": null,
+    "access": "Automatic: the Following tab shows the active editor's file while the History view is visible",
+    "git": true
+  },
+  {
+    "action": "Switch History tab",
+    "command": null,
+    "access": "Click a tab in the History view",
+    "git": false
+  },
+  {
+    "action": "Close a pinned History tab",
+    "command": null,
+    "access": "Click the x on a pinned tab (the Following tab has none)",
+    "git": false
+  },
+  {
+    "action": "Expand or collapse a revision's diff",
+    "command": null,
+    "access": "Click a row in the History view · Enter or Space on a focused row · Escape collapses the open one",
+    "git": true
+  },
+  {
+    "action": "Load more revisions",
+    "command": null,
+    "access": "Button at the end of a truncated History list",
+    "git": true
+  },
+  {
+    "action": "Apply This File's Changes",
+    "command": "gongjubao.historyCherryPickChange",
+    "access": "Right-click a File History row (no lines selected in its diff); not in the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Apply Selected Lines",
+    "command": "gongjubao.historyCherryPickLines",
+    "access": "Right-click a File History row with lines selected in its diff; not in the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Revert This File's Changes (from History)",
+    "command": "gongjubao.historyRevertChange",
+    "access": "Right-click a File History row (no lines selected in its diff); not in the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Revert Selected Lines",
+    "command": "gongjubao.historyRevertLines",
+    "access": "Right-click a File History row with lines selected in its diff; not in the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Compare Versions",
+    "command": "gongjubao.historyCompareVersions",
+    "access": "Right-click a File History row once a second row is Ctrl/Cmd-clicked; not in the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Copy Diff for This File",
+    "command": "gongjubao.historyCopyFilePatch",
+    "access": "Right-click a File History row; not in the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Save Patch for This File…",
+    "command": "gongjubao.historySaveFilePatch",
+    "access": "Right-click a File History row · right-click a changed file in the Log's details pane; not in the Command Palette",
+    "git": true
+  },
+  {
+    "action": "Blame Revision (from History)",
+    "command": "gongjubao.historyBlameRevision",
+    "access": "Right-click a File History row · right-click a changed file in the Log's details pane (not for a file the commit deleted); not in the Command Palette",
+    "git": true
+  }
+]

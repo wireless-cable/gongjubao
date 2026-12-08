@@ -1,0 +1,3 @@
+where : host
+pwd   : <DIRECTORY>/decoy
+commit: <40 hex digits> MV-ARC-043 decoy: the host's repository at the container's path

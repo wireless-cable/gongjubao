@@ -1,0 +1,14 @@
+{
+  "folders": [
+    {
+      "path": "multi-root/app"
+    },
+    {
+      "path": "multi-root/sdk"
+    },
+    {
+      "path": "multi-root/docs"
+    }
+  ],
+  "settings": {}
+}

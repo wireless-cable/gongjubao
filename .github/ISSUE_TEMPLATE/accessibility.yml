@@ -1,0 +1,42 @@
+name: Accessibility barrier
+description: Something is hard or impossible to use with the keyboard, a screen reader or your theme.
+labels: ["accessibility"]
+body:
+  - type: markdown
+    attributes:
+      value: Remove tokens, passwords and private paths from everything that you paste.
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What the barrier is
+      description: What can you not do, or what is hard to do?
+    validations:
+      required: true
+  - type: input
+    id: view
+    attributes:
+      label: Which view or command
+      description: "Example: the Log, the merge view, the Changes tree"
+    validations:
+      required: true
+  - type: input
+    id: technology
+    attributes:
+      label: Assistive technology or theme
+      description: "Example: NVDA, VoiceOver, keyboard only, Default High Contrast"
+  - type: input
+    id: extension
+    attributes:
+      label: Version of GongJuBao
+    validations:
+      required: true
+  - type: input
+    id: vscode
+    attributes:
+      label: Version of VS Code
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system

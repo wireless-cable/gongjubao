@@ -1,0 +1,16 @@
+[
+{"action":"Show Git Panel","command":"gongjubao.showGitPanel","access":"Command Palette (Show Git Panel) · no default key: Alt+9 is VS Code's own, so it is offered, not bound · press again to return focus to the editor","git":false},
+{"action":"Show Commit View","command":"gongjubao.showCommitView","access":"Command Palette (Show Commit View) · no default key: Alt+0 is VS Code's own, so it is offered, not bound · press again to return focus to the editor","git":false},
+{"action":"Reset Layout","command":"gongjubao.resetLayout","access":"Command Palette (Reset Layout)","git":false},
+{"action":"Git panel opens by itself on first activation in a profile","command":null,"access":"Automatic, once per profile; no action needed","git":false},
+{"action":"Opening Git or Commit reveals the other","command":null,"access":"Automatic when either container becomes visible","git":false},
+{"action":"Filter by Repository…","command":"gongjubao.setRepositoryScope","access":"Command Palette (Filter by Repository…)","git":true},
+{"action":"Select repositories to scope the Log and Changes","command":null,"access":"Click, Ctrl+click or Shift+click rows in the Repositories view; select nothing for all repositories","git":true},
+{"action":"Search Repositories","command":"gongjubao.searchRepositories","access":"Command Palette (Search Repositories) · the Repositories title bar's … menu","git":false},
+{"action":"Search Worktrees","command":"gongjubao.searchWorktrees","access":"Command Palette (Search Worktrees) · search icon in the Worktrees title bar","git":false},
+{"action":"Switch Branch (branch control on a repository row)","command":"gongjubao.switchBranch","access":"Inline branch action on a row in Repositories · Command Palette (Switch Branch) · right-click a changed file in Changes, Branch group","git":true},
+{"action":"Repository row menu (Fetch, Pull, Push, Merge, Rebase, Branches and the rest, on that repository)","command":null,"access":"Right-click a row in the Repositories view","git":true},
+{"action":"Show Git Console","command":"gongjubao.showConsole","access":"Command Palette (Show Git Console) · the Show details in console action on an error notification","git":false},
+{"action":"Clear Git Console","command":"gongjubao.clearConsole","access":"Command Palette (Clear Git Console)","git":false},
+{"action":"Copy Git Console to Clipboard","command":"gongjubao.copyConsole","access":"Command Palette (Copy Git Console to Clipboard)","git":false}
+]

@@ -1,0 +1,13 @@
+{
+  "name": "gongjubao-fixture-grammar",
+  "displayName": "GongJuBao fixture grammar",
+  "description": "Tier 3 only: a grammar from an installed extension, not a built-in one (MV-ARC-045).",
+  "publisher": "gongjubao-tests",
+  "version": "0.0.1",
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.90.0" },
+  "contributes": {
+    "languages": [{ "id": "injfixture", "aliases": ["GongJuBao Fixture"], "extensions": [".injfix"] }],
+    "grammars": [{ "language": "injfixture", "scopeName": "source.injfixture", "path": "./injfixture.tmLanguage.json" }]
+  }
+}

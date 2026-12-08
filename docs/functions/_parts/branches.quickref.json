@@ -1,0 +1,242 @@
+[
+ {
+  "action": "Open the Branches popup",
+  "command": "gongjubao.showBranches",
+  "access": "Command Palette (Branches…) · Repositories view title bar and row context menu · Explorer Git submenu · status bar branch widget",
+  "git": true
+ },
+ {
+  "action": "Toggle Show only favourites / Group by prefix / Show tags (popup title buttons)",
+  "command": null,
+  "access": "Buttons in the popup's title bar",
+  "git": true
+ },
+ {
+  "action": "Star or unstar a branch (favourite)",
+  "command": null,
+  "access": "Star button on a local branch row in the popup",
+  "git": true
+ },
+ {
+  "action": "Branch actions for the chosen branch",
+  "command": null,
+  "access": "Press Enter on a row in the Branches popup",
+  "git": true
+ },
+ {
+  "action": "Create a new branch",
+  "command": "gongjubao.createBranch",
+  "access": "Command Palette (New Branch…) · Repositories view title bar and row context menu · right-click a file in Changes · Explorer Git submenu · popup action New Branch from <branch>…",
+  "git": true
+ },
+ {
+  "action": "Checkout a branch",
+  "command": "gongjubao.checkoutBranch",
+  "access": "not in the Command Palette (DESIGN.md D9 B) · popup action Checkout <branch> · Log branch chip",
+  "git": true
+ },
+ {
+  "action": "Checkout a tag or revision",
+  "command": "gongjubao.checkoutRevision",
+  "access": "Command Palette (Checkout Tag or Revision…) · Repositories view title bar and row context menu · Log tag chip",
+  "git": true
+ },
+ {
+  "action": "Switch branch (pick or type a new name)",
+  "command": "gongjubao.switchBranch",
+  "access": "Command Palette (Switch Branch) · inline button on a Repositories row · right-click a file in Changes",
+  "git": true
+ },
+ {
+  "action": "Checkout and rebase onto current",
+  "command": "gongjubao.checkoutAndRebase",
+  "access": "Command Palette (Checkout and Rebase onto Current) · popup action · Log branch chip",
+  "git": true
+ },
+ {
+  "action": "Rename a branch",
+  "command": "gongjubao.renameBranch",
+  "access": "Command Palette (Rename Branch; opens the popup when no branch is given) · popup action Rename Branch <branch> · Log branch chip",
+  "git": true
+ },
+ {
+  "action": "Delete a branch (unmerged check, Restore offer)",
+  "command": "gongjubao.deleteBranch",
+  "access": "Command Palette (Delete Branch; opens the popup when no branch is given) · popup action Delete · Log branch chip",
+  "git": true
+ },
+ {
+  "action": "Delete a branch on the remote",
+  "command": "gongjubao.deleteRemoteBranch",
+  "access": "Command Palette (Delete Branch on Remote…; does nothing without a branch) · Log remote-branch chip",
+  "git": true
+ },
+ {
+  "action": "Recover lost commits from the reflog",
+  "command": "gongjubao.recoverCommits",
+  "access": "Command Palette (Recover Lost Commits…) · Repositories view title bar",
+  "git": true
+ },
+ {
+  "action": "Create a tag",
+  "command": "gongjubao.createTag",
+  "access": "Command Palette (New Tag…) · Explorer Git submenu",
+  "git": true
+ },
+ {
+  "action": "Manage tags (push, delete locally, delete on a remote)",
+  "command": "gongjubao.manageTags",
+  "access": "Command Palette (Tags…)",
+  "git": true
+ },
+ {
+  "action": "Delete a tag locally",
+  "command": "gongjubao.deleteTag",
+  "access": "Command Palette (Delete Tag; opens Tags… when no tag is given) · Log tag chip",
+  "git": true
+ },
+ {
+  "action": "Push a tag",
+  "command": "gongjubao.pushTag",
+  "access": "Command Palette (Push Tag; opens Tags… when no tag is given) · Log tag chip",
+  "git": true
+ },
+ {
+  "action": "Manage remotes (add, rename, edit URL, remove)",
+  "command": "gongjubao.manageRemotes",
+  "access": "Command Palette (Manage Remotes…) · Explorer Git submenu",
+  "git": true
+ },
+ {
+  "action": "Prune remote-tracking branches",
+  "command": "gongjubao.pruneRemote",
+  "access": "Command Palette (Prune Remote-Tracking Branches…) · Branches view title bar (…)",
+  "git": true
+ },
+ {
+  "action": "Delete local branches merged into the current branch or with a gone upstream",
+  "command": "gongjubao.deleteMergedBranches",
+  "access": "Command Palette (Delete Merged and Gone Branches…) · Branches view title bar (…)",
+  "git": true
+ },
+ {
+  "action": "Create a worktree",
+  "command": "gongjubao.createWorktree",
+  "access": "Command Palette (New Worktree…) · Worktrees view title bar · popup action New Worktree…",
+  "git": true
+ },
+ {
+  "action": "Prune worktree records",
+  "command": "gongjubao.pruneWorktrees",
+  "access": "Command Palette (Prune Worktrees…) · Worktrees view title bar overflow",
+  "git": true
+ },
+ {
+  "action": "Refresh the Worktrees view",
+  "command": "gongjubao.refreshWorktrees",
+  "access": "Worktrees view title bar (not in the Command Palette)",
+  "git": true
+ },
+ {
+  "action": "Delete a worktree",
+  "command": "gongjubao.removeWorktree",
+  "access": "Right-click a worktree row (not a repository heading) in the Worktrees view; with several repositories it acts in the row's own repository without asking which (not in the Command Palette)",
+  "git": true
+ },
+ {
+  "action": "Change the sparse folders of a worktree",
+  "command": "gongjubao.changeSparseFolders",
+  "access": "Right-click a linked worktree's row in the Worktrees view (not the main checkout's; not in the Command Palette)",
+  "git": true
+ },
+ {
+  "action": "Open a worktree in a new window",
+  "command": "gongjubao.openWorktree",
+  "access": "Click a worktree, or right-click it, in the Worktrees view (not in the Command Palette)",
+  "git": true
+ },
+ {
+  "action": "Search worktrees",
+  "command": "gongjubao.searchWorktrees",
+  "access": "Command Palette (Search Worktrees) · Worktrees view title bar",
+  "git": false
+ },
+ {
+  "action": "Pull into branch using merge / rebase, Update",
+  "command": null,
+  "access": "Branch popup actions Pull into <branch> Using Merge / Using Rebase and Update (no command of their own)",
+  "git": true
+ },
+ {
+  "action": "Refresh the Branches view",
+  "command": "gongjubao.branchList.refresh",
+  "access": "Branches view title bar, under …",
+  "git": true
+ },
+ {
+  "action": "Collapse every row of the Branches view",
+  "command": "gongjubao.branchList.collapseAll",
+  "access": "Branches view title bar (the native tree's Collapse All)",
+  "git": false
+ },
+ {
+  "action": "Ask the server again for its branches",
+  "command": "gongjubao.branchList.refreshRemote",
+  "access": "Right-click a Remote section in the Branches view; click its failure row; the view's title bar under … asks every remote",
+  "git": true
+ },
+ {
+  "action": "Copy Branch Name(s)",
+  "command": "gongjubao.branchList.copyName",
+  "access": "Right-click a branch row in the Branches view; Ctrl+C in the view",
+  "git": true
+ },
+ {
+  "action": "Copy Branch Name from the Repositories view or a Log branch chip",
+  "command": "gongjubao.copyBranchName",
+  "access": "Right-click a repository in the Repositories view (its checked-out branch); right-click a branch chip in the Log",
+  "git": false
+ },
+ {
+  "action": "Rename a local branch from the Branches view",
+  "command": "gongjubao.branchList.rename",
+  "access": "Right-click a local branch row; F2 in the view",
+  "git": true
+ },
+ {
+  "action": "Fetch This Branch",
+  "command": "gongjubao.branchList.fetchBranch",
+  "access": "Right-click a branch under Remote in the Branches view (every selected one, one fetch per remote)",
+  "git": true
+ },
+ {
+  "action": "Fetch and Checkout",
+  "command": "gongjubao.branchList.fetchAndCheckout",
+  "access": "Right-click a branch under Remote in the Branches view",
+  "git": true
+ },
+ {
+  "action": "Compare two or three selected branches",
+  "command": "gongjubao.branchList.compare",
+  "access": "Right-click with two or three rows selected in the Branches view",
+  "git": true
+ },
+ {
+  "action": "Search Branches",
+  "command": "gongjubao.branchList.search",
+  "access": "Branches view title bar",
+  "git": false
+ },
+ {
+  "action": "Group the Branches view by prefix",
+  "command": "gongjubao.branchList.groupByPrefix",
+  "access": "Branches view title bar, under … (when not grouped)",
+  "git": false
+ },
+ {
+  "action": "List the Branches view without prefix folders",
+  "command": "gongjubao.branchList.ungroup",
+  "access": "Branches view title bar, under … (when grouped)",
+  "git": false
+ }
+]

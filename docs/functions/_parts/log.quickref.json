@@ -1,0 +1,266 @@
+[
+  {
+    "action": "Go To Hash/Branch/Tag",
+    "command": "gongjubao.goToRef",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Go To Parent Commit",
+    "command": "gongjubao.goToParent",
+    "access": "Command Palette · Right arrow while the Log is focused · Log commit menu, Navigate group",
+    "git": true
+  },
+  {
+    "action": "Go To Child Commit",
+    "command": "gongjubao.goToChild",
+    "access": "Command Palette · Left arrow while the Log is focused · Log commit menu, Navigate group",
+    "git": true
+  },
+  {
+    "action": "Focus Log Text Filter",
+    "command": "gongjubao.focusTextFilter",
+    "access": "Command Palette · Ctrl+L while the Log is focused · Log toolbar button",
+    "git": false
+  },
+  {
+    "action": "Open Another Log Tab",
+    "command": "gongjubao.openAnotherLogTab",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Reset Log Filters",
+    "command": "gongjubao.resetLogFilters",
+    "access": "Command Palette · Log toolbar button · Reset filters link in the empty state",
+    "git": true
+  },
+  {
+    "action": "Filter Log by Branch…",
+    "command": "gongjubao.filterByBranch",
+    "access": "Command Palette · Log toolbar button",
+    "git": true
+  },
+  {
+    "action": "Filter Log by Author…",
+    "command": "gongjubao.filterByUser",
+    "access": "Command Palette · Log toolbar button",
+    "git": true
+  },
+  {
+    "action": "Filter Log by Date…",
+    "command": "gongjubao.filterByDate",
+    "access": "Command Palette · Log toolbar button",
+    "git": true
+  },
+  {
+    "action": "Filter Log by Path…",
+    "command": "gongjubao.filterByPath",
+    "access": "Command Palette · Log toolbar button",
+    "git": true
+  },
+  {
+    "action": "Toggle Compact Graph",
+    "command": "gongjubao.toggleCompactGraph",
+    "access": "Command Palette (Log: Toggle Compact Graph) · Log toolbar's Compact toggle",
+    "git": false
+  },
+  {
+    "action": "Collapse Linear Branches",
+    "command": "gongjubao.toggleCollapseLinearBranches",
+    "access": "Command Palette · Log title bar (fold icon), while expanded",
+    "git": true
+  },
+  {
+    "action": "Expand Linear Branches",
+    "command": "gongjubao.expandLinearBranches",
+    "access": "Command Palette · Log title bar (unfold icon), while collapsed",
+    "git": true
+  },
+  {
+    "action": "Filter Log by Signature…",
+    "command": "gongjubao.filterBySignature",
+    "access": "Command Palette · Log toolbar button",
+    "git": true
+  },
+  {
+    "action": "Log Highlighters…",
+    "command": "gongjubao.toggleHighlighter",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Refresh Log",
+    "command": "gongjubao.refreshLog",
+    "access": "Command Palette · Ctrl+F5 while the Log is focused · Log toolbar button",
+    "git": true
+  },
+  {
+    "action": "Compare with Remote…",
+    "command": "gongjubao.compareWithRemote",
+    "access": "Command Palette · Log toolbar button · Repositories row context menu",
+    "git": true
+  },
+  {
+    "action": "Show in VCS Log",
+    "command": "gongjubao.selectInLog",
+    "access": "Command Palette (needs a commit hash argument, so it does nothing when run bare) · called from other views such as History and blame",
+    "git": true
+  },
+  {
+    "action": "Show Repositories with Disabled Indexing",
+    "command": "gongjubao.showBigRepositories",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Resume Indexing",
+    "command": "gongjubao.resumeIndexing",
+    "access": "Command Palette",
+    "git": true
+  },
+  {
+    "action": "Revert This File's Changes",
+    "command": "gongjubao.revertFile",
+    "access": "Command Palette (needs a commit hash and path) · right-click a changed file under a commit in the Log",
+    "git": true
+  },
+  {
+    "action": "Apply This File's Changes",
+    "command": "gongjubao.applyFileChanges",
+    "access": "Command Palette (needs a commit hash and path) · right-click a changed file under a commit in the Log",
+    "git": true
+  },
+  {
+    "action": "Open File at This Revision",
+    "command": "gongjubao.openAtRevision",
+    "access": "Command Palette (needs a commit hash and path); the Log's changed-file menu runs Show File at Revision, the same act",
+    "git": true
+  },
+  {
+    "action": "Filter by text or hash (Text or hash field, Regex, Match Case)",
+    "command": null,
+    "access": "Type in the Text or hash box in the Log",
+    "git": true
+  },
+  {
+    "action": "Remove one filter chip",
+    "command": null,
+    "access": "Click the x on a filter chip in the Log",
+    "git": true
+  },
+  {
+    "action": "Select a commit",
+    "command": null,
+    "access": "Click a row in the Log · Enter or Space on a focused row",
+    "git": false
+  },
+  {
+    "action": "Select several commits",
+    "command": null,
+    "access": "Ctrl/Cmd-click toggles a row · Shift-click or Shift+Enter extends a range · Ctrl/Cmd+Space or Enter toggles from the keyboard",
+    "git": false
+  },
+  {
+    "action": "Clear the selection and close the details pane",
+    "command": null,
+    "access": "Click the only selected row again · Escape with no menu open",
+    "git": false
+  },
+  {
+    "action": "Commit menu",
+    "command": null,
+    "access": "Right-click a commit row in the Log · Menu key or Shift+F10 on a focused row",
+    "git": true
+  },
+  {
+    "action": "Ref chip menu",
+    "command": null,
+    "access": "Right-click a branch, tag or HEAD chip in the Log",
+    "git": true
+  },
+  {
+    "action": "Open a changed file's diff against its parent",
+    "command": null,
+    "access": "Click a file in the details pane's changed-files tree · Show Diff for This Commit in its menu",
+    "git": true
+  },
+  {
+    "action": "Changed-file menu (Show Diff for This Commit, Compare with Local, Show File at Revision, Show History, Blame Revision, Copy Path, Save Patch for This File…, Revert This File's Changes, Apply This File's Changes)",
+    "command": null,
+    "access": "Right-click a file in the details pane's changed-files tree · Menu key or Shift+F10 on its focused name; VS Code's own menu, which hides what a file the commit deleted cannot do",
+    "git": true
+  },
+  {
+    "action": "Show Author Column",
+    "command": "gongjubao.logShowAuthorColumn",
+    "access": "Right-click the Log's column header while Author is hidden; not in the Command Palette",
+    "git": false
+  },
+  {
+    "action": "Hide Author Column",
+    "command": "gongjubao.logHideAuthorColumn",
+    "access": "Right-click the Log's column header while Author shows; not in the Command Palette",
+    "git": false
+  },
+  {
+    "action": "Show Date Column",
+    "command": "gongjubao.logShowDateColumn",
+    "access": "Right-click the Log's column header while Date is hidden; not in the Command Palette",
+    "git": false
+  },
+  {
+    "action": "Hide Date Column",
+    "command": "gongjubao.logHideDateColumn",
+    "access": "Right-click the Log's column header while Date shows; not in the Command Palette",
+    "git": false
+  },
+  {
+    "action": "Show Hash Column",
+    "command": "gongjubao.logShowHashColumn",
+    "access": "Right-click the Log's column header while Hash is hidden; not in the Command Palette",
+    "git": false
+  },
+  {
+    "action": "Hide Hash Column",
+    "command": "gongjubao.logHideHashColumn",
+    "access": "Right-click the Log's column header while Hash shows; not in the Command Palette",
+    "git": false
+  },
+  {
+    "action": "Reset Column Order and Widths",
+    "command": "gongjubao.logResetColumns",
+    "access": "Right-click the Log's column header; not in the Command Palette",
+    "git": false
+  },
+  {
+    "action": "Compare Versions (details pane button)",
+    "command": null,
+    "access": "Select exactly two commits, then press Compare Versions in the details pane",
+    "git": true
+  },
+  {
+    "action": "Copy full hash / signer",
+    "command": null,
+    "access": "Click the hash or the signature phrase in the details pane",
+    "git": false
+  },
+  {
+    "action": "Scroll the graph column sideways",
+    "command": null,
+    "access": "Use the graph column's horizontal scrollbar when the lanes are wider than the column",
+    "git": false
+  },
+  {
+    "action": "Load more history",
+    "command": null,
+    "access": "Scroll toward the end of the Log",
+    "git": true
+  },
+  {
+    "action": "Copy Path",
+    "command": "gongjubao.copyPath",
+    "access": "Command Palette; file context menus in the Log changed-files pane",
+    "git": false
+  }
+]

@@ -1,0 +1,104 @@
+[
+ {
+  "action": "Blame",
+  "command": "gongjubao.annotate",
+  "access": "Command Palette (while annotations are off) · right-click a file in the Explorer (Git submenu)",
+  "git": true
+ },
+ {
+  "action": "GongJuBao: Blame",
+  "command": "gongjubao.annotateFromMenu",
+  "access": "right-click a line number (while annotations are off); the same toggle as Blame, titled for a menu other extensions share",
+  "git": true
+ },
+ {
+  "action": "GongJuBao: Hide Blame",
+  "command": "gongjubao.hideAnnotationsFromMenu",
+  "access": "right-click a line number (while annotations are on); the same toggle as Hide Blame, titled for a menu other extensions share",
+  "git": true
+ },
+ {
+  "action": "Hide Blame",
+  "command": "gongjubao.hideAnnotations",
+  "access": "Command Palette (while annotations are on)",
+  "git": true
+ },
+ {
+  "action": "Copy Revision Number",
+  "command": "gongjubao.copyRevisionNumber",
+  "access": "Command Palette (while annotations are on) · right-click a line number while annotated",
+  "git": true
+ },
+ {
+  "action": "Copy Commit Details",
+  "command": "gongjubao.copyCommitDetails",
+  "access": "Command Palette (while annotations are on) · right-click a line number while annotated",
+  "git": true
+ },
+ {
+  "action": "Blame Revision",
+  "command": "gongjubao.annotateRevision",
+  "access": "Command Palette, with the caret on an annotated line",
+  "git": true
+ },
+ {
+  "action": "Blame Previous Revision",
+  "command": "gongjubao.annotatePreviousRevision",
+  "access": "Command Palette, with the caret on an annotated line",
+  "git": true
+ },
+ {
+  "action": "Hide Revision",
+  "command": "gongjubao.hideRevision",
+  "access": "Command Palette, with the caret on an annotated line",
+  "git": true
+ },
+ {
+  "action": "Restore Hidden Revisions",
+  "command": "gongjubao.restoreHiddenRevisions",
+  "access": "Command Palette",
+  "git": true
+ },
+ {
+  "action": "Ignore in Blame: Add to Ignore-Revs File",
+  "command": "gongjubao.addToIgnoreRevsFile",
+  "access": "right-click a Log row (its selection) or a History row",
+  "git": true
+ },
+ {
+  "action": "Ignore in Blame for This Session",
+  "command": "gongjubao.ignoreRevisionForSession",
+  "access": "right-click a Log row (its selection) or a History row",
+  "git": true
+ },
+ {
+  "action": "Show Merge Sources",
+  "command": "gongjubao.showMergeSources",
+  "access": "Command Palette",
+  "git": true
+ },
+ {
+  "action": "Show Commit Details",
+  "command": "gongjubao.showCommitDetails",
+  "access": "Command Palette, with the caret on an annotated line",
+  "git": true
+ },
+ {
+  "action": "Show Diff for This Commit",
+  "command": "gongjubao.showCommitDiffForFile",
+  "access": "The blame hover's link · right-click a File History row · right-click a changed file in the Log's details pane (not in the Command Palette; needs a commit and a file)",
+  "git": true
+ },
+ {
+  "action": "Current-line blame (end-of-line annotation following the caret)",
+  "command": null,
+  "access": "Setting gongjubao.blame.presentation: currentLine (column by default), then annotate the file",
+  "git": true
+ },
+ {
+  "action": "Switch annotations between column and pane",
+  "command": null,
+  "access": "Setting gongjubao.blame.presentation (column or pane); applied at once to visible annotated files",
+  "git": false
+ }
+]

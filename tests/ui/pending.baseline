@@ -1,0 +1,6 @@
+# Tier-3 flows REQ-TST-030 requires whose surface is built and whose suite is not written.
+#
+# A countdown, not an exemption. `npm run test:ui` fails on a done surface with no suite
+# unless its suite file is listed here, and fails again once the suite exists and the line
+# stays. Same contract as tests/uncovered.baseline.
+#

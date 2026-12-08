@@ -1,0 +1,1034 @@
+/*
+ * Graph webview styling (REQ-ARC-032).
+ *
+ * Every colour is a `--vscode-*` custom property. `transparent` and `currentColor` are
+ * the only literals the requirement allows, and `tools/check-theme.mjs` rejects anything
+ * else — a hex value here is a colour that stays put while the theme changes around it,
+ * which is how a webview ends up unreadable in High Contrast.
+ */
+
+@import './base.css';
+
+:root {
+  --row-height: 22px;
+  --lane-width: 14px;
+}
+
+/*
+ * A column: the filter toolbar, then everything else (REQ-LOG-113).
+ *
+ * As an in-flow element under a `#scroller` that is `position: absolute; inset: 0`, the
+ * toolbar has the log painted straight over it, and its filter input is visible through
+ * nothing and clickable nowhere. A flex column gives the toolbar its own height and `#panes` the remainder, so neither
+ * has to guess the other's size.
+ */
+body {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+  overflow: hidden;
+}
+
+/*
+ * The positioning context the scroller and the details pane share.
+ *
+ * `min-height: 0` is not decoration: a flex item's default `min-height: auto` refuses to
+ * shrink below its content, and a scroller full of rows would then push the toolbar off the
+ * top — trading one unreachable control for another.
+ */
+#panes {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+#scroller {
+  position: absolute;
+  inset: 0;
+  /* REQ-LOG-020: below the column header, which is one row tall. */
+  top: var(--row-height);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/*
+ * REQ-LOG-020, REQ-LOG-021: the column header — a strip above the scroller rather than a
+ * sticky row inside it, so the rows and the painted lanes keep their coordinates.
+ */
+#columns {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--row-height);
+  line-height: var(--row-height);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: calc(8px + var(--ij-scrollbar, 0px));
+  white-space: nowrap;
+  overflow: hidden;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  color: var(--vscode-descriptionForeground);
+  background: var(--vscode-sideBar-background);
+}
+
+body[data-details='open'][data-preview='right'] #columns {
+  right: 40%;
+}
+
+/* The same basis as the rows' `.subject-cell`, so the header lines up with them. */
+#columns .col-subject {
+  flex: 1 1 0;
+  min-width: min(calc(12em + 6px), 40%);
+}
+
+#columns button {
+  position: relative;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: grab;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#columns button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
+.col-resize {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+}
+
+/*
+ * REQ-TW-005, DESIGN §11.11: the Repository column, with more than one repository. One width in
+ * every row and the header: the widest name and its bar (`--col-repository`, measured by the page), at most 8em and
+ * 20% of the row. It gives way like Author and Date, in proportion, but keeps the bar and about one character.
+ */
+.row .repository,
+#columns .col-repository {
+  flex: 0 1 min(var(--col-repository, 8em), 8em, 20%);
+  /* The bar, its gap, a character and the ellipsis after it (1.2em left the ellipsis no room for the character). */
+  min-width: min(var(--col-repository, 8em), calc(9px + 1.6em));
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.row .repository {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  align-self: stretch;
+  color: var(--vscode-descriptionForeground);
+}
+
+.repository-bar {
+  flex: 0 0 3px;
+  height: 14px;
+}
+
+.repository-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The same widths for a column's header and its cells, so the two line up. */
+.row .author,
+#columns .col-author {
+  flex: 0 1 var(--col-author, 9em);
+}
+
+.row .date,
+#columns .col-date {
+  flex: 0 1 var(--col-date, 9em);
+}
+
+/*
+ * DESIGN §11.10: 6.5em holds the hash and git's lock; with the host's verdicts on (REQ-LOG-119) it holds a third
+ * mark, so 8em. A width the user dragged (`--col-hash`) wins over both.
+ */
+.row .hash,
+#columns .col-hash {
+  flex: 0 0 var(--col-hash, 6.5em);
+}
+
+body[data-host-verification='true'] .row .hash,
+body[data-host-verification='true'] #columns .col-hash {
+  flex-basis: var(--col-hash, 8em);
+}
+
+/*
+ * A cell never grows past its column. Text that does not fit is cut with an ellipsis (each cell's
+ * full value is in the row's label and its own tooltip, REQ-LOG-108), so no row pushes its hash, or any other
+ * cell, to another x than the rows above it.
+ */
+.row .author,
+.row .date,
+.row .hash,
+#columns .col-author,
+#columns .col-date,
+#columns .col-hash {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body[data-details='open'] #columns .col-author,
+body[data-details='open'] #columns .col-date {
+  display: none;
+}
+
+/* The spacer gives the scrollbar a real height without a DOM node per commit. */
+#spacer {
+  position: relative;
+  width: 100%;
+}
+
+/* Lanes and edges are painted, not laid out — REQ-ARC-034 keeps them off the DOM.
+ * Above the rows (REQ-LOG-123): both are absolutely positioned, and without a z-index the rows,
+ * later in the document, painted over the canvas, so a selected or hovered row's background
+ * hid the lanes through it. It takes no clicks and is no wider than the lanes, so it covers no
+ * control (REQ-LOG-113). */
+#lanes {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/*
+ * REQ-LOG-114: the graph's own horizontal scrollbar.
+ *
+ * A strip rather than a wrapper around the canvas, and the reason is pointer events. The
+ * canvas is `pointer-events: none` so a click anywhere on a row — including over the lanes —
+ * selects that row. Making the canvas's container scrollable would have to take those events
+ * back to receive the scrollbar's, and every click on the graph would stop reaching its row.
+ *
+ * So the scrollbar lives in a 12px strip pinned to the bottom of the graph column, holding a
+ * spacer as wide as the lanes. Scrolling it moves the canvas; nothing else about the rows
+ * changes. What it costs is the bottom 12px of the last visible row's lane area, which is the
+ * cheapest twelve pixels on the surface.
+ */
+#graph-scroll {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  z-index: 2;
+}
+
+#graph-scroll-spacer {
+  height: 1px;
+}
+
+.row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--row-height);
+  line-height: var(--row-height);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+  white-space: nowrap;
+  contain: strict;
+}
+
+/* `--ij-row-tint` repeats each state's background for the whole ref names drawn over the row. */
+.row:hover {
+  --ij-row-tint: var(--vscode-list-hoverBackground);
+  background: var(--vscode-list-hoverBackground);
+}
+
+/* REQ-LOG-003: the current branch's rows get their own background, as the specification requires. */
+.row.on-head {
+  --ij-row-tint: var(--vscode-editor-lineHighlightBackground);
+  background: var(--vscode-editor-lineHighlightBackground);
+}
+
+/*
+ * The selection comes after .row.on-head, which has the same specificity, so a selected HEAD row shows
+ * the selection. As VS Code's lists draw it: the active colours while the grid holds the focus,
+ * the inactive ones otherwise; in both high-contrast themes, where those colours are undefined, an inset
+ * 1 px outline, solid in list.focusOutline with the focus and dotted in contrastActiveBorder without.
+ */
+.row[aria-selected='true'] {
+  --ij-row-tint: var(--vscode-list-inactiveSelectionBackground);
+  background: var(--vscode-list-inactiveSelectionBackground);
+  color: var(--vscode-list-inactiveSelectionForeground, inherit);
+}
+
+#scroller:focus-within .row[aria-selected='true'] {
+  --ij-row-tint: var(--vscode-list-activeSelectionBackground);
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+/*
+ * The focused row, as VS Code's lists mark it: an inset 1 px list.focusOutline, in place of Chromium's own
+ * `auto` focus ring, which drew its own box round the row in every theme.
+ */
+.row:focus {
+  outline: 1px solid var(--vscode-list-focusOutline);
+  outline-offset: -1px;
+}
+
+body[data-vscode-theme-kind^='vscode-high-contrast'] .row[aria-selected='true'] {
+  outline: 1px dotted var(--vscode-contrastActiveBorder);
+  outline-offset: -1px;
+}
+
+body[data-vscode-theme-kind^='vscode-high-contrast'] #scroller:focus-within .row[aria-selected='true'] {
+  outline: 1px solid var(--vscode-list-focusOutline);
+}
+
+/*
+ * The subject and its inline chips are one column. Its basis is 0, not its content, so its
+ * width is the same in every row and the cells after it line up. Its floor is the subject's own 6em (REQ-LOG-109)
+ * and the chips' 6em, in every row, with or without chips; at most 40% of the row, so the Hash column, 8em with
+ * the host's verdicts on, is never pushed out of a narrow pane (a details pane beside a 420 px Log leaves 255 px).
+ */
+.subject-cell {
+  flex: 1 1 0;
+  min-width: min(calc(12em + 6px), 40%);
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1 1 auto;
+}
+
+.author,
+.date {
+  color: var(--vscode-descriptionForeground);
+  flex: 0 0 auto;
+}
+
+/* REQ-BLM-034: a word, in the muted colour, never colour alone. */
+.ignored-mark {
+  color: var(--vscode-descriptionForeground);
+  font-style: italic;
+}
+
+/* --- Ref chips (REQ-LOG-003, REQ-LOG-004, REQ-LOG-005) ------------------------------ */
+
+/*
+ * A chip keeps to its column. It shrinks with its cell, its text breaks onto a second line, and
+ * past two lines ends in an ellipsis. Two 10 px lines and the border are the row's 22 px, so the row height and
+ * the virtual scrolling (REQ-PERF-002) are untouched; a one-line chip is 18 px, its text centred. The clip
+ * margin lets the second line's descenders reach into the border instead of being cut.
+ * `.chip-full` is the same chip in the strip of whole names below.
+ */
+.chip,
+.chip-full {
+  flex: 0 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 18px;
+  max-height: var(--row-height);
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+  font-size: 0.9em;
+  line-height: 10px;
+}
+
+.chip-text {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: clip;
+  overflow-clip-margin: 1px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Colour AND a glyph, never colour alone. The glyph is drawn by the row builder from
+ * REF_CUE; these rules only tint it, so the distinction survives High Contrast, where
+ * these backgrounds may all resolve to the same value.
+ */
+/* The current branch's chip is drawn inverted, filled with its colour, so it stands
+   apart from the outlined chips; `main.ts` picks its text colour for contrast. */
+.chip-full[data-kind='head'],
+.chip[data-kind='head'] {
+  background: var(--vscode-gitDecoration-modifiedResourceForeground);
+  border-color: var(--vscode-gitDecoration-modifiedResourceForeground);
+  color: var(--ij-head-chip-foreground, var(--vscode-editor-background));
+  font-weight: 600;
+}
+
+.chip-full[data-kind='localBranch'],
+.chip[data-kind='localBranch'] {
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+
+.chip-full[data-kind='remoteBranch'],
+.chip[data-kind='remoteBranch'] {
+  color: var(--vscode-gitDecoration-untrackedResourceForeground);
+}
+
+.chip-full[data-kind='tag'],
+.chip[data-kind='tag'] {
+  color: var(--vscode-gitDecoration-renamedResourceForeground);
+}
+
+.chip.overflow {
+  flex-shrink: 0;
+  color: var(--vscode-descriptionForeground);
+  border-style: dashed;
+}
+
+/* The chips' cell: inline, after the subject and inside its column. */
+.refs-inline {
+  position: relative;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.refs-inline {
+  flex: 0 1 auto;
+}
+
+/*
+ * A cell with chips keeps room for a short name and the subject keeps its 6em (REQ-LOG-109), each at most half the
+ * subject's column; a cell without chips takes none.
+ */
+.refs-inline:not(:empty),
+.subject-cell > .subject {
+  min-width: min(6em, 50%);
+}
+
+/*
+ * The header is padded by the whole lane column, a row only by the lanes it draws
+ * (REQ-LOG-114). A row's first cell starts `--lane-gap` further right, so every cell has its title's x, and its
+ * first child moves back by as much, so the text still starts right after the lanes. The percentage floors are of
+ * a content box `--lane-gap` wider than the header's, so they take that part off again.
+ */
+.row > :first-child {
+  margin-left: var(--lane-gap, 0px);
+}
+
+.row > :first-child > :first-child {
+  margin-left: calc(-1 * var(--lane-gap, 0px));
+}
+
+.row > .subject-cell:first-child {
+  min-width: min(calc(12em + 6px), calc(40% - var(--lane-gap, 0px) * 0.4));
+}
+
+/*
+ * DESIGN §11.11: the Repository column is the first cell then, so its share and the subject's floor take the lane gap
+ * off. Its bar stays at the column's x, under its title: moved back by the lane gap, the cell's overflow cut it off.
+ */
+.row > .repository:first-child > .repository-bar {
+  margin-left: 0;
+}
+
+.row > .repository:first-child {
+  flex-basis: min(var(--col-repository, 8em), 8em, calc(20% - var(--lane-gap, 0px) / 5));
+}
+
+.row > .repository + .subject-cell {
+  min-width: min(calc(12em + 6px), calc(40% - var(--lane-gap, 0px) * 0.4));
+}
+
+/*
+ * The names in full, over the cells beside the chips, while the pointer is on them; not on keyboard
+ * focus (the row's label has every name). It starts at the chips and stops at the row's end.
+ * Laid out while hidden, so `placeFullRefs` can measure it; not a tooltip.
+ * Its background is the page's with the row's state tint over it, so it covers what is under it and still reads
+ * as part of the row.
+ */
+.refs-full {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  width: max-content;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  visibility: hidden;
+  background:
+    linear-gradient(var(--ij-row-tint, transparent), var(--ij-row-tint, transparent)),
+    var(--vscode-editor-background);
+}
+
+/* `placeFullRefs` marks the chips the pointer is not on, when it is on one. */
+.refs-full > .chip-full.off {
+  display: none;
+}
+
+.refs-inline:hover > .refs-full {
+  visibility: visible;
+}
+
+/* --- The context menu (REQ-CMD-012) -------------------------------------------------- */
+
+.menu {
+  position: absolute;
+  z-index: 10;
+}
+
+/* The look is the shared `.ij-menu` (base.css, DESIGN §7.4, REQ-LOG-131). */
+
+/* --- Chrome ------------------------------------------------------------------------- */
+
+.toolbar {
+  /* REQ-LOG-134: the toggles' labels follow the toolbar's own width (below). */
+  container: toolbar / inline-size;
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-sideBar-background);
+}
+
+/* The toolbar's buttons and the filter chips are drawn by base.css's secondary rule (shared with History's tabs). */
+
+/*
+ * REQ-TW-033: a filtered Log tints its whole header, the toolbar and the column header, at 22 % (DESIGN §5,
+ * a line background) of `--ij-filter-tint`: the one filter type's colour, or the filtered colour for several (the page
+ * sets it from `filterTint`).
+ */
+body[data-filtered] #toolbar,
+body[data-filtered] #columns {
+  background: linear-gradient(color-mix(in srgb, var(--ij-filter-tint) 22%, transparent), color-mix(in srgb, var(--ij-filter-tint) 22%, transparent)), var(--vscode-sideBar-background);
+}
+
+/* Pressed toggle (Regex, Match Case): the option toggle's colours and, by `setPressed`, the check. */
+.toolbar button[aria-pressed='true'] {
+  color: var(--vscode-inputOption-activeForeground);
+  background: var(--vscode-inputOption-activeBackground);
+  border-color: var(--vscode-inputOption-activeBorder, transparent);
+}
+
+.toolbar button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
+/*
+ * REQ-LOG-134: one row down to 300 px. Compact made the row wrap at 426 px (58 px tall against 30). Below
+ * a 520 px content box (a 536 px toolbar: 8 px of padding a side) the toggles show `.*`, `Aa` and Compact's icon, their
+ * names and tooltips unchanged, a filter chip's label is cut short with an ellipsis (its ✕ kept, its full text in its
+ * name), and the field gives up width before anything wraps.
+ */
+.toggle-short {
+  display: none;
+}
+
+#toolbar input {
+  flex: 1 1 80px;
+  min-width: 60px;
+  max-width: 240px;
+}
+
+@container toolbar (max-width: 520px) {
+  .toggle-long {
+    display: none;
+  }
+
+  /* DESIGN §11.11: with four toggles, 3 px a side instead of 8 (and the field's 28 px floor, below) gives a filter chip
+     room for more than its ✕ at 300 px. */
+  #toolbar button[aria-pressed] {
+    padding-left: 3px;
+    padding-right: 3px;
+  }
+
+  /* Measured with a chip at 300 px: the field's 80 px basis (94 px with its padding) and the chip's own width wrapped
+     the row. Both are counted small when the row is laid out and grow back into whatever room is left. */
+  #toolbar input {
+    flex-basis: 48px;
+    /* DESIGN §11.11 re-check: it grew to 72 px beside a chip that then showed b…; the chip takes the room left. */
+    flex-grow: 0;
+    /* Its 60 px floor, not the basis, was what the row counted; with four toggles it wrapped. */
+    min-width: 28px;
+  }
+
+  /* Counted as nothing when the row is laid out, so it cannot push the row to wrap; grown back to its text where it fits.
+     A 3em floor made the row at 300 px with a chip about 25 px too wide. */
+  .filter-chip {
+    display: inline-flex;
+    /* DESIGN §11.11: most of the room left goes to the chip, up to its whole text; the field takes the rest. */
+    flex: 4 1 0;
+    min-width: 0;
+    max-width: max-content;
+    white-space: nowrap;
+  }
+
+  .chip-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .toggle-short {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--vscode-editor-font-family, monospace);
+  }
+}
+
+/* REQ-LOG-134: the separator before Compact (DESIGN §11.4), the menus' separator colour turned upright. */
+.toolbar-separator {
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  background: var(--vscode-menu-separatorBackground, var(--vscode-panel-border));
+}
+
+.empty {
+  padding: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+
+/* --- Details pane and changed files (REQ-LOG-050…063, REQ-LOG-070) ------------------ */
+
+/*
+ * Placement is driven by `data-preview` on the body, set from the persisted setting
+ * (REQ-LOG-070). `off` removes the pane rather than hiding an empty box.
+ */
+#details {
+  position: absolute;
+  overflow: auto;
+  padding: 8px;
+  background: var(--vscode-editor-background);
+  border-color: var(--vscode-panel-border);
+  border-style: solid;
+  border-width: 0;
+}
+
+body[data-details='closed'] #details {
+  display: none;
+}
+
+/*
+ * REQ-LOG-111: the space is reserved *because* the pane is open.
+ *
+ * No `body[data-details='closed'] #scroller { right: 0 }` override: it cannot take effect.
+ * `body[data-details='closed'] #scroller` and `body[data-preview='right'] #scroller` have
+ * **identical specificity** — one attribute selector plus one id — and the placement rule is
+ * declared later, so the later one wins. The pane hides, because nothing contests its
+ * `display: none`, and the scroller keeps its 40% margin: a log squeezed into 60% of the
+ * window beside an empty band.
+ *
+ * Rather than reorder — which works only until the next rule is added below it — the
+ * placement rules require the pane to be open, so there is nothing to override.
+ */
+
+body[data-preview='right'] #details {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 40%;
+  border-left-width: 1px;
+}
+
+body[data-details='open'][data-preview='right'] #scroller {
+  right: 40%;
+}
+
+body[data-preview='bottom'] #details {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 40%;
+  border-top-width: 1px;
+}
+
+body[data-details='open'][data-preview='bottom'] #scroller {
+  bottom: 40%;
+}
+
+/*
+ * REQ-LOG-114: the graph's scrollbar tracks the scroller's bottom edge, not the pane's.
+ *
+ * With the details pane below the log, a strip pinned to `#panes` would sit *on top of* the
+ * pane it is not part of — a scrollbar for the graph, drawn across the commit message.
+ */
+body[data-details='open'][data-preview='bottom'] #graph-scroll {
+  bottom: 40%;
+}
+
+body[data-preview='off'] #details {
+  display: none;
+}
+
+.field {
+  display: flex;
+  gap: 8px;
+  padding: 1px 0;
+}
+
+.field-name {
+  flex: 0 0 80px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.message {
+  margin: 8px 0;
+  padding: 6px;
+  white-space: pre-wrap;
+  font-family: var(--vscode-editor-font-family);
+  background: var(--vscode-textCodeBlock-background);
+}
+
+.summary {
+  padding: 4px 0;
+  color: var(--vscode-descriptionForeground);
+}
+
+.file-directory {
+  color: var(--vscode-descriptionForeground);
+}
+
+.file-entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+}
+
+/*
+ * REQ-LOG-132 (docs/design/mockups/log-files.html): the name in a box drawn in its git decoration
+ * colour (border, text, a light tint), the box the link; the letter after it in descriptionForeground; a rename's old name dashed.
+ */
+.fl-box {
+  --fl: var(--vscode-gitDecoration-modifiedResourceForeground);
+  box-sizing: border-box; height: 18px; padding: 0 5px; border: 1px solid var(--fl); border-radius: 3px;
+  color: var(--fl); background: color-mix(in srgb, var(--fl) 10%, transparent);
+  font: inherit; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.fl-added { --fl: var(--vscode-gitDecoration-addedResourceForeground); }
+.fl-deleted { --fl: var(--vscode-gitDecoration-deletedResourceForeground); }
+.fl-renamed { --fl: var(--vscode-gitDecoration-renamedResourceForeground); }
+button.fl-box { cursor: pointer; }
+button.fl-box:hover { background: color-mix(in srgb, var(--fl) 24%, transparent); text-decoration: underline; }
+button.fl-box:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; text-decoration: underline; }
+.fl-old { border-style: dashed; background: transparent; cursor: default; }
+.fl-letter { color: var(--vscode-descriptionForeground); font-family: var(--vscode-editor-font-family); font-size: 12px; }
+.fl-arrow { color: var(--vscode-descriptionForeground); }
+
+.hash {
+  flex: 0 0 auto;
+  color: var(--vscode-descriptionForeground);
+  font-family: var(--vscode-editor-font-family);
+}
+
+/*
+ * DESIGN §8.1: an off item is `aria-disabled`, reachable by the arrows, its text at 70 % mixed
+ * with the menu's surface, its background unchanged on hover and focus, and a focused one keeps the
+ * full focus outline but not the selection fill.
+ */
+/* The rules are the shared menu's, in base.css (DESIGN §7.4, REQ-LOG-131). */
+
+/* --- Filter chips and highlighters (REQ-LOG-030, REQ-LOG-040) ----------------------- */
+
+#toolbar input {
+  font: inherit;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border);
+  padding: 2px 6px;
+}
+
+#toolbar input:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
+#empty-state button {
+  font: inherit;
+  color: var(--vscode-textLink-foreground);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* The four highlighters. Weight and background, never colour alone. */
+.row.hl-myCommits { font-weight: 600; }
+.row.hl-mergeCommits,
+.row.hl-notCherryPicked { opacity: 0.6; }
+.row.hl-currentBranch { background: var(--vscode-editor-lineHighlightBackground); }
+
+/* --- The three-way viewer (REQ-DIF-030, REQ-DIF-031) -------------------------------- */
+
+#three-way {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1px;
+  height: 100vh;
+  background: var(--vscode-panel-border);
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--vscode-editor-background);
+}
+
+.pane h2 {
+  margin: 0;
+  padding: 4px 8px;
+  font-size: var(--vscode-font-size);
+  font-weight: 600;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-sideBar-background);
+}
+
+.pane pre {
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size);
+  white-space: pre;
+}
+
+/* --- REQ-LOG-105: a changed-file row is activatable ---------------------------------- */
+
+/* The row is not a tab stop since REQ-LOG-132: its box is (above). */
+
+/* --- REQ-LOG-109: the subject owns the row ------------------------------------------ */
+
+/*
+ * The author and date shrink, the subject keeps the room. The other way round (`.subject`
+ * `flex: 1 1 auto`, `.author`/`.date` `flex: 0 0 auto`), the two least important columns never
+ * shrink and the message is the only thing that can give; with the details pane taking 40% of
+ * a sidebar, it gives entirely.
+ */
+.author,
+.date {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.subject {
+  flex: 1 1 auto;
+  min-width: 6em;
+}
+
+/*
+ * And while the details pane is showing that commit, the author and date are simply not
+ * in the row: the pane states both, and repeating them costs the one column that cannot be
+ * read anywhere else on screen.
+ */
+body[data-details='open'] .row .author,
+body[data-details='open'] .row .date {
+  display: none;
+}
+
+/* --- REQ-LOG-107: the details pane composed, not dumped ----------------------------- */
+
+.field .value {
+  font: inherit;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+}
+
+.field a.value {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: none;
+}
+
+.field a.value:hover {
+  text-decoration: underline;
+}
+
+.field .copyable {
+  cursor: pointer;
+  font-family: var(--vscode-editor-font-family);
+}
+
+.field .copyable:hover {
+  text-decoration: underline;
+}
+
+.field .value:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
+/*
+ * Signature state carries its meaning in the phrase as well as the colour — REQ-LOG-107
+ * says so, and colour alone fails High Contrast and colour-vision deficiency alike. These
+ * rules only tint a label that already reads "Good signature" or "BAD signature".
+ */
+.sig-good {
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+
+.sig-good-untrusted,
+.sig-expired-signature,
+.sig-expired-key,
+.sig-revoked-key,
+.sig-unknown {
+  color: var(--vscode-gitDecoration-modifiedResourceForeground);
+}
+
+.sig-bad {
+  color: var(--vscode-gitDecoration-deletedResourceForeground);
+  font-weight: 600;
+}
+
+/*
+ * REQ-A11Y-006: animations are suppressed under prefers-reduced-motion.
+ *
+ * This stylesheet declares no animation of its own today, and the rule is here anyway — the
+ * media query is the contract, and a transition added later inherits the suppression instead
+ * of needing someone to remember. The `!important` is the one place it is right: it exists
+ * precisely to override a declaration written elsewhere.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/*
+ * REQ-LOG-115: the signature.
+ *
+ * The **mark** is the carrier and the tint is reinforcement, which is the order
+ * REQ-A11Y-004 requires — a reader who cannot tell the two tints apart loses nothing the
+ * lock does not still say. Theme tokens only (REQ-A11Y-010), and the tints are alpha over
+ * whatever background the theme paints, so the row's text keeps REQ-A11Y-005's contrast
+ * instead of being laid on a colour chosen here.
+ */
+.signature {
+  font-size: 0.85em;
+  vertical-align: baseline;
+}
+
+.signature.invalid {
+  color: var(--vscode-editorError-foreground);
+}
+
+.signature.untrusted,
+.signature.unknown {
+  color: var(--vscode-editorWarning-foreground);
+}
+
+/*
+ * The host's answer (REQ-LOG-119), which sits beside git's and never replaces it.
+ *
+ * Deliberately quieter than the lock: git's answer is about the commit in the repository in
+ * front of you, and the host's is about an account somewhere else. A mark that shouted would
+ * make the second look like the authority, which for a repository you have cloned it is not.
+ */
+.host-signature {
+  font-size: 0.75em;
+  vertical-align: baseline;
+  opacity: 0.85;
+}
+
+.host-signature.verified {
+  color: var(--vscode-charts-green);
+}
+
+.host-signature.unverified {
+  color: var(--vscode-descriptionForeground);
+}
+
+/*
+ * Off unless `log.signatureTint` is on: `data-signature` is only set then. Most commits
+ * everywhere are unsigned, so a log tinted by default is a log that is almost entirely one
+ * colour — a warning that stops being read on the first screen.
+ */
+.row[data-signature='signed'] {
+  background: color-mix(in srgb, var(--vscode-testing-iconPassed) 7%, transparent);
+}
+
+.row[data-signature='none'],
+.row[data-signature='invalid'] {
+  background: color-mix(in srgb, var(--vscode-editorError-foreground) 7%, transparent);
+}
+
+.row[data-signature='untrusted'],
+.row[data-signature='unknown'] {
+  background: color-mix(in srgb, var(--vscode-editorWarning-foreground) 7%, transparent);
+}
+
+/*
+ * A merge row reads as secondary: its subject and author drop to the dimmed foreground,
+ * matching the ring the graph draws for the same rows. The ring is the non-colour half of
+ * the cue, so this never has to carry the distinction on its own (REQ-A11Y-010).
+ */
+.row.merge .subject,
+.row.merge .author {
+  color: var(--vscode-disabledForeground);
+}
+
+/* --- REQ-LOG-051, 062, 063: actions inside the details pane, drawn as links ------------ */
+
+.link-button {
+  font: inherit;
+  color: var(--vscode-textLink-foreground);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+.link-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
+.file-parent {
+  margin-top: 6px;
+  font-weight: 600;
+}
+

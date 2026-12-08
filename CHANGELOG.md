@@ -1,0 +1,51 @@
+# Changelog
+
+All notable changes to this extension are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[semantic versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-08
+
+The first public release. GongJuBao is a complete Git workspace for VS Code. It needs VS Code 1.145.3 or later
+and git 2.25 or later, and it works beside the built-in Git extension.
+
+### Added
+
+- **Repositories and the git engine.** Finds every working tree in the workspace, nested ones and the one that
+  contains a workspace folder included, and keeps one state per repository that refreshes when files change. All
+  repositories share one tree of paths: a file in a nested repository shows at its own path with a badge for its
+  repository. Every git process runs through one executor with a fixed, safe environment; a status refresh that
+  stalls stops after 30 s and says so.
+- **The Log.** A commit graph with real lanes, ref chips, filters (branch, user, date, path, text), a details pane
+  with the changed files, signatures and the branches that contain a commit. The last page shows at once when the
+  Log opens again, and refreshes under it.
+- **Commit, staging and rollback.** One staging tree over every repository. Stage and unstage files, blocks and
+  lines; commit in one repository or several; amend; sign off; message templates and history; rollback of files
+  and changes, with what is lost named first.
+- **Diff and comparisons.** VS Code's own diff for two-way comparisons, a three-pane comparison of its own,
+  comparisons with a branch, a tag or a revision, and taking part of a change from one version to another.
+- **File and selection history.** The history of a file, a directory or a block of lines, each revision with its
+  diff in place; browse a repository as it was at a commit; write an old version back.
+- **Blame.** Annotations in a column in front of each line or in a pane beside the file, coloured by author.
+- **Branches, tags, remotes and worktrees.** A branch popup, create, check out, rename, delete (and restore),
+  compare, tags, remotes, and linked worktrees, nested repositories and sparse checkouts included.
+- **Fetch, pull, push and Update Project.** Over one repository or all of them, side by side, as cancellable
+  progress; force push only with a lease. Credentials stay with git's own credential helper.
+- **Merge, rebase, cherry-pick and revert**, and **history rewriting**: undo, drop, reset, reword, squash, fixup,
+  interactive rebase and splitting a commit. Every rewrite runs behind one guard that says why an action is not
+  available, and keeps a recovery point.
+- **Conflict resolution.** The conflicted files of a merge, rebase, cherry-pick, revert or stash apply, resolved
+  whole or chunk by chunk in a three-column merge page.
+- **Stash and patches.** Stash with or without untracked files, apply, pop and drop; create and apply patch files.
+- **Editor integration.** Change markers in the gutter, status-bar items, Explorer badges, ignore actions, Git
+  submenus, and links that open a file, a commit, a branch or a pull request on its remote host.
+- **Review mode.** Shows each git command that changes a repository on a page before it runs, with the exact
+  command line, and runs it only on Continue.
+- **The Git console.** Every git invocation with its arguments, exit code, duration and output, credentials
+  redacted. Every failure gives git's own message and a way to its console entry.
+- **Accessibility, theming and localisation.** Keyboard use and screen-reader names on every surface, theme
+  colours only (high contrast included), and every message ready for translation.
+- **No telemetry.** The extension collects and sends nothing. Its only network request, asking GitHub how it
+  verified a signature, is off until you turn it on.

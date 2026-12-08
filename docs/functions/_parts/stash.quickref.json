@@ -1,0 +1,14 @@
+[
+{"action":"Stash Changes…","command":"gongjubao.stashChanges","access":"Command Palette · right-click in Explorer, Git submenu","git":true},
+{"action":"Stash Silently","command":"gongjubao.stashSilently","access":"Command Palette","git":true},
+{"action":"Stash (a Changes row)","command":"gongjubao.stashRow","access":"Changes row: inline icon, context menu","git":true},
+{"action":"Stash All","command":"gongjubao.stashAll","access":"Changes title bar, Command Palette","git":true},
+{"action":"Show Git Stash (list, apply, pop, branch, show diff, compare with local, drop, clear)","command":"gongjubao.showStash","access":"Command Palette · right-click in Explorer, Git submenu","git":true},
+{"action":"Create Patch…","command":"gongjubao.createPatch","access":"Command Palette · Git operations popup","git":true},
+{"action":"Save Patch… (History: for This File… / for Whole Commit…)","command":"gongjubao.saveCommitPatch","access":"Commit context menu in the Log · file History's row menu (not in the Command Palette)","git":true},
+{"action":"Copy Diff (History: for This File / for Whole Commit)","command":"gongjubao.copyCommitPatch","access":"Commit context menu in the Log · file History's row menu (not in the Command Palette)","git":true},
+{"action":"Create Patch to Clipboard","command":"gongjubao.createPatchToClipboard","access":"Command Palette","git":true},
+{"action":"Apply Patch…","command":"gongjubao.applyPatch","access":"Command Palette","git":true},
+{"action":"Apply Patch from Clipboard","command":"gongjubao.applyPatchFromClipboard","access":"Command Palette","git":true},
+{"action":"Compare a stash with its parent commit (Show Diff) or the working tree (Compare with Local)","command":"gongjubao.showStash","access":"Show Git Stash, a stash, then Show Diff or Compare with Local","git":true}
+]

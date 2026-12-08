@@ -1,0 +1,25 @@
+// A fixture file icon theme for UT-CMT-093 (JSON with comments, as themes are).
+{
+  "fonts": [{ "id": "fx", "src": [{ "path": "./fx.woff", "format": "woff" }], "size": "150%", "weight": "normal", "style": "normal" }],
+  "iconDefinitions": {
+    "_file": { "iconPath": "./file.svg" },
+    "_folder": { "iconPath": "./folder.svg" },
+    "_folder_open": { "iconPath": "./folder.svg" },
+    "_root": { "iconPath": "./folder.svg" },
+    "_ts": { "fontCharacter": "\\E001", "fontColor": "#519aba" },
+    "_test_ts": { "fontCharacter": "\\E002", "fontColor": "#e37933" },
+    "_readme": { "iconPath": "./file.svg" },
+    "_src": { "iconPath": "./folder.svg" },
+    "_md": { "fontCharacter": "\\E003" },
+    "_ts_light": { "fontCharacter": "\\E001", "fontColor": "#3d6a80" }
+  },
+  "file": "_file",
+  "folder": "_folder",
+  "folderExpanded": "_folder_open",
+  "rootFolder": "_root",
+  "fileExtensions": { "ts": "_ts", "test.ts": "_test_ts" },
+  "fileNames": { "readme.md": "_readme" },
+  "languageIds": { "markdown": "_md" },
+  "folderNames": { "src": "_src" },
+  "light": { "fileExtensions": { "ts": "_ts_light" } }
+}

@@ -1,0 +1,108 @@
+/*
+ * REQ-CMT-084: the message view between Changes and History (mockup commit-message.html):
+ * the field fills the view, Generate in its top right corner, and one row under it with Amend and Sign-off on
+ * the left and the subject length and Commit, a split button, at the right end.
+ */
+@import './base.css';
+
+html, body { height: 100%; }
+body { padding: 0; }
+.msg { box-sizing: border-box; height: 100%; padding: 4px 8px 8px; display: flex; flex-direction: column; gap: 4px; }
+/* The field takes what the row leaves, at least three lines; a shorter view scrolls the page, never the row. */
+.msg .field-at { position: relative; flex: 1 1 auto; display: flex; min-height: calc(3 * 1.4em + 10px); }
+.msg textarea {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(3 * 1.4em + 10px);
+  /* The view's divider sizes the view; a grip in the field would fight it. */
+  resize: none;
+  /* Generate's split (22 px, the 1 px rule, the 14 px caret) and 4 px either side stay clear on every line (DESIGN.md 7.2). */
+  padding: 4px calc(22px + 1px + 14px + 2 * 4px) 4px 6px;
+  font: var(--vscode-font-size)/1.4 var(--vscode-font-family);
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  /* A theme may set no input.border (no default in dark and light); then the edge is mixed from the text field's own colours. HC keeps its contrast border. */
+  border: 1px solid var(--vscode-input-border, color-mix(in srgb, var(--vscode-input-foreground) 30%, var(--vscode-input-background)));
+  border-radius: 4px;
+  box-shadow: inset 0 1px 3px var(--vscode-widget-shadow, transparent);
+}
+.msg textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
+.msg textarea:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.msg textarea[readonly] { color: var(--vscode-descriptionForeground); }
+.msg svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/*
+ * Field action: VS Code's input action button, 22 px, no fill until hovered, radius 4 px. As Commit's
+ * split, the main part, a rule and a caret, here in the field action's own look (no fill: it sits on the field).
+ */
+.msg .fsplit { position: absolute; top: 4px; right: 4px; display: inline-flex; align-items: stretch; height: 22px; }
+.msg .fa, .msg .fmore {
+  width: 22px; height: 22px; padding: 0;
+  display: grid; place-items: center;
+  color: var(--vscode-foreground); background: transparent;
+  border: 1px solid transparent; border-radius: 4px; cursor: pointer;
+}
+.msg .fmore { width: 14px; }
+.msg .fmore svg { width: 12px; height: 12px; }
+.msg .fsplit > .sep { width: 1px; margin: 4px 0; background: color-mix(in srgb, var(--vscode-foreground) 30%, transparent); }
+.vscode-high-contrast .msg .fsplit > .sep, .vscode-high-contrast-light .msg .fsplit > .sep { background: var(--vscode-contrastBorder); }
+.msg .fa:hover, .msg .fmore:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground); }
+.vscode-high-contrast .msg .fa:hover, .vscode-high-contrast .msg .fmore:hover:not(:disabled),
+.vscode-high-contrast-light .msg .fa:hover, .vscode-high-contrast-light .msg .fmore:hover:not(:disabled) { background: transparent; border: 1px dashed var(--vscode-contrastActiveBorder); }
+.msg .fa:focus-visible, .msg .fmore:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.msg .fmore:disabled { color: color-mix(in srgb, var(--vscode-foreground) 70%, var(--vscode-input-background)); cursor: default; }
+/* Off (DESIGN.md 8.1): aria-disabled, at 70 % through colour, still focusable for its tooltip. */
+.msg .fa[aria-disabled='true'] { color: color-mix(in srgb, var(--vscode-foreground) 70%, var(--vscode-input-background)); cursor: default; }
+.msg .fa[aria-disabled='true']:hover { background: transparent; }
+/* Waiting, in the field's bottom right corner, the top right holding Cancel (DESIGN.md 11, 8.1). */
+.msg .wait { position: absolute; right: 4px; bottom: 4px; display: inline-flex; align-items: center; gap: 4px; pointer-events: none; }
+/* Every hidden part stays hidden, whatever display its own rule gives it (Commit's caret). */
+.msg [hidden] { display: none !important; }
+.msg .ring {
+  width: 12px; height: 12px; border-radius: 50%; box-sizing: border-box; flex: none;
+  border: 2px solid color-mix(in srgb, var(--vscode-progressBar-background) 22%, transparent);
+  border-top-color: var(--vscode-progressBar-background);
+  animation: msg-spin 1s linear infinite;
+}
+@keyframes msg-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .msg .ring { animation: none; } }
+.msg .badge {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 4px; font-size: 0.9em; border-radius: 2px; white-space: nowrap;
+  color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); border: 1px solid var(--vscode-contrastBorder, transparent);
+}
+/* A failure, inline between the field and the row. */
+.msg .err {
+  padding: 4px 8px; display: flex; flex-direction: column; gap: 2px;
+  color: var(--vscode-inputValidation-errorForeground, var(--vscode-foreground));
+  background: var(--vscode-inputValidation-errorBackground);
+  border: 1px solid var(--vscode-inputValidation-errorBorder);
+}
+.msg .err .links { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.msg button.link { padding: 0; font: inherit; color: var(--vscode-textLink-foreground); background: none; border: 0; cursor: pointer; }
+.msg button.link:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+/* TextLink-foreground is dark blue on the error background; the box's own colour, underlined, reads in every theme. */
+.msg .err button.link { color: inherit; text-decoration: underline; }
+.msg .ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 22px; flex: none; }
+.msg label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--vscode-foreground); }
+.msg input[type="checkbox"]:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+/* The subject length and Commit stay together at the right end; at a narrow width they wrap as one. */
+.msg .end { position: relative; margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
+.msg .count { color: var(--vscode-descriptionForeground); }
+/* The split button: VS Code's SCM Commit button (DESIGN.md 7.2). */
+.msg .split {
+  display: inline-flex; height: 22px; box-sizing: border-box;
+  color: var(--vscode-button-foreground); background: var(--vscode-button-background);
+  border: 1px solid var(--vscode-button-border, transparent); border-radius: 2px;
+}
+.msg .split > button {
+  display: inline-flex; align-items: center; padding: 0 8px; font: inherit;
+  color: inherit; background: transparent; border: 0; cursor: pointer;
+}
+.msg .split > button:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+.msg .split > button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -2px; }
+.msg .split > button:disabled { cursor: default; color: color-mix(in srgb, var(--vscode-button-foreground) 70%, var(--vscode-button-background)); }
+.msg .split > .more { padding: 0 2px; }
+.msg .split > .sep { width: 1px; margin: 4px 0; background: var(--vscode-button-separator, color-mix(in srgb, var(--vscode-button-foreground) 40%, transparent)); }
+/* Commit's menu opens upward from the caret: the button sits at the bottom of the view; Generate's, at the top, downward. */
+/* Placed by `presentMenu`: Commit's above the split, Generate's below its caret, right-aligned with the caret. */
+.msg .ij-menu { position: fixed; z-index: 3; }

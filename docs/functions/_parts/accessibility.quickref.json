@@ -1,0 +1,10 @@
+[
+{"action":"Move through the log graph with the keyboard","command":null,"access":"Tab to the grid (one tab stop), arrow keys between rows, Enter selects the focused commit","git":false},
+{"action":"Open a commit's context menu by keyboard","command":null,"access":"Shift+F10 or the Menu key on a focused log row","git":false},
+{"action":"Reorder a rebase row by keyboard","command":null,"access":"Alt+Up or Alt+Down on a focused row in the interactive rebase editor","git":true},
+{"action":"Dismiss a webview panel (merge view, rebase editor)","command":null,"access":"Escape","git":false},
+{"action":"Open or close a History diff by keyboard","command":null,"access":"Arrow keys to a row in the History accordion, Enter to activate","git":false},
+{"action":"Recolour the graph lanes","command":null,"access":"Override the gongjubao.graphLane1 to graphLane6 colours in a theme or workbench.colorCustomizations","git":false},
+{"action":"Recolour the read-only columns' tint in the diff, merge and three-pane tabs","command":null,"access":"Override gongjubao.readOnlyBackground in a theme or workbench.colorCustomizations","git":false},
+{"action":"Switch theme (webviews restyle live)","command":null,"access":"VS Code's own theme controls, for example Preferences: Toggle between Light/Dark Themes","git":false}
+]

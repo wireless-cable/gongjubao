@@ -1,0 +1,21 @@
+{
+  "gongjubao.compareThreeVersions": "diff",
+  "gongjubao.showStagedVersion": "diff",
+  "gongjubao.compareWithStaged": "diff",
+  "gongjubao.compareStagedWithHead": "diff",
+  "gongjubao.compareStagedWithLocal": "diff",
+  "gongjubao.showLocalVersion": "diff",
+  "gongjubao.showDiffForChange": "diff",
+  "gongjubao.stageSelectedRanges": "commit",
+  "gongjubao.stageChange": "commit",
+  "gongjubao.commitAndPush": "commit",
+  "gongjubao.switchBranch": "branches",
+  "gongjubao.pushTag": "branches",
+  "gongjubao.searchWorktrees": "branches",
+  "gongjubao.setRepositoryScope": "repositories",
+  "gongjubao.searchRepositories": "repositories",
+  "gongjubao.showConsole": "notifications",
+  "gongjubao.clearConsole": "notifications",
+  "gongjubao.copyConsole": "notifications",
+  "gongjubao.openAtRevision": "history"
+}

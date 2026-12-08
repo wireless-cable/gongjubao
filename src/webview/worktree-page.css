@@ -1,0 +1,80 @@
+/*
+ * REQ-BRN-064's page: the review page's toolbar, discs, banner and code box, and the mockup
+ * worktree-create.html for the form, the folder tree and the progress rows. Every colour a theme variable
+ * (REQ-ARC-032).
+ */
+@import './review.css';
+
+.wt-page { max-width: none; padding: 12px 16px 16px; container-type: inline-size; }
+.wt-form { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px 12px; align-items: start; margin: 0 0 8px; }
+.wt-form > dt { color: var(--vscode-descriptionForeground); padding-top: 3px; }
+.wt-form > dd { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.wt-opt { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.wt-opt input[type='radio'] { margin: 0; accent-color: var(--vscode-focusBorder); }
+.wt-hint { color: var(--vscode-descriptionForeground); font-size: 12px; }
+/* The branch line not chosen (the mockup's field.off). */
+.wt-opt.wt-off > :not([type=radio]):not(label) { color: var(--vscode-disabledForeground); }
+/* The field of the line not chosen greys too (it is an input, so the rule above missed it). */
+.wt-opt.wt-off .wt-field { color: var(--vscode-disabledForeground); }
+/* A radio that is off (sparse below git 2.35, REQ-BRN-064) greys its label; the hint, which says why, keeps its colour. */
+.wt-opt input[type='radio']:disabled + label { color: var(--vscode-disabledForeground); }
+/* The shared config line under the code box. */
+.wt-config { margin: 6px 0 0; }
+.wt-field { height: 24px; box-sizing: border-box; padding: 0 6px; min-width: 0; font: inherit; color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 2px; }
+.wt-field.mono { font-family: var(--vscode-editor-font-family); }
+.wt-field.wide { flex: 1; }
+.wt-field:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+select.wt-field { color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border-color: var(--vscode-dropdown-border, var(--vscode-panel-border)); }
+.wt-problem { min-height: 18px; margin: 0 0 8px 122px; color: var(--vscode-errorForeground); }
+
+.wt-tree { border: 1px solid var(--vscode-panel-border); border-radius: 2px; padding: 4px 0; margin-bottom: 14px; }
+.wt-tree.off .wt-node:not(.repo), .wt-tree.off .wt-tnote, .wt-tree.off .wt-legend { opacity: 0.5; }
+.wt-tnote { margin: 0 8px 4px; padding: 2px 0 6px; border-bottom: 1px solid var(--vscode-panel-border); color: var(--vscode-descriptionForeground); font-size: 12px; }
+.wt-node { display: flex; align-items: center; gap: 6px; min-height: 22px; padding-right: 8px; cursor: default; }
+.wt-node:hover { background: var(--vscode-list-hoverBackground); }
+.wt-node:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.wt-tw { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
+.wt-tw svg { width: 16px; height: 16px; }
+.wt-tw.closed svg { transform: rotate(-90deg); }
+.wt-nm { white-space: nowrap; }
+.wt-what { color: var(--vscode-descriptionForeground); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.wt-cb { width: 14px; height: 14px; flex: none; box-sizing: border-box; border-radius: 3px; display: grid; place-items: center;
+  border: 1px solid var(--vscode-checkbox-border, var(--vscode-panel-border)); background: var(--vscode-checkbox-background, var(--vscode-input-background));
+  color: var(--vscode-button-foreground); }
+.wt-cb svg { width: 12px; height: 12px; stroke-width: 2.5; }
+.wt-cb.on, .wt-cb.part { background: var(--vscode-button-background); border-color: var(--vscode-button-background); }
+.wt-cb.implied { background: var(--vscode-input-background); border-color: var(--vscode-button-background); color: var(--vscode-button-background); }
+body.vscode-high-contrast .wt-cb.on, body.vscode-high-contrast .wt-cb.part { background: transparent; border: 2px solid var(--vscode-inputOption-activeBorder); color: var(--vscode-foreground); }
+body.vscode-high-contrast .wt-cb.implied { background: transparent; border: 1px dashed var(--vscode-inputOption-activeBorder); color: var(--vscode-foreground); }
+.wt-badge { flex: none; margin-left: 6px; padding: 0 4px; font-size: 11px; line-height: 14px; border: 1px solid var(--vscode-descriptionForeground); border-radius: 3px; color: var(--vscode-descriptionForeground); }
+.wt-legend { display: flex; gap: 14px; flex-wrap: wrap; margin: 6px 8px 0; padding-top: 6px; border-top: 1px solid var(--vscode-panel-border); color: var(--vscode-descriptionForeground); font-size: 12px; }
+.wt-legend span { display: inline-flex; gap: 5px; align-items: center; }
+
+.wt-count { font-weight: normal; color: var(--vscode-descriptionForeground); }
+.wt-comment { display: block; color: var(--vscode-descriptionForeground); }
+.rv-code pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-code .cmd { display: block; padding-left: 2ch; text-indent: -2ch; }
+.rv-code .arg { display: inline-block; max-width: 100%; text-indent: 0; overflow-wrap: anywhere; vertical-align: top; }
+
+.wt-text { height: 22px; flex: none; padding: 0 10px; font: inherit; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-button-border, transparent); border-radius: 2px; cursor: pointer; }
+.wt-text.wt-primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.wt-text:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.wt-repos { margin: 12px 0 0; padding: 0; list-style: none; border: 1px solid var(--vscode-panel-border); border-radius: 2px; }
+.wt-repos li { display: grid; grid-template-columns: 18px minmax(120px, 250px) minmax(0, 1fr); gap: 8px; align-items: start; padding: 6px 10px; }
+.wt-repos li + li { border-top: 1px solid var(--vscode-panel-border); }
+.wt-st svg { width: 16px; height: 16px; margin-top: 1px; }
+.wt-done .wt-st { color: var(--vscode-testing-iconPassed); }
+.wt-run .wt-st { color: var(--vscode-progressBar-background); }
+.wt-page[aria-busy="true"] .wt-run .wt-st svg { animation: rv-spin 1.2s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .wt-page[aria-busy="true"] .wt-run .wt-st svg { animation: none; } }
+.wt-wait .wt-st { color: var(--vscode-descriptionForeground); }
+.wt-fail .wt-st { color: var(--vscode-editorError-foreground); }
+.wt-repos .wt-nm b { font-weight: 600; }
+.wt-res { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wt-err { font-family: var(--vscode-editor-font-family); font-size: 12px; color: var(--vscode-editorError-foreground); overflow-wrap: anywhere; }
+.rv-state-failed { color: var(--vscode-editorError-foreground); }
+.wt-res button.wt-console { align-self: flex-start; }
+
+@container (max-width: 520px) { .wt-form { grid-template-columns: minmax(0, 1fr); } .wt-problem { margin-left: 0; } }

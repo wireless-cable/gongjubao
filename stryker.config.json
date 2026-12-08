@@ -1,0 +1,38 @@
+{
+  "$schema": "./tools/dev-env/node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "_comment": "CI-TST-007 (REQ-CI-007). Three modules, named by the requirement: the rewrite-safety predicate, the patch builder and the graph layout. The minimum score is `thresholds.break`.",
+  "packageManager": "npm",
+  "testRunner": "vitest",
+  "vitest": {
+    "configFile": "vitest.mutation.config.mjs"
+  },
+  "reporters": [
+    "progress",
+    "clear-text"
+  ],
+  "coverageAnalysis": "perTest",
+  "mutate": [
+    "src/core/rewrite/guard.ts",
+    "src/core/patch/build.ts",
+    "src/core/log/layout.ts"
+  ],
+  "thresholds": {
+    "high": 90,
+    "low": 85,
+    "break": 85
+  },
+  "timeoutMS": 30000,
+  "tempDirName": ".stryker-tmp",
+  "concurrency": 4,
+  "ignorePatterns": [
+    ".vscode-test",
+    ".stryker-tmp",
+    "coverage",
+    "graphify-out",
+    "out",
+    "tests/workspaces",
+    "reports",
+    "*.vsix"
+  ],
+  "ignoreStatic": true
+}

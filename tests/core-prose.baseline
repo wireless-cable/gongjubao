@@ -1,0 +1,16 @@
+# Files in the pure layer that still build user-visible prose by concatenation.
+#
+# REQ-A11Y-020: "no user-visible literal may be concatenated from fragments, because that
+# cannot be translated". The seam is `src/core/l10n/message.ts` — the pure layer returns a
+# pattern and its arguments, and `src/l10n.ts` translates it. `conflictAnnouncement` in
+# core/a11y/announce.ts is the worked example; copy its shape.
+#
+# A countdown, not an exemption. `npm run check:l10n` fails on concatenated prose in any
+# core file *not* listed here, and fails again when a listed file has none left and the line
+# stays. Same contract as tests/uncovered.baseline.
+#
+# Git data is not on this list and never goes on it: ref names, argument lists and
+# commit-message trailers are built by interpolation too, and REQ-A11Y-022 forbids
+# translating them. Those are exempted by line in tools/check-l10n.mjs, each with a reason.
+#
+# 128 literals across 45 files when this was written, 2026-09-07.

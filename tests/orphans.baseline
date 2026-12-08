@@ -1,0 +1,25 @@
+# Exported code nothing in src/ calls (npm run check:orphans). Entries leave; only a test
+# surface may join: when the code that called it is deleted (tabState), or when no API
+# can observe the state a test needs (hoveredLines: a TextEditor is frozen).
+# The "test surface" group stays: each observes state no VS Code API
+# exposes, so a test would otherwise assert a symptom. Anything else here is a countdown.
+
+# test surface — kept: an integration test observes real state through it
+src/blame/annotations.ts BlameAnnotations.decorates
+src/blame/annotations.ts BlameAnnotations.drawnDocuments
+src/blame/annotations.ts BlameAnnotations.hoveredLines
+src/blame/annotations.ts BlameAnnotations.hoverText
+src/blame/annotations.ts BlameAnnotations.shallowWarningShown
+src/diff/side-by-side.ts SideBySideDiff.shownGeneration
+src/diff/three-way.ts ThreeWayView.shownGeneration
+src/core/log/model.ts LogModel.pendingCount
+src/history/view.ts HistoryView.openRevision
+src/history/view.ts HistoryView.tabState
+src/log/indexer.ts CommitIndexer.discard
+src/log/indexer.ts CommitIndexer.isBuilt
+
+# tool surface — kept: read by tools/check-manifest.mjs (by text) and asserted by tools/manifest.test.mjs
+src/core/git-owned-settings.ts GIT_OWNED_SETTINGS
+
+# test surface — kept: an exported type imported only by a test
+src/core/commands/explorer-git.ts ExplorerGitRow

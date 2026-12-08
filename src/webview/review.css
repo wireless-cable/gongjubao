@@ -1,0 +1,191 @@
+/*
+ * Review mode's page: the plan before it runs. The mockups
+ * (docs/design/mockups/review-single.html, review-multi.html) on the three-pane view's toolbar and
+ * buttons; every colour a theme variable (REQ-ARC-032).
+ */
+@import './three-way.css';
+@import './base.css';
+
+/* The toolbar follows the page in the document (Tab order) and is drawn above it. */
+body { overflow-y: auto; display: flex; flex-direction: column; }
+.rv-toolbar { position: sticky; top: 0; z-index: 1; order: -1; }
+.rv-sep { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--vscode-panel-border); }
+/* `.tw-toolbar button` sets display, which beats the UA's [hidden]: Dry Run showed while hidden. */
+.rv-toolbar button[hidden] { display: none; }
+.rv-spacer { flex: 1 1 auto; }
+.rv-status { margin: 0 8px 0 0; }
+
+/* DESIGN.md §7.2, primary: Continue. `.tw-toolbar button` would win over a bare class. */
+.tw-toolbar button.rv-primary {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border-color: var(--vscode-button-border, transparent);
+}
+.tw-toolbar button.rv-primary:hover { background: var(--vscode-button-hoverBackground); }
+
+/*
+ * REQ-RVW-022 (docs/design/mockups/review-buttons.html): Dry Run, Cancel and Continue's icons are
+ * 20 px discs in the charts colours of the rules below (each with its high-contrast value), the glyph cut out in the
+ * editor background; the labels stay, so colour is never the only cue.
+ */
+.rv-toolbar .rv-disc svg {
+  --rv-disc: var(--vscode-charts-blue);
+  box-sizing: border-box; width: 20px; height: 20px; padding: 4px; flex: none;
+  border-radius: 50%; background: var(--rv-disc); color: var(--vscode-editor-background);
+}
+.rv-toolbar .rv-disc svg path { stroke-width: 2.25; }
+.rv-toolbar .rv-disc-red svg { --rv-disc: var(--vscode-charts-red); }
+.rv-toolbar .rv-disc-green svg { --rv-disc: var(--vscode-charts-green); }
+.rv-toolbar .rv-disc-green svg path { fill: currentColor; }
+/* On the primary fill the disc keeps its edge with a ring in the button's text colour. */
+.rv-toolbar .rv-primary.rv-disc svg { box-shadow: 0 0 0 1px var(--vscode-button-foreground); }
+.tw-toolbar.rv-toolbar button.rv-disc[aria-disabled="true"] svg {
+  background: color-mix(in srgb, var(--rv-disc) 30%, var(--vscode-button-background)); box-shadow: none;
+}
+
+/* REQ-RVW-021: no cap on the width, prose included; the page spans the editor. */
+.rv-page { padding: 12px 20px 20px; }
+.rv-title { margin: 0 0 4px; font-size: var(--vscode-font-size); font-weight: 600; }
+.rv-title:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.rv-lead { margin: 0 0 8px; }
+.rv-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 8px; }
+.rv-facts dt { color: var(--vscode-descriptionForeground); }
+.rv-facts dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+
+/* REQ-RVW-024 (docs/design/mockups/review-files.html): the files, one per row, folded past five. */
+button.rv-fold {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 4px 0 0; font: inherit; cursor: pointer;
+  color: inherit; background: transparent; border: 0;
+}
+button.rv-fold svg { width: 16px; height: 16px; transition: transform 0.1s; }
+button.rv-fold[aria-expanded='false'] svg { transform: rotate(-90deg); }
+button.rv-fold:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+@media (prefers-reduced-motion: reduce) { button.rv-fold svg { transition: none; } }
+.rv-flist { margin: 0; padding: 0; list-style: none; }
+.rv-flist[hidden] { display: none; }
+.rv-flist.rv-under { padding-left: 20px; }
+.rv-flist li { min-height: 22px; display: flex; align-items: center; }
+button.rv-file {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0; border: 0; font: inherit; cursor: pointer;
+  color: inherit; background: transparent; text-align: left;
+}
+/* The icon and the folder are not the button's colours: in the description colour, as in the mockup. */
+.rv-file svg { width: 14px; height: 14px; flex: none; color: var(--vscode-descriptionForeground); }
+.rv-file .rv-dir { color: var(--vscode-descriptionForeground); font-size: 0.92em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.rv-file:hover .rv-name { text-decoration: underline; color: var(--vscode-textLink-foreground); }
+button.rv-file:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+button.rv-file:focus-visible .rv-name { text-decoration: underline; }
+.rv-flist .rv-more { color: var(--vscode-descriptionForeground); }
+
+.rv-links { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0 0 12px; padding: 0; list-style: none; }
+/* DESIGN.md §7.2, link: a button that reads as a link (no navigation inside the page). */
+button.rv-link {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  color: var(--vscode-textLink-foreground);
+  background: transparent;
+}
+button.rv-link:hover { text-decoration: underline; color: var(--vscode-textLink-activeForeground); }
+button.rv-link:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+
+.rv-section { margin: 12px 0 4px; font-size: var(--vscode-font-size); font-weight: 600; }
+
+.rv-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.rv-step { border: 1px solid var(--vscode-panel-border); border-radius: 2px; padding: 8px 12px; }
+.rv-step-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 4px; }
+/* On a narrow page the effects wrap under the title, each kept whole. */
+.rv-step-head h3 { margin: 0; font-size: var(--vscode-font-size); font-weight: 600; }
+.rv-num { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
+.rv-effects { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.rv-effect {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 4px;
+  border: 1px solid var(--vscode-panel-border); border-radius: 9px; color: var(--vscode-descriptionForeground);
+  font-size: 0.9em; white-space: nowrap;
+}
+
+.rv-code { position: relative; margin: 0 0 4px; }
+.rv-code pre, .rv-input {
+  margin: 0; padding: 8px 40px 8px 8px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); line-height: 1.4;
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-textCodeBlock-background); border: 1px solid var(--vscode-panel-border); border-radius: 2px;
+}
+.rv-prompt { color: var(--vscode-descriptionForeground); user-select: none; }
+/* REQ-RVW-023: the command line's colours, the workbench's own token colours (each with its high-contrast value). */
+.rv-tk-executable { color: var(--vscode-debugTokenExpression-name, var(--vscode-editor-foreground)); }
+.rv-tk-option { color: var(--vscode-debugTokenExpression-boolean, var(--vscode-editor-foreground)); }
+.rv-tk-value { color: var(--vscode-debugTokenExpression-string, var(--vscode-editor-foreground)); }
+.rv-tk-path { color: var(--vscode-debugTokenExpression-number, var(--vscode-editor-foreground)); }
+/* DESIGN.md §7.2, secondary: the Copy Command icon button, as the toolbar's. */
+button.rv-copy {
+  position: absolute; top: 4px; right: 4px;
+  display: inline-flex; align-items: center; padding: 1px 4px; cursor: pointer;
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-button-secondaryBorder, transparent);
+  border-radius: 2px;
+}
+button.rv-copy:hover { background: var(--vscode-button-secondaryHoverBackground); }
+button.rv-copy:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
+.rv-desc { margin: 0 0 4px; }
+.rv-note {
+  margin: 4px 0 0; padding: 4px 8px;
+  border-left: 2px solid var(--vscode-editorWarning-foreground);
+  background: color-mix(in srgb, var(--vscode-editorWarning-foreground) 14%, transparent);
+}
+.rv-page > .rv-note { margin: 0 0 8px; }
+details.rv-output summary { cursor: pointer; color: var(--vscode-descriptionForeground); margin: 4px 0; }
+details.rv-output summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+
+.rv-end { border: 1px solid var(--vscode-panel-border); border-left: 2px solid var(--vscode-focusBorder); padding: 8px 12px; }
+.rv-end p { margin: 0; }
+.rv-kbd { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+/* Each word of a command line isolated left to right; a right-to-left name cannot reorder the line. */
+.rv-word, .rv-item { unicode-bidi: isolate; direction: ltr; }
+.rv-placeholder { color: var(--vscode-descriptionForeground); }
+/* An invisible character's visible escape, in the editor font. */
+.rv-escape { font-family: var(--vscode-editor-font-family); }
+
+/* The dry run and Apply (docs/design/mockups/review-running.html, review-result.html). */
+.rv-banner {
+  margin: 0 0 8px; padding: 8px 12px;
+  border: 1px solid var(--vscode-panel-border); border-left: 2px solid var(--vscode-focusBorder);
+  background: var(--vscode-textBlockQuote-background);
+}
+.rv-banner p { margin: 0 0 4px; }
+.rv-banner-ok { border-left-color: var(--vscode-testing-iconPassed, var(--vscode-gitDecoration-addedResourceForeground)); }
+.rv-banner-stop { border-color: var(--vscode-inputValidation-errorBorder); background: var(--vscode-inputValidation-errorBackground); }
+.rv-banner .rv-links { margin: 4px 0; }
+button.rv-link svg, .rv-state svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
+.rv-state { display: inline-flex; align-items: center; white-space: nowrap; }
+.rv-state-done { color: var(--vscode-testing-iconPassed, var(--vscode-gitDecoration-addedResourceForeground)); }
+.rv-state-running { color: var(--vscode-progressBar-background); }
+.rv-state-waiting, .rv-state-skipped { color: var(--vscode-descriptionForeground); }
+.rv-state-failed, .rv-state-conflict, .rv-state-refused { color: var(--vscode-editorError-foreground); }
+.rv-time { color: var(--vscode-descriptionForeground); margin-left: 4px; }
+.rv-run-waiting { opacity: 0.75; }
+.rv-run-running, .rv-run-conflict { border-color: var(--vscode-focusBorder); }
+.rv-files, .rv-also, .rv-diffs { margin: 4px 0 0; padding: 0; list-style: none; }
+.rv-files li { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.rv-st { width: 14px; font-family: var(--vscode-editor-font-family); color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.rv-path { font-family: var(--vscode-editor-font-family); overflow-wrap: anywhere; unicode-bidi: isolate; direction: ltr; }
+.rv-acts { margin-left: auto; display: flex; gap: 12px; }
+.rv-also li { margin: 0 0 4px; }
+.rv-write { padding-left: 8px; border-left: 2px solid var(--vscode-editorWarning-foreground); }
+.rv-diffs li { overflow-wrap: anywhere; }
+.rv-page[aria-busy="true"] .rv-run-running .rv-state svg { animation: rv-spin 1.2s linear infinite; }
+@keyframes rv-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .rv-page[aria-busy="true"] .rv-run-running .rv-state svg { animation: none; } }
+.rv-banner { display: flex; gap: 8px; align-items: flex-start; }
+.rv-banner-icon { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.rv-banner-ok .rv-banner-icon { color: var(--vscode-testing-iconPassed, var(--vscode-gitDecoration-addedResourceForeground)); }
+.rv-banner-stop .rv-banner-icon { color: var(--vscode-editorError-foreground); }
+.rv-diffs button.rv-link { margin-left: 8px; }
+
+/* DESIGN.md §8.1: an off button's rules are base.css's, one set for every page. */
+body > .waiting { order: -1; display: flex; flex-direction: column; gap: 6px; padding: 8px 20px 0; }
+body > .waiting[hidden] { display: none; } /* display beats the UA's [hidden], as for the toolbar's buttons */
+/* The indicator's own rules are in base.css (DESIGN §8.1). */

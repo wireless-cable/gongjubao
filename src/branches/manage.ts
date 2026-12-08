@@ -1,0 +1,750 @@
+import * as vscode from 'vscode';
+import { EXEMPT } from '../core/review/scope';
+import {
+  createTagArgs, deleteTagArgs, deleteRemoteTagArgs, pushTagArgs, tagListArgs, parseTags,
+  remoteBranchOf, deleteRemoteBranchArgs, isRemoteDefaultBranch, remoteHeadArgs,
+  remoteDefaultRefusal, remoteDeletePrompt, remoteDeleteManyPrompt, orphanedBy, remoteRefFor, noRemoteHeadDetail,
+  replaceTagArgs, parseRemotes, remotePickItem, addRemoteArgs, renameRemoteArgs, setRemoteUrlArgs, removeRemoteArgs,
+  pruneDryRunArgs, pruneArgs, parsePruneDryRun,
+  worktreeListArgs, parseWorktrees, removeWorktreeArgs, pruneWorktreesArgs, worktreeLosses, keptWorktreeRef,
+  worktreeRemovalProblem, nestedKind, nestedCandidates, nestedLine, nestedRefusal, nestedKeptLine, lossySubmoduleLine, unpushedArgs,
+  type Worktree, type NestedRepository,
+} from '../core/branches/manage';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { resolveGitdirPointer } from '../core/repository/gitdir';
+import { branchListArgs, parseBranchRefs } from '../core/branches/popup';
+import { localise } from '../l10n';
+import { message } from '../core/l10n/message';
+import { gitReason } from '../core/git/delimited';
+import type { WorktreePage } from './worktree-page';
+import type { Repository, RepositoryManager } from '../repository/manager';
+import { resolveRepository } from '../git/operations';
+import { safeWindow } from '../notify/messages';
+import { isFullOid } from '../core/git/object-id';
+import { keptRef } from '../core/repository/kept-refs';
+import { refusedTransport } from '../core/git/new-repository';
+import { refusedCloneUrl } from '../core/git/scalar';
+import { isWithin } from '../core/workspace/paths';
+
+/**
+ * Tags, remotes, worktrees and all-roots operations (REQ-BRN-040…041, 050…051, 060…063, 070).
+ *
+ * The theme, again, is that a destructive act names what it will destroy first: a tag
+ * deleted on a remote is a separate confirmation naming the remote, a prune lists what it
+ * would remove before removing it, and the worktree this window has open is refused rather
+ * than attempted.
+ */
+/** The path with its symbolic links resolved, or as given when it does not exist (a gone worktree). */
+const real = (path: string): Promise<string> => realpath(path).catch(() => path);
+
+export class BranchManagement {
+  constructor(
+    private readonly repositories: RepositoryManager,
+    private readonly output: vscode.LogOutputChannel,
+    /** REQ-BRN-064: Create Worktree's page. */
+    private readonly worktreePage: WorktreePage,
+  ) {}
+
+  /** REQ-EDT-054: the one that was named, or the one the user picks — never the first. */
+  private target(repository?: Repository): Promise<Repository | undefined> {
+    return resolveRepository(this.repositories, repository);
+  }
+
+  private async mutate(repository: Repository, args: string[], what: string, review?: typeof EXEMPT.backupRefs): Promise<boolean> {
+    const result = await this.repositories.git.run(args, { cwd: repository.root, intent: 'mutate', ...(review ? { review } : {}) });
+    await this.repositories.rescan();
+    if (result.exitCode === 0) return true;
+    if (!result.cancelled) void safeWindow.showErrorMessage(vscode.l10n.t('Could not {0}: {1}.', what, gitReason(result)));
+    return false;
+  }
+
+  // --- Tags (REQ-BRN-040, REQ-BRN-041) -------------------------------------------------
+
+  /** REQ-BRN-040: the message is what makes it annotated, as git and the dialog both say. */
+  async createTag(commit?: string, repository?: Repository): Promise<void> {
+    const target = await this.target(repository);
+    if (!target) return;
+
+    const name = await vscode.window.showInputBox({
+      title: vscode.l10n.t('New Tag'),
+      prompt: vscode.l10n.t('Tag Name'),
+      validateInput: (value) => (value.trim() === '' ? 'A tag name is required' : undefined),
+    });
+    if (!name) return;
+
+    const message = await vscode.window.showInputBox({
+      title: vscode.l10n.t('New Tag {0}', name.trim()),
+      prompt: vscode.l10n.t('Message — if this is not empty, an annotated tag is created'),
+      placeHolder: vscode.l10n.t('Leave empty for a lightweight tag'),
+    });
+    if (message === undefined) return;
+
+    const request = { name: name.trim(), ...(commit ? { commit } : {}), ...(message.trim() ? { message } : {}) };
+    if (await this.mutate(target, createTagArgs(request), vscode.l10n.t('create the tag {0}', name.trim()))) {
+      this.output.info(`Created ${message.trim() ? 'annotated' : 'lightweight'} tag ${name.trim()}.`);
+    }
+  }
+
+  /** REQ-BRN-041: local and remote deletion are separate acts with separate confirmations. */
+  async manageTags(repository?: Repository): Promise<void> {
+    const target = await this.target(repository);
+    if (!target) return;
+
+    const listed = await this.repositories.git.records(tagListArgs(), { cwd: target.root });
+    if (listed.exitCode !== 0) {
+      void safeWindow.showErrorMessage(
+        vscode.l10n.t('Could not list tags: {0}.', gitReason(listed)),
+      );
+      return;
+    }
+    const tags = parseTags(listed.records);
+    if (tags.length === 0) {
+      void safeWindow.showInformationMessage(vscode.l10n.t('This repository has no tags.'));
+      return;
+    }
+
+    const picked = await vscode.window.showQuickPick(
+      tags.map((tag) => {
+        const item: vscode.QuickPickItem & { tag: typeof tag } = {
+          label: tag.name,
+          description: tag.annotated ? 'annotated' : 'lightweight',
+          tag,
+        };
+        if (tag.message) item.detail = tag.message;
+        return item;
+      }),
+      {
+        title: vscode.l10n.t('Tags — {0}', target.identity.label),
+        placeHolder: vscode.l10n.t('Select a tag'),
+      },
+    );
+    if (!picked) return;
+
+    const DELETE = 'Delete Locally';
+    const DELETE_REMOTE = 'Delete on a Remote';
+    const PUSH = 'Push to a Remote';
+    const action = await vscode.window.showQuickPick([PUSH, DELETE, DELETE_REMOTE], {
+      title: picked.tag.name,
+    });
+    if (!action) return;
+
+    if (action === DELETE) {
+      // Local only. The acceptance is explicit that this does not touch the remote.
+      await this.deleteTagKept(target, picked.tag.name);
+      return;
+    }
+
+    const remote = await this.pickRemote(target);
+    if (!remote) return;
+
+    if (action === PUSH) {
+      await this.pushTagAsking(target, remote, picked.tag.name);
+      return;
+    }
+
+    const confirmed = await safeWindow.showWarningMessage(
+      `Delete tag ${picked.tag.name} on ${remote}? Everyone who has fetched it keeps their copy, ` +
+        'and everyone who has not will never see it.',
+      { modal: true },
+      'Delete on Remote',
+    );
+    if (confirmed !== 'Delete on Remote') return;
+    await this.mutate(target, deleteRemoteTagArgs(remote, picked.tag.name), vscode.l10n.t('delete the tag {0} on {1}', picked.tag.name, remote));
+  }
+
+  /**
+   * REQ-LOG-121: the tag chip's two rows, acting on the tag they were opened on.
+   *
+   * `manageTags` is the picker; these are the same two operations with the question already
+   * answered. The delete is local, as REQ-BRN-041's acceptance requires — deleting it on a
+   * remote is the third row of `manageTags` and stays a separate act.
+   */
+  async deleteTag(name: string, repository?: Repository): Promise<void> {
+    const target = await this.target(repository);
+    if (!target) return;
+    await this.deleteTagKept(target, name);
+  }
+
+  async pushTag(name: string, repository?: Repository): Promise<void> {
+    const target = await this.target(repository);
+    if (!target) return;
+    const remote = await this.pickRemote(target);
+    if (!remote) return;
+    await this.pushTagAsking(target, remote, name);
+  }
+
+  private async revParse(target: Repository, ...args: string[]): Promise<string | null> {
+    return (await this.repositories.git.textOrNull(['rev-parse', '--verify', '-q', ...args], { cwd: target.root }))?.trim() || null;
+  }
+
+  /**
+   * No question, but the tag's object is kept
+   * under refs/gongjubao/tag/ first, so Undo puts the same tag back, annotation and all.
+   */
+  private async deleteTagKept(target: Repository, name: string): Promise<void> {
+    const object = await this.revParse(target, '--end-of-options', `refs/tags/${name}`);
+    if (object === null) {
+      // Gone meanwhile: git says so.
+      await this.mutate(target, deleteTagArgs(name), vscode.l10n.t('delete the tag {0}', name));
+      return;
+    }
+    const short = await this.revParse(target, '--short', '--end-of-options', `${object}^{commit}`) ?? object.slice(0, 12);
+    // The copy under refs/gongjubao/ is unattended, as conflicts' backups are (reviewfix 3): the delete after it is reviewed.
+    if (!(await this.mutate(target, ['update-ref', '--end-of-options', keptRef('tag', Date.now(), object), object], vscode.l10n.t('keep the tag {0}', name), EXEMPT.backupRefs))) return;
+    if (!(await this.mutate(target, deleteTagArgs(name), vscode.l10n.t('delete the tag {0}', name)))) return;
+    const undo = vscode.l10n.t('Undo');
+    void safeWindow.showInformationMessage(vscode.l10n.t('Deleted the tag {0} ({1}).', name, short), undo).then(async (picked) => {
+      if (picked !== undo) return;
+      // Only if no tag of that name was made since: said, and the write checks
+      // it again, since update-ref's empty old value means "must not exist".
+      if (await this.revParse(target, '--end-of-options', `refs/tags/${name}`) !== null) {
+        void safeWindow.showWarningMessage(vscode.l10n.t('A tag {0} was made since, so the deleted one was not restored.', name));
+        return;
+      }
+      await this.mutate(target, ['update-ref', '--end-of-options', `refs/tags/${name}`, object, ''], vscode.l10n.t('restore the tag {0}', name));
+    });
+  }
+
+  /**
+   * A push that would replace the remote's tag asks first, naming both commits, and then
+   * replaces only the tag it was shown (a lease on its object, measured on git 2.56: a stale lease
+   * is refused). A tag the remote lacks, or already has, is pushed without a question or a force.
+   */
+  private async pushTagAsking(target: Repository, remote: string, name: string): Promise<void> {
+    const local = await this.revParse(target, '--end-of-options', `refs/tags/${name}`);
+    const listed = await this.repositories.git.textOrNull(['ls-remote', '--tags', '--end-of-options', remote, `refs/tags/${name}`, `refs/tags/${name}^{}`], { cwd: target.root });
+    const lines = (listed ?? '').split('\n').map((line) => line.split('\t'));
+    const there = lines.find((line) => line[1] === `refs/tags/${name}`)?.[0];
+    if (local === null || listed === null || there === undefined || there === local) {
+      await this.mutate(target, pushTagArgs(remote, name), vscode.l10n.t('push the tag {0}', name));
+      return;
+    }
+    const thereCommit = lines.find((line) => line[1] === `refs/tags/${name}^{}`)?.[0] ?? there;
+    // The remote's commit may not be here: then its own abbreviation.
+    const old = await this.revParse(target, '--short', '--end-of-options', thereCommit) ?? thereCommit.slice(0, 12);
+    const now = await this.revParse(target, '--short', '--end-of-options', `${local}^{commit}`) ?? local.slice(0, 12);
+    const REPLACE = vscode.l10n.t('Replace Tag');
+    const picked = await safeWindow.showWarningMessage(
+      vscode.l10n.t('Replace the tag {0} on {1}?', name, remote),
+      { modal: true, detail: vscode.l10n.t('It points to {0} there and will point to {1}.', old, now) },
+      REPLACE,
+    );
+    if (picked !== REPLACE) return;
+    await this.mutate(target, replaceTagArgs(remote, name, there), vscode.l10n.t('push the tag {0}', name));
+  }
+
+  // --- Deleting a remote branch (REQ-BRN-033) ------------------------------------------
+
+  /**
+   * Delete a branch **on the remote**, which REQ-BRN-031 had no way to reach.
+   *
+   * REQ-BRN-031 offers remote deletion only as a follow-up to deleting the local branch, so
+   * a remote branch with no local counterpart — which is every remote branch the user has
+   * not checked out — could not be deleted at all. This is that gap, and it is deliberately
+   * louder than the local delete: there is no restore behind it.
+   */
+  async deleteRemoteBranch(name: string, repository?: Repository): Promise<void> {
+    return this.deleteRemoteBranches([name], repository);
+  }
+
+  /**
+   * Several remote branches, one question listing them all. A name that is no remote's
+   * branch, or is its remote's default, is refused by name before the question and left out of it.
+   */
+  async deleteRemoteBranches(names: readonly string[], repository?: Repository): Promise<void> {
+    const target = await this.target(repository);
+    if (!target || names.length === 0) return;
+
+    const remotes = (await this.remotesOf(target)).map((remote) => remote.name);
+    const listed = await this.repositories.git.records(branchListArgs(), { cwd: target.root });
+    const locals = parseBranchRefs(listed.records)
+      .filter((ref) => ref.ref.startsWith('refs/heads/'))
+      .map((ref) => ({ name: ref.name, upstream: ref.upstream }));
+
+    const doomed: { name: string; branch: { remote: string; branch: string }; orphaned: string[]; headless: boolean }[] = [];
+    for (const name of names) {
+      const split = remoteBranchOf(name, remotes);
+      // The remote's own branch, by inverting remote.<r>.fetch; the split name is only the
+      // remote-tracking ref's, and under another refspec the two differ.
+      const fetch = split ? (await this.repositories.git.textOrNull(['config', '--get-all', '--end-of-options', `remote.${split.remote}.fetch`], { cwd: target.root })) ?? '' : '';
+      const mapped = split ? remoteRefFor(`refs/remotes/${name}`, fetch) : null;
+      if (!split || !mapped) {
+        void safeWindow.showErrorMessage(
+          vscode.l10n.t('{0} does not name a branch on any of this repository\'s remotes.', name));
+        continue;
+      }
+      const branch = { remote: split.remote, branch: mapped.slice('refs/heads/'.length) };
+
+      // REQ-BRN-033's constraint, checked before the network call. The server refuses it too —
+      // "refusing to delete the current branch: refs/heads/main" — and that is a raw error
+      // where this is a sentence.
+      let head = '';
+      const symbolic = await this.repositories.git.run(remoteHeadArgs(branch.remote), {
+        cwd: target.root,
+        // A remote with no recorded HEAD is the ordinary case, not a failure: `git remote
+        // set-head` is what writes it and nothing runs it for the user.
+        probe: true,
+        onStdout: (chunk) => (head += chunk),
+      });
+      const headTarget = symbolic.exitCode === 0 && head.trim() !== '' ? head.trim() : null;
+      if (isRemoteDefaultBranch(split, headTarget)) {
+        void safeWindow.showErrorMessage(localise(remoteDefaultRefusal(branch)));
+        continue;
+      }
+      doomed.push({ name, branch, orphaned: orphanedBy(split, locals), headless: headTarget === null });
+    }
+    if (doomed.length === 0) return;
+
+    const DELETE = 'Delete on Remote';
+    const headless = [...new Set(doomed.filter((each) => each.headless).map((each) => each.branch.remote))];
+    const many = doomed.length > 1 ? remoteDeleteManyPrompt(doomed.map((each) => ({ target: each.branch, orphaned: each.orphaned }))) : null;
+    const detail = [...(many?.detail ?? []), ...headless.map(noRemoteHeadDetail)].map(localise);
+    const confirmed = await safeWindow.showWarningMessage(
+      localise(many?.message ?? remoteDeletePrompt(doomed[0]!.branch, doomed[0]!.orphaned)),
+      { modal: true, ...(detail.length > 0 ? { detail: detail.join(many ? '\n' : '\n\n') } : {}) }, DELETE,
+    );
+    if (confirmed !== DELETE) return;
+
+    // One command each. Measured: it takes the remote-tracking ref with it, so no prune follows —
+    // a second command here would be one more chance to fail after the destructive half had
+    // already succeeded.
+    for (const { name, branch } of doomed) {
+      if (await this.mutate(target, deleteRemoteBranchArgs(branch), vscode.l10n.t('delete the remote branch {0}', name))) {
+        this.output.info(`Deleted ${branch.branch} on ${branch.remote}.`);
+      }
+    }
+  }
+
+  // --- Remotes (REQ-BRN-050, REQ-BRN-051) ----------------------------------------------
+
+  private async remotesOf(repository: Repository): Promise<ReturnType<typeof parseRemotes>> {
+    return parseRemotes(await this.repositories.git.text(['remote', '-v'], { cwd: repository.root }));
+  }
+
+  private async pickRemote(repository: Repository): Promise<string | undefined> {
+    const remotes = await this.remotesOf(repository);
+    if (remotes.length === 0) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('{0} has no remotes.', repository.identity.label));
+      return undefined;
+    }
+    if (remotes.length === 1) return remotes[0]?.name;
+    return vscode.window.showQuickPick(remotes.map((remote) => remote.name), { title: vscode.l10n.t('Remote') });
+  }
+
+  /** REQ-BRN-050: list with both URLs, and add, rename, edit or remove. */
+  async manageRemotes(repository?: Repository): Promise<void> {
+    const target = await this.target(repository);
+    if (!target) return;
+
+    const remotes = await this.remotesOf(target);
+    const ADD = '$(add) Add a remote…';
+    const picked = await vscode.window.showQuickPick(
+      [
+        { label: ADD },
+        ...remotes.map((remote): vscode.QuickPickItem => remotePickItem(remote)),
+      ],
+      { title: vscode.l10n.t('Git Remotes — {0}', target.identity.label) },
+    );
+    if (!picked) return;
+
+    if (picked.label === ADD) {
+      const name = await vscode.window.showInputBox({ title: vscode.l10n.t('Add a remote'), prompt: vscode.l10n.t('Name'), value: 'origin' });
+      if (!name) return;
+      const url = await vscode.window.showInputBox({ title: vscode.l10n.t('Add {0}', name.trim()), prompt: vscode.l10n.t('URL') });
+      if (!url || refusedRemoteUrl(url.trim())) return;
+      await this.mutate(target, addRemoteArgs(name.trim(), url.trim()), vscode.l10n.t('add the remote {0}', name.trim()));
+      return;
+    }
+
+    const name = picked.label;
+    const RENAME = 'Rename';
+    const EDIT = 'Edit URL';
+    const EDIT_PUSH = 'Edit push URL';
+    const REMOVE = 'Remove Remote';
+    const action = await vscode.window.showQuickPick([EDIT, EDIT_PUSH, RENAME, REMOVE], { title: name });
+    if (!action) return;
+
+    if (action === RENAME) {
+      const to = await vscode.window.showInputBox({ title: vscode.l10n.t('Rename {0}', name), value: name });
+      if (to && to.trim() !== name) await this.mutate(target, renameRemoteArgs(name, to.trim()), vscode.l10n.t('rename the remote {0}', name));
+      return;
+    }
+    if (action === EDIT || action === EDIT_PUSH) {
+      const current = remotes.find((remote) => remote.name === name);
+      const url = await vscode.window.showInputBox({
+        title: vscode.l10n.t('{0} for {1}', action, name),
+        value: (action === EDIT ? current?.fetchUrl : current?.pushUrl) ?? '',
+      });
+      if (url && !refusedRemoteUrl(url.trim())) await this.mutate(target, setRemoteUrlArgs(name, url.trim(), action === EDIT_PUSH), vscode.l10n.t('change the URL of the remote {0}', name));
+      return;
+    }
+
+    const confirmed = await safeWindow.showWarningMessage(
+      vscode.l10n.t('Remove the remote {0}? Branches tracking it lose their upstream.', name),
+      { modal: true },
+      'Remove Remote',
+    );
+    if (confirmed === 'Remove Remote') await this.mutate(target, removeRemoteArgs(name), vscode.l10n.t('remove the remote {0}', name));
+  }
+
+  /** REQ-BRN-051: list what would go before anything goes. */
+  async pruneRemote(repository?: Repository): Promise<void> {
+    const target = await this.target(repository);
+    if (!target) return;
+    const remote = await this.pickRemote(target);
+    if (!remote) return;
+
+    const stale = parsePruneDryRun(await this.repositories.git.text(pruneDryRunArgs(remote), { cwd: target.root }));
+    if (stale.length === 0) {
+      void safeWindow.showInformationMessage(vscode.l10n.t('Nothing to prune on {0}.', remote));
+      return;
+    }
+
+    const confirmed = await safeWindow.showWarningMessage(
+      localise(message('Remove {0} remote-tracking {0,choice,1#branch|2#branches} that no longer exist on {1}?', stale.length, remote)),
+      { modal: true, detail: stale.join('\n') },
+      'Prune',
+    );
+    if (confirmed === 'Prune') await this.mutate(target, pruneArgs(remote), vscode.l10n.t('prune {0}', remote));
+  }
+
+  // --- Worktrees (REQ-BRN-060…063) -----------------------------------------------------
+
+  async worktreesOf(repository: Repository): Promise<Worktree[]> {
+    return parseWorktrees(await this.repositories.git.text(worktreeListArgs(), { cwd: repository.root }));
+  }
+
+  /** REQ-BRN-061: from a branch, to a location, with an offer to open it. */
+  async createWorktree(branch?: string, repository?: Repository): Promise<void> {
+    const target = await this.target(repository);
+    if (!target) return;
+    return this.worktreePage.open(target, branch);
+  }
+
+  /** REQ-BRN-062: the one this window has open is refused, not attempted. */
+  async removeWorktree(worktree: Worktree, repository?: Repository): Promise<void> {
+    const target = await this.target(repository);
+    if (!target) return;
+
+    const problem = worktreeRemovalProblem(worktree, target.root);
+    if (problem !== null) {
+      void safeWindow.showWarningMessage(localise(problem));
+      return;
+    }
+
+    const status = await this.repositories.git.text(
+      ['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all'], { cwd: worktree.path });
+    // deletenest: the repositories inside it, each named with what it would lose.
+    const nested = (await this.nestedRepositories(worktree.path, status)).map((each) =>
+      each.unreachable ? { ...each, kept: keptWorktreeRef('removed', each.unreachable, Date.now()) } : each);
+    const named = (repositories: readonly NestedRepository[]) =>
+      repositories.length === 0 ? {} : { modal: true, detail: repositories.map((repository) => localise(nestedLine(repository))).join('\n') };
+    // Git refuses a worktree with modified or untracked files (measured on git 2.56; only
+    // ignored ones are deleted with it), so a delete it would refuse is not offered.
+    // A checkout Create stopped before (a failure or Cancel after `--no-checkout`) has an
+    // empty index, so status calls every file a staged deletion; nothing in it is lost, so it is removed forced.
+    const records = status.split('\0').filter((record) => record !== '' && !record.startsWith('!! '));
+    const unfinished = records.length > 0 && records.every((record) => record.startsWith('D  '))
+      && (await this.repositories.git.text(['ls-files', '-s'], { cwd: worktree.path })).trim() === '';
+    if (records.length > 0 && !unfinished) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('The worktree at {0} has uncommitted changes or untracked files, so git will not delete it. Commit, stash or remove them first.', worktree.path), named(nested));
+      return;
+    }
+    const stops = nestedRefusal(nested);
+    // Its record keeps the submodules' repositories, a submodule's own ones too, and goes with the worktree;
+    // those with a checkout here were read through it.
+    const record = (await this.repositories.git.textOrNull(['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: worktree.path }))?.trim();
+    const stores = record ? await this.storeLosses(worktree.path, join(record, 'modules'),
+      nested.flatMap((each) => each.kind === 'submodule' && each.gitdir ? [each.gitdir] : [])) : [];
+    if (stops.length > 0 || stores.length > 0) {
+      const detail = [...stops.map((repository) => localise(nestedLine(repository))), ...stores].join('\n');
+      void safeWindow.showWarningMessage(vscode.l10n.t('The worktree at {0} holds repositories whose work would be lost with it, so it is not deleted. Commit, push or remove their changes first.', worktree.path), { modal: true, detail });
+      return;
+    }
+    const unreachable = await this.unreachableHead(target.root, worktree);
+    const kept = unreachable ? keptWorktreeRef('removed', unreachable, Date.now()) : undefined;
+    const losses = [...(unfinished ? [vscode.l10n.t('Its checkout never finished: no file is in it.')] : []),
+      ...worktreeLosses(status, unreachable, kept, nested).map((line) => typeof line === 'string' ? line : localise(line))];
+    const confirmed = await safeWindow.showWarningMessage(
+      vscode.l10n.t('Delete the worktree at {0}?', worktree.path),
+      { modal: true, ...(losses.length > 0 ? { detail: losses.join('\n') } : {}) },
+      'Delete Worktree',
+    );
+    if (confirmed !== 'Delete Worktree') return;
+    // A nested worktree first, in its own repository: git refuses there if it has changes, and its record goes
+    // with it rather than being left prunable. A refusal stops the delete, the outer worktree untouched.
+    for (const repository of nested.filter((each) => each.kind === 'worktree')) {
+      const at = join(worktree.path, repository.path);
+      // Its detached commit kept in its own repository first, as the outer worktree's is.
+      if (repository.unreachable && repository.kept) {
+        const keep = await this.repositories.git.run(['update-ref', '--end-of-options', repository.kept, repository.unreachable], { cwd: at, intent: 'mutate', review: EXEMPT.backupRefs });
+        if (keep.exitCode !== 0) {
+          if (!keep.cancelled) void safeWindow.showErrorMessage(vscode.l10n.t('Could not {0}: {1}.', vscode.l10n.t('keep the worktree\'s commit'), gitReason(keep)));
+          return;
+        }
+      }
+      const result = await this.repositories.git.run(removeWorktreeArgs(at), { cwd: at, intent: 'mutate' });
+      if (result.exitCode !== 0) {
+        if (!result.cancelled) void safeWindow.showErrorMessage(vscode.l10n.t('Could not {0}: {1}.', vscode.l10n.t('delete the worktree at {0}', at), gitReason(result)));
+        if (repository.unreachable && repository.kept) await this.unkeepIfListed(repository.owner ?? at, at, repository.kept, repository.unreachable);
+        await this.repositories.rescan();
+        return;
+      }
+    }
+    if (unreachable && kept && !(await this.keep(target, kept, unreachable))) return;
+    // A submodule: git removes the worktree only forced, and `nestedRefusal` let it through only when no
+    // repository inside has changes or commits on no remote.
+    const forced = unfinished || nested.some((repository) => repository.kind === 'submodule');
+    const removed = await this.mutate(target, removeWorktreeArgs(worktree.path, forced), vscode.l10n.t('delete the worktree'));
+    if (removed && unreachable && kept) {
+      void safeWindow.showInformationMessage(vscode.l10n.t('Deleted the worktree. Its commit {0} is kept as {1}; `git branch <name> {0}` brings it back.', unreachable.slice(0, 12), kept));
+    } else if (!removed && unreachable && kept) {
+      await this.unkeepIfListed(target.root, worktree.path, kept, unreachable);
+    }
+  }
+
+  /**
+   * After a delete that failed: the ref kept for a worktree's commit goes again only while git still lists the
+   * worktree, so its commit is still held by it (never through a symref, only if it is
+   * still ours). Measured on git 2.56: `worktree remove` deletes the worktree's record even
+   * when deleting its files fails part way (a folder it may not write), and exits 255; the commit is then held by
+   * the kept ref alone, so the ref stays and the user is told where.
+   */
+  private async unkeepIfListed(cwd: string, path: string, kept: string, sha: string): Promise<void> {
+    const listed = await this.repositories.git.textOrNull(['worktree', 'list', '--porcelain', '-z'], { cwd });
+    if (listed !== null && listed.split('\0').includes(`worktree ${path}`)) {
+      await this.repositories.git.run(['update-ref', '--no-deref', '-d', '--end-of-options', kept, sha], { cwd, intent: 'mutate', review: EXEMPT.backupRefs });
+      return;
+    }
+    void safeWindow.showWarningMessage(vscode.l10n.t('Git did not delete the worktree at {0} completely, but its record is gone. Its commit {1} is kept as {2}; `git branch <name> {1}` brings it back.', path, sha.slice(0, 12), kept));
+  }
+
+  /**
+   * deletenest: the repositories inside a worktree — submodules (gitlinks with a `.git`), and any `.git` in a
+   * directory the status names whole (ignored, or untracked: git does not descend into a repository).
+   */
+  /** REQ-BRN-064: the repositories inside a main checkout, for the Create Worktree page. */
+  async nestedIn(root: string): Promise<{ path: string; kind: 'submodule' | 'plain' }[]> {
+    const status = await this.repositories.git.text(['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all'], { cwd: root });
+    return (await this.nestedRepositories(root, status))
+      .map((each) => ({ path: each.path.replace(/\/$/, ''), kind: each.kind === 'submodule' ? 'submodule' as const : 'plain' as const }));
+  }
+
+  private async nestedRepositories(root: string, status: string): Promise<NestedRepository[]> {
+    const exists = async (path: string) => lstat(path).then(() => true, () => false);
+    const gitlinks = (await this.repositories.git.text(['ls-files', '--stage', '-z'], { cwd: root }))
+      .split('\0').filter((record) => record.startsWith('160000 ')).map((record) => `${record.slice(record.indexOf('\t') + 1)}/`);
+    const found: string[] = [];
+    // ponytail: walks every directory of an ignored tree (node_modules included) once per Delete; a bound or a
+    // `git ls-files --others --ignored --directory` per level if that is ever slow.
+    const walk = async (relative: string): Promise<void> => {
+      if (await exists(join(root, relative, '.git'))) { found.push(relative); return; }
+      const entries = await readdir(join(root, relative), { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) if (entry.isDirectory()) await walk(`${relative}${entry.name}/`);
+    };
+    for (const candidate of nestedCandidates(status)) await walk(candidate);
+    for (const link of gitlinks) if (await exists(join(root, link, '.git'))) found.push(link);
+    const quiet = async (args: string[], cwd: string) => (await this.repositories.git.textOrNull(args, { cwd })) ?? '';
+    return Promise.all([...new Set(found)].map(async (path) => {
+      const at = join(root, path);
+      const dotGit = join(at, '.git');
+      const pointer = (await lstat(dotGit)).isFile() ? resolveGitdirPointer(at, await readFile(dotGit, 'utf8')) : null;
+      const kind = nestedKind(pointer, gitlinks.includes(path));
+      const status = await this.repositories.git.textOrNull(['status', '--porcelain'], { cwd: at });
+      const changes = (status ?? '').split('\n').filter((line) => line !== '').length;
+      if (kind === 'worktree') {
+        const common = (await quiet(['rev-parse', '--path-format=absolute', '--git-common-dir'], at)).trim();
+        // Detached, its commit may be on no branch or tag of its repository, as the outer one's.
+        const head = (await quiet(['rev-parse', '--verify', '-q', 'HEAD'], at)).trim();
+        const branch = (await quiet(['symbolic-ref', '-q', 'HEAD'], at)).trim();
+        const unreachable = await this.unreachableHead(at, { branch: branch === '' ? null : branch, head });
+        return { path, kind, changes, unpushed: 0, owner: common.replace(/\/\.git\/?$/, ''), ...(unreachable ? { unreachable } : {}) };
+      }
+      const read = await this.unpushedIn(at);
+      const [unpushed, stashes] = read ?? [0, 0];
+      return { path, kind, changes, unpushed, stashes, ...(pointer ? { gitdir: pointer } : {}), ...(read === null || status === null ? { unreadable: true } : {}) };
+    }));
+  }
+
+  /** A ref that keeps `sha` reachable; false, said, when it could not be written. */
+  private async keep(target: Repository, ref: string, sha: string): Promise<boolean> {
+    return this.mutate(target, ['update-ref', '--end-of-options', ref, sha], vscode.l10n.t('keep the worktree\'s commit'), EXEMPT.backupRefs);
+  }
+
+  /** A detached worktree's HEAD when no branch or tag of the repository at `root` contains it: what is lost with the worktree. */
+  private async unreachableHead(root: string, worktree: Pick<Worktree, 'branch' | 'head'>): Promise<string | null> {
+    if (worktree.branch !== null || !isFullOid(worktree.head)) return null;
+    const holders = await this.repositories.git.text(
+      ['for-each-ref', '--count=1', '--format=%(refname)', '--contains', worktree.head, 'refs/heads', 'refs/tags'], { cwd: root });
+    return holders.trim() === '' ? worktree.head : null;
+  }
+
+  /**
+   * Commits on no remote and stashes of the repository at `cwd`; `where` is `--git-dir=… --work-tree=…` for a
+   * submodule store whose worktree is gone (git 2.56 refuses with `cannot chdir` to the gone core.worktree otherwise).
+   * Null when git could not read either: unknown, never "nothing".
+   */
+  private async unpushedIn(cwd: string, where: string[] = []): Promise<[number, number] | null> {
+    const count = await this.repositories.git.textOrNull([...where, ...unpushedArgs], { cwd });
+    const stashes = await this.repositories.git.textOrNull([...where, 'stash', 'list'], { cwd });
+    if (count === null || stashes === null || !/^\d+$/.test(count.trim())) return null;
+    return [Number(count.trim()), stashes.split('\n').filter((line) => line !== '').length];
+  }
+
+  /**
+   * The submodule repositories a worktree record keeps under `modules`
+   * (`<common>/worktrees/<id>/modules/<name>`, a submodule's own ones under its `modules/`), which go with the
+   * record. Those holding commits on no remote or stashes, or that git cannot read, each as a line; `skip`
+   * is the stores already read through a checkout, by the path its `.git` points to: a store is named by the
+   * submodule's .gitmodules name, which need not be its path (G); their own submodules are still read.
+   */
+  private async storeLosses(cwd: string, modules: string, skip: readonly string[] = []): Promise<string[]> {
+    const stores: string[] = [];
+    const isStore = async (dir: string) => (await lstat(join(dir, 'HEAD')).then(() => true, () => false))
+      || lstat(join(dir, 'objects')).then(() => true, () => false);
+    // A name may have slashes (`modules/lib/proto`); inside a repository only its own `modules/` holds more.
+    const walk = async (dir: string): Promise<void> => {
+      if (await isStore(dir)) {
+        stores.push(dir);
+        await walk(join(dir, 'modules'));
+        return;
+      }
+      for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+        if (entry.isDirectory()) await walk(join(dir, entry.name));
+      }
+    };
+    await walk(modules);
+    const lines: string[] = [];
+    const read = new Set(await Promise.all(skip.map(real)));
+    for (const store of stores) {
+      const name = store.slice(modules.length + 1).replace(/\/modules\//g, '/');
+      if (read.has(await real(store))) continue;
+      const counts = await this.unpushedIn(cwd, [`--git-dir=${store}`, `--work-tree=${store}`]);
+      if (counts !== null && counts[0] === 0 && counts[1] === 0) continue;
+      lines.push(localise(lossySubmoduleLine(name, store, counts?.[0] ?? null, counts?.[1] ?? null)));
+    }
+    return lines;
+  }
+
+  /**
+   * What `worktree prune` deletes beyond the gone worktrees' records: their submodule repositories with work,
+   * by record (a gone worktree's path, or the record itself when git lists no worktree for it: its `gitdir`
+   * file is missing or names no worktree), and the records git lists no worktree for. Only a record of a live
+   * worktree (or a locked one, which prune keeps) is left out.
+   */
+  private async lossySubmodules(target: Repository, worktrees: readonly Worktree[]): Promise<{ lossy: Map<string, string[]>; unlisted: string[] }> {
+    const lossy = new Map<string, string[]>();
+    const unlisted: string[] = [];
+    const records = join(target.commonDir, 'worktrees');
+    const listed = await Promise.all(worktrees.map(async (each) => ({ each, at: await real(each.path) })));
+    for (const id of await readdir(records).catch(() => [] as string[])) {
+      const record = join(records, id);
+      // git keeps a locked record, its gitdir file there or not (D).
+      if (await lstat(join(record, 'locked')).then(() => true, () => false)) continue;
+      // E: with `--relative-paths` (git 2.48 and later) the file is relative to the record.
+      const written = (await readFile(join(record, 'gitdir'), 'utf8').catch(() => '')).trim();
+      const pointer = written === '' ? '' : (await real(resolve(record, written))).replace(/\/\.git$/, '');
+      const worktree = pointer === '' ? undefined : listed.find(({ at }) => at === pointer)?.each;
+      if (worktree && worktree.prunable === null) continue;
+      const label = worktree?.path ?? record;
+      if (!worktree) unlisted.push(label);
+      const lines = await this.storeLosses(target.root, join(record, 'modules'));
+      if (lines.length > 0) lossy.set(label, lines);
+    }
+    return { lossy, unlisted };
+  }
+
+  /** REQ-BRN-063: list the records for directories that are gone, then remove them. */
+  async pruneWorktrees(repository?: Repository): Promise<void> {
+    const target = await this.target(repository);
+    if (!target) return;
+
+    const worktrees = await this.worktreesOf(target);
+    const gone = worktrees.filter((worktree) => worktree.prunable !== null);
+    if (gone.length === 0) {
+      void safeWindow.showInformationMessage(vscode.l10n.t('No worktree records to prune.'));
+      return;
+    }
+
+    const details: string[] = [];
+    const keeps: { sha: string; ref: string }[] = [];
+    for (const worktree of gone) {
+      const unreachable = await this.unreachableHead(target.root, worktree);
+      const kept = unreachable ? keptWorktreeRef('pruned', unreachable, Date.now()) : undefined;
+      if (unreachable && kept) keeps.push({ sha: unreachable, ref: kept });
+      details.push(`${worktree.path} — ${worktree.prunable}`,
+        ...worktreeLosses('', unreachable, kept).map((line) => `  ${typeof line === 'string' ? line : localise(line)}`));
+    }
+    // A gone worktree's submodule repositories go with its record; with work in them, no Prune.
+    const { lossy, unlisted } = await this.lossySubmodules(target, worktrees);
+    if (lossy.size > 0) {
+      void safeWindow.showWarningMessage(
+        vscode.l10n.t('Not pruned: the records of worktrees that no longer exist hold their submodules\' repositories, and some have work on no remote that Prune would delete. Push it or copy it out first.'),
+        { modal: true, detail: [...lossy].flatMap(([path, lines]) => [path, ...lines.map((line) => `  ${line}`)]).join('\n') });
+      return;
+    }
+    // REQ-BRN-065: the nested repositories' records of worktrees Create made inside the gone ones.
+    const nestedGone: { root: string; paths: string[]; keeps: { sha: string; ref: string }[] }[] = [];
+    for (const nested of (await this.nestedIn(target.root)).filter((each) => each.kind === 'plain')) {
+      const root = join(target.root, nested.path);
+      const records = parseWorktrees((await this.repositories.git.textOrNull(worktreeListArgs(), { cwd: root })) ?? '')
+        .filter((each) => each.prunable !== null && gone.some((worktree) => each.path !== worktree.path && isWithin(worktree.path, each.path)));
+      // A detached one's commit on no branch or tag of its repository is kept there, as the outer one's.
+      const keepsHere: { sha: string; ref: string }[] = [];
+      for (const record of records) {
+        const unreachable = await this.unreachableHead(root, record);
+        if (unreachable) keepsHere.push({ sha: unreachable, ref: keptWorktreeRef('pruned', unreachable, Date.now()) });
+      }
+      if (records.length > 0) nestedGone.push({ root, paths: records.map((each) => each.path), keeps: keepsHere });
+    }
+    for (const { root, paths, keeps: keepsHere } of nestedGone) {
+      details.push(...paths.map((path) => vscode.l10n.t('{0} — the record in the nested repository {1}', path, root)));
+      details.push(...keepsHere.map(({ sha, ref }) => `  ${localise(nestedKeptLine(root, sha, ref))}`));
+    }
+    details.push(...unlisted.map((record) => vscode.l10n.t('{0} — a record git lists no worktree for; Prune deletes it too', record)));
+    const confirmed = await safeWindow.showWarningMessage(
+      localise(message('Remove git\'s records for {0} worktree {0,choice,1#directory|2#directories} that no longer exist?', gone.length)),
+      { modal: true, detail: details.join('\n') },
+      'Prune',
+    );
+    if (confirmed !== 'Prune') return;
+    for (const { sha, ref } of keeps) if (!(await this.keep(target, ref, sha))) return;
+    if (!(await this.mutate(target, pruneWorktreesArgs(), vscode.l10n.t('prune the worktrees')))) return;
+    // Each record by its path, so another gone record of that repository stays its own business:
+    // git 2.56 takes `worktree remove --force` on a path that is gone and drops only that record (measured).
+    for (const { root, paths, keeps: keepsHere } of nestedGone) {
+      const kept = await Promise.all(keepsHere.map(async ({ sha, ref }) =>
+        (await this.repositories.git.run(['update-ref', '--end-of-options', ref, sha], { cwd: root, intent: 'mutate', review: EXEMPT.backupRefs })).exitCode === 0));
+      if (kept.includes(false)) {
+        void safeWindow.showErrorMessage(vscode.l10n.t('Could not {0}: {1}.', vscode.l10n.t('prune the worktrees of {0}', root), vscode.l10n.t('a commit only its worktree had could not be kept')));
+        continue;
+      }
+      for (const path of paths) {
+        const result = await this.repositories.git.run(removeWorktreeArgs(path, true), { cwd: root, intent: 'mutate' });
+        if (result.exitCode !== 0) void safeWindow.showErrorMessage(vscode.l10n.t('Could not {0}: {1}.', vscode.l10n.t('prune the worktrees of {0}', root), gitReason(result)));
+      }
+    }
+    if (keeps.length > 0) {
+      void safeWindow.showInformationMessage(vscode.l10n.t('Pruned. The commits only those worktrees had are kept: {0}.', keeps.map((each) => each.ref).join(', ')));
+    }
+  }
+}
+
+/**
+ * A typed remote URL gets Clone's two refusals, in Clone's words.
+ * `--end-of-options` already keeps a leading `-` from being an option to `remote`, but a fetch or
+ * push later passes the URL to the transport. `ext::` is not refused here: git refuses it unless
+ * `protocol.ext.allow` says otherwise (measured, git 2.56), and that setting is the user's choice.
+ */
+function refusedRemoteUrl(url: string): boolean {
+  if (refusedCloneUrl(url)) {
+    void safeWindow.showErrorMessage(vscode.l10n.t('A repository URL cannot start with "-": git would read it as an option.'));
+    return true;
+  }
+  if (refusedTransport(url)) {
+    void safeWindow.showErrorMessage(vscode.l10n.t('The fd:: transport is not offered: it talks to file descriptors this window never opened.'));
+    return true;
+  }
+  return false;
+}

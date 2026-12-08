@@ -1,0 +1,351 @@
+/*
+ * The rules every webview shares. Imported by each page's stylesheet, which esbuild
+ * bundles; every colour a theme variable (REQ-ARC-032).
+ *
+ * REQ-NTF-013, DESIGN §8.1: the waiting indicator, once for every page. Every animation is inside a `prefers-reduced-motion` guard: the
+ * arithmetic already withholds the bar when motion is reduced, and this makes sure the pulse goes
+ * with it. A page places the indicator itself (review.css puts it under the toolbar).
+ */
+@import './selection.css';
+.waiting {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+
+.waiting-label {
+  color: var(--vscode-descriptionForeground);
+}
+
+.waiting-bar {
+  height: 2px;
+  background: var(--vscode-progressBar-background);
+  opacity: 0.25;
+}
+
+.waiting-fill {
+  height: 100%;
+  width: 2%;
+  background: var(--vscode-progressBar-background);
+  opacity: 1;
+}
+
+/*
+ * DESIGN §8.1: the stages drawn over a region. The status element is for screen readers
+ * only; the layer is fixed to the region's visible box, an animation and not content
+ * (`aria-hidden`, no pointer). The badge sits over the top right from the start; from 300 ms the
+ * region's content (not the region) is at 50 % and the box is centred with its ring, from 10 s
+ * the bar under the ring, and for an empty region the label beside it.
+ */
+.waiting-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.waiting-layer {
+  position: fixed;
+  z-index: 3;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+}
+
+.waiting-layer[hidden],
+.waiting-layer [hidden] {
+  display: none;
+}
+
+.waiting-badge {
+  position: absolute;
+  top: 4px;
+  right: 12px;
+  box-sizing: border-box;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 2px;
+  font-size: 0.9em;
+  line-height: 16px;
+  color: var(--vscode-badge-foreground);
+  background: var(--vscode-badge-background);
+  border: 1px solid var(--vscode-contrastBorder, transparent);
+}
+
+.waiting-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: var(--vscode-editorWidget-background);
+  border: 1px solid var(--vscode-editorWidget-border, transparent);
+  box-shadow: 0 0 8px 2px var(--vscode-widget-shadow, transparent);
+}
+
+.waiting-box .waiting-bar {
+  width: 120px;
+}
+
+.waiting-ring {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--vscode-progressBar-background) 25%, transparent);
+  border-top-color: var(--vscode-progressBar-background);
+}
+
+/* The inline form (the review page): the ring left of the badge, in the page's flow. */
+.waiting-inline .waiting-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.waiting-inline .waiting-badge {
+  position: static;
+}
+
+.waiting-dim > * {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .waiting-ring {
+    animation: waiting-turn 1s linear infinite;
+  }
+
+  @keyframes waiting-turn {
+    to { transform: rotate(360deg); }
+  }
+
+  .waiting-fill {
+    /* Matches the tick, so the bar slides between positions rather than stepping. */
+    transition: width 200ms linear;
+  }
+}
+
+/*
+ * DESIGN §7.4, REQ-CMD-034: a button's drop-down, the one drawn menu, in VS Code's context menu's look as measured
+ * (VS Code 1.138, three themes); role="menu", items role="menuitem"; the keys are `menuStep` (core/log/menu.ts).
+ */
+.ij-menu {
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 160px;
+  padding: 4px 0;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  font-weight: 400;
+  color: var(--vscode-menu-foreground);
+  background: var(--vscode-menu-background);
+  border: 1px solid var(--vscode-menu-border, transparent);
+  /* 8 px is VS Code's cornerRadius-large and 6 px below its cornerRadius-medium (1.138's .action-menu-item);
+     written out because no --vscode-* variable carries them. */
+  border-radius: 8px;
+  /* DESIGN §7.4 measured VS Code's `0 0 12px` in a fixed colour at 14 % opacity; REQ-ARC-032 allows no colour
+     literal, so the blur is VS Code's and the colour the theme's widget shadow (16 % in Light Modern, 36 % in Dark). */
+  box-shadow: 0 0 12px var(--vscode-widget-shadow, transparent);
+}
+.vscode-high-contrast .ij-menu,
+.vscode-high-contrast-light .ij-menu {
+  box-shadow: none;
+}
+.ij-menu [role^='menuitem'] {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  /* Inset 4 px each side, so the highlight's 6 px corners stand clear of the menu's edge. */
+  width: calc(100% - 8px);
+  min-height: 24px;
+  margin: 0 4px;
+  padding: 0 2em;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+}
+/* DESIGN §7.4: VS Code's menus light the pointer's row and the keys' row alike, in the list's hover fill
+   with the menu's own text and no outline. Only the focused row is lit: `presentMenu` moves the focus to the
+   pointer's row, so the pointer and the keys never light two rows (no `:hover` fill). */
+.ij-menu [role^='menuitem']:focus {
+  color: var(--vscode-menu-foreground);
+  background: var(--vscode-list-hoverBackground);
+  outline: none;
+}
+/* DESIGN §7.4: a drawn drop-down's tick sits in the label's left 2 em, the check column, centred in it. */
+.ij-menu [role='menuitemcheckbox'] {
+  position: relative;
+}
+.ij-menu .menu-check {
+  position: absolute;
+  left: calc((2em - 16px) / 2);
+}
+/* DESIGN §7.4: the bound key right of the label at 70 % of its contrast. VS Code pads the label and the key 2 em
+   each side; the row's own 2 em are the label's left and the key's right, so 4 em lie between them. */
+.ij-menu .menu-key {
+  margin-left: auto;
+  padding-left: 4em;
+  opacity: .7;
+}
+
+/* High contrast: the same fill plus the selection border on the focused row. */
+.vscode-high-contrast .ij-menu [role^='menuitem']:focus,
+.vscode-high-contrast-light .ij-menu [role^='menuitem']:focus {
+  outline: 1px solid var(--vscode-menu-selectionBorder, var(--vscode-contrastActiveBorder, transparent));
+  outline-offset: -1px;
+}
+.ij-menu hr {
+  margin: 5px 0;
+  border: 0;
+  border-top: 1px solid var(--vscode-menu-separatorBackground);
+}
+/* DESIGN §8.1: an off item at 70 %, no selection fill, the full focus outline when focused. */
+.ij-menu [role^='menuitem'][aria-disabled='true'],
+.ij-menu [role^='menuitem'][aria-disabled='true']:focus {
+  color: color-mix(in srgb, var(--vscode-menu-foreground) 70%, var(--vscode-menu-background));
+  background: transparent;
+  cursor: default;
+}
+
+.ij-menu [role^='menuitem'][aria-disabled='true']:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+/*
+ * DESIGN.md §7.2, secondary, with the border that is its only edge in the default dark theme: the Log toolbar's
+ * buttons and every filter chip — the Log's filters (REQ-LOG-030) and the History's tabs (REQ-HIS-023),
+ * so the two are one look, not a copy of it.
+ */
+.toolbar button,
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-button-secondaryBorder, transparent);
+  border-radius: 2px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.toolbar button:hover,
+.filter-chip:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+/*
+ * REQ-TW-033: a Log filter chip in its type's colour (`--ij-filter`, set by the page): the border, and the
+ * fill at 22 %, 35 % under the pointer. Its words (*on*, *by*, *for*…) say the type too.
+ */
+.filter-chip[data-dimension] {
+  color: var(--vscode-foreground);
+  border-color: var(--ij-filter);
+  background: color-mix(in srgb, var(--ij-filter) 22%, transparent);
+}
+
+.filter-chip[data-dimension]:hover {
+  background: color-mix(in srgb, var(--ij-filter) 35%, transparent);
+}
+
+/*
+ * DESIGN §8.1: an off control is `aria-disabled`, never `disabled`, so it keeps its focus and
+ * its Tab position; it is held at 70 % through colour, not opacity, so its focus ring stays at full strength. The
+ * text mixes with the surface it sits on (a toolbar's is the side bar's background; an arrow's the editor's), the
+ * background with transparent. Unchanged on hover. One rule set for every page: the diff's, the merge view's and the
+ * review page's write controls, Diff Anyway.
+ */
+.tw-toolbar button[aria-disabled='true'],
+.tw-toolbar button[aria-disabled='true']:hover {
+  color: color-mix(in srgb, var(--vscode-button-secondaryForeground) 70%, var(--vscode-sideBar-background));
+  background: color-mix(in srgb, var(--vscode-button-secondaryBackground) 70%, transparent);
+  cursor: default;
+}
+
+.side-by-side-arrow[aria-disabled='true'],
+.side-by-side-arrow[aria-disabled='true']:hover {
+  color: color-mix(in srgb, var(--vscode-button-secondaryForeground) 70%, var(--vscode-editor-background));
+  background: color-mix(in srgb, var(--vscode-button-secondaryBackground) 70%, transparent);
+  cursor: default;
+}
+
+/*
+ * An off primary button in high contrast: its own colours at 70 %. Outside high contrast: an outline, so it is not read as a lighter primary still on.
+ * The text is the secondary text at 70 %, the background transparent, the border the primary colour at 70 %.
+ */
+.tw-toolbar button.mg-primary[aria-disabled='true'],
+.tw-toolbar button.mg-primary[aria-disabled='true']:hover,
+.tw-toolbar button.rv-primary[aria-disabled='true'],
+.tw-toolbar button.rv-primary[aria-disabled='true']:hover {
+  color: color-mix(in srgb, var(--vscode-button-foreground) 70%, var(--vscode-sideBar-background));
+  background: color-mix(in srgb, var(--vscode-button-background) 70%, transparent);
+  cursor: default;
+}
+
+.side-by-side-too-large button[aria-disabled='true'],
+.side-by-side-too-large button[aria-disabled='true']:hover {
+  color: color-mix(in srgb, var(--vscode-button-foreground) 70%, var(--vscode-editor-background));
+  background: color-mix(in srgb, var(--vscode-button-background) 70%, transparent);
+  cursor: default;
+}
+
+body:not([data-vscode-theme-kind^='vscode-high-contrast']) .tw-toolbar button.mg-primary[aria-disabled='true'],
+body:not([data-vscode-theme-kind^='vscode-high-contrast']) .tw-toolbar button.mg-primary[aria-disabled='true']:hover,
+body:not([data-vscode-theme-kind^='vscode-high-contrast']) .tw-toolbar button.rv-primary[aria-disabled='true'],
+body:not([data-vscode-theme-kind^='vscode-high-contrast']) .tw-toolbar button.rv-primary[aria-disabled='true']:hover {
+  color: color-mix(in srgb, var(--vscode-button-secondaryForeground) 70%, var(--vscode-sideBar-background));
+  background: transparent;
+  border-color: color-mix(in srgb, var(--vscode-button-background) 70%, var(--vscode-sideBar-background));
+}
+
+/* A box: its edge and its tick at 70 %, the same way. */
+.side-by-side-box[aria-disabled='true'] {
+  border-color: color-mix(in srgb, var(--vscode-checkbox-border) 70%, var(--vscode-editor-background));
+  background: color-mix(in srgb, var(--vscode-checkbox-background) 70%, transparent);
+  cursor: default;
+}
+
+.side-by-side-box[aria-disabled='true'] + .side-by-side-box-mark path {
+  stroke: color-mix(in srgb, var(--vscode-checkbox-foreground) 70%, var(--vscode-editor-background));
+}
+
+/*
+ * The write indicator in a toolbar, where it moves no control (the diff's at the toolbar's end, the
+ * merge view's in merge.css). Its bar (from 10 s) is a 2 px line on the toolbar's bottom edge, out of the flow, so the
+ * toolbar does not grow.
+ */
+.tw-toolbar {
+  position: relative;
+}
+
+.tw-toolbar > .waiting-inline {
+  display: flex;
+  align-items: center;
+  padding: 0;
+}
+
+.tw-toolbar .waiting-inline .waiting-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+}
+
+.tw-toolbar .waiting-inline .waiting-bar[hidden] {
+  display: none;
+}
+
+.tw-toolbar > .waiting-inline[hidden] {
+  display: none;
+}
