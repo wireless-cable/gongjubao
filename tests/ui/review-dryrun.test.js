@@ -74,6 +74,8 @@ describe('review mode: the dry run on the review page', function () {
     await leaveWebview().catch(() => undefined);
     await closeEditors();
     try { git('merge', '--abort'); } catch { /* no merge in progress */ }
+    // Every case starts at the suite's HEAD, also after a case that failed before its own reset.
+    git('reset', '-q', '--hard', head);
   });
 
   after(async () => {
@@ -243,7 +245,9 @@ describe('review mode: the dry run on the review page', function () {
     await shoot('rvw-dry-alsoruns');
     await press('Apply');
     await leaveWebview();
-    await driver().wait(() => readFileSync(join(SCRATCH, 'README.md'), 'utf8') === 'resolved in the copy\n' && git('status', '--porcelain').trim() === '', TIMEOUT, 'Apply to commit the resolved merge');
+    // git replaces README.md while Apply merges, so for a moment it does not exist: that is "not yet", not a failure.
+    const readme = () => { try { return readFileSync(join(SCRATCH, 'README.md'), 'utf8'); } catch (error) { if (error.code === 'ENOENT') return undefined; throw error; } };
+    await driver().wait(() => readme() === 'resolved in the copy\n' && git('status', '--porcelain').trim() === '', TIMEOUT, 'Apply to commit the resolved merge');
     assert.equal(git('log', '-1', '--format=%P').trim().split(' ').length, 2, 'a merge commit');
     git('reset', '-q', '--hard', head);
   });

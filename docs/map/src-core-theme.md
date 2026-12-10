@@ -21,6 +21,7 @@ Requirements: REQ-DIF-123
 The WSL companion's answers, validated (provisionally UT-ARC-045; requirement IDs follow with the documentation agent).
 
 - `COMPANION_PROTOCOL`
+- `COMPANION_ID` — The companion's gallery id, `publisher.name` of `companion/package.json` (UT-ARC-045 holds them equal).
 - `type Parsed`
 - `interface CompanionTheme`
 - `interface CompanionGrammarEntry`

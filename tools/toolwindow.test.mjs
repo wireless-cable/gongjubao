@@ -18,7 +18,7 @@ import {
   orderByLabel,
   invocationTargets,
 } from '../src/core/workspace/scope.ts';
-import { deriveIdentities, assignSlots, hashPath, BADGE_SLOTS } from '../src/core/workspace/identity.ts';
+import { deriveIdentities, assignSlots, hashPath, BADGE_SLOTS, SLOT_COLOURS, continuesRun, repositoryPin } from '../src/core/workspace/identity.ts';
 import { shouldArrange, ARRANGED_KEY, GIT_CONTAINER } from '../src/core/workspace/layout.ts';
 import {
   branchWidget,
@@ -219,6 +219,55 @@ describe('UT-TW-005 — repository colour is derived from the path', () => {
     const slots = assignSlots(many);
     expect(slots.size).toBe(many.length);
     for (const slot of slots.values()) expect(slot).toBeLessThan(BADGE_SLOTS);
+  });
+});
+
+/** @covers REQ-TW-034 */
+describe('UT-TW-034 — the Log names a repository once per run of its rows, and pins the name while it scrolls', () => {
+  // Rows 0-3 in repository 0, 4 in 1, 5-9 in 0 again; 20 px rows.
+  const roots = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
+  const rootAt = (index) => roots[index];
+  const pin = (scrollTop) => repositoryPin(rootAt, scrollTop, 20, roots.length);
+
+  it('starts a run where the repository differs from the row above', () => {
+    expect(roots.map((_, index) => continuesRun(rootAt, index)))
+      .toEqual([false, true, true, true, false, false, true, true, true, true]);
+  });
+
+  it('pins nothing while the run\'s first row shows its own name at the top', () => {
+    expect(pin(0)).toBeUndefined();
+    expect(pin(80)).toBeUndefined();
+    expect(pin(100)).toBeUndefined();
+  });
+
+  it('pins the run\'s name at the top when its first row is above the top', () => {
+    expect(pin(5)).toEqual({ index: 0, offset: 0 });
+    expect(pin(40)).toEqual({ index: 2, offset: 0 });
+    expect(pin(130)).toEqual({ index: 6, offset: 0 });
+  });
+
+  it('moves the name up with the run\'s last row, so the next run\'s name replaces it', () => {
+    expect(pin(65)).toEqual({ index: 3, offset: -5 });
+    // A run of one row: the name goes up with the row.
+    expect(pin(95)).toEqual({ index: 4, offset: -15 });
+    expect(pin(190)).toEqual({ index: 9, offset: -10 });
+  });
+
+  it('pins nothing without rows, a row height or a repository', () => {
+    expect(repositoryPin(rootAt, 50, 20, 0)).toBeUndefined();
+    expect(repositoryPin(rootAt, 50, 0, 10)).toBeUndefined();
+    expect(repositoryPin(() => undefined, 50, 20, 10)).toBeUndefined();
+  });
+
+  it('has one colour token per slot, the one the Repositories view and the Log both use', () => {
+    expect(SLOT_COLOURS).toHaveLength(BADGE_SLOTS);
+    expect(SLOT_COLOURS.every((token) => /^charts\.[a-z]+$/.test(token))).toBe(true);
+    const sources = ['src/views/repositories.ts', 'src/webview/main.ts']
+      .map((file) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', file), 'utf8'));
+    for (const source of sources) {
+      expect(source).toMatch(/SLOT_COLOURS\[/);
+      expect(source).not.toMatch(/'charts\.(blue|green)'|'blue', 'green'/);
+    }
   });
 });
 

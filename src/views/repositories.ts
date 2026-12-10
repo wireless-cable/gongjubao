@@ -8,7 +8,7 @@ import {
   applyScope, describeScope, reconcileScope, scopeOf, searchList, orderByLabel,
   ALL_REPOSITORIES, type RepositoryScope,
 } from '../core/workspace/scope';
-import { BADGE_SLOTS } from '../core/workspace/identity';
+import { BADGE_SLOTS, SLOT_COLOURS } from '../core/workspace/identity';
 import type { ScalarMark } from '../scalar';
 
 /**
@@ -17,11 +17,6 @@ import type { ScalarMark } from '../scalar';
  * Every enabled repository, combined, with no repository having to be chosen first. The
  * scope filter narrows the list and changes nothing else.
  */
-
-/** Lane colours from the theme's chart tokens, so a badge matches the graph's stripes. */
-const SLOT_COLOURS = [
-  'charts.blue', 'charts.green', 'charts.purple', 'charts.orange', 'charts.yellow',
-] as const;
 
 export class RepositoriesView implements vscode.TreeDataProvider<Repository>, vscode.Disposable {
   private scope: RepositoryScope = ALL_REPOSITORIES;

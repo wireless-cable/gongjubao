@@ -1,4 +1,4 @@
-# <img src="docs/design/icons/gongjubao/closed-v1/128.png" width="48" height="48" alt=""> GongJuBao
+# <img src="docs/design/icons/gongjubao/outline-v1/128.png" width="48" height="48" alt=""> GongJuBao
 
 A toolkit for Git in VS Code. It has a commit graph, one staging page for all repositories, side-by-side diffs, a merge view, interactive rebase, blame and file history.
 

@@ -651,8 +651,16 @@ flowchart TB
 > MUST write the `@font-face` rules itself from the fonts' bytes. The companion MUST read only inside the
 > contributing extension, images at most 512 KiB and fonts at most 4 MiB. A companion without the icon
 > commands MUST NOT be taken for absent: the colours still come from it and the icons from this side.
+> When no companion answers in a remote session, GongJuBao MUST say so once per session with three buttons:
+> **Install** installs `wireless-cable.gongjubao-companion` from the editor's extension gallery, **Show in
+> Marketplace** opens its page there, and **Not now**. When the gallery cannot do this, GongJuBao MUST log why
+> and open the companion's GitHub release page. After an install GongJuBao MUST wait up to 10 s until the companion
+> answers and then ask it again for the views, without a reload; a companion still not found then MUST be said,
+> with a button that reloads the window.
 > **Acceptance:** Each parser accepts a well-formed answer and refuses each malformed one; through the
-> companion the Changes page draws the icons the local path draws.
+> companion the Changes page draws the icons the local path draws; without a companion, Install runs the
+> gallery install by the id, a failed install opens the release page, and after an install the views are
+> coloured through the companion with no reload.
 > **Tests:** `UT-ARC-045`, `IT-ARC-045`
 
 ## 4. Git engine and repository model
@@ -7862,6 +7870,7 @@ The count column is the scheduled load; [REQ-DEL-002](#281-rules) caps it at 20.
 | `WP-5.133` | Restricted Mode contacts no remote, runs no submodule's program and runs only an allow-list of reads; a git older than its line's security release is named once at start | GIT-087 | 1 |
 | `WP-5.134` | Agent tooling: a dependency report of updates, audit findings and GitHub Actions pins, read-only | TST-064 | 1 |
 | `WP-5.135` | Diff blocks continuous, rounded and in VS Code's diff colours: a changed line in its side's colour, a line in no pair coloured whole, marks the full line height, 4 px corners at a block's ends (REQ-DIF-100, 105, 108 amended) | DIF-123 | 1 |
+| `WP-5.136` | The Log's Repository column names a repository once per run of its rows, with one unbroken bar in the Repositories view's colour, and pins the top run's name while it scrolls | TW-034 | 1 |
 
 **Safety-critical in that group:** the settings writes (REQ-SET-032, REQ-SET-033), the sparse apply (REQ-GIT-083, REQ-GIT-084) and the Unshallow fetch (REQ-GIT-070) and the SHA-256 upgrade swap (REQ-GIT-056) change a user's repository; each git operation they run is proven against real repositories before it ships, in `WP-5.60` and `WP-5.61` too.
 

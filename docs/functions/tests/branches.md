@@ -531,7 +531,7 @@ Pure unit test of the divergence helpers. Roots all on `main` are not diverged; 
 <a id="ut-brn-071"></a>
 ## UT-BRN-071 — resolving what a branch action was invoked on
 
-**Where:** `tools/toolwindow.test.mjs:448` · **Covers:** REQ-BRN-071
+**Where:** `tools/toolwindow.test.mjs:497` · **Covers:** REQ-BRN-071
 
 Pure unit test of `invocationTargets`, which turns whatever a branch command was invoked with into repositories. A Repositories row `{root}` is an absolute root; a changed-file row is its workspace-relative repository (kept as a different kind, since both can be the same string and `''` is the workspace root); several files of one repository are one target; a selection spanning repositories keeps each, in order; unrecognised values (hash strings, null, numbers, empty objects) give nothing.
 

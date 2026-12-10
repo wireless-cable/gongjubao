@@ -4945,3 +4945,25 @@ end yet is written, redacted as one line, after 1 s without output (a prompt), a
 > `editor.foreground`; with `independentColorPoolPerBracketType` the brackets are 1, 1, 1, 2, and with colourization
 > off they take their token colour. In Dark Modern, `const` (#569CD6) on an added line keeps its colour (3.77:1).
 > **Tests:** `UT-DIF-123`, `E2E-DIF-123`
+
+### 29.37 The Log names a repository once per run, and keeps it in view
+
+> **Observed:** *"make there be one workspace per section and just extend the colored bar until the next repository
+> is different, then the color should change"*, *"the color should match the color in the Repositories window"* and
+> *"the repository name shall scroll with you on top while scrolling down on big lists with the same repository as to
+> stay visible"*. Every row of the Repository column repeated its repository's name, each with its own short bar.
+
+> **REQ-TW-034 (SHOULD)** — The Log's Repository column names a repository once per run of its rows
+> **Requirement:** In the Log's Repository column (REQ-TW-005), a row in the same repository as the row above it MUST
+> NOT show the name; the first row of each run of consecutive rows from one repository MUST show it. The bar MUST be
+> the row's full height, so a run has one unbroken bar, and it MUST have the colour of the repository's icon in the
+> Repositories view (one palette for both). When the first row of the run at the top of the list is above the top, the
+> run's name MUST stay at the top of the list, over the Repository column, until the run's last row leaves the top,
+> moving up with that row. Every row's accessible name MUST still name its repository, and the pinned name is hidden
+> from screen readers.
+> **Acceptance:** 120 rows: 50 in `app`, 10 in `gongjubao-sdk`, 60 in `docs`. At the top, only rows 0, 50 and 60
+> show a name; every bar is the row's height with no gap to the next, in the computed colour of the slot's
+> `charts.*` token; every row's label says *in <name>*. Scrolled to row 10.5, `app` is at the list's top over the
+> column and no row under it shows a name; at row 49.5 it is half a row above the top and row 50 shows
+> `gongjubao-sdk`; at row 50 nothing is pinned; at row 52 `gongjubao-sdk` is pinned at the top.
+> **Tests:** `UT-TW-034`, `E2E-TW-034`

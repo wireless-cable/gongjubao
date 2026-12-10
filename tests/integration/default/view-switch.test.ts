@@ -20,6 +20,12 @@ const mergeEditors = (): vscode.Tab[] => tabs()
   .filter((tab) => typeof tab.input === 'object' && tab.input !== null && 'result' in tab.input && 'input1' in tab.input);
 const file = (name: string) => vscode.Uri.file(join(root(), name));
 const window = vscode.window as unknown as Record<string, unknown>;
+const [major = 0, minor = 0] = vscode.version.split('.').map(Number);
+/** sha256 objects before VS Code 1.148: VS Code's merge editor never loads its result (see the case that reaches it). */
+const noResult = process.env.GIT_DEFAULT_HASH === 'sha256' && major === 1 && minor < 148;
+/** VS Code's merge editor has loaded its result, which is unsaved from the start. */
+const resultLoaded = (result: vscode.Uri) => waitFor(() => vscode.workspace.textDocuments
+  .some((each) => each.uri.fsPath === result.fsPath && each.isDirty), 'the merge editor\'s unsaved result');
 
 /** Until the tabs have not changed for a second: a takeover by `diff.everywhere` / `merge.everywhere` changes them. */
 async function tabsQuiet(): Promise<void> {
@@ -48,6 +54,9 @@ describe('IT-DIF-104 — switching a diff or a merge between VS Code\'s editor a
     };
   });
   afterEach(async () => {
+    // Closed while it still loads, VS Code's merge editor makes its result after the revert: a document of m.txt left
+    // unsaved ("base") for the later suites, where IT-DIF-122 showed it as the working tree (sha256Reftable, 3022988a).
+    if (!noResult) for (const tab of mergeEditors()) await resultLoaded((tab.input as { result: vscode.Uri }).result);
     while (mergeEditors().some((tab) => tab.isActive)) await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
     answer = 'Exit';
     // Typed text the cases left unsaved, reverted so closing asks nothing.
@@ -190,9 +199,7 @@ describe('IT-DIF-104 — switching a diff or a merge between VS Code\'s editor a
     // the sha256Reftable label), so the result never loaded, nothing was unsaved, and switching back asked nothing.
     // 1.148.0 loads it (asked once in 3 of 3 runs on 1.148.0, nothing on 1.147.0).
     answer = 'Discard and Switch';
-    const [major = 0, minor = 0] = vscode.version.split('.').map(Number);
-    const noResult = process.env.GIT_DEFAULT_HASH === 'sha256' && major === 1 && minor < 148;
-    if (!noResult) await waitFor(() => vscode.workspace.textDocuments.some((each) => each.uri.fsPath === file('m.txt').fsPath && each.isDirty), 'the merge editor\'s unsaved result');
+    if (!noResult) await resultLoaded(file('m.txt'));
     await vscode.commands.executeCommand('gongjubao.merge.switchToOurs');
     assert.equal(asked.length, noResult ? 0 : 1, `asked ${noResult ? 'nothing (sha256, VS Code before 1.148)' : 'once'}: ${asked.join(' | ')}`);
     await waitFor(() => webviews('gongjubao.mergeEditor').length === 1 && mergeEditors().length === 0, 'the merge view again');
@@ -233,9 +240,21 @@ describe('IT-DIF-104 — switching a diff or a merge between VS Code\'s editor a
 
   it('asks before leaving merge work unsaved (2 B): Cancel keeps it, Discard and Switch switches', async () => {
     await conflict();
-    await vscode.commands.executeCommand('gongjubao.openMergeEditor', file('m.txt'));
-    await waitFor(() => webviews('gongjubao.mergeEditor').length === 1, 'the merge view');
     const extension = await api();
+    // The real page loads beside the test that stands in for it, and its own reports say "not edited": the text before
+    // the colours, then the counter's report 200 ms after its `ready`. One that came after the edit below made the
+    // second switch ask nothing (sha256Reftable, 3022988a). The edit is sent after the page's last one.
+    const host = extension.mergeEditor as unknown as { handle(raw: unknown): Promise<void> };
+    const handle = host.handle.bind(host);
+    const page: string[] = [];
+    host.handle = async (raw) => { page.push((raw as { type: string }).type); await handle(raw); };
+    try {
+      await vscode.commands.executeCommand('gongjubao.openMergeEditor', file('m.txt'));
+      await waitFor(() => webviews('gongjubao.mergeEditor').length === 1, 'the merge view');
+      await waitFor(() => page.includes('ready') && page.slice(page.indexOf('ready')).includes('edit'), 'the page\'s last report of its load');
+    } finally {
+      delete (host as Partial<typeof host>).handle;
+    }
     await extension.mergeEditor.receive({ type: 'edit', path: 'm.txt', text: 'resolved\n', edited: true });
     await vscode.commands.executeCommand('gongjubao.merge.switchToNative');
     assert.equal(asked.length, 1, 'asked');

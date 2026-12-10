@@ -283,9 +283,17 @@ The second block covers `codeSpan`, which the Repositories, Changes and Worktree
 <a id="e2e-tw-005"></a>
 ## E2E-TW-005 — the Log's Repository column: one width, every name readable, the subjects in line
 
-**Where:** `tests/ui/log-repository-column.test.js:111` · **Covers:** REQ-TW-005, REQ-LOG-020
+**Where:** `tests/ui/log-repository-column.test.js:113` · **Covers:** REQ-TW-005, REQ-LOG-020
 
 A real Log page, given by `postMessage` what the host sends for three repositories (`app`, `gongjubao-sdk`, `docs`, the last in colour slot 3, `charts.orange`; IT-TW-005 checks the host's half): the settings with the three, and six rows naming one each, the first with a branch and a tag. With the references inline and on the left, at 300, 420 and 826 px: every subject starts at the same x (±0.5 px), every Repository cell has the same width, a bar of at least 2.5 px inside the cell, at least one character of the name readable (counted glyph by glyph, a glyph counting only when it ends before the ellipsis' own width at the visible right edge), `aria-hidden`, the path as its tooltip, and the row's label says *in <name>*; the three bars have three colours; the header's first title is *Repository* and each title starts over its column (±1 px). In Default High Contrast and Default High Contrast Light every bar's computed colour is not transparent (red without the foreground fallback: the orange bars were `rgba(0, 0, 0, 0)`). Logged for a visual check: the column's width, the characters shown, and Author's width with and without the column. Before (b6078507): no column (the name started the Subject cell); after the column first went in, the bar sat left of the cell and was cut off (the shared lane-gap rule), which the bar check now catches. The host's rows come back with *Refresh Log*.
+
+<a id="ut-tw-034"></a>
+## UT-TW-034 — the Log names a repository once per run of its rows, and pins the name while it scrolls
+
+**Where:** `tools/toolwindow.test.mjs:226` · **Covers:** REQ-TW-034
+
+Unit test of `continuesRun`, `repositoryPin` and `SLOT_COLOURS` in `src/core/workspace/identity.ts`, on ten 20 px rows (four in one repository, one in another, five in the first again). A row starts a run where its repository differs from the row above. Nothing is pinned while the top row is a run's first row starting at the top. Inside a run the top row's name is pinned at offset 0; with the run's last row at the top the offset moves the name up with that row, also for a run of one row. No rows, no row height or no repository pins nothing. The palette has one `charts.*` token per slot, and the Repositories view and the Log page both index `SLOT_COLOURS` and hold no palette of their own. Red before the change: the three functions and the shared palette did not exist.
+
 
 <a id="ut-tw-010"></a>
 ## UT-TW-010 — every git command is logged
@@ -295,6 +303,14 @@ A real Log page, given by `postMessage` what the host sends for three repositori
 Unit test of `formatEntry` and `formatDuration`, the code that turns an executor record into a console line. A line carries the `HH:MM:SS.mmm` time, the repository label, the full `git` argument line, the exit code and the duration. The argument line is printed exactly as passed so it can be re-run in a terminal. Stderr is printed indented underneath. A probe that fails with exit 128 (the `git show:0:<path>` that VS Code's quick diff runs for every file) reads `asked and answered no` while still printing the command and git's own words. A probe that succeeds, and a real command that fails, do not get that note. Credentials arrive redacted from the executor and the console does not reconstruct them. A cancelled command reads `cancelled after` and not `exit 128`. Durations print as `120ms` and `2.4s`. A run in a review-mode dry run's sandbox starts with `dry run:`, and only that one. The observer at the executor that guarantees nothing runs unlogged is tested in `tools/git-core.test.mjs:772`, which carries no test ID in its title.
 
 an entry whose run ended while a process git started still held its output (`heldOpen`) ends with the line *git exited; a process it started still holds its output*, after git's own lines; an ordinary entry has no such line.
+
+<a id="e2e-tw-034"></a>
+## E2E-TW-034 — the Log names a repository once per run, with one bar, and pins the name while scrolling
+
+**Where:** `tests/ui/log-repository-column.test.js:208` · **Covers:** REQ-TW-034
+
+A real Log page, given by `postMessage` three repositories and 120 rows: 50 in `app` (slot 0, `charts.blue`), 10 in `gongjubao-sdk` (slot 1, `charts.green`), 60 in `docs` (slot 3, `charts.orange`). At the top: only each run's first row shows its name, no name is pinned, every bar is the row's full height and meets the next row's bar (±0.5 px), its computed colour equals the slot's `charts.*` token resolved in the page (the token the Repositories view's icon uses, UT-TW-034), and every row's label says *in <name>*. Scrolled to 10.5 rows: `app` is pinned at the list's top (±0.5 px), over the top row's Repository cell, `aria-hidden`, in the run's colour, and no row shows a name but the next run's first. At 49.5 rows the pin is half a row above the top and row 50 shows its name; at 50 rows nothing is pinned; at 52 rows `gongjubao-sdk` is pinned. A second case at 826 px: the same repository posted again with another label and slot, and the pin shows the new name in the new slot's colour (red before: it kept `app` in blue); Author's left edge dragged 600 px (pointer events, no pointerup) until the Repository cell gives way (the control), and the pin keeps the cell's x and width during the drag (red before: 95 px over a 51.6 px cell). Screenshots `E2E-TW-034-top.png`, `E2E-TW-034-pinned.png` and `E2E-TW-034-boundary.png` in `.vscode-test/screenshots`. Before (20b6c190): every row showed its name and a 14 px bar.
+
 
 <a id="it-tw-011"></a>
 ## IT-TW-011 — Show Git Console
@@ -327,7 +343,7 @@ Tests the manifest rule `checkMenuContributions` with synthetic manifests, so th
 <a id="ut-tw-016"></a>
 ## UT-TW-016 — the repository a row menu names
 
-**Where:** `tools/toolwindow.test.mjs:335` · **Covers:** REQ-TW-016
+**Where:** `tools/toolwindow.test.mjs:384` · **Covers:** REQ-TW-016
 
 Unit test of `repositoryRootOf`, the single place that decides whether a command argument is a repository row. A row object with a known root gives that root. No argument (title-bar call) or null gives nothing. A branch name or commit hash gives nothing, so the row menu can never merge a branch called `/w/app`. An object with an unknown or non-string root, or `{}`, gives nothing, so a stale row selects nothing. With no repositories open, everything gives nothing.
 
@@ -341,7 +357,7 @@ Unit test of the two decisions behind the Switch Branch picker. `createOffer` re
 <a id="ut-tw-018"></a>
 ## UT-TW-018 — when to arrange the default layout
 
-**Where:** `tools/toolwindow.test.mjs:379` · **Covers:** REQ-TW-018
+**Where:** `tools/toolwindow.test.mjs:428` · **Covers:** REQ-TW-018
 
 Unit test of `shouldArrange` and two constants. It arranges when the flag is undefined, and not when it is exactly `true`. Any other value (`false`, `null`, `0`, `''`, `'true'`, `{}`) arranges again, so a corrupt flag is not a lock-out. `GIT_CONTAINER` is `workbench.view.extension.gongjubao-git`, the command read out of a running host (a `.focus` suffix is the pattern for a view and opens nothing for a container), and the flag key contains `gongjubao`.
 
@@ -389,7 +405,7 @@ A manifest read. `initialSize` of `gongjubao.repositories` is greater than 0 and
 <a id="ut-tw-023"></a>
 ## UT-TW-023 — repositories in a readable order
 
-**Where:** `tools/toolwindow.test.mjs:411` · **Covers:** REQ-TW-023
+**Where:** `tools/toolwindow.test.mjs:460` · **Covers:** REQ-TW-023
 
 Unit test of `orderByLabel`. `zebra`, `alpha`, `Mango` come out as `alpha`, `Mango`, `zebra` (locale compare, not code point). The order follows the displayed label even when absolute paths order the other way. The caller's list is not mutated.
 

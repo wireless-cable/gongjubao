@@ -66,7 +66,7 @@ Requirements: REQ-ARC-030, REQ-DIF-055, REQ-SET-020, REQ-SET-041, REQ-SET-042, R
 
 The Repositories view in the Git container (REQ-TW-001, REQ-TW-004, REQ-TW-005).
 
-- `class RepositoriesView { refresh, getChildren, getTreeItem, pickScope, dispose, filtered, search }`
+- `class RepositoriesView { refresh, getChildren, getTreeItem, pickScope, dispose, filtered, search }` — The Repositories view in the Git container (REQ-TW-001, REQ-TW-004, REQ-TW-005).
 
 Requirements: REQ-EDT-058, REQ-GIT-060, REQ-GIT-061, REQ-GIT-070, REQ-TW-001, REQ-TW-004, REQ-TW-005, REQ-TW-013, REQ-TW-023, REQ-TW-033
 

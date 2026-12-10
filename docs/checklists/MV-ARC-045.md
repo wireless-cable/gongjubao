@@ -26,6 +26,12 @@ is shown and this side's theme is used. That VS Code routes a command from the W
 the Windows one, and that a `["ui"]` extension installed from WSL lands on Windows, only a WSL run
 can show: every step below is **untested by an agent**.
 
+In a WSL window on a Windows 11 VM (VS Code 1.148.0, Ubuntu), an agent ran the notice's **Install** from
+an extension test, with the publisher trusted beforehand in a private profile: the companion 1.2.1 came
+from the Marketplace into the Windows extensions folder, the WSL `~/.vscode-server/extensions` stayed empty,
+and the views took the companion's theme 3 s after the click, with no reload. **Show in Marketplace** ran
+without an error. VS Code's question "Do you trust the publisher?" was not clicked by a person.
+
 ## You need
 
 - Windows with WSL 2 and VS Code with the **WSL** extension (`ms-vscode-remote.remote-wsl`).

@@ -23,6 +23,9 @@ import type { PageIcon } from '../changes/rows';
 import { MAX_KEY_FILE_BYTES, MAX_KEY_FILES, isAllowedSigners, isPublicKeyData, utf8Bytes } from '../log/signature-trust';
 
 export const COMPANION_PROTOCOL = 1;
+
+/** The companion's gallery id, `publisher.name` of `companion/package.json` (UT-ARC-045 holds them equal). */
+export const COMPANION_ID = 'wireless-cable.gongjubao-companion';
 const MAX_RULES = 10_000;
 const MAX_TEXT = 200;
 const MAX_GRAMMARS = 2_000;

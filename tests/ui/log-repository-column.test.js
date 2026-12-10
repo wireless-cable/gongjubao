@@ -12,6 +12,8 @@
  */
 
 const assert = require('node:assert/strict');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
 const { VSBrowser } = require('vscode-extension-tester');
 const { ready, openLogWebview, leaveWebview, openGitPanel, runCommandByKeyboard } = require('./support/chrome');
 const { withTheme } = require('./support/blame-columns');
@@ -190,5 +192,173 @@ describe('E2E-TW-005 — the Log\'s Repository column: one width, every name rea
       });
     }
     await openLogWebview();
+  });
+});
+
+/**
+ * E2E-TW-034 — one name per run of rows from one repository, one unbroken bar in the Repositories view's colour, and
+ * the run's name pinned at the top while its rows scroll.
+ *
+ * @covers REQ-TW-034
+ *
+ * 120 rows: 50 in `app` (slot 0, charts.blue), 10 in `gongjubao-sdk` (slot 1, charts.green), 60 in `docs` (slot 3,
+ * charts.orange). The Repositories view colours its icon with `SLOT_COLOURS[slot]` (UT-TW-034 checks that both read
+ * the one list); here each bar's computed colour is compared with that token resolved in the page.
+ */
+describe('E2E-TW-034 — the Log names a repository once per run, with one bar, and pins the name while scrolling', function () {
+  this.timeout(180_000);
+  const RUNS = Array.from({ length: 120 }, (_, at) => (at < 50 ? 0 : at < 60 ? 1 : 2));
+  const TOKENS = ['charts-blue', 'charts-green', 'charts-orange'];
+  const RUN_ROWS = RUNS.map((root, at) => ({
+    ...ROWS[5], hash: (at + 1).toString(16).padStart(40, 'a'), refs: [], root,
+    subject: `run row ${at}`,
+    edges: at < 119 ? [{ fromLane: 0, toLane: 0, target: (at + 2).toString(16).padStart(40, 'a'), parentIndex: 0 }] : [],
+  }));
+  const showRuns = () => evaluate(`
+    window.postMessage({ kind: 'settings', settings: ${JSON.stringify(settings())} }, '*');
+    window.postMessage({ kind: 'graph', rows: ${JSON.stringify(RUN_ROWS)}, width: 1, more: false }, '*');`);
+  const shot = async (name) => {
+    const shots = join(__dirname, '..', '..', '.vscode-test', 'screenshots');
+    mkdirSync(shots, { recursive: true });
+    writeFileSync(join(shots, `E2E-TW-034-${name}.png`), await driver().takeScreenshot(), 'base64');
+  };
+  /** The built rows in order, with what shows in their Repository cell, and the pin. */
+  const SEEN = `
+    const scroller = document.getElementById('scroller');
+    const top = scroller.getBoundingClientRect().top;
+    const probe = (token) => {
+      const el = document.createElement('div');
+      el.style.background = 'var(--vscode-' + token + ')';
+      document.body.append(el);
+      const colour = getComputedStyle(el).backgroundColor;
+      el.remove();
+      return colour;
+    };
+    const rows = [...document.querySelectorAll('.row')]
+      .filter((row) => row.querySelector('.subject')?.textContent.startsWith('run row '))
+      .map((row) => {
+        const bar = row.querySelector('.repository-bar').getBoundingClientRect();
+        const name = row.querySelector('.repository-name');
+        return { at: Number(row.querySelector('.subject').textContent.slice(8)), top: row.getBoundingClientRect().top - top,
+          height: row.getBoundingClientRect().height, barTop: bar.top - top, barBottom: bar.bottom - top,
+          colour: getComputedStyle(row.querySelector('.repository-bar')).backgroundColor,
+          named: getComputedStyle(name).visibility !== 'hidden', label: row.getAttribute('aria-label'),
+          cellLeft: row.querySelector('.repository').getBoundingClientRect().left,
+          cellWidth: row.querySelector('.repository').getBoundingClientRect().width };
+      }).sort((a, b) => a.at - b.at);
+    const pin = document.getElementById('repository-pin');
+    const box = pin && !pin.hidden ? pin.getBoundingClientRect() : null;
+    return { rows, tokens: ${JSON.stringify(TOKENS)}.map(probe), scrollTop: scroller.scrollTop,
+      pin: box ? { text: pin.textContent, top: box.top - top, left: box.left, width: box.width, hidden: pin.getAttribute('aria-hidden'),
+        colour: getComputedStyle(pin.querySelector('.repository-bar')).backgroundColor } : null };`;
+  const scrollTo = async (y) => {
+    await evaluate(`document.getElementById('scroller').scrollTop = ${y};`);
+    // Two frames: the scroll handler renders in the next one.
+    await evaluate('return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))));');
+    return evaluate(SEEN);
+  };
+
+  before(async () => {
+    await ready();
+    await openGitPanel();
+    await openLogWebview();
+    await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));");
+  });
+
+  after(async () => {
+    await setWidth(null).catch(() => undefined);
+    await leaveWebview();
+    await runCommandByKeyboard('GongJuBao: Refresh Log');
+    await openLogWebview();
+    await driver().wait(async () => evaluate("return !document.querySelector('#columns .col-repository');"), TIMEOUT,
+      'the Repository column stayed after Refresh Log').catch(() => undefined);
+    await leaveWebview();
+  });
+
+  it('one name and one bar per run, in the Repositories view\'s colour; the name pinned while the run scrolls', async () => {
+    await showRuns();
+    await driver().wait(async () => evaluate("return [...document.querySelectorAll('.row .subject')].some((s) => s.textContent === 'run row 0');"),
+      TIMEOUT, 'the injected rows');
+    let seen = await scrollTo(0);
+    await shot('top');
+    let report = JSON.stringify(seen);
+    const H = seen.rows[0].height;
+    assert.ok(seen.rows.length > 5, `rows on screen: ${report}`);
+    assert.equal(seen.pin, null, `no pin while the first row shows its name: ${report}`);
+    for (const [index, row] of seen.rows.entries()) {
+      assert.equal(row.named, row.at === 0 || RUNS[row.at] !== RUNS[row.at - 1], `row ${row.at}'s name: ${report}`);
+      assert.equal(row.colour, seen.tokens[RUNS[row.at]], `row ${row.at}'s bar is not the Repositories view's colour: ${report}`);
+      assert.match(row.label, new RegExp(`, in ${REPOSITORIES[RUNS[row.at]].label}(,|$)`), `row ${row.at}'s label: ${report}`);
+      // The bar is the row's full height, so consecutive bars meet.
+      assert.ok(Math.abs(row.barTop - row.top) <= 0.5 && Math.abs(row.barBottom - row.top - H) <= 0.5, `row ${row.at}'s bar: ${report}`);
+      const next = seen.rows[index + 1];
+      if (next && next.at === row.at + 1) assert.ok(Math.abs(next.barTop - row.barBottom) <= 0.5, `a gap under row ${row.at}'s bar: ${report}`);
+    }
+
+    // Inside the first run: its name is pinned at the top, over the top row's cell, which hides its own.
+    seen = await scrollTo(10 * H + H / 2);
+    await shot('pinned');
+    report = JSON.stringify(seen);
+    assert.ok(seen.pin, `no pinned name inside the run: ${report}`);
+    assert.equal(seen.pin.text, 'app');
+    assert.equal(seen.pin.hidden, 'true');
+    assert.equal(seen.pin.colour, seen.tokens[0]);
+    assert.ok(Math.abs(seen.pin.top) <= 0.5, `the pin is not at the top: ${report}`);
+    const topRow = seen.rows.find((row) => row.at === 10);
+    assert.ok(Math.abs(seen.pin.left - topRow.cellLeft) <= 0.5, `the pin is not over the Repository column: ${report}`);
+    assert.ok(seen.rows.every((row) => !row.named || row.at === 50), `a name repeated under the pin: ${report}`);
+
+    // The run's last row at the top, half scrolled out: the name goes up with it; the next run's first row has its own.
+    seen = await scrollTo(49 * H + H / 2);
+    await shot('boundary');
+    report = JSON.stringify(seen);
+    assert.ok(seen.pin && seen.pin.text === 'app' && Math.abs(seen.pin.top + H / 2) <= 0.5, `the pin does not leave with the run: ${report}`);
+    assert.equal(seen.rows.find((row) => row.at === 50).named, true, `the next run's first row is unnamed: ${report}`);
+
+    // The next run's first row at the top shows its own name; one row further, the pin takes it over.
+    seen = await scrollTo(50 * H);
+    assert.equal(seen.pin, null, `a pin over a run's own first row: ${JSON.stringify(seen)}`);
+    seen = await scrollTo(52 * H);
+    report = JSON.stringify(seen);
+    assert.ok(seen.pin && seen.pin.text === 'gongjubao-sdk' && Math.abs(seen.pin.top) <= 0.5, `the second run's pin: ${report}`);
+    assert.equal(seen.pin.colour, seen.tokens[1]);
+  });
+
+  it('the pinned name follows a column resize, and a repository\'s new name and colour', async () => {
+    await setWidth(826);
+    await showRuns();
+    await driver().wait(async () => evaluate("return [...document.querySelectorAll('.row .subject')].some((s) => s.textContent.startsWith('run row'));"),
+      TIMEOUT, 'the injected rows');
+    const H = 22;
+    let seen = await scrollTo(10 * H + H / 2);
+    const fits = (state, at) => {
+      const row = state.rows.find((candidate) => candidate.at === at);
+      return state.pin && row && Math.abs(state.pin.left - row.cellLeft) <= 0.5 && Math.abs(state.pin.width - row.cellWidth) <= 0.5;
+    };
+    assert.ok(fits(seen, 10), `the pin is not over the top row's cell: ${JSON.stringify(seen)}`);
+
+    // The same repository with another name and slot (a repository added elsewhere re-probes the slots).
+    const renamed = REPOSITORIES.map((repository, at) => (at === 0 ? { ...repository, label: 'app-renamed', slot: 1 } : repository));
+    await evaluate(`window.postMessage({ kind: 'settings', settings: ${JSON.stringify({ ...settings(), repositories: renamed })} }, '*');`);
+    await driver().wait(async () => (await evaluate(SEEN)).rows.some((row) => row.label.includes('in app-renamed')), TIMEOUT, 'the new settings');
+    seen = await scrollTo(10 * H + H / 2);
+    assert.equal(seen.pin?.text, 'app-renamed', `the pin kept the old name: ${JSON.stringify(seen.pin)}`);
+    assert.equal(seen.pin.colour, seen.tokens[1], `the pin kept the old colour: ${JSON.stringify(seen.pin)}`);
+
+    // Author widened by its left edge until the Repository cell gives way: the pin follows during the drag. No
+    // pointerup, which would store the width; the settings posted again afterwards restore the page's widths.
+    await showRuns();
+    seen = await scrollTo(10 * H + H / 2);
+    const wide = seen.rows.find((row) => row.at === 10).cellWidth;
+    await evaluate(`
+      const handle = document.querySelector('#columns .col-author .col-resize');
+      const box = handle.getBoundingClientRect();
+      const at = (x) => ({ bubbles: true, cancelable: true, pointerId: 1, clientX: x, clientY: box.top + 2 });
+      handle.dispatchEvent(new PointerEvent('pointerdown', at(box.left + 2)));
+      for (let step = 1; step <= 10; step++) handle.dispatchEvent(new PointerEvent('pointermove', at(box.left + 2 - step * 60)));`);
+    seen = await evaluate(SEEN);
+    assert.ok(seen.rows.find((row) => row.at === 10).cellWidth < wide - 5, `the Repository cell did not give way (the control): ${JSON.stringify(seen)}`);
+    assert.ok(fits(seen, 10), `the pin stayed at the old width during the drag: ${JSON.stringify(seen)}`);
+    await showRuns();
   });
 });

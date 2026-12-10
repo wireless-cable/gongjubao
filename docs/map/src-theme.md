@@ -17,7 +17,7 @@ Requirements: REQ-ARC-045, REQ-DIF-058
 
 How long a question may take: a missing companion's first call can take up to 30 s on VS Code 1.141.
 
-- `class CompanionClient { remote, asking, forget, theme, grammars, grammar, iconTheme, icons, signatureKeys }` — GongJuBao's side of the WSL companion (REQ-ARC-045, WP-5.67).
+- `class CompanionClient { remote, asking, forget, theme, grammars, grammar, iconTheme, icons, signatureKeys, dispose }` — GongJuBao's side of the WSL companion (REQ-ARC-045, WP-5.67).
 
 Requirements: REQ-ARC-045, REQ-LOG-137
 

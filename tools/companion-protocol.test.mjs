@@ -13,7 +13,7 @@ import { posix, join, basename } from 'node:path';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import {
-  parseThemeAnswer, parseGrammarsAnswer, parseGrammarAnswer, COMPANION_PROTOCOL, GrammarBudget, parseSafely,
+  parseThemeAnswer, parseGrammarsAnswer, parseGrammarAnswer, COMPANION_PROTOCOL, COMPANION_ID, GrammarBudget, parseSafely,
   parseIconThemeAnswer, parseIconsAnswer, companionFonts, MAX_ICONS_ANSWER, MAX_FONTS_BASE64, capImages,
 } from '../src/core/theme/companion.ts';
 import { fontFaceCss, iconIdFor } from '../src/core/changes/icon-theme.ts';
@@ -35,6 +35,11 @@ const grammars = (over = {}) => ({
 const grammar = (over = {}) => ({ protocol: 1, scopeName: 'source.ts', format: 'json', text: '{"scopeName":"source.ts"}', ...over });
 
 describe('UT-ARC-045 — the companion\'s answers are checked before use', () => {
+  it('installs the companion by the id its manifest publishes', () => {
+    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'companion', 'package.json'), 'utf8'));
+    expect(COMPANION_ID).toBe(`${manifest.publisher}.${manifest.name}`);
+  });
+
   it('accepts a well-formed answer of each kind (the control for every refusal below)', () => {
     expect(COMPANION_PROTOCOL).toBe(1);
     expect(parseThemeAnswer(theme()).value).toEqual({

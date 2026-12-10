@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.2.2]
+
+- Its own icon: a laptop that carries the GongJuBao bag.
+- The README names the Marketplace as the first way to install; no code change.
+
 ## [1.2.1]
 
 - Published as `wireless-cable.gongjubao-companion`; no other change.

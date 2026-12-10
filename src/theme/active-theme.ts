@@ -55,6 +55,7 @@ export class ActiveThemeService implements vscode.Disposable {
     this.subscriptions = [
       vscode.window.onDidChangeActiveColorTheme(forget),
       vscode.extensions.onDidChange(forget),
+      ...(client ? [client.onDidInstall(forget)] : []),
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration('workbench.colorTheme') || event.affectsConfiguration('editor.tokenColorCustomizations')) forget();
       }),

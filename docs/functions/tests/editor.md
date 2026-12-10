@@ -98,14 +98,14 @@ Three blocks. Two are pure checks on how the widget's arguments are read; the th
 <a id="ut-edt-010"></a>
 ## UT-EDT-010 — the branch widget shows the branch, or a detached HEAD
 
-**Where:** `tools/toolwindow.test.mjs:229` (one `describe` titled for UT-EDT-010 and UT-EDT-011 together) · **Covers:** REQ-EDT-010
+**Where:** `tools/toolwindow.test.mjs:226` (one `describe` titled for UT-EDT-010 and UT-EDT-011 together) · **Covers:** REQ-EDT-010
 
 Pure checks on the text the branch status-bar item is built from. A normal branch shows `$(git-branch) main`. In detached HEAD it shows the first seven characters of the commit and `(detached)`, `$(git-commit) a1b2c3d (detached)`, and the tooltip says "Detached HEAD". A repository with no commits shows its unborn branch name. The click that opens **Branches…** and the live item in a status bar are not tested (planned, IT-EDT-010 and E2E-EDT-010). The rest of the same `describe` is [UT-EDT-011](#ut-edt-011).
 
 <a id="ut-edt-011"></a>
 ## UT-EDT-011 — ahead and behind counts, and the tooltip wording
 
-**Where:** `tools/toolwindow.test.mjs:229` (the same `describe` as UT-EDT-010) · **Covers:** REQ-EDT-011
+**Where:** `tools/toolwindow.test.mjs:226` (the same `describe` as UT-EDT-010) · **Covers:** REQ-EDT-011
 
 Pure checks on the same widget.
 
@@ -134,7 +134,7 @@ flowchart LR
 <a id="ut-edt-012"></a>
 ## UT-EDT-012 — the in-progress indicator cannot be missed
 
-**Where:** `tools/toolwindow.test.mjs:295` · **Covers:** REQ-EDT-012 (the progress-spinner case left with `progressWidget` on 2026-10-09; REQ-EDT-013 is [IT-EDT-013](notifications.md#it-edt-013))
+**Where:** `tools/toolwindow.test.mjs:344` · **Covers:** REQ-EDT-012 (the progress-spinner case left with `progressWidget` on 2026-10-09; REQ-EDT-013 is [IT-EDT-013](notifications.md#it-edt-013))
 
 Pure checks on the operation status-bar item.
 

@@ -1018,6 +1018,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
   // REQ-ARC-045: in a remote session the theme, the grammars (and, the file icon theme) come from
   // the WSL companion when it answers.
   const companion = new CompanionClient(output);
+  context.subscriptions.push(companion);
   // REQ-LOG-137: built once now, before the Log or blame asks `%G?`, and on a change of its settings.
   const signatureTrust = new SignatureTrust(context.globalStorageUri.fsPath, getExecutor(), companion, output);
   context.subscriptions.push(signatureTrust);

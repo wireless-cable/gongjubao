@@ -41,6 +41,7 @@ import { icon, presentMenu, setPressed } from './icons';
 import { guardSelection } from './selection';
 import { textOn } from '../core/theme/contrast';
 import { keepSelectAllInFields } from './select-all';
+import { BADGE_SLOTS, SLOT_COLOURS, continuesRun, repositoryPin } from '../core/workspace/identity';
 
 keepSelectAllInFields();
 
@@ -403,8 +404,16 @@ function chipElement(kind: string, name: string): HTMLSpanElement {
   return chip;
 }
 
-/** REQ-TW-005: the Repositories view's colours (`src/views/repositories.ts`), so a repository keeps one hue. */
-const ROOT_COLOURS = ['blue', 'green', 'purple', 'orange', 'yellow'] as const;
+/**
+ * REQ-TW-005, REQ-TW-034: a repository's bar, in the theme token its Repositories view icon has. DESIGN §11.11 re-check:
+ * `charts.orange` is empty in both high contrast themes; the foreground keeps the bar.
+ */
+function repositoryBar(slot: number): HTMLSpanElement {
+  const bar = document.createElement('span');
+  bar.className = 'repository-bar';
+  bar.style.background = `var(--vscode-${SLOT_COLOURS[slot % BADGE_SLOTS]!.replace('.', '-')}, var(--vscode-foreground))`;
+  return bar;
+}
 
 function buildRow(row: GraphRow): HTMLDivElement {
   const repository = row.root !== undefined ? settings.repositories[row.root] : undefined;
@@ -577,10 +586,7 @@ function buildRow(row: GraphRow): HTMLDivElement {
     cell.className = 'repository';
     cell.setAttribute('aria-hidden', 'true');
     if (repository) {
-      const bar = document.createElement('span');
-      bar.className = 'repository-bar';
-      // DESIGN §11.11 re-check: `charts.orange` is empty in both high contrast themes; the foreground keeps the bar.
-      bar.style.background = `var(--vscode-charts-${ROOT_COLOURS[repository.slot % ROOT_COLOURS.length]}, var(--vscode-foreground))`;
+      const bar = repositoryBar(repository.slot);
       const name = document.createElement('span');
       name.className = 'repository-name';
       name.textContent = repository.label;
@@ -791,6 +797,8 @@ function renderHeader(): void {
       const move = (moved: PointerEvent) => {
         width = Math.max(40, Math.round(startWidth - (moved.clientX - startX)));
         document.body.style.setProperty(`--col-${column}`, `${width}px`);
+        // The Repository cell can give way to the widened column; the pin keeps its x and width.
+        placePin(pinNow());
       };
       const up = () => {
         handle.removeEventListener('pointermove', move);
@@ -802,6 +810,7 @@ function renderHeader(): void {
         });
         settings = { ...settings, columnLayout: layout };
         post({ kind: 'setColumnLayout', layout });
+        placePin(pinNow());
       };
       handle.addEventListener('pointermove', move);
       handle.addEventListener('pointerup', up);
@@ -809,6 +818,41 @@ function renderHeader(): void {
     cell.prepend(handle);
     header.append(cell);
   }
+}
+
+/** REQ-TW-034: the top run's repository name, over the Repository cell of the top row, which hides its own. */
+const pin = document.createElement('div');
+pin.id = 'repository-pin';
+pin.setAttribute('aria-hidden', 'true');
+pin.hidden = true;
+scroller.append(pin);
+
+const rootAt = (index: number): number | undefined => rows[index]?.root;
+
+function pinNow(): { index: number; offset: number } | undefined {
+  return settings.repositories.length > 0 ? repositoryPin(rootAt, scroller.scrollTop, ROW_HEIGHT, rows.length) : undefined;
+}
+
+function placePin(at: { index: number; offset: number } | undefined): void {
+  const row = at && rows[at.index];
+  const repository = row?.root !== undefined ? settings.repositories[row.root] : undefined;
+  const cell = row && live.get(row.hash)?.querySelector<HTMLElement>('.repository');
+  pin.hidden = !at || !repository || !cell;
+  if (!at || !repository || !cell) return;
+  // The cell's own x and width: a row's first cell moves with the lanes' width (`--lane-gap`).
+  const box = cell.getBoundingClientRect();
+  pin.style.left = `${box.left - scroller.getBoundingClientRect().left}px`;
+  pin.style.width = `${box.width}px`;
+  // In the scroller, like the lanes' canvas, so a name moved up by `offset` is cut off at the scroller's top.
+  pin.style.top = `${scroller.scrollTop + at.offset}px`;
+  // Keyed on all three: new settings can give the same root another label or slot.
+  const key = `${repository.slot}:${repository.label}:${repository.root}`;
+  if (pin.dataset.key === key) return;
+  pin.dataset.key = key;
+  const name = document.createElement('span');
+  name.className = 'repository-name';
+  name.textContent = repository.label;
+  pin.replaceChildren(repositoryBar(repository.slot), name);
 }
 
 function render(): void {
@@ -848,6 +892,8 @@ function render(): void {
   // REQ-PERF-002: the window is arithmetic, and it lives in the pure layer so a test can
   // load 250 000 rows into it without a browser.
   const { first, last } = currentWindow();
+  // REQ-TW-034: a run of rows from one repository names it once; the top run's name is pinned while it scrolls.
+  const pinned = pinNow();
 
   const wanted = new Set<string>();
   for (let index = first; index <= last; index++) {
@@ -891,7 +937,9 @@ function render(): void {
     // left. Falling back to the first row means the grid is reachable before anything has
     // been selected, which is the state it opens in.
     element.tabIndex = row.hash === (focusedHash ?? rows[0]?.hash) ? 0 : -1;
+    element.querySelector('.repository')?.classList.toggle('unnamed', continuesRun(rootAt, index) || index === pinned?.index);
   }
+  placePin(pinned);
 
   for (const [hash, element] of live) {
     if (!wanted.has(hash)) {

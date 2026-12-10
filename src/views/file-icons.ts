@@ -47,6 +47,7 @@ export class FileIcons implements vscode.Disposable {
       vscode.workspace.onDidChangeConfiguration((event) => { if (event.affectsConfiguration('workbench.iconTheme')) reset(); }),
       vscode.window.onDidChangeActiveColorTheme(() => this.changed.fire()),
       vscode.extensions.onDidChange(reset),
+      ...(companion ? [companion.onDidInstall(reset)] : []),
       this.changed,
     ];
   }

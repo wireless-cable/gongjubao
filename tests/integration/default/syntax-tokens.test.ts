@@ -81,6 +81,7 @@ describe('IT-DIF-058 — in a remote session, a grammar only this side has colou
     const asked: string[] = [];
     const client = {
       asking: true,
+      onDidInstall: () => new vscode.Disposable(() => undefined),
       grammars: async () => [{ scopeName: 'source.json', language: 'json', embeddedLanguages: {}, injectTo: [] }],
       grammar: async (scopeName: string) => {
         asked.push(scopeName);

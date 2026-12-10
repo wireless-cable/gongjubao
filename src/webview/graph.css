@@ -138,9 +138,37 @@ body[data-details='open'][data-preview='right'] #columns {
   color: var(--vscode-descriptionForeground);
 }
 
+/* REQ-TW-034: the row's full height, so a run of rows from one repository has one unbroken bar. */
 .repository-bar {
   flex: 0 0 3px;
-  height: 14px;
+  align-self: stretch;
+}
+
+/* REQ-TW-034: a row in the same run as the row above, or under the pinned name, does not repeat the name. */
+.row .repository.unnamed .repository-name {
+  visibility: hidden;
+}
+
+/*
+ * REQ-TW-034: the top run's name, pinned at the scroller's top while the run's rows scroll under it. Transparent, so
+ * the row under it keeps its hover and selection tint; that row hides its own name. Takes no pointer, so the row's
+ * tooltip and clicks are the row's.
+ */
+#repository-pin {
+  position: absolute;
+  z-index: 2;
+  height: var(--row-height);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground);
+  pointer-events: none;
+}
+
+#repository-pin[hidden] {
+  display: none;
 }
 
 .repository-name {

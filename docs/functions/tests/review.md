@@ -223,28 +223,28 @@ Through the page: Dry Run posts the copy's progress as the toolbar's status, *Co
 <a id="e2e-rvw-011"></a>
 ## E2E-RVW-011 — the dry run's result page, as expected
 
-**Where:** `tests/ui/review-dryrun.test.js:123` · **Covers:** REQ-RVW-011
+**Where:** `tests/ui/review-dryrun.test.js:125` · **Covers:** REQ-RVW-011
 
 In a real window at review level `some`: Merge… from the palette, Dry Run; the page shows Cancel and Apply, the copy's links and the sentence about commands run by hand, the changed file isolated left to right, and the title focused; screenshots of the result and of the running state. Closing the page runs nothing and removes the copy.
 
 <a id="e2e-rvw-012"></a>
 ## E2E-RVW-012 — Apply after the repository moved runs nothing and offers Review Again
 
-**Where:** `tests/ui/review-dryrun.test.js:154` · **Covers:** REQ-RVW-012
+**Where:** `tests/ui/review-dryrun.test.js:156` · **Covers:** REQ-RVW-012
 
 After the dry run README.md is edited; Apply shows *Your repository changed since the dry run, so Apply ran nothing*, with Cancel and Review Again and the title focused (screenshots `rvw-apply-drifted-*`). Review Again shows the plan again (Dry Run, Cancel, Continue); Escape closes it and nothing ran.
 
 <a id="e2e-rvw-013"></a>
 ## E2E-RVW-013 — an Apply that differs
 
-**Where:** `tests/ui/review-dryrun.test.js:339` · **Covers:** REQ-RVW-013
+**Where:** `tests/ui/review-dryrun.test.js:343` · **Covers:** REQ-RVW-013
 
 A `post-merge` hook writes a file on Apply only: the page is titled *Apply: …*, says what differs in words (no status code, the path drawn apart in the editor font), the merge's progress notification is gone while the page stays, shows the debug information with Copy Debug Information, Show Git Console and Close; Escape closes it and the merge stays as it ran.
 
 <a id="e2e-rvw-014"></a>
 ## E2E-RVW-014 — a conflict resolved in the copy and marked there
 
-**Where:** `tests/ui/review-dryrun.test.js:179` · **Covers:** REQ-RVW-014
+**Where:** `tests/ui/review-dryrun.test.js:181` · **Covers:** REQ-RVW-014
 
 The dry run stops on README.md; Continue the Dry Run with it unresolved says *README.md still has a conflict* and stays (screenshots `rvw-dry-unresolved-*`); the file is written in the copy and Mark as Resolved stages it there (the mark turns to ✓, nothing left unmerged), Continue the Dry Run lists *Apply will also run*, and Apply commits the resolved merge.
 
@@ -253,7 +253,7 @@ While the dry run waits on the conflict, Apply is `aria-disabled` and not `disab
 <a id="e2e-rvw-020"></a>
 ## E2E-RVW-020 — Continue, Dry Run and Apply answer on the click
 
-**Where:** `tests/ui/review-dryrun.test.js:295` · **Covers:** REQ-RVW-006
+**Where:** `tests/ui/review-dryrun.test.js:299` · **Covers:** REQ-RVW-006
 
 Each button is focused, clicked twice and the page read in the same script, so nothing from the host comes in between. At each click the indicator's badge shows its text at once, its ring is not shown yet (`visibility: hidden`, so shown is read from its visibility) and nothing on the page is dimmed (DESIGN §8.1). Continue: Dry Run and Continue off (`aria-disabled`), each with the tooltip *Wait for the current action to finish*, Cancel not, the pressed button still focused, the waiting indicator's label *Working…* and the toolbar status unchanged, the page `aria-busy`; the repository moved while the page was open, so the host's notes come back and the page is idle again (buttons on, Continue's tooltip given back, no `aria-busy`, the title focused). Dry Run: the same, and a copy count sent as the host sends it lands in the indicator's label, not the status; when it is done, Cancel and Apply are on, the page is not busy and the title has focus. Apply: Apply and Cancel off, Cancel's tooltip *Apply is running on your repository and cannot be stopped*, Apply focused, *Working…* in the indicator only and read out through the page's live region although the Dry Run's result status was forced into it a moment before (on 38d1c651 the region still held that status), busy; the merge runs once and the page closes.
 

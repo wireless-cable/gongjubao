@@ -18,8 +18,14 @@ window it is never even started.
 
 ## Install
 
-Install GongJuBao in the remote and this extension on this computer. In a WSL window, install the
-`.vsix` from a Windows terminal: `code --install-extension gongjubao-companion-1.2.0.vsix`.
+Install GongJuBao in the remote and this extension on this computer.
+
+1. From the Marketplace: in a remote window without the companion, GongJuBao shows a notice; select
+   **Install**. Or search for `wireless-cable.gongjubao-companion` in the Extensions view. VS Code installs
+   it on this computer, because the companion is a UI extension.
+2. From GitHub, for an editor that does not use the Marketplace: download `gongjubao-companion-<version>.vsix`
+   from the [releases](https://github.com/wireless-cable/gongjubao/releases/latest) and, in a WSL window,
+   install it from a Windows terminal: `code --install-extension gongjubao-companion-<version>.vsix`.
 
 ## What it reads and what it does not
 

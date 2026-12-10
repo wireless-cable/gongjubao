@@ -44,7 +44,10 @@ export class GrammarRegistry implements vscode.Disposable {
   private readonly subscription: vscode.Disposable;
 
   constructor(private readonly extensionPath: string, private readonly output: vscode.LogOutputChannel, private readonly client?: CompanionClient) {
-    this.subscription = vscode.extensions.onDidChange(() => this.forget());
+    this.subscription = vscode.Disposable.from(
+      vscode.extensions.onDidChange(() => this.forget()),
+      ...(client ? [client.onDidInstall(() => this.forget())] : []),
+    );
   }
 
   /** The grammar a document of this language is coloured with, or null for none. */

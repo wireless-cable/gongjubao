@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import {
-  GrammarBudget, MAX_ICONS_ASKED, parseGrammarAnswer, parseGrammarsAnswer, parseIconThemeAnswer, parseIconsAnswer, parseSafely, parseSignatureKeysAnswer,
+  COMPANION_ID, GrammarBudget, MAX_ICONS_ASKED, parseGrammarAnswer, parseGrammarsAnswer, parseIconThemeAnswer, parseIconsAnswer, parseSafely, parseSignatureKeysAnswer,
   parseThemeAnswer, type CompanionGrammar, type CompanionGrammarEntry, type CompanionIconTheme, type CompanionSignatureKeys, type CompanionTheme, type Parsed,
 } from '../core/theme/companion';
 import type { PageIcon } from '../core/changes/rows';
@@ -10,6 +10,8 @@ import { safeWindow } from '../notify/messages';
 
 /** How long a question may take: a missing companion's first call can take up to 30 s on VS Code 1.141. */
 const TIMEOUT_MS = 15_000;
+/** How long an installed companion may take to be found by its command. */
+const INSTALL_WAIT_MS = 10_000;
 
 
 /** The commands a companion may lack, by the version that added them, and what this window does without them. */
@@ -19,7 +21,7 @@ const OPTIONAL: Readonly<Record<Optional, { topic: string; since: string; instea
   keys: { topic: 'Signature keys', since: '1.2', instead: 'the key files on this computer are not used in this remote window.' },
 };
 
-/** Where the companion's `.vsix` is published (GitHub releases only). */
+/** Where the companion's `.vsix` is published, for an editor whose extension gallery does not have it. */
 const RELEASES = 'https://github.com/wireless-cable/gongjubao/releases/latest';
 
 /**
@@ -29,10 +31,10 @@ const RELEASES = 'https://github.com/wireless-cable/gongjubao/releases/latest';
  * local side, where GongJuBao does not run. The GongJuBao Companion runs there and answers
  * three commands; every answer is checked by `src/core/theme/companion.ts` before use and is
  * otherwise data. An unknown command (`command '…' not found`, VS Code 1.142's renderer) means no
- * companion: said once per session with an Install button, and the local path (today's notices) is
- * used until `forget()`. Another protocol is said once; anything else invalid is logged and plain.
+ * companion: said once per session with Install (from the extension gallery, else the release page) and a
+ * button to its gallery page, and the local path (today's notices) is used until `forget()`. Another protocol is said once; anything else invalid is logged and plain.
  */
-export class CompanionClient {
+export class CompanionClient implements vscode.Disposable {
   /** Test seam (tier 2): a remote name, so a local test host asks the companion as WSL would. */
   forceRemote: string | undefined;
   // ponytail: absent stays true until a theme or grammar extension changes (`forget`), so a companion
@@ -44,6 +46,9 @@ export class CompanionClient {
   private budgetSaid = false;
   private missingSaid = false;
   private versionSaid = false;
+  private readonly reask = new vscode.EventEmitter<void>();
+  /** Fires after Install worked, so the theme, grammars and icons ask the companion again without a reload. */
+  readonly onDidInstall = this.reask.event;
   /**
    * A companion older than the command has none: 1.1 added the icon commands, 1.2 the
    * signature keys. What it does answer still works.
@@ -155,7 +160,11 @@ export class CompanionClient {
     return null;
   }
 
-  /** Once per session: no companion answered, so the views stay plain; Install opens the release page. */
+  /**
+   * Once per session: no companion answered, so the views stay plain. Install installs it from VS Code's extension
+   * gallery (a `ui` extension goes to the local side); the store button opens its page there. Either falls back to the
+   * release page when the gallery does not have it (an editor on another gallery).
+   */
   private missing(): void {
     if (this.missingSaid) return;
     this.missingSaid = true;
@@ -164,9 +173,57 @@ export class CompanionClient {
     const text = localise(notice);
     this.output.warn(text);
     const install = vscode.l10n.t('Install');
-    void safeWindow.showInformationMessage(text, install, vscode.l10n.t('Not now')).then((picked) => {
-      if (picked === install) void vscode.env.openExternal(vscode.Uri.parse(RELEASES));
+    const store = vscode.l10n.t('Show in Marketplace');
+    void safeWindow.showInformationMessage(text, install, store, vscode.l10n.t('Not now')).then(async (picked) => {
+      if (picked !== install && picked !== store) return;
+      const command = picked === install ? 'workbench.extensions.installExtension' : 'extension.open';
+      try {
+        await this.run(command, COMPANION_ID);
+      } catch (error) {
+        // VS Code asks whether to trust the publisher first; declining it rejects with `Canceled`, which is no failure.
+        if (error instanceof Error && (error.name === 'Canceled' || error.message === 'Canceled')) return;
+        this.output.warn(`${picked === install ? 'Installing' : 'Opening'} the GongJuBao Companion (${COMPANION_ID}) from this editor's extension gallery failed (${error instanceof Error ? error.message : String(error)}); its release page opens instead.`);
+        void vscode.env.openExternal(vscode.Uri.parse(RELEASES));
+        return;
+      }
+      if (picked !== install) return;
+      if (!(await this.registered())) return this.notStarted();
+      this.output.info(`The GongJuBao Companion (${COMPANION_ID}) is installed; the views ask it again.`);
+      this.forget();
+      this.reask.fire();
     });
+  }
+
+  /**
+   * The install resolves before the local extension host has the companion: its command is "not found" for a moment.
+   * Asks the theme until it is found, for at most `INSTALL_WAIT_MS`. Each ask also starts the companion (`onCommand`).
+   */
+  private async registered(): Promise<boolean> {
+    const until = Date.now() + INSTALL_WAIT_MS;
+    for (let pause = 250; ; pause = Math.min(pause * 2, 2_000)) {
+      try {
+        await this.run('gongjubaoCompanion.theme');
+        return true;
+      } catch (error) {
+        if (!/not found/.test(error instanceof Error ? error.message : String(error))) return true;
+      }
+      if (Date.now() + pause > until) return false;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  }
+
+  /** Installed, yet still not found after `INSTALL_WAIT_MS`: its extension host has not loaded it, which a reload does. */
+  private notStarted(): void {
+    const text = vscode.l10n.t('The GongJuBao Companion is installed but does not answer yet. Reload the window to colour the comparison views.');
+    this.output.warn(text);
+    const reload = vscode.l10n.t('Reload Window');
+    void safeWindow.showInformationMessage(text, reload).then((picked) => {
+      if (picked === reload) void vscode.commands.executeCommand('workbench.action.reloadWindow');
+    });
+  }
+
+  dispose(): void {
+    this.reask.dispose();
   }
 
   private version(protocol: number): void {

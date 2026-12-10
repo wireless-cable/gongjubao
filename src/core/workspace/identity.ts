@@ -8,8 +8,13 @@
 
 import { normalisePath } from './paths';
 
-/** Lane colours from the VS Code `charts.*` tokens, reused so a repository keeps one hue. */
-export const BADGE_SLOTS = 5;
+/**
+ * A slot's colour: a VS Code `charts.*` theme token, the one source for the Repositories view's icon and the Log's
+ * Repository bar, so a repository has one hue in both (REQ-TW-005, REQ-TW-034).
+ */
+export const SLOT_COLOURS = ['charts.blue', 'charts.green', 'charts.purple', 'charts.orange', 'charts.yellow'] as const;
+
+export const BADGE_SLOTS = SLOT_COLOURS.length;
 
 export interface RepositoryIdentity {
   root: string;
@@ -109,4 +114,24 @@ export function assignSlots(roots: readonly string[]): Map<string, number> {
  */
 export function shouldShowIdentity(roots: readonly string[]): boolean {
   return roots.length > 1;
+}
+
+/** REQ-TW-034: whether row `index` is in the same repository as the row above it, so it does not repeat the name. */
+export function continuesRun(rootAt: (index: number) => unknown, index: number): boolean {
+  return index > 0 && rootAt(index) !== undefined && rootAt(index) === rootAt(index - 1);
+}
+
+/**
+ * REQ-TW-034: the repository name pinned at the top of a scrolled list, or `undefined` when the top row's run shows
+ * its own name (its first row starts at the top or below it). `index` is the top row; `offset` (0 or negative) moves
+ * the name up with the run's last row, so the next run's first row takes the top without two names overlapping.
+ */
+export function repositoryPin(rootAt: (index: number) => unknown, scrollTop: number, rowHeight: number,
+  rowCount: number): { index: number; offset: number } | undefined {
+  if (rowCount <= 0 || rowHeight <= 0) return undefined;
+  const top = Math.min(Math.floor(Math.max(0, scrollTop) / rowHeight), rowCount - 1);
+  const root = rootAt(top);
+  if (root === undefined) return undefined;
+  if (!continuesRun(rootAt, top) && scrollTop <= top * rowHeight) return undefined;
+  return { index: top, offset: rootAt(top + 1) === root ? 0 : top * rowHeight - scrollTop };
 }

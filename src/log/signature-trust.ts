@@ -66,7 +66,10 @@ export class SignatureTrust implements vscode.Disposable {
       useSignatureTrust(building: Promise<SignatureConfig | null>, late?: () => void): void;
       textOrNull(args: readonly string[], options: { cwd: string; env?: Record<string, string> }): Promise<string | null>;
     },
-    private readonly companion: { readonly remote: string | undefined; signatureKeys(named: CompanionKeyNames): Promise<CompanionSignatureKeys | null> },
+    private readonly companion: {
+      readonly remote: string | undefined; readonly onDidInstall?: vscode.Event<void>;
+      signatureKeys(named: CompanionKeyNames): Promise<CompanionSignatureKeys | null>;
+    },
     private readonly output: vscode.LogOutputChannel,
   ) {
     this.rebuild(false);
@@ -75,6 +78,7 @@ export class SignatureTrust implements vscode.Disposable {
       onDidChange((event) => { if (event.affectsConfiguration('gongjubao.signatures')) again(); }),
       vscode.workspace.onDidChangeConfiguration((event) => { if (event.affectsConfiguration('gongjubaoCompanion')) again(); }),
       vscode.workspace.onDidGrantWorkspaceTrust(again),
+      ...(companion.onDidInstall ? [companion.onDidInstall(again)] : []),
     ];
   }
 

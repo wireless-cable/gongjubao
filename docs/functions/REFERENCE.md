@@ -838,7 +838,7 @@ Columns other than Subject can be hidden with `log.hiddenColumns`. While the det
 
 ### Filters
 
-**Repository column** (REQ-TW-005, DESIGN.md §11.11): when the workspace has more than one repository, the first column after the lanes is *Repository*: a 3 px bar in the repository's colour (the Repositories view's; the foreground colour where a theme leaves that chart colour empty, as both high contrast themes do for orange) and its label in the muted colour, cut with an ellipsis, the path in the tooltip. Every row and the header give it one width: the widest label and its bar, measured by the page, at most 8em and 20% of the row; it gives way like Author and Date but keeps the bar and about one character. The cell is hidden from screen readers; the row's accessible name says *in app*. With one repository there is no column. There is no setting: `log.showRootNames` was removed.
+**Repository column** (REQ-TW-005, DESIGN.md §11.11): when the workspace has more than one repository, the first column after the lanes is *Repository*: a 3 px bar in the repository's colour (the Repositories view's; the foreground colour where a theme leaves that chart colour empty, as both high contrast themes do for orange) and its label in the muted colour, cut with an ellipsis, the path in the tooltip. Every row and the header give it one width: the widest label and its bar, measured by the page, at most 8em and 20% of the row; it gives way like Author and Date but keeps the bar and about one character. The cell is hidden from screen readers; the row's accessible name says *in app*. A run of consecutive rows from one repository shows the name once, on its first row, and one unbroken bar the rows' full height; the next repository's run starts with its name and its colour (REQ-TW-034). While a run's first row is above the top of the list, its name stays pinned at the top over the column, and moves up with the run's last row as the next run reaches the top. With one repository there is no column. There is no setting: `log.showRootNames` was removed.
 
 **Settings apply at once** (REQ-SET-011): a change to an `gongjubao.log.*` setting reaches the open Log without Refresh Log. The ones the host lays the rows out by (`showAgentCheckpoints`, `collapseLinearBranches`, and `gongjubao.preferCommitDate`) load the rows again, quietly; the others are sent to the page, which draws again. A write by the Log itself (a toolbar toggle, the column header) is left to the code that wrote it.
 
@@ -3352,9 +3352,9 @@ flowchart LR
 
 ## Tool windows and layout
 
-**Requirements:** REQ-TW-001, REQ-TW-002, REQ-TW-003, REQ-TW-004, REQ-TW-005, REQ-TW-010, REQ-TW-011, REQ-TW-012, REQ-TW-013, REQ-TW-014, REQ-TW-015, REQ-TW-016, REQ-TW-017, REQ-TW-018, REQ-TW-019, REQ-TW-020, REQ-TW-021, REQ-TW-022, REQ-TW-023, REQ-TW-031, REQ-TW-032, REQ-TW-033
+**Requirements:** REQ-TW-001, REQ-TW-002, REQ-TW-003, REQ-TW-004, REQ-TW-005, REQ-TW-010, REQ-TW-011, REQ-TW-012, REQ-TW-013, REQ-TW-014, REQ-TW-015, REQ-TW-016, REQ-TW-017, REQ-TW-018, REQ-TW-019, REQ-TW-020, REQ-TW-021, REQ-TW-022, REQ-TW-023, REQ-TW-031, REQ-TW-032, REQ-TW-033, REQ-TW-034
 
-**Tests:** E2E-TST-030, E2E-TW-020, E2E-TW-022, E2E-TW-031, UT-TW-031, UT-TW-032, E2E-TW-032, IT-TW-032, UT-TW-033, IT-TW-033, E2E-TW-033, IT-PKG-030, IT-TW-004, IT-TW-010, IT-TW-014, IT-TW-016, IT-TW-021, UT-PKG-024, UT-PKG-027, UT-TW-001, UT-TW-002, UT-TW-003, UT-TW-004, UT-TW-005, UT-TW-010, UT-TW-013, UT-TW-014, UT-TW-015, UT-TW-016, UT-TW-017, UT-TW-018, UT-TW-020, UT-TW-021, UT-TW-022, UT-TW-023, IT-TW-005, E2E-TW-005
+**Tests:** E2E-TST-030, E2E-TW-020, E2E-TW-022, E2E-TW-031, UT-TW-031, UT-TW-032, E2E-TW-032, IT-TW-032, UT-TW-033, IT-TW-033, E2E-TW-033, IT-PKG-030, IT-TW-004, IT-TW-010, IT-TW-014, IT-TW-016, IT-TW-021, UT-PKG-024, UT-PKG-027, UT-TW-001, UT-TW-002, UT-TW-003, UT-TW-004, UT-TW-005, UT-TW-010, UT-TW-013, UT-TW-014, UT-TW-015, UT-TW-016, UT-TW-017, UT-TW-018, UT-TW-020, UT-TW-021, UT-TW-022, UT-TW-023, IT-TW-005, E2E-TW-005, UT-TW-034, E2E-TW-034
 
 The shell the rest of the extension lives in: two view containers, the commands that open them, the Repositories view and its scope, and the Git console. The reference implementation has two tool windows, Git (Alt+9) and Commit (Alt+0). The extension reproduces that with these containers:
 
@@ -3398,7 +3398,7 @@ flowchart TD
 
 ### Repositories view
 
-**Repositories** (Git panel, left) lists every enabled repository, combined, with no choice required first. A row shows the label (the workspace-relative identity), the branch, `↓behind ↑ahead` when there is an upstream, and the change count. The icon is coloured from one of five chart colours chosen from a hash of the repository path, so two windows on one workspace agree and a reload keeps them. The tooltip carries the path, upstream, shallow-clone note and any in-progress operation. Rows are sorted by the label shown, using the user's locale, so `alpha`, `Mango`, `zebra`. The Log shows the same label and colour in a Repository column while there is more than one repository.
+**Repositories** (Git panel, left) lists every enabled repository, combined, with no choice required first. A row shows the label (the workspace-relative identity), the branch, `↓behind ↑ahead` when there is an upstream, and the change count. The icon is coloured from one of five chart colours chosen from a hash of the repository path, so two windows on one workspace agree and a reload keeps them. The tooltip carries the path, upstream, shallow-clone note and any in-progress operation. Rows are sorted by the label shown, using the user's locale, so `alpha`, `Mango`, `zebra`. The Log shows the same label and colour in a Repository column while there is more than one repository (one palette, `SLOT_COLOURS` in `src/core/workspace/identity.ts`, for both).
 
 | Control | Behaviour |
 |---|---|

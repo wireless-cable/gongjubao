@@ -6,6 +6,20 @@ All notable changes to this extension are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-11
+
+- The GongJuBao icon has a transparent ground and a gold outline round the bag, so it stands out on dark and light
+  themes alike.
+- In a remote window (WSL, SSH, a Dev Container) without the GongJuBao Companion, the notice's **Install**
+  installs the companion from the Marketplace, on this computer, and the comparison views are coloured
+  without a reload. **Show in Marketplace** opens the companion's page in the Extensions view. An editor
+  whose extension gallery does not have the companion opens the GitHub release page instead.
+- With more than one repository, the Log's Repository column shows a repository's name once for each run of its
+  commits, with one unbroken bar in the colour the Repositories view uses. While you scroll through a long run, its
+  name stays at the top of the list.
+- Ships together with **GongJuBao Companion 1.2.2**, which now has its own icon (a laptop that carries the GongJuBao
+  bag); its README names the Marketplace first. No code change in the companion.
+
 ## [1.0.2] - 2026-12-10
 
 - The Marketplace and the Extensions view show the GongJuBao bag icon, the same as the README.
