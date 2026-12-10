@@ -97,7 +97,7 @@ describe('E2E-DIF-058 — the side-by-side view is syntax-coloured, and follows 
 /**
  * Every painted token on a diff highlight, its own colour (`--tm-<id>`) and the colour drawn,
  * each as a ratio against the highlight as painted: the editor's background, the line's, and a changed
- * character's two layers (its gradient over its colour), composited in the page.
+ * character's shape in the layer under the line colour (REQ-DIF-123), composited in the page.
  */
 const ON_HIGHLIGHTS = `
   const parse = (text) => {
@@ -117,8 +117,10 @@ const ON_HIGHLIGHTS = `
     let ground = over(parse(getComputedStyle(line).backgroundColor), behind);
     const mark = span.closest('.tw-text-removed, .tw-text-inserted') ?? span.querySelector('.tw-text-removed, .tw-text-inserted');
     if (mark) {
-      const style = getComputedStyle(mark);
-      ground = over(parse(style.backgroundImage), over(parse(style.backgroundColor), ground));
+      // REQ-DIF-123: the text colour is a shape in the pane's layer under the line, the line colour over it.
+      const kind = mark.className.match(/tw-text-\\w+/)[0];
+      const shape = column.querySelector('path.tw-shape.' + kind);
+      ground = over(parse(getComputedStyle(line).backgroundColor), over(parse(shape ? getComputedStyle(shape).fill : 'rgba(0, 0, 0, 0)'), behind));
     }
     const id = /tm-(\\d+)/.exec(span.className)[1];
     const own = over(parse(getComputedStyle(span).getPropertyValue('--tm-' + id).trim().replace(/^#(..)(..)(..)(..)?$/, (m, r, g, b, a) => 'rgba(' + [r, g, b].map((h) => parseInt(h, 16)).join(', ') + ', ' + (a ? parseInt(a, 16) / 255 : 1) + ')')), ground);
@@ -126,7 +128,7 @@ const ON_HIGHLIGHTS = `
     return { text: span.textContent, line: line.className.replace(/cm-line ?/, ''), mark: Boolean(mark), own: ratio(own, ground), drawn: ratio(drawn, ground) };
   }).filter(Boolean);`;
 
-describe('E2E-DIF-058 — a token on a diff highlight reads at 4.5:1 in every theme kind', function () {
+describe('E2E-DIF-058 — a token on a diff highlight reads at 3:1 in every theme kind', function () {
   this.timeout(240_000);
   const CHANGED = 'side-by-side-contrast.ts';
   const SETTINGS = join(process.env.TEST_RESOURCES || join(tmpdir(), 'test-resources'), 'settings', 'User', 'settings.json');
@@ -152,7 +154,7 @@ describe('E2E-DIF-058 — a token on a diff highlight reads at 4.5:1 in every th
     rmSync(join(SCRATCH, CHANGED), { force: true });
   });
 
-  it('moves a token colour under 4.5:1 on a highlight to 4.5:1, in Dark+, Light+ and High Contrast', async () => {
+  it('moves a token colour under 3:1 on a highlight to 3:1 and leaves one that reads, in Dark+, Light+ and High Contrast', async () => {
     const original = readFileSync(SETTINGS, 'utf8');
     const shots = resolve('.vscode-test', 'screenshots');
     mkdirSync(shots, { recursive: true });
@@ -183,10 +185,16 @@ describe('E2E-DIF-058 — a token on a diff highlight reads at 4.5:1 in every th
       await switchToWebviewWith('#side-by-side .cm-editor');
     }
     console.log(`E2E-DIF-058 contrast: ${JSON.stringify(seen)}`);
-    // The control: some token was under 4.5:1 in its own colour, or there was nothing to fix.
-    assert.ok(Object.values(seen).flat().some((each) => each.own < 4.5), `no token under 4.5:1 to begin with: ${JSON.stringify(seen)}`);
+    // The controls: some token was under 3:1 in its own colour (something to fix), and some read at 3:1 to 4.5:1
+    // (something REQ-DIF-123 leaves alone, which the 4.5:1 target moved).
+    const all = Object.values(seen).flat();
+    assert.ok(all.some((each) => each.own < 3), `no token under 3:1 to begin with: ${JSON.stringify(seen)}`);
+    assert.ok(all.some((each) => each.own >= 3 && each.own < 4.5), `no token between 3:1 and 4.5:1: ${JSON.stringify(seen)}`);
     for (const [label, spans] of Object.entries(seen)) {
-      for (const span of spans) assert.ok(span.drawn >= 4.45, `${label}: "${span.text}" on ${span.line} draws at ${span.drawn}:1: ${JSON.stringify(span)}`);
+      for (const span of spans) {
+        assert.ok(span.drawn >= 2.95, `${label}: "${span.text}" on ${span.line} draws at ${span.drawn}:1: ${JSON.stringify(span)}`);
+        if (span.own >= 3) assert.ok(Math.abs(span.drawn - span.own) < 0.01, `${label}: "${span.text}" on ${span.line} reads at ${span.own}:1 but is moved to ${span.drawn}:1`);
+      }
     }
   });
 });

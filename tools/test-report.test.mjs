@@ -196,6 +196,9 @@ describe('UT-TST-062 — the test report: results read, counted by tier, area an
       }
       expect(printed).toMatch(/1 passing/);
       expect(printed).toMatch(/1 failing/);
+      // The error at the time of the failure, before the summary: a run stopped before its end keeps it.
+      expect(printed.indexOf('Error: no')).toBeGreaterThan(-1);
+      expect(printed.indexOf('Error: no')).toBeLessThan(printed.indexOf('1 failing'));
       const json = JSON.parse(readFileSync(output, 'utf8'));
       expect(json.label).toBe('x');
       expect(json.tests.map((t) => [t.title, t.state])).toEqual([

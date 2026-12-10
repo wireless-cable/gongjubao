@@ -26,6 +26,7 @@ import { editorChangeMap } from './change-map';
 import { chunkBlocks } from '../core/diff/change-map';
 import { lineClass } from '../core/diff/kinds';
 import { marks, setMarks, decorationsFor } from './side-by-side-marks';
+import { markShapes } from './mark-shapes';
 import { BlameColumns } from './blame-gutter';
 import type { BlameColumn } from '../core/blame/columns';
 import { drawStrip, type StripSide } from './blame-strip';
@@ -119,7 +120,7 @@ function setText(view: EditorView, text: string): void {
 
 function realign(): void {
   chunks = lineChunks(linesOf(views[0]), linesOf(views[1]));
-  for (const view of views) view.dispatch({ effects: setMarks.of(decorationsFor(view, sideOf(view), chunks, linesOf(views[sideOf(view) === 'a' ? 1 : 0]))) });
+  for (const view of views) view.dispatch({ effects: setMarks.of(decorationsFor(view.state.doc, sideOf(view), chunks, linesOf(views[sideOf(view) === 'a' ? 1 : 0]))) });
   changeMap.setBlocks(chunkBlocks(chunks, 'b'), views[1]?.state.doc.lines ?? 0);
   leftMap.setBlocks(chunkBlocks(chunks, 'a'), views[0]?.state.doc.lines ?? 0);
   readStage();
@@ -653,6 +654,9 @@ function editor(index: 0 | 1): EditorView {
     // REQ-DIF-107: the word wrap, set by the host.
     wrapping.of([]),
     lineNumbers(),
+    // REQ-DIF-123: before the selection, so CodeMirror stacks the shapes' layer over the selection's (it numbers the
+    // layers under the text downward in this order); the text stays over both.
+    markShapes(setMarks),
     drawSelection(),
     selectionTheme,
     highlightActiveLine(),

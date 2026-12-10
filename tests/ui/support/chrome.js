@@ -348,6 +348,21 @@ async function runCommandByKeyboard(name) {
     return true;
   }, TIMEOUT).catch(() => undefined);
   if (!done) throw new Error(`the palette did not run \`${name}\`: ${JSON.stringify(state)}`);
+  // Until the workbench's `inQuickInput` context is false again, a key is the palette's: Ctrl+Home resolved to
+  // `quickInput.first`, not the editor's `cursorTop`, though the focus was already in the editor. The quick input
+  // clears that context in its focus tracker's blur handler, which runs in a `setTimeout(0)` after the focus left it,
+  // and Chrome runs input before timers. So wait until the palette holding this command is gone (hidden with the
+  // focus outside it, or reused by a quick pick the command opened), then let one timer task of the page run: it
+  // comes after the tracker's, which was queued when the focus left.
+  await driver.wait(async () => {
+    const after = await read();
+    if (after.open) return after.value !== target;
+    return driver.executeScript("return !document.activeElement?.closest('.quick-input-widget');");
+  }, TIMEOUT).catch(async () => { throw new Error(`the palette stayed open after \`${name}\` ran: ${JSON.stringify(await read())}`); });
+  const tick = `${name} ${Date.now()}`;
+  await driver.executeScript('const tick = arguments[0]; setTimeout(() => { window.gongjubaoTestTick = tick; }, 0);', tick);
+  await driver.wait(() => driver.executeScript('return window.gongjubaoTestTick === arguments[0];', tick), TIMEOUT)
+    .catch(() => { throw new Error(`the page ran no timer within ${TIMEOUT} ms after \`${name}\` ran`); });
 }
 
 /**

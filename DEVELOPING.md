@@ -336,6 +336,12 @@ Tools write these documents. Do not edit them by hand. Run the command, then com
 | `docs/SETTINGS.md` | `npm run settings-doc` | `check:settings-doc` |
 | the table of contents of `DEVELOPING.md` | `npm run toc` | `check:toc` |
 
+`npm run deps` is a report, not a gate. It lists the dependency updates in range and the major updates apart,
+the `npm audit` findings, and each GitHub Actions pin that is behind its latest release. It holds back
+`@types/vscode` above the minimum VS Code of `engines.vscode`. It changes no file and exits 0 whatever it finds.
+`npm run deps -- --json` gives the same data as JSON. The pin check uses `gh`. Without `gh` or a network, the
+report gives a note for each action.
+
 ## Project layout
 
 | Path | Holds |

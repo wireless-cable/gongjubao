@@ -140,10 +140,14 @@ body[data-vscode-theme-kind^='vscode-high-contrast'] .tw-toolbar button[aria-pre
 }
 
 /*
- * REQ-DIF-105: removed, changed and added blocks each in the theme's colour. A line takes
- * its kind's background and a 3 px bar in VS Code's gutter colour at its left edge, which carries the
- * kind where a theme sets no background (high contrast). The bar and an insertion line can fall on
- * one line, so each is a custom property and one box-shadow draws both.
+ * REQ-DIF-105, REQ-DIF-123: removed, changed and added blocks each in the theme's colour, as VS Code's diff editor
+ * paints them (`.line-delete`, `.line-insert`): removed lines in `diffEditor.removedLineBackground`, added lines in
+ * `diffEditor.insertedLineBackground`, each falling back to its text colour; in the two-column diff and the merge view
+ * a changed line takes its side's colour (`tw-old` removed, `tw-new` inserted), and only the three-pane view keeps the
+ * modified colour. A line also takes a 3 px bar in VS Code's gutter colour at its left edge, which carries the kind where
+ * a theme sets no background (high contrast). The bar and an insertion line can fall on one line, so each is a custom
+ * property and one box-shadow draws both. Lines are whole boxes stacked without gaps; a block's first and last line
+ * round its outer corners.
  */
 .tw-delete,
 .tw-insert,
@@ -151,22 +155,20 @@ body[data-vscode-theme-kind^='vscode-high-contrast'] .tw-toolbar button[aria-pre
 .tw-conflict,
 .tw-gap-above,
 .tw-gap-below { box-shadow: var(--tw-bar, 0 0 transparent), var(--tw-gap, 0 0 transparent); }
-.tw-delete {
-  background: var(--vscode-diffEditor-removedLineBackground, transparent);
-  --tw-bar: inset 3px 0 0 var(--vscode-editorGutter-deletedBackground);
-}
-.tw-insert {
-  background: var(--vscode-diffEditor-insertedLineBackground, transparent);
-  --tw-bar: inset 3px 0 0 var(--vscode-editorGutter-addedBackground);
-}
-.tw-replace {
-  background: color-mix(in srgb, var(--vscode-editorGutter-modifiedBackground) 22%, transparent);
-  --tw-bar: inset 3px 0 0 var(--vscode-editorGutter-modifiedBackground);
-}
+/* The line colour is a custom property so the cursor's line highlight (side-by-side.css) can keep it. */
+.tw-delete, .tw-old { --tw-line: var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground, transparent)); background-color: var(--tw-line); }
+.tw-insert, .tw-new { --tw-line: var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground, transparent)); background-color: var(--tw-line); }
+.tw-line.tw-replace { --tw-line: color-mix(in srgb, var(--vscode-editorGutter-modifiedBackground) 22%, transparent); background-color: var(--tw-line); }
 .tw-conflict {
-  background: color-mix(in srgb, var(--vscode-mergeEditor-conflict\.unhandledFocused\.border) 14%, transparent);
+  --tw-line: color-mix(in srgb, var(--vscode-mergeEditor-conflict\.unhandledFocused\.border) 14%, transparent);
   --tw-bar: inset 3px 0 0 var(--vscode-mergeEditor-conflict\.unhandledFocused\.border);
+  background-color: var(--tw-line);
 }
+.tw-delete { --tw-bar: inset 3px 0 0 var(--vscode-editorGutter-deletedBackground); }
+.tw-insert { --tw-bar: inset 3px 0 0 var(--vscode-editorGutter-addedBackground); }
+.tw-replace { --tw-bar: inset 3px 0 0 var(--vscode-editorGutter-modifiedBackground); }
+.tw-first { border-top-left-radius: 4px; border-top-right-radius: 4px; }
+.tw-last { border-bottom-left-radius: 4px; border-bottom-right-radius: 4px; }
 
 /* Insertion points: where the other side has lines this one lacks (the side-by-side view draws the same), in their kind's colour. */
 .tw-gap-above { --tw-gap: inset 0 1px 0 var(--tw-gap-colour, var(--vscode-editorGutter-addedBackground)); }
@@ -175,25 +177,28 @@ body[data-vscode-theme-kind^='vscode-high-contrast'] .tw-toolbar button[aria-pre
 .tw-gap-insert { --tw-gap-colour: var(--vscode-editorGutter-addedBackground); }
 
 /*
- * REQ-DIF-100: in a changed line the characters that differ stand out and the rest stays
- * the line's quiet modified colour: the theme's removed or inserted text colour over its gutter colour at 50 %,
- * which keeps a contrast of at least 1.5 with the line in dark and light themes (E2E-DIF-105). High
- * contrast themes set no text backgrounds; their dashed text borders mark the characters there.
+ * REQ-DIF-100, REQ-DIF-123: the characters that differ, and a whole line in no pair, in the theme's text colour,
+ * as VS Code's `.char-delete` and `.char-insert`; in high contrast, which sets no text backgrounds, a 1 px dashed
+ * text border. The marks paint nothing themselves: `mark-shapes.ts` draws the highlights that touch from one line to
+ * the next as one shape under the text, rounded at every outer corner and with one border around it. A mark inside a
+ * line is an inline block, so its box is the full line height and marks on adjacent lines meet.
  */
 .tw-text-removed {
-  background:
-    linear-gradient(var(--vscode-diffEditor-removedTextBackground, transparent), var(--vscode-diffEditor-removedTextBackground, transparent)),
-    color-mix(in srgb, var(--vscode-editorGutter-deletedBackground) 50%, transparent);
-  outline: 1px dashed var(--vscode-diffEditor-removedTextBorder, transparent);
-  outline-offset: -1px;
+  --tw-mark: var(--vscode-diffEditor-removedTextBackground, transparent);
+  --tw-mark-border: var(--vscode-diffEditor-removedTextBorder, transparent);
 }
 .tw-text-inserted {
-  background:
-    linear-gradient(var(--vscode-diffEditor-insertedTextBackground, transparent), var(--vscode-diffEditor-insertedTextBackground, transparent)),
-    color-mix(in srgb, var(--vscode-editorGutter-addedBackground) 50%, transparent);
-  outline: 1px dashed var(--vscode-diffEditor-insertedTextBorder, transparent);
-  outline-offset: -1px;
+  --tw-mark: var(--vscode-diffEditor-insertedTextBackground, transparent);
+  --tw-mark-border: var(--vscode-diffEditor-insertedTextBorder, transparent);
 }
+/* ponytail: an inline block does not break inside under word wrap; a changed run longer than the column moves to the next row whole. */
+span.tw-text-removed,
+span.tw-text-inserted { display: inline-block; }
+/* Past `MAX_BOXES` highlights on screen the shapes are not drawn: each mark and line in no pair paints its own box. */
+.cm-scroller:has(.tw-plain-marks) .tw-text-removed,
+.cm-scroller:has(.tw-plain-marks) .tw-text-inserted { background-image: linear-gradient(var(--tw-mark), var(--tw-mark)); outline: 1px dashed var(--tw-mark-border); outline-offset: -1px; }
+.tw-shapes { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.tw-shape { fill: var(--tw-mark); fill-rule: evenodd; stroke: var(--tw-mark-border); stroke-width: 1px; stroke-dasharray: 3 2; }
 
 .tw-link {
   width: 48px;

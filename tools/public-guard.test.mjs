@@ -47,10 +47,10 @@ describe('public guard: no tracked file holds a local pattern', () => {
     const named = matcher([account]);
     expect(named(`https://github.com/${PUBLIC_REPOSITORY}/issues`)).toBe(false);
     expect(named(`if: github.repository == '${PUBLIC_REPOSITORY}'`)).toBe(false);
-    // The control: the account alone, the private repository and another repository of it fail.
+    // The control: the account alone, the path with a suffix and another repository of it fail.
     expect(named(`by ${account}`)).toBe(true);
-    expect(named(`${PUBLIC_REPOSITORY}_devel`)).toBe(true);
-    expect(named(`${PUBLIC_REPOSITORY}-devel`)).toBe(true);
+    expect(named(`${PUBLIC_REPOSITORY}_x`)).toBe(true);
+    expect(named(`${PUBLIC_REPOSITORY}-x`)).toBe(true);
     expect(named(`${account}/${name}2`)).toBe(true);
     expect(named(`${account}/other ${PUBLIC_REPOSITORY}`)).toBe(true);
   });
@@ -60,8 +60,8 @@ describe('public guard: no tracked file holds a local pattern', () => {
     const named = matcher([account]);
     for (const text of [`code --install-extension ${account}.${name}`, `${account}.${name}-companion`, `${account}.${name}-1.0.1`,
       `/${account}\\.${name}-\\d+/`, `  "publisher": "${account}",`]) expect(named(text), text).toBe(false);
-    // The control: another name after the account, the private repository's name and another publisher value fail.
-    for (const text of [`${account}.${name}_devel`, `${account}.${name}2`, `${account}.other`, `"publisher": "${account}-x"`, `"author": "${account}"`]) {
+    // The control: another name after the account, a suffix after the name and another publisher value fail.
+    for (const text of [`${account}.${name}_x`, `${account}.${name}2`, `${account}.other`, `"publisher": "${account}-x"`, `"author": "${account}"`]) {
       expect(named(text), text).toBe(true);
     }
   });

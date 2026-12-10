@@ -2,7 +2,7 @@
  * UT-DIF-105 and UT-DIF-100 — which kind a block's lines and its insertion line take, and which
  * characters of a changed line stand out.
  *
- * @covers REQ-DIF-105, REQ-DIF-100, REQ-DIF-108
+ * @covers REQ-DIF-105, REQ-DIF-100, REQ-DIF-108, REQ-DIF-123
  *
  * The colours themselves are the theme's (E2E-DIF-105 reads them in a window); this pins the classes
  * that pick them: a line only on the old side is removed, only on the new side added, a replaced one
@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { lineClass, gapClass, changedSpan, changedRanges, pairLines, blockRanges } from '../src/core/diff/kinds.ts';
+import { lineClass, gapClass, changedSpan, changedRanges, pairLines, blockMarks } from '../src/core/diff/kinds.ts';
 
 describe('UT-DIF-105 — a block\'s lines and its insertion line, by kind', () => {
   const removed = { kind: 'delete', a: [1, 2], b: [1, 1] };
@@ -36,13 +36,13 @@ describe('UT-DIF-105 — a block\'s lines and its insertion line, by kind', () =
       { kind: 'insert', a: [5, 5], b: [4, 5] }, { kind: 'replace', a: [6, 7], b: [6, 7] }];
     const classes = sideMarks(doc, [0, 7], new Set([6]), chunks)
       .map((range) => [doc.lineAt(range.from).number - 1, range.value.spec.class]);
-    expect(classes).toEqual([[1, 'tw-insert'], [3, 'tw-replace'], [5, 'tw-gap-above tw-gap-delete'], [6, 'tw-conflict']]);
+    expect(classes).toEqual([[1, 'tw-insert tw-first tw-last'], [3, 'tw-replace tw-new tw-first tw-last'], [5, 'tw-gap-above tw-gap-delete'], [6, 'tw-conflict tw-first tw-last']]);
     const merged = ['keep', 'keep', 'port = 9090;', 'keep', 'new', 'tail', 'other'];
     const words = wordMarks(doc, [0, 7], chunks, merged)
       .map((range) => [doc.sliceString(range.from, range.to), range.value.spec.class]);
     expect(words).toContainEqual(['808', 'tw-text-inserted']);
     // Inside an open conflict the conflict colour stands alone; its characters are marked once it is resolved.
-    expect(words.map(([text]) => text)).toContain('clash');
+    expect(words).toContainEqual(['', 'tw-text-inserted']); // `clash`, in no pair: a whole-line class
     expect(wordMarks(doc, [0, 7], chunks, merged, new Set([6])).map((range) => doc.sliceString(range.from, range.to))).toEqual(['808']);
   });
 });
@@ -73,8 +73,8 @@ describe('UT-DIF-108 — a changed block\'s lines paired by likeness, only what 
   });
 
   it('marks the indentation and the renamed variable, and the deleted line whole', () => {
-    const marked = (lines, ranges) => ranges.map((each, i) => each.map(([from, to]) => lines[i].slice(from, to)));
-    const ranges = blockRanges(old, now);
+    const marked = (lines, ranges) => ranges.map((each, i) => each === 'whole' ? [lines[i]] : each.map(([from, to]) => lines[i].slice(from, to)));
+    const ranges = blockMarks(old, now);
     expect(marked(old, ranges.a)).toEqual([['    // add each price'], ['    ', 'item'], ['      ', 'item'], ['    ']]);
     expect(marked(now, ranges.b)).toEqual([['  ', 'entry'], ['    ', 'entry'], ['  ']]);
   });
@@ -96,12 +96,100 @@ describe('UT-DIF-108 — a changed block\'s lines paired by likeness, only what 
     const marks = wordMarks(doc, [0, 6], [{ kind: 'replace', a: [1, 5], b: [1, 4] }], merged)
       .map((range) => [doc.lineAt(range.from).number - 1, doc.sliceString(range.from, range.to)]);
     // Before: nothing, a block of unequal lengths was not marked at all.
-    expect(marks).toEqual([[1, '    // add each price'], [2, '    '], [2, 'item'], [3, '      '], [3, 'item'], [4, '    ']]);
+    // The deleted line whole, as a whole-line class (REQ-DIF-123).
+    expect(marks).toEqual([[1, ''], [2, '    '], [2, 'item'], [3, '      '], [3, 'item'], [4, '    ']]);
   });
 
   it('keeps the offset pairing where the lines are alike at their offsets, and pairs nothing that is not alike', () => {
     expect(pairLines(['port = 8080;', 'host = a;'], ['port = 9090;', 'host = b;'])).toEqual([[0, 0], [1, 1]]);
     expect(pairLines(['alpha beta gamma'], ['delta epsilon'])).toEqual([]);
-    expect(blockRanges(['alpha beta gamma'], ['delta epsilon'])).toEqual({ a: [[[0, 16]]], b: [[[0, 13]]] });
+    expect(blockMarks(['alpha beta gamma'], ['delta epsilon'])).toEqual({ a: ['whole'], b: ['whole'] });
+  });
+});
+
+describe('UT-DIF-123 — continuous, rounded blocks in the diff editor\'s colours', () => {
+  // A changed block (one paired line, three in no pair) and an added block of three lines.
+  const old = ['keep 1', 'total = 0;', 'keep 3', 'keep 4'];
+  const now = ['keep 1', 'total = 1;', 'alpha beta gamma', 'delta epsilon', 'zeta eta theta', 'keep 3', 'added one', 'added two', 'added three', 'keep 4'];
+  const chunks = [{ kind: 'replace', a: [1, 2], b: [1, 5] }, { kind: 'insert', a: [3, 3], b: [6, 9] }];
+  /** Each decorated line: its zero-based number, its classes, and the text of its character marks. */
+  const shape = (doc, set) => {
+    const lines = new Map();
+    const at = (from) => { const n = doc.lineAt(from).number - 1; if (!lines.has(n)) lines.set(n, { classes: '', marks: [] }); return lines.get(n); };
+    set.between(0, doc.length, (from, to, value) => {
+      if (value.spec.class && from === to && !value.spec.widget) at(from).classes = [at(from).classes, value.spec.class].filter(Boolean).join(' ');
+      else at(from).marks.push(`${doc.sliceString(from, to)}|${value.spec.class}`);
+    });
+    return [...lines].map(([n, { classes, marks }]) => [n, classes, marks]);
+  };
+
+  it('colours a changed line by its side, marks a line in no pair as a whole line, and names each block\'s first and last line', async () => {
+    const { decorationsFor } = await import('../src/webview/side-by-side-marks.ts');
+    const { Text } = await import('@codemirror/state');
+    const docB = Text.of(now);
+    expect(shape(docB, decorationsFor(docB, 'b', chunks, old))).toEqual([
+      [1, 'tw-replace tw-new tw-first', ['1|tw-text-inserted']],
+      [2, 'tw-replace tw-new tw-text-inserted', []],
+      [3, 'tw-replace tw-new tw-text-inserted', []],
+      [4, 'tw-replace tw-new tw-last tw-text-inserted', []],
+      [6, 'tw-insert tw-first', []],
+      [7, 'tw-insert', []],
+      [8, 'tw-insert tw-last', []],
+    ]);
+    const docA = Text.of(old);
+    expect(shape(docA, decorationsFor(docA, 'a', chunks, now))).toEqual([
+      [1, 'tw-replace tw-old tw-first tw-last', ['0|tw-text-removed']],
+      [3, 'tw-gap-above tw-gap-insert', []],
+    ]);
+  });
+
+  it('does the same on a merge view side against the merged text, an open conflict included', async () => {
+    const { sideMarks, wordMarks } = await import('../src/webview/merge-marks.ts');
+    const { Text } = await import('@codemirror/state');
+    const doc = Text.of(now);
+    const lines = (ranges) => ranges.map((range) => [doc.lineAt(range.from).number - 1, range.value.spec.class, doc.sliceString(range.from, range.to)]);
+    // The side holds the new text, the merged column the old one; the side's last line in an open conflict.
+    expect(lines(sideMarks(doc, [0, 10], new Set([9]), chunks.map(({ kind, a, b }) => ({ kind: kind === 'insert' ? 'delete' : kind, a: b, b: a }))))).toEqual([
+      [1, 'tw-replace tw-new tw-first', ''],
+      [2, 'tw-replace tw-new', ''],
+      [3, 'tw-replace tw-new', ''],
+      [4, 'tw-replace tw-new tw-last', ''],
+      [6, 'tw-insert tw-first', ''],
+      [7, 'tw-insert', ''],
+      [8, 'tw-insert tw-last', ''],
+      [9, 'tw-conflict tw-first tw-last', ''],
+    ]);
+    const words = lines(wordMarks(doc, [0, 10], [{ kind: 'replace', a: [1, 5], b: [1, 2] }], old));
+    expect(words).toEqual([[1, 'tw-text-inserted', '1'], [2, 'tw-text-inserted', ''], [3, 'tw-text-inserted', ''], [4, 'tw-text-inserted', '']]);
+  });
+
+  it('draws highlights that touch from one line to the next as one closed shape, every outer corner rounded', async () => {
+    const { shapeOutlines } = await import('../src/core/diff/shapes.ts');
+    const box = (left, right, top) => ({ left, right, top, bottom: top + 10 });
+    // Alone: four corners, each cut by 4 and bent through the corner.
+    expect(shapeOutlines([box(0, 10, 0)])).toEqual(['M0 4Q0 0 4 0L6 0Q10 0 10 4L10 6Q10 10 6 10L4 10Q0 10 0 6Z']);
+    // The same width on two lines: one shape, square where they meet (the sides run on).
+    expect(shapeOutlines([box(0, 10, 0), box(0, 10, 10)])).toEqual(['M0 4Q0 0 4 0L6 0Q10 0 10 4L10 16Q10 20 6 20L4 20Q0 20 0 16Z']);
+    // A staircase: a narrow mark over a wider one. The step's outer corner (10, 10) bends outward, a fillet, and the
+    // wide part's corner (30, 10) is rounded: one closed outline, no open edge.
+    expect(shapeOutlines([box(0, 10, 0), box(0, 30, 10)]))
+      .toEqual(['M0 4Q0 0 4 0L6 0Q10 0 10 4L10 6Q10 10 14 10L26 10Q30 10 30 14L30 16Q30 20 26 20L4 20Q0 20 0 16Z']);
+    // A mark that touches nothing below, beside a shape: two shapes. Boxes of one row that meet are one span.
+    expect(shapeOutlines([box(10, 20, 0), box(0, 15, 10), box(15, 30, 10), box(40, 50, 10)])).toHaveLength(2);
+    // Rows that do not meet are apart; empty boxes are nothing.
+    expect(shapeOutlines([box(0, 10, 0), box(0, 10, 11), box(5, 5, 30)])).toHaveLength(2);
+  });
+
+  it('leaves out boxes that are not finite, and gives no shapes past MAX_BOXES boxes', async () => {
+    const { shapeOutlines, MAX_BOXES } = await import('../src/core/diff/shapes.ts');
+    const box = (left, right, top) => ({ left, right, top, bottom: top + 10 });
+    // Before: an infinite or NaN coordinate went into the path as "NaN" and "Infinity".
+    expect(shapeOutlines([box(0, Infinity, 0), box(NaN, 5, 0), { ...box(0, 5, 0), bottom: -Infinity }, box(0, 10, 20)]))
+      .toEqual(shapeOutlines([box(0, 10, 20)]));
+    // Before: 250 000 boxes took 0.5 s per redraw. Past the limit the page paints each mark plainly (mark-shapes.ts).
+    expect(MAX_BOXES).toBe(5_000);
+    const comb = (n) => Array.from({ length: n }, (_, i) => box(3 * (i % 100), 3 * (i % 100) + 2, 10 * Math.floor(i / 100)));
+    expect(shapeOutlines(comb(MAX_BOXES))).toHaveLength(100);
+    expect(shapeOutlines(comb(MAX_BOXES + 1))).toBeNull();
   });
 });

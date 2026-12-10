@@ -1,7 +1,7 @@
 /**
- * E2E-DIF-105 — removed red, changed blue, added green, from the theme, in a rendered window.
+ * E2E-DIF-105 — removed red, added green, a changed line in its side's colour, from the theme, in a rendered window.
  *
- * @covers REQ-DIF-105, REQ-DIF-100
+ * @covers REQ-DIF-105, REQ-DIF-100, REQ-DIF-123
  *
  * UT-DIF-105 holds which kind each block and insertion line gets. What only a rendered window
  * answers: that the two-column diff paints each kind in the theme's own colours, and that a new
@@ -70,9 +70,10 @@ const PAINTED = `
     words: [word(0), word(1)],
     map: [...document.querySelectorAll('#side-by-side .cmap-mark')].map((m) => m.className.replace('cmap-mark ', '') + ' ' + getComputedStyle(m).backgroundColor),
     want: {
-      removedLine: probe('var(--vscode-diffEditor-removedLineBackground, transparent)'),
-      addedLine: probe('var(--vscode-diffEditor-insertedLineBackground, transparent)'),
-      changedLine: probe('color-mix(in srgb, var(--vscode-editorGutter-modifiedBackground) 22%, transparent)'),
+      removedLine: probe('var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground, transparent))'),
+      addedLine: probe('var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground, transparent))'),
+      removedText: probe('var(--vscode-diffEditor-removedTextBackground, transparent)'),
+      addedText: probe('var(--vscode-diffEditor-insertedTextBackground, transparent)'),
       removedBar: colour('--vscode-editorGutter-deletedBackground'),
       addedBar: colour('--vscode-editorGutter-addedBackground'),
       changedBar: colour('--vscode-editorGutter-modifiedBackground'),
@@ -104,7 +105,7 @@ function byKind(seen) {
   assert.ok(want.removedBar !== 'unset' && want.addedBar !== 'unset' && want.changedBar !== 'unset', `the gutter colours are set: ${JSON.stringify(want)}`);
   assert.equal(seen.removed?.background, want.removedLine, 'a removed line: the removed line background');
   assert.ok(bar(seen.removed, want.removedBar), `a removed line: the deleted gutter bar: ${seen.removed?.shadow}`);
-  assert.deepEqual(seen.changed.map((p) => p?.background), [want.changedLine, want.changedLine], 'a changed line: the modified colour at 22 %');
+  assert.deepEqual(seen.changed.map((p) => p?.background), [want.removedLine, want.addedLine], 'a changed line: its side\'s line colour, as VS Code\'s diff (REQ-DIF-123)');
   assert.ok(seen.changed.every((p) => bar(p, want.changedBar)), `a changed line: the modified gutter bar: ${JSON.stringify(seen.changed)}`);
   assert.equal(seen.added?.background, want.addedLine, 'an added line: the inserted line background');
   assert.ok(bar(seen.added, want.addedBar), `an added line: the added gutter bar: ${seen.added?.shadow}`);
@@ -139,7 +140,7 @@ describe('E2E-DIF-105 — colours by kind, from the theme', function () {
     rmSync(join(SCRATCH, FILE), { force: true });
   });
 
-  it('paints Dark Modern\'s values: removed red, changed blue, added green, each with its bar', async () => {
+  it('paints Dark Modern\'s values: removed red, added green, a changed line in its side\'s colour, each with its bar', async () => {
     await theme('Default Dark Modern');
     const seen = await painted();
     byKind(seen);
@@ -161,38 +162,25 @@ describe('E2E-DIF-105 — colours by kind, from the theme', function () {
     assert.deepEqual([contrast.removed?.background, contrast.added?.background], ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
   });
 
-  it('marks the changed characters, stronger than the rest of the line (REQ-DIF-100), in dark and light', async () => {
+  it('marks the changed characters in the theme\'s text colour over the line\'s, as VS Code\'s diff (REQ-DIF-100, REQ-DIF-123)', async () => {
     for (const name of ['Default Dark Modern', 'Default Light Modern', undefined]) {
       await theme(name);
       const seen = await evaluate(`${PAINTED.replace(/return \{[\s\S]*$/, '')}
-        // The contrast ratio (WCAG) between a changed character's background and the rest of its line,
-        // each composited over the editor's background.
-        // Computed colours come as rgb()/rgba() (0-255) or, from color-mix, color(srgb r g b / a) (0-1).
-        const rgba = (text) => {
-          const v = text.match(/[\\d.]+/g).map(Number);
-          const scale = text.startsWith('color(') ? 255 : 1;
-          return [v[0] * scale, v[1] * scale, v[2] * scale, v.length > 3 ? v[3] : 1];
-        };
-        // The mark's background: its colour, then the gradient layer the theme's text colour paints over it.
-        const layered = (element) => {
-          const style = getComputedStyle(element);
-          const image = style.backgroundImage.match(/(?:rgba?|color)\\([^)]*\\)/);
-          return image ? [rgba(style.backgroundColor), rgba(image[0])] : [rgba(style.backgroundColor)];
-        };
-        const over = (top, bottom) => [0, 1, 2].map((i) => top[i] * top[3] + bottom[i] * (1 - top[3])).concat(1);
-        const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
-        const ratio = (x, y) => { const [a, b] = [lum(x), lum(y)].sort((p, q) => p - q); return (b + 0.05) / (a + 0.05); };
-        const editor = rgba(getComputedStyle(document.querySelector('#side-by-side .cm-editor')).backgroundColor);
         return [0, 1].map((column) => {
-          const l = line(column, column === 0 ? 'port = 8080;' : 'port = 9090;');
-          const mark = l?.querySelector('.tw-text-removed, .tw-text-inserted');
+          const mark = line(column, column === 0 ? 'port = 8080;' : 'port = 9090;')?.querySelector('.tw-text-removed, .tw-text-inserted');
           if (!mark) return null;
-          const back = over(rgba(getComputedStyle(l).backgroundColor), editor);
-          const front = layered(mark).reduce((under, layer) => over(layer, under), back);
-          return { text: mark.textContent, kind: mark.className.match(/tw-text-\\w+/)[0], ratio: Math.round(ratio(back, front) * 100) / 100 };
+          const style = getComputedStyle(mark);
+          const kind = mark.className.match(/tw-text-\\w+/)[0];
+          // REQ-DIF-123: the mark paints nothing itself; a shape in its pane's layer has its colour.
+          const shape = mark.closest('.cm-editor').querySelector('path.tw-shape.' + kind);
+          return { text: mark.textContent, kind, colour: style.backgroundColor, image: style.backgroundImage,
+            shape: shape ? getComputedStyle(shape).fill : 'none' };
         });`);
+      const want = (await painted()).want;
       assert.deepEqual(seen.map((s) => s && [s.text, s.kind]), [['808', 'tw-text-removed'], ['909', 'tw-text-inserted']], `the changed characters, as marks: ${JSON.stringify(seen)}`);
-      assert.ok(seen.every((s) => s.ratio >= 1.5), `${name ?? 'the default theme'}: contrast at least 1.5: ${JSON.stringify(seen)}`);
+      // Only the text colour, over the line: no colour of its own under it (before: the gutter colour at 50 %).
+      assert.deepEqual(seen.map((s) => [s.colour, s.image, s.shape]), [['rgba(0, 0, 0, 0)', 'none', want.removedText], ['rgba(0, 0, 0, 0)', 'none', want.addedText]],
+        `${name ?? 'the default theme'}: the marks in the theme's text colours: ${JSON.stringify(seen)}`);
     }
   });
 

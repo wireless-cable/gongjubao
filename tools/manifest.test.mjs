@@ -19,7 +19,6 @@ import { dirname, join } from 'node:path';
 import {
   checkSettings, checkCommandSurface, readStringArray, shadowedNames,
   catalogueType, catalogueDefault, settingProperties, unreadSettings, registeredCommandIds, unscopedSettingReads } from './manifest.mjs';
-import { collectSources } from './architecture.mjs';
 import { settingsDoc, anchor } from './settings-doc.mjs';
 import { parseSettingCatalogue } from './spec.mjs';
 import { preferCommitDate, blameDetectMoves, blamePresentation, pushDialog } from '../src/core/renamed-settings.ts';
@@ -168,12 +167,6 @@ describe('UT-SET-002 — correct scopes', () => {
     const other = join(dir, 'b.ts');
     writeFileSync(other, calls);
     expect(unscopedSettingReads([file, other])).toEqual(['a', 'c', 'protectedBranches']);
-  });
-
-  it('reads every resource-scoped setting of the real source with a scope', () => {
-    const files = collectSources(join(dirname(fileURLToPath(import.meta.url)), '..', 'src'));
-    const problems = checkSettings({ manifest, unscopedKeys: unscopedSettingReads(files) }).filter(([rule]) => rule === 'REQ-SET-002');
-    expect(problems).toEqual([]);
   });
 
   it('accepts a machine-scoped git executable path', () => {

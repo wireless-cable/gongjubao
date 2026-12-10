@@ -7,7 +7,7 @@
 
 import { RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state';
 import { EditorView, Decoration, type DecorationSet } from '@codemirror/view';
-import { lineSpansToPaint, requestWindow } from '../core/theme/paint';
+import { lineToPaint, requestWindow } from '../core/theme/paint';
 import { TokenColours } from './token-colours';
 
 const setSyntax = StateEffect.define<DecorationSet>();
@@ -94,7 +94,7 @@ export class CodeMirrorColours {
     for (const line of [...map.keys()].sort((a, b) => a - b)) {
       if (line >= doc.lines) break;
       const text = doc.line(line + 1);
-      for (const span of lineSpansToPaint(map.get(line), text.length, this.colours.colours)) {
+      for (const span of lineToPaint(map.get(line), text.length, this.colours.colours)) {
         builder.add(text.from + span.from, text.from + span.to, Decoration.mark({ class: span.className }));
       }
     }

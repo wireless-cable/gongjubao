@@ -112,9 +112,13 @@ REQ-DIF-105: removed red, changed blue, added green, each from the theme.
 - `changedSpan(a: string, b: string): { a: [number, number]; b: [number, number] } | null`
 - `changedRanges(a: string, b: string): { a: [number, number][]; b: [number, number][] }` — REQ-DIF-108: what changed between two versions of a line, `[from, to)` ranges on each side, by token: a changed whitespace run is marked whole (indentation counts), and a word replaced by one word is narrowed to the characters that differ (
 - `pairLines(a: readonly string[], b: readonly string[]): [number, number][]` — REQ-DIF-108: the lines of a replaced block paired by likeness, in order (the pairing with the most likeness, each pair at least `ALIKE`), so a line deleted at the top does not shift every line after it onto its neighbour.
-- `blockRanges(a: readonly string[], b: readonly string[]): { a: [number, number][][]; b: [number, number][][] }` — REQ-DIF-108: what to mark in each line of a replaced block, `a` and `b` its lines on each side: a paired line its `changedRanges` against its pair, a line in no pair all of it.
+- `type LineMarks` — A line's marks in a replaced block: its changed `[from, to)` ranges, or `'whole'` for a line in no pair.
+- `blockMarks(a: readonly string[], b: readonly string[]): { a: LineMarks[]; b: LineMarks[] }` — REQ-DIF-108, REQ-DIF-123: what to mark in each line of a replaced block, `a` and `b` its lines on each side: a paired line its `changedRanges` against its pair, a line in no pair `'whole'`, drawn as a whole line so a run of them is one cont
+- `sideClass` — REQ-DIF-123: a line's class on one side of the two-column diff or a merge view side, which takes VS Code's diff colours: a changed line is `tw-old` (the removed colour) on the older side `a`, `tw-new` (the inserted colour) on `b`.
+- `classNames` — Class names joined with spaces, the empty ones left out.
+- `edgeClass` — REQ-DIF-123: the corner classes of a block's line: `tw-first` on its first line, `tw-last` on its last.
 
-Requirements: REQ-DIF-100, REQ-DIF-105, REQ-DIF-108
+Requirements: REQ-DIF-100, REQ-DIF-105, REQ-DIF-108, REQ-DIF-123
 
 ## lenses.ts
 
@@ -186,6 +190,16 @@ Synced scrolling from lines as drawn (REQ-DIF-053).
 - `evenTop(lines: number, blockOf: (line: number) => { firstLine: number; lastLine: number; top: number; bottom: number }): (line: number) => number` — Line boundaries of a column whose lines may share one drawn block (a widget that replaces a range, a fold): `blockOf(line)` is the block holding that line, with its first and last line and its top and bottom.
 
 Requirements: REQ-DIF-053
+
+## shapes.ts
+
+REQ-DIF-123: the outline of changed-character highlights that touch from one line to the next, as one shape.
+
+- `interface Box` — A highlight's box, in one coordinate space; boxes of one row share their top and bottom.
+- `MAX_BOXES` — The most boxes drawn as shapes; past it `shapeOutlines` gives null and the page paints each mark plainly.
+- `shapeOutlines(boxes: readonly Box[], radius = 4): string[] | null` — The shapes the boxes make (boxes with a coordinate that is not a finite number left out; null past `MAX_BOXES`), one path per shape (a shape with a hole has two loops; fill it even-odd).
+
+Requirements: REQ-DIF-123
 
 ## stage-boxes.ts
 

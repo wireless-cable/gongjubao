@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { join } from 'node:path';
 import { INITIAL, type IRawTheme, type StateStack } from 'vscode-textmate';
 import { clampRange, invalidateFrom, tokenizeRange, type TokenCache } from '../core/theme/spans';
+import type { BracketPair } from '../core/theme/brackets';
 import { validColour } from '../core/theme/token-theme';
 import { SCHEME, decodeQuery } from '../core/diff/revision';
 import type { ActiveThemeService } from './active-theme';
@@ -18,7 +19,8 @@ export interface TokenAnswer {
   readonly to: number;
   /** The budget ran out before `to` the caller asked for: ask again for the rest. */
   readonly partial: boolean;
-  readonly lines: readonly { readonly line: number; readonly spans: readonly number[] }[];
+  /** Each line's coloured spans, and its brackets as `[offset, length, level]` triples (REQ-DIF-123). */
+  readonly lines: readonly { readonly line: number; readonly spans: readonly number[]; readonly brackets?: readonly number[] }[];
 }
 
 /** No request spans more lines than this. */
@@ -34,6 +36,8 @@ interface Entry extends TokenCache<StateStack> {
   theme: string;
   /** The language its spans were made in; another language starts the entry again. */
   language: string;
+  /** The bracket settings its brackets were found with (REQ-DIF-123); other settings start the entry again. */
+  bracketMode: string;
 }
 
 /**
@@ -108,6 +112,10 @@ export class TokenService implements vscode.Disposable {
         this.languages.clear();
       }),
       vscode.workspace.onDidOpenTextDocument(() => this.languages.clear()),
+      // REQ-DIF-123: the views ask again, as on a new theme, so a bracket setting shows without a reload.
+      vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration('editor.bracketPairColorization')) this.themeChanged.fire();
+      }),
     ];
   }
 
@@ -176,9 +184,11 @@ export class TokenService implements vscode.Disposable {
       return { theme: theme.theme, colorMap: [], from: range.from, to: range.to, partial: false, lines: [] };
     }
 
+    const brackets = this.bracketSettings(languageId);
+    const mode = brackets ? `${brackets.independent}` : 'off';
     let entry = this.cache.get(key);
-    if (!entry || entry.version !== version || entry.theme !== theme.theme || entry.language !== languageId) {
-      entry = { version, theme: theme.theme, language: languageId, states: [INITIAL], spans: [] };
+    if (!entry || entry.version !== version || entry.theme !== theme.theme || entry.language !== languageId || entry.bracketMode !== mode) {
+      entry = { version, theme: theme.theme, language: languageId, bracketMode: mode, states: [INITIAL], spans: [], ...(brackets ? { open: [null], brackets: [] } : {}) };
     }
     // Least recently used out, most recently used last.
     this.cache.delete(key);
@@ -187,14 +197,26 @@ export class TokenService implements vscode.Disposable {
 
     const covered = tokenizeRange(grammar, lineAt, entry, range.from, range.to, {
       lineTimeMs: LINE_TIME_MS, maxLineLength: MAX_LINE_LENGTH, budgetMs: BUDGET_MS,
-      defaultForeground: theme.defaultForeground, now: () => performance.now(),
+      defaultForeground: theme.defaultForeground, now: () => performance.now(), ...(brackets ? { brackets } : {}),
     });
-    const lines: { line: number; spans: number[] }[] = [];
+    const lines: { line: number; spans: number[]; brackets?: number[] }[] = [];
     for (let line = covered.from; line < covered.to; line++) {
-      const spans = entry.spans[line];
-      if (spans && spans.length > 0) lines.push({ line, spans });
+      const spans = entry.spans[line] ?? [];
+      const found = entry.brackets?.[line] ?? [];
+      if (spans.length > 0 || found.length > 0) lines.push({ line, spans, ...(found.length > 0 ? { brackets: found } : {}) });
     }
     return { theme: theme.theme, colorMap: theme.colorMap, ...covered, lines };
+  }
+
+  /**
+   * REQ-DIF-123: the language's bracket pairs and `independentColorPoolPerBracketType`, as the editor's settings for
+   * the language say; undefined when `editor.bracketPairColorization.enabled` is off or the language has no pairs.
+   */
+  private bracketSettings(languageId: string): { pairs: readonly BracketPair[]; independent: boolean } | undefined {
+    const editor = vscode.workspace.getConfiguration('editor', { languageId });
+    if (editor.get<boolean>('bracketPairColorization.enabled') === false) return undefined;
+    const pairs = this.grammars.bracketsFor(languageId);
+    return pairs.length > 0 ? { pairs, independent: editor.get<boolean>('bracketPairColorization.independentColorPoolPerBracketType') === true } : undefined;
   }
 
   /** The active theme in the registry, and its colour map with every entry validated. */

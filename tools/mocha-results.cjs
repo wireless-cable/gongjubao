@@ -3,7 +3,7 @@
  *
  * Tier 2 (`@vscode/test-cli`) and tier 3 (`extest`) each take one mocha reporter, and the spec
  * output is what people and `failingTests` read, so this one *is* the spec reporter, with a file
- * written at the end. The file is the reporter option `output`; without one nothing is written.
+ * written at the end. Each failure's error is also printed when it happens. The file is the reporter option `output`; without one nothing is written.
  *
  * The JSON: `{ tool, label, started, ended, durationMs, tests: [{ title, suite, state, durationMs, reason? }],
  * suites: [{ title, durationMs }] }`, a suite being a top-level `describe`; a pending case's `reason` is what
@@ -16,6 +16,9 @@ const Mocha = require('mocha');
 class SpecAndResults extends Mocha.reporters.Spec {
   constructor(runner, options = {}) {
     super(runner, options);
+    // The error when the case fails, not only in the summary at the end: a run stopped by a stall guard before its
+    // end prints no summary, and lost the reason of a failure it had already seen.
+    runner.on('fail', (test, error) => Mocha.reporters.Base.consoleLog(`      failed: ${test.fullTitle()}\n${String(error?.stack ?? error)}`));
     const settings = options.reporterOption || options.reporterOptions || {};
     const output = settings.output;
     if (!output) return;

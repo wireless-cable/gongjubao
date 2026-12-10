@@ -5,7 +5,7 @@ Back to [the reference](../REFERENCE.md#settings-and-telemetry).
 <a id="ut-set-001"></a>
 ## UT-SET-001 — declarative configuration
 
-**Where:** `tools/manifest.test.mjs:51` · **Covers:** REQ-SET-001
+**Where:** `tools/manifest.test.mjs:50` · **Covers:** REQ-SET-001
 
 Proves the "every setting is fully declared" rule can fail. Fixtures drop one field at a time (type, default, `markdownDescription`, scope) and the checker must report REQ-SET-001 for each. A setting that is read in code but not declared must also be reported, and a fully declared, read setting must pass. Then the real manifest is checked: exactly as many settings as §19.2's catalogue has rows (counted from the catalogue, not written in the test, so two branches that each add a setting do not conflict), each with a type (or enum), a default, a scope and a description. A setting added without a catalogue row still fails here too. decision 17: every number setting declares a `minimum` that its default meets, and its default is within a declared `maximum` (red on `main`, where only `parallelSyncJobs` had a range).
 
@@ -23,30 +23,30 @@ A case added 2026-10-08 checks `unreadSettings`: a declared setting no string in
 
 ## UT-SET-002 — correct scopes
 
-**Where:** `tools/manifest.test.mjs:144` and `:553` · **Covers:** REQ-SET-002
+**Where:** `tools/manifest.test.mjs:143` and `:553` · **Covers:** REQ-SET-002
 
-The second block requires `restricted: true` on `openOnRemote.template`, `log.issueUrl`, `log.issuePattern` (webharden: a repository's own pattern is compiled and run on every commit message, and `(a+)+$` blocked the host for 13.6 s) and `log.hostVerification`: the first two are resource-scoped, so a repository's own `.vscode/settings.json` could choose a URL template; `log.hostVerification` is window-scoped, which workspace settings set as well. decision 16: `externalTools.enabled` (window-scoped, restricted) is gone, and the two tool tables are `machine`-scoped, so a repository still cannot name a program (red on `main`, where the switch was declared). VS Code then ignores a workspace value of each until the folder is trusted — defence in depth beside the `isTrusted` gates. The first block also requires `diff.threeWayViewer` to be `machine`-scoped, so a workspace cannot select `external` and start the configured tool on its files. It also has three cases, decision 17: `checkSettings` refuses a `resource` setting in the list of reads with no scope and accepts a `window` one; `unscopedSettingReads` finds `read(key)`, `readMigrated(key, legacy)` and `protectedBranchPatterns` with no scope and passes the scoped forms; and the real `src/` reads no `resource` setting without a scope (red on `main`: 13 keys, among them `protectedBranches`, `pullDefault`, `runGitHooks` and the `warnAbout*` guards).
+The second block requires `restricted: true` on `openOnRemote.template`, `log.issueUrl`, `log.issuePattern` (webharden: a repository's own pattern is compiled and run on every commit message, and `(a+)+$` blocked the host for 13.6 s) and `log.hostVerification`: the first two are resource-scoped, so a repository's own `.vscode/settings.json` could choose a URL template; `log.hostVerification` is window-scoped, which workspace settings set as well. decision 16: `externalTools.enabled` (window-scoped, restricted) is gone, and the two tool tables are `machine`-scoped, so a repository still cannot name a program (red on `main`, where the switch was declared). VS Code then ignores a workspace value of each until the folder is trusted — defence in depth beside the `isTrusted` gates. The first block also requires `diff.threeWayViewer` to be `machine`-scoped, so a workspace cannot select `external` and start the configured tool on its files. It also has two cases, decision 17: `checkSettings` refuses a `resource` setting in the list of reads with no scope and accepts a `window` one; `unscopedSettingReads` finds `read(key)`, `readMigrated(key, legacy)` and `protectedBranchPatterns` with no scope and passes the scoped forms. That the real `src/` reads no `resource` setting without a scope is the `check:manifest` gate's (`tools/check-manifest.mjs`, the same `checkSettings` over `unscopedSettingReads` of every file in `src/`), not a test here: parsing every source file that imports the settings module took 0.8 s with coverage and timed out under load.
 
 A git executable path declared with `window`, `resource` or `application` scope is rejected; `machine` is accepted. In the real manifest `gongjubao.git.path` is `machine` (never synced), `gongjubao.scalar.backgroundMaintenance` is `machine` (a workspace's `.vscode/settings.json` cannot switch the OS scheduler), and every setting uses a scope VS Code recognises.
 
 <a id="ut-set-003"></a>
 ## UT-SET-003 — no shared schema references
 
-**Where:** `tools/manifest.test.mjs:203` · **Covers:** REQ-SET-003
+**Where:** `tools/manifest.test.mjs:196` · **Covers:** REQ-SET-003
 
 A configuration using `$ref`, `definitions`, or a nested `$ref` is rejected. The real configuration is fully inlined and passes.
 
 <a id="ut-set-004"></a>
 ## UT-SET-004 — nothing the extension writes is XML
 
-**Where:** `tools/manifest.test.mjs:220` · **Covers:** REQ-SET-004
+**Where:** `tools/manifest.test.mjs:213` · **Covers:** REQ-SET-004
 
 Adding an XML library (`xml2js`, `fast-xml-parser`, `@xmldom/xmldom`) to runtime dependencies is rejected. The real package has no runtime dependencies at all. The case "offers no registry format to choose" (it used to assert `json` and `yaml`) asserts that `gongjubao.repositories.registryFormat` is not declared: the registry is JSON only, per the decision on REQ-GIT-002. This is the static half; the written-files half (IT-SET-004) is not implemented, see below.
 
 <a id="ut-set-010"></a>
 ## UT-SET-010 — every row is implemented with the type and default it states
 
-**Where:** `tools/manifest.test.mjs:465` · **Covers:** REQ-SET-010
+**Where:** `tools/manifest.test.mjs:458` · **Covers:** REQ-SET-010
 
 First, the functions of `src/core/renamed-settings.ts` that turn a user's old keys into a merged setting's value while it is unset: each surface's old commit-date switch for `preferCommitDate`, `blame.detectMovementsAcrossFiles` before `…WithinFile` for `blame.detectMoves`, `blame.currentLine: true` as `blame.presentation: currentLine`, and no answer (`undefined`) where the old keys say nothing; the old keys are not declared and `preferCommitDate` is, default `false` (red on `main`: the module did not exist). The section 19.2 table is parsed out of REQUIREMENTS.md itself (no second copy in a test). The tests first check the parser (more than 60 rows; includes `git.path`; excludes the removed `telemetry.enabled` and every `keymap.*` row; splits the `externalTools.diff` / `.merge` row; translates type spellings such as `string[]` and `number / null`; tells "no default stated" from `null`). Then, row by row, the manifest must declare that key with the stated type, enum and default, and no key may exist outside the catalogue.
 
@@ -60,7 +60,7 @@ flowchart LR
 <a id="ut-set-012"></a>
 ## UT-SET-012 — git-owned settings are not shadowed
 
-**Where:** `tools/manifest.test.mjs:240` · **Covers:** REQ-SET-012
+**Where:** `tools/manifest.test.mjs:233` · **Covers:** REQ-SET-012
 
 The static half of "defer to git config": the extension must not declare a setting that copies one git owns. Fixtures add a setting named after each of `commit.gpgsign`, `gpgsign`, `core.autocrlf`, `autocrlf` and `ignoreRevsFile`, and the checker must report REQ-SET-012 for each. The real manifest must produce no REQ-SET-012 problem. The list of git-owned names (`user.name`, `user.email`, `commit.template`, `commit.gpgsign`, `gpg.format`, `pull.rebase`, `core.autocrlf`, `blame.ignoreRevsFile`) is pinned to the requirement's wording. A last check imports `GIT_OWNED_SETTINGS` from the source module and requires it to equal the list the plain-node checker scrapes from that file, so the two cannot drift apart. The runtime half (changing `commit.gpgsign` outside the extension is picked up) is IT-SET-012, not implemented, see below.
 
@@ -76,7 +76,7 @@ flowchart LR
 <a id="ut-set-013"></a>
 ## UT-SET-013 — settings in groups by area
 
-**Where:** `tools/manifest.test.mjs:625` · **Covers:** REQ-SET-013
+**Where:** `tools/manifest.test.mjs:618` · **Covers:** REQ-SET-013
 
 `contributes.configuration` must be an array of groups ordered 1 to n with localised titles, which resolve through `package.nls.json` to exactly Review, Repositories, Commit, Push and Update, Fetch, Branches, Log, History, Open on Remote, Blame, Diff, Merge, External Tools (decision 17; red on `main`). Every setting appears exactly once across the groups (a duplicate would silently take whichever declaration VS Code read last). Spot checks put `log.initialPageSize` and `log.indexing.maxCommits` under Log, `blame.colorMode` under Blame, `repositories.maxDirectories` under Repositories and `useSafeForcePush` under Push and Update, and every `log.`, `blame.`, `diff.`, `merge.`, `history.`, `externalTools.` and `openOnRemote.` key sits in its own area.
 

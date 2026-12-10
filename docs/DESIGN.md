@@ -201,14 +201,16 @@ A row a decision settled names it (**D***n*); a codicon marked *(new)* is decide
   (REQ-ARC-032, enforced by `check:theme`). A fallback inside `var()` is another `--vscode-*` variable,
   never a literal. **[script, already]**
 - **Tints** are `color-mix(in srgb, var(--vscode-…) N%, transparent)` with N from one set:
-  **14 %** for a box or band fill, **22 %** for a line background, **35 %** for a band in the link
+  **14 %** for a box or band fill, **22 %** for a line background (today the three-pane changed line and conflicts), **35 %** for a band in the link
   column, **70 %** for an off control's colours only (section *Busy and loading, one clock*). Today conflicts use 12, 14 and 22 % (`merge.css:49,59,98`, `three-way.css:96`). **[script]**
 - **Semantic mapping**, one source per meaning:
 
 | Meaning | Variable |
 |---|---|
-| inserted line / band | `--vscode-diffEditor-insertedLineBackground` |
-| changed line / band | `--vscode-editorGutter-modifiedBackground` (22 % / 35 %) |
+| removed line | `--vscode-diffEditor-removedLineBackground`, fallback `--vscode-diffEditor-removedTextBackground` |
+| inserted line / band | `--vscode-diffEditor-insertedLineBackground`, fallback `--vscode-diffEditor-insertedTextBackground` |
+| changed line | two-column diff and merge sides: its side's colour (the older side removed, the newer side inserted); three-pane: `--vscode-editorGutter-modifiedBackground` 22 % |
+| changed band | `--vscode-editorGutter-modifiedBackground` 35 %, in every view |
 | removed text (History diff) | `--vscode-diffEditor-removedTextBackground` |
 | conflict | `--vscode-editorError-foreground` (tints as above); not `merge-currentContentBackground`, which means *yours* |
 | yours / theirs tints | `--vscode-merge-currentHeaderBackground` / `--vscode-merge-incomingHeaderBackground` |
@@ -218,15 +220,24 @@ A row a decision settled names it (**D***n*); a codicon marked *(new)* is decide
 | focus | `--vscode-focusBorder` |
 | read-only column (text and gutter) | `--vscode-gongjubao-readOnlyBackground`, contributed (dark `#ffffff08`, light `#00000008`, high contrast transparent), as a gradient layer over `--vscode-editor-background`; high contrast: a 1 px dashed `--vscode-contrastBorder` outline, the focus ring in its place while focused (REQ-DIF-117) |
 
-- **Changed characters in a changed line** (REQ-DIF-100, REQ-DIF-108): the whole line keeps the
-  block's quiet line colour (the modified colour at 22 %), and only what changed takes the strong removed or
-  inserted text colour (`diffEditor-removedTextBackground` / `insertedTextBackground` over the gutter colour at
-  50 %; high contrast: their dashed text borders). Each line of a changed block is compared with the line it
-  became, paired by likeness, not with the line at the same offset, so a line deleted at the top does not shift
-  the rest: in a sample block (first line deleted, three lines shifted left, a variable renamed) the marks are
-  the indentation and the renamed variable, the deleted line whole. No third, muted colour: the 22 % line colour
-  already reads clearly weaker than the marks in Dark Modern, Light Modern and High Contrast (the E2E-DIF-108
-  screenshots, `.vscode-test/screenshots/dif108-block-*`).
+- **Diff blocks** (REQ-DIF-123, amending REQ-DIF-100, REQ-DIF-105 and REQ-DIF-108): each line of a block is painted
+  over its full line height, so a block is one continuous area. The first line of a block has a 4 px radius on its top
+  corners, the last line on its bottom corners, in all three views. The changed characters, and a line in no pair, take
+  `diffEditor-removedTextBackground` / `insertedTextBackground` over their side's line colour. Each line of a changed
+  block is compared with the line it became, paired by likeness (REQ-DIF-108). Corners belong to a block of colour,
+  never to a line: highlights that touch from one line to the next (a line in no pair, or marks that overlap on screen)
+  are drawn as one shape in a layer under the text, every corner of its outline rounded 4 px, a step's inner corner
+  bent outward, so a staircase reads as one smooth area; a highlight alone is rounded all round. High contrast sets
+  no backgrounds: each shape gets one closed 1 px dashed `removedTextBorder` / `insertedTextBorder` along its whole
+  outline, none where two of its lines meet. Past 5 000 highlight boxes on screen no shape is drawn: each highlight
+  paints its own box in the same colours. The 3 px bar and
+  the bands keep the kind's gutter colour (a changed block has a blue bar beside a red or green line); the bar follows
+  the rounded corners. The cursor's line highlight is not drawn over a line of a block. Under word wrap, a changed run
+  inside a line does not break.
+- **Syntax colours in diff views** (REQ-DIF-058, REQ-DIF-123): the editor's token colours; brackets in
+  `editorBracketHighlight.foreground1…6` by nesting level, as bracket pair colourization; text no rule colours in
+  `editor.foreground`; a document of more than 100 000 brackets has no bracket colours. On a diff highlight a token under 3:1 is moved in lightness to 3:1, hue kept; one that reads at
+  3:1 keeps the theme's colour.
 - **Host**: `new vscode.ThemeColor(id)`; a colour VS Code does not have is contributed in `package.json`
   `contributes.colors` with defaults for all four theme kinds (as `gongjubao.graphLane1…6`, the
   blame colours and `gongjubao.readOnlyBackground` are). **[script]**

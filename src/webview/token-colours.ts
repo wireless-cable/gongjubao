@@ -4,7 +4,7 @@
  * colour rules — so the two pages cannot drift apart on what they accept.
  */
 
-import { colourProperties, colourRules } from '../core/theme/paint';
+import { bracketRules, colourProperties, colourRules } from '../core/theme/paint';
 import { highlightRules } from '../core/theme/contrast';
 
 /** One answer, checked: the lines it covers and each coloured line's raw quads. */
@@ -36,11 +36,14 @@ export class TokenColours {
     }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
   }
 
-  /** The colour rules, and the contrast rule: a token colour moved to 4.5:1 where it sits on a diff highlight. */
+  /**
+   * The colour rules, the contrast rule (a token colour moved to 3:1 where it sits on a diff highlight), and the
+   * bracket rules (REQ-DIF-123).
+   */
   private paint(): void {
     const style = getComputedStyle(document.documentElement);
     const theme = (name: string) => style.getPropertyValue(`--vscode-${name}`).trim();
-    this.sheet.replaceSync([...colourRules(this.colours), ...highlightRules(this.map, theme)].join('\n'));
+    this.sheet.replaceSync([...colourRules(this.colours), ...highlightRules(this.map, theme), ...bracketRules(theme)].join('\n'));
   }
 
   /** The host's `tokens` message, or null when it is not one this page asked for. */
@@ -60,8 +63,8 @@ export class TokenColours {
     }
     const covered = new Map<number, unknown>();
     for (const entry of lines) {
-      const { line, spans } = (entry ?? {}) as { line?: unknown; spans?: unknown };
-      if (Number.isInteger(line) && (line as number) >= (from as number) && (line as number) < (to as number)) covered.set(line as number, spans);
+      const { line, spans, brackets } = (entry ?? {}) as { line?: unknown; spans?: unknown; brackets?: unknown };
+      if (Number.isInteger(line) && (line as number) >= (from as number) && (line as number) < (to as number)) covered.set(line as number, { spans, brackets });
     }
     return { pane: pane as number, from: from as number, to: to as number, partial: partial === true, lines: covered, retheme };
   }

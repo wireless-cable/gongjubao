@@ -88,8 +88,9 @@ body {
   border-right: 1px solid var(--vscode-panel-border);
 }
 
+/* REQ-DIF-123: the cursor's line is highlighted outside the diff blocks only; on a block's line it keeps the block's colour. */
 .side-by-side-column .cm-activeLine {
-  background: var(--vscode-editor-lineHighlightBackground);
+  background-color: var(--tw-line, var(--vscode-editor-lineHighlightBackground));
 }
 
 .side-by-side-column .cm-cursor {

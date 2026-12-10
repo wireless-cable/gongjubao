@@ -6,6 +6,16 @@ All notable changes to this extension are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-10
+
+- The Marketplace and the Extensions view show the GongJuBao bag icon, the same as the README.
+- The diff views draw each change as one continuous block with rounded corners, in VS Code's diff colours. The
+  changed characters inside a line show as one rounded shape.
+- Brackets in the diff views take their pair colours as in VS Code's editor, and follow the
+  `editor.bracketPairColorization` settings.
+- Text on a highlight keeps a contrast of at least 3:1 to the highlight colour.
+- Ships together with **GongJuBao Companion 1.2.1**, unchanged.
+
 ## [1.0.1] - 2026-12-08
 
 - The Marketplace publisher changed, so the extension ID is now `wireless-cable.gongjubao` (was

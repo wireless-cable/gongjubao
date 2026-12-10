@@ -31,7 +31,7 @@ export function terms(text) {
   return text.split('\n').map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('#'));
 }
 
-/** The public repository's own path: a term inside it is allowed there, and only there (not in `<path>_devel`). */
+/** The public repository's own path: a term inside it is allowed there, and only there (not in `<path>_x`). */
 export const PUBLIC_REPOSITORY = 'wireless-cable/gongjubao';
 const [account, product] = PUBLIC_REPOSITORY.split('/');
 /**

@@ -149,7 +149,7 @@ The filter (first block): a vitest run keeps the failing case, its `FAIL` line, 
 
 **Where:** `tools/test-report.test.mjs:51` · **Covers:** REQ-TST-062
 
-Invented results (a vitest file with a pass, a failure and a skip, a tier 2 label and a tier 3 window) and two invented area docs. Test IDs map to their area by the docs' anchors; counts per tier and per gate part, tier 1 timed from its first file's start to its last file's end; IDs and cases per area by tier, cases with no documented ID as *unmapped*; the slowest cases (no pending one) and suites; every failure by part; every pending case by part with its skip's reason, and *no reason given* without one, after the failures in the Markdown and the page; tier 1's coverage for `src/` and for `src/core/` apart, and none when there is no summary; with the merge's summary, its figures beside it, labelled *tiers 1 and 2* (and the note that tier 3 measured none) when no tier 3 window was merged, as in the release, and *tiers 1 to 3* with the note naming the tier 3 windows when one was. The Markdown: the tables, the two mermaid pies, the sentence that tiers 2 and 3 measure no coverage, the failures, a `|` in a title escaped. The page: no `<script>`, `<link>`, `@import` or `url(`, a title holding markup escaped, a dark scheme. A results directory gives its parts in order and skips the tier 3 `.mocharc.json` files. `tools/mocha-results.cjs` run by mocha over a passing, a failing and a skipped case prints the spec reporter's `1 passing` and `1 failing` and writes the three states, the failure's message and the top suite, and each pending case's reason: none for a bare `it.skip`, the case's own, and for a `before` hook's skip its suite's. `uiWindowSteps` puts `-m <config>` before the suites; `releaseNotesText` ends with the summary and the line about the attached page, and without one is as before; `reportFiles` names both files by the commit's first 12 characters.
+Invented results (a vitest file with a pass, a failure and a skip, a tier 2 label and a tier 3 window) and two invented area docs. Test IDs map to their area by the docs' anchors; counts per tier and per gate part, tier 1 timed from its first file's start to its last file's end; IDs and cases per area by tier, cases with no documented ID as *unmapped*; the slowest cases (no pending one) and suites; every failure by part; every pending case by part with its skip's reason, and *no reason given* without one, after the failures in the Markdown and the page; tier 1's coverage for `src/` and for `src/core/` apart, and none when there is no summary; with the merge's summary, its figures beside it, labelled *tiers 1 and 2* (and the note that tier 3 measured none) when no tier 3 window was merged, as in the release, and *tiers 1 to 3* with the note naming the tier 3 windows when one was. The Markdown: the tables, the two mermaid pies, the sentence that tiers 2 and 3 measure no coverage, the failures, a `|` in a title escaped. The page: no `<script>`, `<link>`, `@import` or `url(`, a title holding markup escaped, a dark scheme. A results directory gives its parts in order and skips the tier 3 `.mocharc.json` files. `tools/mocha-results.cjs` run by mocha over a passing, a failing and a skipped case prints the spec reporter's `1 passing` and `1 failing`, and the failure's error before that summary (red on c1ca5dd2: only in the summary, which a run stopped by a stall guard never prints), and writes the three states, the failure's message and the top suite, and each pending case's reason: none for a bare `it.skip`, the case's own, and for a `before` hook's skip its suite's. `uiWindowSteps` puts `-m <config>` before the suites; `releaseNotesText` ends with the summary and the line about the attached page, and without one is as before; `reportFiles` names both files by the commit's first 12 characters.
 
 <a id="ut-tst-003"></a>
 ## UT-TST-003 — tiers 1 and 2's coverage of src/ together
@@ -171,6 +171,13 @@ a pending case proves nothing, so the report lists it with the reason its skip g
 **Where:** `tools/test-cache.test.mjs:48` · **Covers:** REQ-TST-063
 
 The cache is `~/.cache/gongjubao-test` unless `GONGJUBAO_TEST_CACHE` names another folder or is `off`. Two holders of one lock run one after the other and leave no lock behind; a lock whose holder is gone is taken, and one whose holder lives is waited for until its lock goes (three waits). Two threads starting at once on one lock (threads, as tier 1 spawns no process): both are seen trying while one holds it, the other enters only after it is let go, in that order, and no lock is left. A lock left with a pid no process can have (above any pid_max, as a killed holder's) is taken over by the real liveness check without a wait, and one with this process's own pid is waited for. Of extest's storage only the VS Code, ChromeDriver and their archives are shared, never `settings`, `crashes`, `gitenv` or the logs. A stand-in for `extest get-vscode` and `get-chromedriver`, run for two storages on one cache, runs each step once; both storages get links to the build and ChromeDriver, and a storage's own `settings` stays a folder; with `off` nothing is downloaded or linked.
+
+<a id="ut-tst-064"></a>
+## UT-TST-064 — the dependency report sorts updates, majors, holds, a stale node_modules, audit findings, action pins and the companion
+
+**Where:** `tools/deps.test.mjs:10` · **Covers:** REQ-TST-064
+
+Over fixtures of `npm outdated --json`, `npm audit --json` and workflow text; no npm, `gh` or network. An in-range update and a major update are listed apart, and one package can be in both; a package that is not installed is in neither. `@types/vscode` above the major.minor of `engines.vscode` (`^1.145.3`: 1.146.0, 2.0.0) is held with its reason and is in neither list; at or below it (1.144.0 to 1.145.0) it is a normal update. With `engines.node` `>=22.12`, `@types/node` 26.6.11 is held with its reason and 22.20.7 is an update; from 20.1.0, 22.20.7 is a normal major update. With the peer ranges of `@typescript-eslint/parser` 8.75.0 (`typescript >=4.8.4 <6.1.0`), typescript 7.0.2 is held with `@typescript-eslint/parser 8.75.0 accepts typescript >=4.8.4 <6.1.0`, 6.0.3 is an update; `vitest` and `@vitest/coverage-v8` 4.1.12, which pin each other, both move to 5.1.2 as major updates. A `node_modules` record equal to the lockfile gives no stale package, a missing optional package included; another installed version, an installed package that is not locked, a locked one not installed and no record at all are listed by name. Audit counts by severity, and only high and critical packages with their fix (`npm audit fix`, `<name>@<version> (major)`, or none). A `uses:` line pinned to a 40-character SHA with a `# vX.Y.Z` comment is read, a sub-path action under its repository; a tag-only pin and a SHA pin with no tag comment are not. The companion: with no dependencies the report says `Companion: no dependencies` and, with equal engines, has no engines finding; with dependencies and no lockfile it is a finding and npm is not run, with a lockfile its outdated lines are indented under the `Companion:` line. With `engines.vscode` `^1.145.3` in `package.json` and `^1.140.0` in the companion, the hold is at 1.140 with `of companion/package.json` in its reason, and a `Finding: engines.vscode differs` line names both. The controls: with the `@types/vscode` rule taken out, the hold case fails; with the `@types/node` rule, the peer range test, or the exception for a pair that moves together taken out, its case fails; with the version comparison or the optional exception taken out of the stale check, the stale case fails; with the highest engine taken instead of the lowest, the companion-engine case fails.
 
 <a id="ci-tst-060"></a>
 ## CI-TST-060 — the code map is current in every check
@@ -360,7 +367,7 @@ The first tier-3 suite, driving the real rendered chrome through `vscode-extensi
 <a id="ut-tst-033"></a>
 ## UT-TST-033 — headless Linux
 
-**Where:** `tools/ci.test.mjs:82`, `tools/offscreen.test.mjs:12` (two blocks with this ID) · **Covers:** REQ-TST-033 (its Tests line also names `CI-TST-033`, which no block carries)
+**Where:** `tools/ci.test.mjs:83`, `tools/offscreen.test.mjs:12` (two blocks with this ID) · **Covers:** REQ-TST-033 (its Tests line also names `CI-TST-033`, which no block carries)
 
 Parses `ci.yml` as YAML and asserts the tier-3 job's run steps contain `xvfb-run -a`, and so do the tier-2 job's, so the VS Code windows have a display on a headless Linux runner.
 
@@ -452,44 +459,46 @@ Not a test block. The runner writes the proposed manifest, runs `vscode-test --l
 <a id="ut-ci-001"></a>
 ## UT-CI-001 — the platform matrix
 
-**Where:** `tools/ci.test.mjs:52` · **Covers:** REQ-CI-001 (its Tests line also names `CI-TST-001`, which no block carries)
+**Where:** `tools/ci.test.mjs:53` · **Covers:** REQ-CI-001 (its Tests line also names `CI-TST-001`, which no block carries)
 
 Parses `ci.yml` as YAML. Tier 1 runs on Linux, macOS and Windows; tier 2 runs on all three; tier 3 runs on Linux only; and the unit and integration matrices plus the UI job add up to at least the nine checks the acceptance describes.
 
 <a id="ut-ci-002"></a>
 ## UT-CI-002 — the VS Code version matrix
 
-**Where:** `tools/ci.test.mjs:93` · **Covers:** REQ-CI-002 (its Tests line also names `CI-TST-002`, which no block carries)
+**Where:** `tools/ci.test.mjs:94` · **Covers:** REQ-CI-002 (its Tests line also names `CI-TST-002`, which no block carries)
 
 The tier-2 matrix covers stable, insiders and the `engines.vscode` floor; insiders is marked as a signal (`experimental`, consumed by the job's `continue-on-error`) and no other configuration may continue on error.
 
 <a id="ut-ci-003"></a>
 ## UT-CI-003 — the git version matrix
 
-**Where:** `tools/ci.test.mjs:118` · **Covers:** REQ-CI-003 (its Tests line also names `CI-TST-003` and `IT-GIT-030`, which no block carries)
+**Where:** `tools/ci.test.mjs:119` · **Covers:** REQ-CI-003 (its Tests line also names `CI-TST-003` and `IT-GIT-030`, which no block carries)
 
 Tier 2 also runs against an `oldest` git; the oldest version is pinned in the workflow environment (`OLDEST_GIT`), the README states that floor, and the README names the flags whose version floors are the reason (`--pathspec-from-file`, `--ignore-revs-file`, `--update-refs`). No argv of `checkout`, `reset`, `blame` or `remote rename|remove` in `src` carries `--end-of-options`: git 2.25 to 2.29 read it as an operand there (measured; every replay plan stopped at its first checkout, exit 128), so those builders put their operands straight after the options and `notOptions` refuses one that begins with `-`; the builders' argv is asserted (`checkoutArgs` and `blameArgs` too, which build with `push`), a leading dash included, as are the bare `--` after every checkout and reset revision (GI B1 and N1 of piv) and the step titles of those forms, a partial plan's restore steps (`checkout <commit> -- <paths>`, `reset --no-quiet <commit> --`, `clean -f -q`) titled apart from the plan's own. `REQ-TST-003` also names `CI-TST-003`, an ID collision: its subject, the coverage floor, is enforced by `check:coverage` and `npm test`, and no test block carries that ID.
 
 <a id="ut-ci-004"></a>
 ## UT-CI-004 — the quality gates
 
-**Where:** `tools/ci.test.mjs:197` · **Covers:** REQ-CI-004 (its Tests line also names `CI-TST-004`, which no block carries)
+**Where:** `tools/ci.test.mjs:198` · **Covers:** REQ-CI-004 (its Tests line also names `CI-TST-004`, which no block carries)
 
 The `gates` job runs typecheck, architecture, manifest, tiers, traceability and package; all three tiers are gated; every label the tier-2 matrix requests is defined in `.vscode-test.mjs` (a regression where a VS Code version was passed as a label killed every stable tier-2 job); and `npm test` includes `--coverage`.
 
 <a id="ut-ci-005"></a>
 ## UT-CI-005 — release is tag-driven, one artifact
 
-**Where:** `tools/ci.test.mjs:284` · **Covers:** REQ-CI-005 (its Tests line also names `CI-PKG-005`, which no block carries); the nested baseline-workflow block is tagged `@covers REQ-CI-006`
+**Where:** `tools/ci.test.mjs:285` · **Covers:** REQ-CI-005 (its Tests line also names `CI-PKG-005`, which no block carries); the nested baseline-workflow block is tagged `@covers REQ-CI-006`
 
 Every job of the three workflows that has no `needs:` carries `if: github.repository == 'wireless-cable/gongjubao'`, so no job runs in another repository. Release workflow: starts only on a pushed `v*` tag, and the CI workflow only when dispatched (in the public tree, which holds only the release workflow, the cases that read `ci.yml` or `perf-baseline.yml` skip); builds GongJuBao and the companion together, validates both (the companion against its own snapshot) and installs both; checks the tag against the version, writes `SHA256SUMS` and attests every attached file (`actions/attest-build-provenance`, `subject-path: in/dist/*`); the workflow default is `contents: read`, only `release` writes and mints an OIDC token (for the attestations), `build` and `validate` have no permissions of their own, and `build` runs only in `wireless-cable/gongjubao`; `gh release create` attaches every file of `in/dist/`; builds each `.vsix` exactly once (one `vsce package` step, two packagings); `validate` and `release` download the artifact rather than rebuilding it, and each checks it with `sha256sum -c SHA256SUMS` ("checksum mismatch"). A nested block checks the performance baseline workflow: same runner and Node as the gate that reads it, dispatch-only, read-only permissions, commits and pushes nothing. A case asserts the workflow has only the `build`, `validate` and `release` jobs and runs no `vsce publish` or `ovsx`. And every non-local `uses:` in the three workflows is `owner/repo@<40-hex commit>` followed by a `# vN.N.N` comment in the file text, and `.github/dependabot.yml` does not exist (GitHub runs only the release workflow); the case fails with one action left on a mutable tag.
 
 Two blocks for relspeed: `tierTwoSteps(CI_LABELS)` names every CI label once, runs `default`, `insiders`, `minimum` and `sha256Reftable` as `node tools/test-halves.mjs <label>`, the others as `npx vscode-test --label <label>`, keeps `insiders` not gating and `minimum` gating, and never puts an experimental label in a step with a gating one. `releaseRecord` records a run only when it built, validated and installed both files, every gate passed and no step was left out, with the version and every step's result; `PUBLISH_REFUSED`, what `--publish` prints before it exits 1, names `.github/workflows/release.yml` and the pushed `v<version>` tag. Three more for the run that goes on after a failure: `failingTests` reads the failing IDs out of mocha (a half's prefixed lines too) and vitest, once each, and none out of passing lines or a title without an ID; a nested mocha case's ID is read from the title lines after the numbered one (the 0.11.6 release's tier 3 said "no test ID in its output" for E2E-RVW-021, 022 and 024), and not from the error under the title; only the block after a half's own `N failing` is read, each half's lines on their own (the release on b35bd461 also named IT-LOG-121, the describe after IT-PERF-013's progress line `1) spreads a burst…`); `releaseSummary` lists failed steps with their tests, then the non-gating ones, then those left out, and says whether a gate failed; `stepFilter` runs everything with no option, the matching steps with `--only`, the first match and all after it with `--from`, and refuses either without a value. One for the update case: `previousTag` picks the newest `v<x.y.z>` below the version (at a released version, the one before it; none below the oldest; other tags ignored), and `updateStep` runs `tests/ui/worktrees-update.test.js` on that release's `.vsix` with `--part update` and this run's package as `E2E_UPDATE_VSIX`.
 
+The previous release for E2E-TW-031 (`tools/previous-release.mjs`, gh stubbed): in a temporary root whose package.json is at 1.0.2 and names `wireless-cable/gongjubao`, `previousRelease` takes `v1.0.1` from that repository's release list (`v1.0.2`, `v1.0.1`, `v0.11.23`), with its file in `<test cache>/releases/`; `fetchPrevious` downloads it there; both gh calls carry `-R wireless-cable/gongjubao`. With gh failing, the cached `.vsix` is the previous release, and with an empty cache there is none. Red on 7b0a8d11: `previousRelease` read the clone's own git tags (`git tag --list v*` failed in the temporary root, and in the private clone gave `v0.11.23`, with `gh release download` in that clone's repository).
+
 <a id="ut-ci-008"></a>
 ## UT-CI-008 — reproducible dependency install
 
-**Where:** `tools/ci.test.mjs:246` · **Covers:** REQ-CI-008 (its Tests line also names `CI-TST-008`, which no block carries)
+**Where:** `tools/ci.test.mjs:247` · **Covers:** REQ-CI-008 (its Tests line also names `CI-TST-008`, which no block carries)
 
 Every workflow job that uses npm runs `npm ci` and none runs `npm install`; `package-lock.json` exists and is not git-ignored. And (L3/L4) `vscode-extension-tester` and the two Stryker packages are absent from the root manifest and present in `tools/dev-env/package.json`, whose lockfile is committed; `install:dev` is `npm --prefix tools/dev-env ci`; the tier-3 job runs it between `npm ci` and `npm run test:ui`, the gates job runs it, and the unit and integration jobs do not.
 
@@ -504,7 +513,7 @@ Tests the comparison in `tools/perf-gate.mjs`: a measurement inside the allowanc
 <a id="ci-tst-007"></a>
 ## CI-TST-007 — mutation testing on the three modules that must not be quietly wrong
 
-**Where:** `tools/ci.test.mjs:695` · **Covers:** REQ-CI-007
+**Where:** `tools/ci.test.mjs:725` · **Covers:** REQ-CI-007
 
 Asserts `stryker.config.json` mutates the rewrite-safety guard, the patch builder and the graph layout; that the build breaks below the documented minimum; that mutation testing is a job in the workflow, that `check:mutation` runs Stryker's binary from `tools/dev-env` and that the gates job installs that environment first; and that its mutants run against the tests reaching those three modules.
 
@@ -513,21 +522,21 @@ Asserts `stryker.config.json` mutates the rewrite-safety guard, the patch builde
 <a id="ut-pkg-001"></a>
 ## UT-PKG-001 — the manifest declares what the Marketplace needs
 
-**Where:** `tools/ci.test.mjs:584` (one block, titled for `UT-PKG-001`, `UT-PKG-002` and `UT-PKG-004`; this entry covers its first five cases, `:257-280`) · **Covers:** REQ-PKG-001 (its Tests line also names `CI-PKG-001`, which no block carries)
+**Where:** `tools/ci.test.mjs:614` (one block, titled for `UT-PKG-001`, `UT-PKG-002` and `UT-PKG-004`; this entry covers its first five cases, `:257-280`) · **Covers:** REQ-PKG-001 (its Tests line also names `CI-PKG-001`, which no block carries)
 
 Manifest checks on the real `package.json`: fifteen required fields are defined (name, displayName, description, version, publisher, main, categories, icon, repository, license, keywords, activationEvents, contributes, capabilities, extensionKind); `engines.vscode` is a caret version; the version is valid semver and the publisher matches the required pattern; the SCM Providers category is present; at most thirty keywords. The gate that runs `vsce` is `tools/check-package.mjs`.
 
 <a id="ut-pkg-002"></a>
 ## UT-PKG-002 — no SVG assets
 
-**Where:** `tools/ci.test.mjs:584` (the `UT-PKG-001 / UT-PKG-002 / UT-PKG-004` block) · **Covers:** REQ-PKG-002 (its Tests line also names `CI-PKG-002`, which no block carries)
+**Where:** `tools/ci.test.mjs:614` (the `UT-PKG-001 / UT-PKG-002 / UT-PKG-004` block) · **Covers:** REQ-PKG-002 (its Tests line also names `CI-PKG-002`, which no block carries)
 
 The icon is a PNG (checked by its signature bytes, and at least 128 pixels each way), and neither `README.md` nor `CHANGELOG.md` references an SVG.
 
 <a id="ut-pkg-004"></a>
 ## UT-PKG-004 — LICENSE, README and CHANGELOG ship
 
-**Where:** `tools/ci.test.mjs:584`, `:323` (inside the `UT-PKG-001` block) · **Covers:** REQ-PKG-004 (its Tests line also names `CI-PKG-004`, which no block carries)
+**Where:** `tools/ci.test.mjs:614`, `:323` (inside the `UT-PKG-001` block) · **Covers:** REQ-PKG-004 (its Tests line also names `CI-PKG-004`, which no block carries)
 
 The file-list snapshot (`tests/vsix-files.snapshot`) contains LICENSE, README and CHANGELOG, the bundle (`out/extension.js`) and the icon, and nothing from `src/` or `tools/`.
 
@@ -536,7 +545,7 @@ The notices writer (`tools/notices.mjs`) adds the licence of every third-party f
 <a id="ut-pkg-005"></a>
 ## UT-PKG-005 — no star activation
 
-**Where:** `tools/ci.test.mjs:675` · **Covers:** REQ-PKG-005, REQ-ARC-040 (REQ-PKG-005's Tests line also names `CI-PKG-005`, which no block carries)
+**Where:** `tools/ci.test.mjs:705` · **Covers:** REQ-PKG-005, REQ-ARC-040 (REQ-PKG-005's Tests line also names `CI-PKG-005`, which no block carries)
 
 The manifest declares no `"*"` activation event, the `gates` job packages through `npm run check:package`, and no workflow passes `--allow-star-activation`. This is the only unit-level assertion for REQ-ARC-040 (lazy activation); the host-level `IT-ARC-040` is not implemented.
 

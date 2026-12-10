@@ -8,7 +8,7 @@
 import { RangeSetBuilder, StateEffect, StateField, type Range, type Text } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 import type { Chunk } from '../core/diff/align';
-import { blockRanges, gapClass, lineClass, mergeKind } from '../core/diff/kinds';
+import { blockMarks, classNames, edgeClass, gapClass, mergeKind, sideClass } from '../core/diff/kinds';
 import type { Side } from '../core/conflicts/merge3';
 import type { MergePageData } from '../core/conflicts/merge-page';
 import { boxes, type Box, type mergeModel } from './merge-state';
@@ -88,8 +88,9 @@ export const touches = (from: number, to: number, [first, end]: readonly [number
   from <= end && Math.max(to, from + 1) > first;
 
 /**
- * A line class on each line of `lines` by kind against the merged text (REQ-DIF-105): `tw-conflict` inside
- * an open conflict, else added, changed, or the insertion line where the merged text has lines the side lacks.
+ * A line class on each line of `lines` by kind against the merged text (REQ-DIF-105, REQ-DIF-123): `tw-conflict` inside
+ * an open conflict, else added, changed (in the inserted colour, as the diff's newer side), or the insertion line where
+ * the merged text has lines the side lacks; each block's first and last line named for its corners.
  */
 export function sideMarks(doc: Text, [first, end]: readonly [number, number], conflictLines: ReadonlySet<number>,
   chunks: readonly Chunk[]): Range<Decoration>[] {
@@ -102,11 +103,17 @@ export function sideMarks(doc: Text, [first, end]: readonly [number, number], co
       classes.set(below ? doc.lines - 1 : chunk.a[0], `${below ? 'tw-gap-below' : 'tw-gap-above'} ${gapClass(kind)}`);
       continue;
     }
-    for (let line = Math.max(first, chunk.a[0]); line < Math.min(end, chunk.a[1]); line++) classes.set(line, lineClass(kind));
+    const last = Math.min(chunk.a[1], doc.lines);
+    for (let line = Math.max(first, chunk.a[0]); line < Math.min(end, chunk.a[1]); line++) {
+      classes.set(line, classNames(sideClass(kind, 'b'), edgeClass(line === chunk.a[0], line === last - 1)));
+    }
   }
   const out: Range<Decoration>[] = [];
   for (let index = first; index < Math.min(end, doc.lines); index++) {
-    const className = conflictLines.has(index) ? 'tw-conflict' : classes.get(index);
+    const conflict = conflictLines.has(index)
+      ? classNames('tw-conflict', edgeClass(!conflictLines.has(index - 1), !conflictLines.has(index + 1)))
+      : undefined;
+    const className = conflict ?? classes.get(index);
     if (className) out.push(Decoration.line({ class: className }).range(doc.line(index + 1).from));
   }
   return out;
@@ -114,22 +121,26 @@ export function sideMarks(doc: Text, [first, end]: readonly [number, number], co
 
 /**
  * The characters of a changed line of `lines` that differ from the merged line it became, paired by likeness
- * (REQ-DIF-100, REQ-DIF-108), a line in no pair whole;
+ * (REQ-DIF-100, REQ-DIF-108), a line in no pair as a whole-line class (REQ-DIF-123);
  * none on the lines of `open`, an open conflict's, where the conflict colour stands alone.
  */
 export function wordMarks(doc: Text, lines: readonly [number, number], chunks: readonly Chunk[], against: readonly string[],
   open: ReadonlySet<number> = new Set()): Range<Decoration>[] {
   const out: Range<Decoration>[] = [];
+  const mark = Decoration.mark({ class: 'tw-text-inserted' });
+  const whole = Decoration.line({ class: 'tw-text-inserted' });
   for (const chunk of chunks) {
     if (chunk.kind !== 'replace' || !touches(chunk.a[0], chunk.a[1], lines)) continue;
     const own: string[] = [];
     for (let index = chunk.a[0]; index < Math.min(chunk.a[1], doc.lines); index++) own.push(doc.line(index + 1).text);
-    const ranges = blockRanges(own, against.slice(chunk.b[0], chunk.b[1])).a;
+    const marks = blockMarks(own, against.slice(chunk.b[0], chunk.b[1])).a;
     for (let offset = 0; offset < own.length; offset++) {
       const index = chunk.a[0] + offset;
       if (index < lines[0] || index >= lines[1] || open.has(index)) continue;
       const line = doc.line(index + 1);
-      for (const [from, to] of ranges[offset] ?? []) out.push(Decoration.mark({ class: 'tw-text-inserted' }).range(line.from + from, line.from + to));
+      const ranges = marks[offset] ?? [];
+      if (ranges === 'whole') out.push(whole.range(line.from));
+      else for (const [from, to] of ranges) out.push(mark.range(line.from + from, line.from + to));
     }
   }
   return out;

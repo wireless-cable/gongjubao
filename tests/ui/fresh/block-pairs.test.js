@@ -33,7 +33,8 @@ const driver = () => VSBrowser.instance.driver;
 
 /** Each column's changed lines: the line's text and the text of each mark on it, in order. */
 const MARKS = `return [...document.querySelectorAll('#side-by-side .cm-content')].map((column) => [...column.querySelectorAll('.cm-line.tw-replace')]
-  .map((line) => [line.textContent, [...line.querySelectorAll('.tw-text-removed, .tw-text-inserted')].map((mark) => mark.textContent)]));`;
+  .map((line) => [line.textContent, line.matches('.tw-text-removed, .tw-text-inserted') ? [line.textContent] // a line in no pair: marked as a whole line
+    : [...line.querySelectorAll('.tw-text-removed, .tw-text-inserted')].map((mark) => mark.textContent)]));`;
 
 describe('E2E-DIF-108 — a changed block\'s lines paired by likeness, only what changed marked', function () {
   this.timeout(180_000);
@@ -126,7 +127,7 @@ describe('E2E-DIF-108 — the merge view marks the re-indented block with a rena
     const old = OLD.split('\n').slice(2, 6);
     const read = `const want = arguments[0];
       return want.map((text) => { const line = [...document.querySelectorAll('.mg-grid .cm-line.tw-replace')].find((each) => each.textContent === text);
-        return line ? [text, [...line.querySelectorAll('.tw-text-inserted, .tw-text-removed')].map((mark) => mark.textContent)] : [text, null]; });`;
+        return line ? [text, line.matches('.tw-text-inserted, .tw-text-removed') ? [text] : [...line.querySelectorAll('.tw-text-inserted, .tw-text-removed')].map((mark) => mark.textContent)] : [text, null]; });`;
     const seen = await driver().wait(async () => {
       const now = await driver().executeScript(read, old);
       return now.every(([, marks]) => marks !== null) ? now : false;

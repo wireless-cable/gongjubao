@@ -11,7 +11,7 @@ import { findKey, pageFindWidget, type FindTarget } from './find';
 import type { FindMatch, FindRange } from '../core/diff/find';
 import { ChangeMap } from './change-map';
 import { threeWayBlocks } from '../core/diff/change-map';
-import { lineClass, gapClass } from '../core/diff/kinds';
+import { lineClass, gapClass, classNames, edgeClass } from '../core/diff/kinds';
 import { BLAME_TEXT, markNoBlame, whyTooltip } from './blame-cells';
 import { drawStrip, type StripSide } from './blame-strip';
 import type { BlameColumn } from '../core/blame/columns';
@@ -21,7 +21,7 @@ import {
 } from '../core/diff/three-way-view';
 import { lineAtY, middleLine, scrollTopFor } from '../core/diff/scroll-sync';
 import { rowsGeometry, ownScroll, placeScroll } from './column-geometry';
-import { lineSpansToPaint, requestWindow } from '../core/theme/paint';
+import { lineToPaint, requestWindow } from '../core/theme/paint';
 import { linesInView, NO_WRAP, pageWrap, sameWrap, type Wrap } from '../core/diff/word-wrap';
 import { TokenColours } from './token-colours';
 import { guardSelection } from './selection';
@@ -130,7 +130,9 @@ data.panes.forEach((pane, index) => {
   paneCells[index] = [];
   lines.forEach((text, line) => {
     const row = document.createElement('div');
-    row.className = kinds[line] ? `tw-line tw-${kinds[line]}` : 'tw-line';
+    // REQ-DIF-123: a block's first and last row carry its rounded corners.
+    const kind = kinds[line];
+    row.className = classNames('tw-line', kind && `tw-${kind}`, kind && edgeClass(kinds[line - 1] !== kind, kinds[line + 1] !== kind));
     const number = document.createElement('span');
     number.className = 'tw-no';
     number.textContent = String(line + 1);
@@ -419,7 +421,7 @@ function paintLine(pane: number, line: number, quads: unknown): void {
   if (!cell || text === undefined) return;
   const pieces: Node[] = [];
   let at = 0;
-  for (const span of lineSpansToPaint(quads, text.length, colours.colours)) {
+  for (const span of lineToPaint(quads, text.length, colours.colours)) {
     if (span.from < at) continue;
     if (span.from > at) pieces.push(document.createTextNode(text.slice(at, span.from)));
     const coloured = document.createElement('span');

@@ -10,6 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { CI_LABELS, EXPERIMENTAL_LABELS, PUBLISH_REFUSED, RELEASE_STAGES, changelogSection, releaseAssets, tierTwoSteps, releaseRecord, failingTests, releaseSummary, stepFilter, updateStep } from './release-local.mjs';
 import { previousTag } from './previous-release.mjs';
+import * as previousReleaseModule from './previous-release.mjs';
 import { readFileSync, existsSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { COPIED, writeNotices } from './notices.mjs';
@@ -448,6 +449,35 @@ describe('UT-CI-005 — release is tag-driven, one artifact', () => {
     expect(step.args).toEqual(['run', 'test:ui', '--', '--suite', 'tests/ui/worktrees-update.test.js',
       '--vsix', '/cache/releases/gongjubao-0.11.12.vsix', '--part', 'update']);
     expect(step.env.E2E_UPDATE_VSIX).toMatch(/\/dist\/gongjubao-0\.11\.13\.vsix$/);
+  });
+
+  it('takes the previous release from the public repository package.json names, every gh call with -R, the cache offline', () => {
+    const root = mkdtempSync(join(tmpdir(), 'previous-release-'));
+    try {
+      writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '1.0.2', repository: { url: 'https://github.com/wireless-cable/gongjubao.git' } }));
+      const env = { GONGJUBAO_TEST_CACHE: join(root, 'cache') };
+      const calls = [];
+      const gh = (args) => {
+        calls.push(args);
+        if (args[1] === 'list') return 'v1.0.2\nv1.0.1\nv0.11.23\n';
+        writeFileSync(join(args[args.indexOf('--dir') + 1], 'gongjubao-1.0.1.vsix'), 'vsix');
+        return '';
+      };
+      const previous = previousReleaseModule.previousRelease(root, env, gh);
+      expect(previous.tag).toBe('v1.0.1');
+      expect(previous.file).toBe(join(root, 'cache', 'releases', 'gongjubao-1.0.1.vsix'));
+      previousReleaseModule.fetchPrevious(previous, gh);
+      expect(readFileSync(previous.file, 'utf8')).toBe('vsix');
+      expect(calls.map((args) => args.slice(0, 2).join(' '))).toEqual(['release list', 'release download']);
+      for (const args of calls) expect(args.slice(args.indexOf('-R'), args.indexOf('-R') + 2)).toEqual(['-R', 'wireless-cable/gongjubao']);
+      // Offline: gh fails, the cached .vsix is the previous release; with an empty cache there is none.
+      const offline = () => { throw new Error('offline'); };
+      expect(previousReleaseModule.previousRelease(root, env, offline).tag).toBe('v1.0.1');
+      rmSync(join(root, 'cache'), { recursive: true });
+      expect(previousReleaseModule.previousRelease(root, env, offline).tag).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('releases the notes of the version it releases', () => {

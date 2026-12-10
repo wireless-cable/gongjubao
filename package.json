@@ -2,7 +2,7 @@
   "name": "gongjubao",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "publisher": "wireless-cable",
   "private": true,
   "engines": {
@@ -5338,7 +5338,8 @@
     "check:perf": "node tools/check-perf.mjs",
     "check:mutation": "node tools/dev-env/node_modules/@stryker-mutator/core/bin/stryker.js run",
     "test:shapes": "npm run build && node tools/run-shape-labels.mjs",
-    "install:dev": "npm --prefix tools/dev-env ci"
+    "install:dev": "npm --prefix tools/dev-env ci",
+    "deps": "node tools/deps.mjs"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -5349,7 +5350,7 @@
     "@types/node": "^22.20.5",
     "@types/vscode": "~1.145.0",
     "@typescript-eslint/parser": "^8.71.2",
-    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/coverage-v8": "^5.1.2",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.0.0",
@@ -5358,8 +5359,9 @@
     "js-yaml": "^5.4.1",
     "jsonc-parser": "^3.3.1",
     "mocha": "^12.0.3",
+    "semver": "^7.8.5",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.11",
+    "vitest": "^5.1.2",
     "vscode-oniguruma": "^2.0.1",
     "vscode-textmate": "^9.3.2"
   },

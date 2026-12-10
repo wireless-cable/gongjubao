@@ -139,6 +139,14 @@ The graph webview (REQ-ARC-010, REQ-ARC-033, REQ-ARC-034, REQ-CMD-012).
 
 Requirements: REQ-A11Y-001, REQ-A11Y-003, REQ-A11Y-004, REQ-A11Y-010, REQ-A11Y-011, REQ-ARC-010, REQ-ARC-031, REQ-ARC-032, REQ-ARC-033, REQ-ARC-034, REQ-BLM-034, REQ-CMD-012, REQ-DIF-042, REQ-GIT-005, REQ-LOG-003, REQ-LOG-008, REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-023, REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-040, REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053, REQ-LOG-060, REQ-LOG-061, REQ-LOG-062, REQ-LOG-063, REQ-LOG-070, REQ-LOG-080, REQ-LOG-082, REQ-LOG-092, REQ-LOG-100, REQ-LOG-105, REQ-LOG-107, REQ-LOG-108, REQ-LOG-109, REQ-LOG-110, REQ-LOG-113, REQ-LOG-114, REQ-LOG-115, REQ-LOG-116, REQ-LOG-117, REQ-LOG-119, REQ-LOG-120, REQ-LOG-122, REQ-LOG-130, REQ-LOG-131, REQ-LOG-132, REQ-LOG-134, REQ-LOG-138, REQ-NTF-013, REQ-PERF-002, REQ-TW-005, REQ-TW-033
 
+## mark-shapes.ts
+
+REQ-DIF-123: the changed-character highlights of a CodeMirror pane drawn as shapes, in a layer under the text.
+
+- `markShapes` — The layer for a page whose marks arrive by `setMarks`: drawn again after the text, the viewport or the layout changed, after new marks and after a reconfiguration, and on nothing else (a find, a scroll into view, new syntax colours leave th
+
+Requirements: REQ-DIF-123
+
 ## merge-marks.ts
 
 The merge view's decorations, out of `merge.ts` to keep it under 500 lines: the CONFLICT boxes in the merged column, and the side columns' line tints, conflict lines and word highlights.
@@ -148,10 +156,10 @@ The merge view's decorations, out of `merge.ts` to keep it under 500 lines: the 
 - `marks`
 - `viewportLines(view: EditorView): [number, number]` — The zero-based lines `[first, end)` of a view's viewport.
 - `touches` — Whether the zero-based range `[from, to)` touches `[first, end)`; an empty range counts at its line.
-- `sideMarks(doc: Text, [first, end]: readonly [number, number], conflictLines: ReadonlySet<number>, chunks: readonly Chunk[]): Range<Decoration>[]` — A line class on each line of `lines` by kind against the merged text (REQ-DIF-105): `tw-conflict` inside an open conflict, else added, changed, or the insertion line where the merged text has lines the side lacks.
-- `wordMarks(doc: Text, lines: readonly [number, number], chunks: readonly Chunk[], against: readonly string[], open: ReadonlySet<number> = new Set()): Range<Decoration>[]` — The characters of a changed line of `lines` that differ from the merged line it became, paired by likeness (REQ-DIF-100, REQ-DIF-108), a line in no pair whole; none on the lines of `open`, an open conflict's, where the conflict colour stand
+- `sideMarks(doc: Text, [first, end]: readonly [number, number], conflictLines: ReadonlySet<number>, chunks: readonly Chunk[]): Range<Decoration>[]` — A line class on each line of `lines` by kind against the merged text (REQ-DIF-105, REQ-DIF-123): `tw-conflict` inside an open conflict, else added, changed (in the inserted colour, as the diff's newer side), or the insertion line where the 
+- `wordMarks(doc: Text, lines: readonly [number, number], chunks: readonly Chunk[], against: readonly string[], open: ReadonlySet<number> = new Set()): Range<Decoration>[]` — The characters of a changed line of `lines` that differ from the merged line it became, paired by likeness (REQ-DIF-100, REQ-DIF-108), a line in no pair as a whole-line class (REQ-DIF-123); none on the lines of `open`, an open conflict's, w
 
-Requirements: REQ-DIF-100, REQ-DIF-105, REQ-DIF-108
+Requirements: REQ-DIF-100, REQ-DIF-105, REQ-DIF-108, REQ-DIF-123
 
 ## merge-state.ts
 
@@ -230,15 +238,15 @@ The side-by-side diff's line colours (REQ-DIF-071), out of `side-by-side.ts` to 
 
 - `setMarks`
 - `marks`
-- `decorationsFor(view: EditorView, side: 'a' | 'b', chunks: readonly Chunk[], other: readonly string[] = []): DecorationSet` — One side's decorations by kind (REQ-DIF-105): removed, changed or added lines, the insertion line in the kind of the lines this side lacks, and in a changed block the characters that differ from the line it became on the other side, paired 
+- `decorationsFor(doc: Text, side: 'a' | 'b', chunks: readonly Chunk[], other: readonly string[] = []): DecorationSet` — One side's decorations by kind (REQ-DIF-105, REQ-DIF-123): removed, changed or added lines, a changed line in its side's colour, each block's first and last line named for its corners, the insertion line in the kind of the lines this side l
 
-Requirements: REQ-DIF-071, REQ-DIF-100, REQ-DIF-105, REQ-DIF-108
+Requirements: REQ-DIF-071, REQ-DIF-100, REQ-DIF-105, REQ-DIF-108, REQ-DIF-123
 
 ## side-by-side.ts
 
 The side-by-side two-column comparison (REQ-DIF-070…075).
 
-Requirements: REQ-BLM-030, REQ-BLM-032, REQ-CMD-012, REQ-DIF-053, REQ-DIF-055, REQ-DIF-058, REQ-DIF-059, REQ-DIF-070, REQ-DIF-073, REQ-DIF-102, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117, REQ-DIF-118, REQ-DIF-119, REQ-DIF-121, REQ-DIF-122
+Requirements: REQ-BLM-030, REQ-BLM-032, REQ-CMD-012, REQ-DIF-053, REQ-DIF-055, REQ-DIF-058, REQ-DIF-059, REQ-DIF-070, REQ-DIF-073, REQ-DIF-102, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117, REQ-DIF-118, REQ-DIF-119, REQ-DIF-121, REQ-DIF-122, REQ-DIF-123
 
 ## switch-page.ts
 
@@ -250,7 +258,7 @@ Requirements: REQ-BRN-025, REQ-DIF-101, REQ-RVW-022
 
 The three-pane comparison (REQ-DIF-050…055).
 
-Requirements: REQ-BLM-030, REQ-BLM-031, REQ-BLM-032, REQ-DIF-050, REQ-DIF-051, REQ-DIF-052, REQ-DIF-053, REQ-DIF-055, REQ-DIF-058, REQ-DIF-059, REQ-DIF-092, REQ-DIF-102, REQ-DIF-107, REQ-DIF-110, REQ-DIF-112, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117
+Requirements: REQ-BLM-030, REQ-BLM-031, REQ-BLM-032, REQ-DIF-050, REQ-DIF-051, REQ-DIF-052, REQ-DIF-053, REQ-DIF-055, REQ-DIF-058, REQ-DIF-059, REQ-DIF-092, REQ-DIF-102, REQ-DIF-107, REQ-DIF-110, REQ-DIF-112, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117, REQ-DIF-123
 
 ## token-colours.ts
 
@@ -259,7 +267,7 @@ Syntax colours on a comparison page (REQ-DIF-058): the part both the side-by-sid
 - `interface Accepted` — One answer, checked: the lines it covers and each coloured line's raw quads.
 - `class TokenColours { accept }`
 
-Requirements: REQ-DIF-058
+Requirements: REQ-DIF-058, REQ-DIF-123
 
 ## tree-view.ts
 

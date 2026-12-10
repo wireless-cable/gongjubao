@@ -129,7 +129,19 @@ describe('UT-DIF-058 — a token colour that would not read on a highlight', () 
     expect(readableOn('not a colour', ['#000000'])).toBe('not a colour');
   });
 
-  it('writes a rule for a token only where it is under 4.5:1, for each highlight (Dark+ values)', () => {
+  it('moves a token on a diff highlight to 3:1 only, so a token that already reads at 3:1 keeps its own colour (REQ-DIF-123)', () => {
+    // Dark Modern: const #569cd6 on an added line (#383e2a) reads at 3.77:1 and stays; on added characters (#4c5a2a,
+    // 2.54:1) it moves to 3:1, not to 4.5:1 (#abceeb).
+    const modern = { 'editor-background': '#1f1f1f', 'diffEditor-insertedTextBackground': '#9ccc2c33', 'diffEditor-removedTextBackground': '#ff000033' };
+    const rules = highlightRules(['', '#cccccc', '#569cd6'], (name) => modern[name] ?? '');
+    expect(rules.some((rule) => rule.startsWith('.tw-insert .tm-2'))).toBe(false);
+    const chars = rules.find((rule) => rule.startsWith('.tw-text-inserted .tm-2'));
+    const drawn = /color: (#[0-9a-f]{6})/.exec(chars)[1];
+    expect(contrast(drawn, '#4c5a2a')).toBeGreaterThanOrEqual(3);
+    expect(contrast(drawn, '#4c5a2a')).toBeLessThan(3.3);
+  });
+
+  it('writes a rule for a token only where it is under 3:1, for each highlight (Dark+ values)', () => {
     const dark = { 'editor-background': '#1e1e1e', 'diffEditor-insertedLineBackground': '#9bb95533', 'diffEditor-removedLineBackground': '#ff000033',
       'editorGutter-modifiedBackground': '#1b81a8', 'editorGutter-addedBackground': '#487e02', 'editorGutter-deletedBackground': '#f14c4c',
       'diffEditor-insertedTextBackground': '#9ccc2c33', 'diffEditor-removedTextBackground': '#ff000033', 'mergeEditor-conflict.unhandledFocused.border': '#ffa600' };

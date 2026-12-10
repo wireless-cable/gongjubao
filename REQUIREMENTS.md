@@ -3030,9 +3030,11 @@ extension cannot host another program's window (and Wayland forbids it outright)
 > plain and the extension says why: the information message once, and the output-channel line
 > once for that theme; with a theme installed there they are coloured, and a local session
 > shows no such message.
-> **Readability:** a token colour under 4.5:1 on a diff highlight
-> (a removed, inserted, changed or conflicting line, or a changed character) is moved in lightness until it
-> reaches 4.5:1 there, its hue and saturation kept, so a comment still reads as a comment.
+> **Readability (amended by [REQ-DIF-123](docs/requirements/field-batches.md#2936-diff-blocks-are-continuous-rounded-and-in-vs-codes-diff-colours)):**
+> a token colour under 3:1 on a diff highlight (a removed, inserted, changed or conflicting line, or a changed
+> character) is moved in lightness until it reaches 3:1 there, its hue and saturation kept, so a comment still reads
+> as a comment. 3:1 is WCAG's minimum for large text and graphical objects. A token that reaches it keeps the
+> theme's own colour, as in VS Code's diff; before the amendment the target was 4.5:1.
 > **Language:** *"can you use the same sources as vscode to identify the file
 > types?"* A column's language MUST be the one VS Code gives the file: from its name and extension,
 > `files.associations`, and the grammars' first-line patterns (a shebang such as `#!/bin/bash` in a file with no
@@ -7858,6 +7860,8 @@ The count column is the scheduled load; [REQ-DEL-002](#281-rules) caps it at 20.
 | `WP-5.131` | A branch on its remote and its pull request (open one found as a commit's is, else the create page) from a Repositories row and a Log branch chip; the Commit icon counts the changes as Source Control does | EDT-058, CMT-100 | 2 |
 | `WP-5.132` | A filter removed keeps the selected commit selected and in view, loading rows to it when it is further down; the keyboard focus and the screen reader's selected row follow it | LOG-138 | 1 |
 | `WP-5.133` | Restricted Mode contacts no remote, runs no submodule's program and runs only an allow-list of reads; a git older than its line's security release is named once at start | GIT-087 | 1 |
+| `WP-5.134` | Agent tooling: a dependency report of updates, audit findings and GitHub Actions pins, read-only | TST-064 | 1 |
+| `WP-5.135` | Diff blocks continuous, rounded and in VS Code's diff colours: a changed line in its side's colour, a line in no pair coloured whole, marks the full line height, 4 px corners at a block's ends (REQ-DIF-100, 105, 108 amended) | DIF-123 | 1 |
 
 **Safety-critical in that group:** the settings writes (REQ-SET-032, REQ-SET-033), the sparse apply (REQ-GIT-083, REQ-GIT-084) and the Unshallow fetch (REQ-GIT-070) and the SHA-256 upgrade swap (REQ-GIT-056) change a user's repository; each git operation they run is proven against real repositories before it ships, in `WP-5.60` and `WP-5.61` too.
 

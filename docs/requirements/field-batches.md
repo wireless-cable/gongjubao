@@ -2694,6 +2694,30 @@ therefore keeps the published artifact clean by construction rather than by trus
 > is taken, a live one's waited for; `off` links nothing.
 > **Tests:** `UT-TST-063`
 
+> **REQ-TST-064 (SHOULD)** — A dependency report, read-only
+> **Requirement:** `npm run deps` SHOULD report, without changing a file and with read requests only: the in-range
+> updates of `npm outdated` (wanted above current) and, apart, its major updates (latest major above current
+> major); the count of `npm audit` findings by severity, and each high or critical package with its fix; and each
+> GitHub Actions pin `uses: owner/repo@<sha> # vX.Y.Z` in the workflows whose tag differs from that action's
+> latest release. `@types/vscode` MUST NOT be reported as an update above the major.minor of the minimum VS Code of
+> `engines.vscode`; such a version MUST be reported as held, with the reason. That minimum MUST be the lowest of
+> `package.json` and `companion/package.json`, and the report MUST name the manifest that sets it; when the two
+> differ, the report MUST say so as a finding. The report MUST cover the companion: "no dependencies" when it has
+> none; with dependencies, the same outdated and audit report for `companion/` from its own lockfile, or, without a
+> lockfile, a finding and no npm run there. When `gh` or the network fails, the
+> report MUST give a note for each action not checked. `@types/node` MUST be held the same way above the major of
+> the `engines.node` minimum, and a version outside the peer range of an installed package MUST be held, with the
+> package and range as the reason. When `node_modules` does not match the lockfile, the report MUST say so in one
+> line that tells to run `npm ci`, report nothing else and exit 1. Otherwise it MUST exit 0 whatever it finds;
+> `--json` gives the same data as JSON.
+> **Acceptance:** fixtures give an in-range update and a major update apart; an `@types/vscode` above the minimum
+> is held and is no update, one at or below it is an update; audit counts and the high and critical list with
+> their fixes; a SHA pin with a tag comment is read, a tag-only pin is not; a companion with no dependencies, one
+> with dependencies and no lockfile, differing engines, and the hold taken from the lower engine; an `@types/node`
+> above the `engines.node` major and a version outside a peer range are held; a `node_modules` that differs from
+> the lockfile in either direction is found, one that matches is not.
+> **Tests:** `UT-TST-064`
+
 #### 29.16.2 Staging what is selected
 
 > **REQ-DIF-049 (MUST)** — Staging is by selection, in both variants
@@ -3300,6 +3324,7 @@ Ctrl+Enter continues.
 > **Tests:** `IT-LOG-133`
 
 > **REQ-DIF-100 (SHOULD)** — The changed words stand out; the rest of a changed line is quiet
+> **Amended in part by [REQ-DIF-123](#2936-diff-blocks-are-continuous-rounded-and-in-vs-codes-diff-colours):** the changed characters take the theme's text colour over their side's line colour, as VS Code's diff; the contrast of 1.5 is no longer asked.
 > approved.
 > **Observed:** *"when a line has one word different then the whole line
 > shall be shown as modified (this is good) but the actual change shall be highlighted (more contrast,
@@ -3417,6 +3442,7 @@ Ctrl+Enter continues.
 > **Tests:** `UT-DIF-103` (lines to index text, the arrows' tooltips), `IT-DIF-103` (the host's half, the routes), `E2E-DIF-103`
 
 > **REQ-DIF-105 (SHOULD)** — Removed red, changed blue, added green, from the theme
+> **Amended in part by [REQ-DIF-123](#2936-diff-blocks-are-continuous-rounded-and-in-vs-codes-diff-colours):** in the two-column diff and the merge view a changed line takes its side's line colour (removed on the older side, inserted on the newer), not the modified colour at 22 %; the three-pane view keeps it.
 > *"when something is removed, it should be "red" as the main
 > color, for something changed, "blue?", for something added "green". these colors should also follow the
 > themes used in vscode. same is for merge view."* The designer's mockup (`docs/design/mockups/diff-colours.html`)
@@ -4111,6 +4137,7 @@ Ctrl+Enter continues.
 > **Tests:** `UT-DIF-117`, `E2E-DIF-117`
 
 > **REQ-DIF-108 (SHOULD)** — A changed block's lines are compared with the lines they became
+> **Amended in part by [REQ-DIF-123](#2936-diff-blocks-are-continuous-rounded-and-in-vs-codes-diff-colours):** the rest of a changed line takes its side's line colour, not a quiet blue, and a line in no pair is coloured as a whole line.
 > approved ("ok").
 > **Observed:** *"I have a block, first line got deleted, next 3 lanes got shifted
 > left (whitespace change), in those lines one variable is being replaced. What I expect, the whole block is shown as
@@ -4853,3 +4880,68 @@ end yet is written, redacted as one line, after 1 s without output (a prompt), a
 > a page size of 2 and the commit seven back, each way of removing the filter, one date bound included, loads it and selects it, and an author
 > filter that leaves it out selects nothing and shows no message.
 > **Tests:** `UT-LOG-138`, `IT-LOG-138`, `E2E-LOG-138`
+
+### 29.36 Diff blocks are continuous, rounded and in VS Code's diff colours
+
+> **Observed:** *"here you see a lot of lines, with background in-between. I expect the green from one line to go
+> continuously to the next green line, so I don't see the background inbetween. I also want the corners to be more
+> smooth, so a rounded corner"*, and *"I want the same colors to be used in our view and in the original vscode
+> view"*. A line in no pair of a changed block was marked by an inline mark, which paints only the font's height: a
+> stack of them showed a 3.59 px strip of the line colour between each two lines. Approved, REQ-DIF-123, with item 4.
+
+> **REQ-DIF-123 (SHOULD)** — Diff blocks continuous, rounded, in VS Code's diff colours
+> **Amends:** [REQ-DIF-105](#2918-reports-of-2026-10-28-to-2026-10-30) (in the two-column diff and the merge view
+> a changed line is no longer blue), [REQ-DIF-100](#2918-reports-of-2026-10-28-to-2026-10-30) and
+> [REQ-DIF-108](#2918-reports-of-2026-10-28-to-2026-10-30) (the strong marks are no longer laid over the
+> gutter colour at 50 %, and their contrast with the line is the theme's; the rest of a changed line takes its
+> side's line colour, not a quiet blue), and REQ-DIF-058's readability target (3:1 on a diff highlight, not 4.5:1).
+> **Observed (items 2 and 4):** *"the highlights also needs rounded corners"*; the corners are per block of colour,
+> never per line. In VS Code's own diff of the same file the brackets were yellow, pink and blue (bracket pair
+> colourization), and the tokens on changed lines were closer to the theme's own colours (*"mute them a bit more"*).
+> **Requirement:** in the two-column diff and the merge view:
+> 1. Each coloured line MUST be painted over the full height of its line. Consecutive lines of one block form one
+>    continuous area with no editor background between them. This holds for the line colour, for the strong colour
+>    of a line marked whole, and for strong marks on adjacent lines that overlap in columns.
+> 2. A block MUST have rounded corners with a 4 px radius, only at the top of its first line and the bottom of its
+>    last line. Changed-character highlights that touch from one line to the next (a line marked whole, or marks
+>    that overlap on screen) MUST be drawn as one shape: its fill the union of the highlights, with no gap; every
+>    corner of its outline rounded with 4 px, a step's outer corner inward and its inner corner outward (a fillet),
+>    so a staircase of highlights of different widths reads as one smooth area; and in high contrast one closed
+>    1 px dashed border along the whole outline, with no open edge and none where two lines meet. A highlight that
+>    touches none is rounded on all four corners. The three-pane view keeps its colours and gets the line blocks of
+>    items 1 and 2 only.
+> 3. The colours MUST be the theme's variables, as VS Code's diff editor uses them:
+>
+>    | what | older side | newer side |
+>    |---|---|---|
+>    | a line of a removed, added or changed block | `diffEditor.removedLineBackground`, fallback `removedTextBackground` | `diffEditor.insertedLineBackground`, fallback `insertedTextBackground` |
+>    | changed characters, and a line in no pair (whole line) | `diffEditor.removedTextBackground` over the line colour | `diffEditor.insertedTextBackground` over the line colour |
+>    | high contrast | 1 px dashed `diffEditor.removedTextBorder` | 1 px dashed `diffEditor.insertedTextBorder` |
+>
+>    In the merge view the side columns follow the same table, with the kinds they have today (a side against the
+>    merged text is the newer side). The 3 px bar, the bands, the insertion lines and the conflict orange are
+>    unchanged; there are no `+`/`-` signs and no gutter colour. The cursor's line highlight does not paint over a
+>    block.
+> 4. The syntax colours of the text MUST be the same as in VS Code's own editor for the same file and theme,
+>    in all three views. Brackets MUST take bracket pair colourization as the editor does: each bracket the
+>    theme's `editorBracketHighlight.foreground1` to `foreground6` by nesting level (the unset and transparent ones
+>    left out, the rest repeated), a closing bracket that closes nothing open `editorBracketHighlight.unexpectedBracket.foreground`;
+>    the language's pairs from its language configuration (`colorizedBracketPairs`, else `brackets`); brackets in
+>    comments, strings and regular expressions skipped; following `editor.bracketPairColorization.enabled` and
+>    `independentColorPoolPerBracketType`. Text no token rule colours takes `editor.foreground`, as in the editor.
+>    On a diff highlight a token is moved only as far as REQ-DIF-058's readability target, 3:1.
+> **Acceptance:** in Default Dark Modern, Default Light Modern and Default High Contrast, a two-column diff with a
+> changed block (one paired line and three lines in no pair) and an added block of three lines: between each two
+> adjacent coloured lines the gap is 0 px; the lines' computed backgrounds equal the theme's `--vscode-diffEditor-*`
+> values; the first line has a 4 px radius on its top corners, the last line on its bottom corners, and the lines
+> between have none. The `1` of `total = 1;` and the three lines in no pair under it are one shape (the step
+> where the `1` meets the line under it bent outward); the lone changed `0` on the older side is rounded on all four
+> corners. In REQ-DIF-108's case (a deleted comment over a re-indented block whose variable was renamed), in the
+> two-column diff and in the merge view: at every point along each highlight's edge, an edge no other highlight
+> continues across is the outline (filled inside, not outside) and one that another continues across is filled on
+> both sides with no outline; a corner with nothing beyond it is not filled at its tip; a step's inner corner is
+> filled just outside both highlights; every outline is a closed path. An unchanged line `console.log({ b: [1, (2)] });` draws `(`, `{`, `[`, `(` in
+> the theme's bracket colours 1, 2, 3, 1 (Dark Modern: #FFD700, #DA70D6, #179FFF), and `.` and `;` in
+> `editor.foreground`; with `independentColorPoolPerBracketType` the brackets are 1, 1, 1, 2, and with colourization
+> off they take their token colour. In Dark Modern, `const` (#569CD6) on an added line keeps its colour (3.77:1).
+> **Tests:** `UT-DIF-123`, `E2E-DIF-123`

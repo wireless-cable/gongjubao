@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { Registry, parseRawGrammar, type IGrammar, type IOnigLib, type IRawTheme } from 'vscode-textmate';
 import { loadWASM, OnigScanner, OnigString } from 'vscode-oniguruma';
 import { indexGrammars, indexGrammarSources, type ExtensionContributions, type GrammarIndex } from '../core/theme/grammars';
-import { readGrammarFile } from './extension-files';
+import { readExtensionFile, readGrammarFile } from './extension-files';
+import { colouredPairs, type BracketPair } from '../core/theme/brackets';
 import { uncolouredNotice } from '../core/theme/token-theme';
 import { localise } from '../l10n';
 
@@ -89,6 +90,33 @@ export class GrammarRegistry implements vscode.Disposable {
     if (notice) this.output.info(localise(notice));
   }
 
+  private pairs: Map<string, BracketPair[]> | undefined;
+
+  /**
+   * REQ-DIF-123: the bracket pairs a language colours, from the `configuration` file its extension contributes for it
+   * (read like a grammar file: inside the extension, size-capped); none for a language without one.
+   * ponytail: this side's extensions only, and the document's language only (an embedded language's brackets are
+   * the host language's); a remote session whose configuration files are on the client colours no bracket.
+   */
+  bracketsFor(language: string): readonly BracketPair[] {
+    this.pairs ??= new Map();
+    let pairs = this.pairs.get(language);
+    if (!pairs) {
+      pairs = [];
+      for (const { extensionPath, contributes } of GrammarRegistry.localContributions()) {
+        const languages = (contributes as { languages?: unknown } | undefined)?.languages;
+        if (!Array.isArray(languages)) continue;
+        for (const entry of languages as { id?: unknown; configuration?: unknown }[]) {
+          if (entry?.id !== language || typeof entry.configuration !== 'string') continue;
+          const text = readExtensionFile(extensionPath, join(extensionPath, entry.configuration));
+          if (text !== null) pairs = colouredPairs(text);
+        }
+      }
+      this.pairs.set(language, pairs);
+    }
+    return pairs;
+  }
+
   /** The theme the registry colours with; its colour map is what a token's colour id indexes. */
   setTheme(theme: IRawTheme): string[] {
     const registry = this.registryFor();
@@ -148,6 +176,7 @@ export class GrammarRegistry implements vscode.Disposable {
   }
 
   private forget(): void {
+    this.pairs = undefined;
     this.index = undefined;
     this.indexing = undefined;
     this.withCompanion = false;

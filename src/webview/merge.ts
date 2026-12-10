@@ -32,6 +32,7 @@ import { BlameColumns } from './blame-gutter';
 import type { MergePageData, ToWebview, FromWebview } from '../core/conflicts/merge-page';
 import { applyWrap, wrapping } from './word-wrap';
 import { marks, setMarks, sideMarks, wordMarks, viewportLines, touches, conflictBoxes } from './merge-marks';
+import { markShapes } from './mark-shapes';
 import { keepSelectAllInFields } from './select-all';
 import { WriteBusy } from './write-busy';
 import { announce } from './waiting';
@@ -136,7 +137,7 @@ function column(title: string, readOnly: boolean, extra: Extension[], text: stri
     state: EditorState.create({
       doc: text,
       extensions: [
-        blame.extension(pane), wrapping.of([]), lineNumbers(), drawSelection(), selectionTheme, highlightActiveLine(), findMarks, marks, colours.extension(pane),
+        blame.extension(pane), wrapping.of([]), lineNumbers(), markShapes(setMarks), drawSelection(), selectionTheme, highlightActiveLine(), findMarks, marks, colours.extension(pane),
         // REQ-DIF-116: read-only, yet it takes the focus, so Ctrl+A and Ctrl+C work in it.
         EditorState.readOnly.of(readOnly),
         EditorView.contentAttributes.of({ 'aria-label': title, 'aria-readonly': String(readOnly) }),

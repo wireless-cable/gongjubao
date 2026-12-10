@@ -1156,12 +1156,13 @@ describe('UT-CNF-047 — Save writes the open conflicts as markers, and the view
   // every open box is taken and Undo and Redo are never refused, (R) Save writes one block per open box on lines of
   // its own and resumes to the same text up to line breaks, (D) each open box decided gives the saved file with that
   // block resolved by hand (exactly, when the box stands on lines of its own), and at the end (U) Undo to the bottom
-  // gives the opening state and Redo to the top the last one, text and every box. Kept well under a second (the no-flaky
-  // rule: 4 000 seeds took 2.2 s unloaded and 6.4 s under load, past the 5 s timeout): 1 000 seeds, a state Undo or
-  // Redo comes back to is checked once per case, and every kind of step is asserted reached, so fewer seeds cannot
-  // quietly leave one out.
-  it('seeded random runs of edits, decisions, Undo and Redo: no lock-out, Save as decided, Undo to the opening', () => {
-    let seed = 1; // mulberry32: the same cases on every run, no clock, no timer (REQ-TST-023)
+  // gives the opening state and Redo to the top the last one, text and every box. Each test stays well under the 5 s
+  // timeout at a load several times the core count: 1 000 seeds in two tests of 500 from two start seeds (one test of
+  // 1 000 took 0.8 s with coverage and timed out under load), a state Undo or Redo comes back to is checked once per
+  // case, and every kind of step is asserted reached in each test, so fewer seeds cannot quietly leave one out. Of 11
+  // equally likely steps two are Redo (Undo when there is nothing to redo), so 500 seeds reach Redo often enough.
+  it.each([1, 2])('seeded random runs of edits, decisions, Undo and Redo: no lock-out, Save as decided, Undo to the opening (seed %i)', (first) => {
+    let seed = first; // mulberry32: the same cases on every run, no clock, no timer (REQ-TST-023)
     const rnd = (n) => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; };
     const words = ['a', 'b', 'c', '', '', 'x y'];
     const mutate = (lines) => [...(rnd(5) ? [] : [`head${rnd(3)}`]), ...lines.flatMap((line) => [[`${line}${rnd(3)}`], [`${line}${rnd(3)}`], [], [line, words[rnd(6)] + rnd(3)], ['']][rnd(10)] ?? [line]), ...(rnd(3) ? [] : [`tail${rnd(3)}`])];
@@ -1223,7 +1224,7 @@ describe('UT-CNF-047 — Save writes the open conflicts as markers, and the view
       });
     };
     let cases = 0;
-    for (let i = 0; i < 1000; i++) {
+    for (let i = 0; i < 500; i++) {
       const eol = rnd(4) ? '\n' : '\r\n';
       const text = (list) => (list.length ? list.join(eol) + (rnd(2) ? eol : '') : '');
       const base = Array.from({ length: rnd(7) }, () => words[rnd(6)]);
@@ -1241,7 +1242,7 @@ describe('UT-CNF-047 — Save writes the open conflicts as markers, and the view
       const trail = [];
       check(state, model, stages, trail);
       for (let n = 2 + rnd(7); n > 0; n--) {
-        const before = state; const op = rnd(10); const open = opens(state); const length = state.doc.length;
+        const before = state; const op = Math.min(9, rnd(11)); const open = opens(state); const length = state.doc.length;
         if (op < 5) {
           const box = open.length ? open[rnd(open.length)] : null; const mode = rnd(8);
           let [from, to] = [rnd(length + 1), 0]; to = Math.min(length, from + rnd(3));
@@ -1288,7 +1289,7 @@ describe('UT-CNF-047 — Save writes the open conflicts as markers, and the view
       if (snap(again) !== top) fail('U Redo to the top', { stages, trail, top, got: snap(again) });
     }
     expect(fails).toEqual([]);
-    expect(cases).toBeGreaterThan(650);
+    expect(cases).toBeGreaterThan(325);
     const KINDS = ['isolated', 'grouped', 'LF', 'CRLF', 'undo', 'redo', ...['ours', 'theirs'].flatMap((side) => [`decide ${side} take`, `decide ${side} deny`]),
       ...[0, 1, 2, 3, 4, 5, 6, 'anywhere'].map((mode) => `edit ${mode}`), ...Object.keys(DECISIONS).map((key) => `D ${key}`)];
     expect(KINDS.filter((kind) => (kinds[kind] ?? 0) < 20), JSON.stringify(kinds)).toEqual([]);

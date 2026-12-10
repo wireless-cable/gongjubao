@@ -7,6 +7,8 @@
  * sent at all: an absent line means "editor foreground", an absent *range* means "not yet known".
  */
 
+import { lineBrackets, MAX_BRACKETS, type BracketPair, type BracketStack } from './brackets';
+
 /** The metadata bit layout of vscode-textmate 9.3 (`EncodedTokenAttributes`, not exported). */
 export const fontStyleOf = (metadata: number): number => (metadata & 30720) >>> 11;
 export const foregroundOf = (metadata: number): number => (metadata & 16744448) >>> 15;
@@ -40,10 +42,17 @@ export interface LineTokeniser<State> {
   tokenizeLine2(line: string, state: State, timeLimit?: number): { tokens: ArrayLike<number>; ruleStack: State; stoppedEarly: boolean };
 }
 
-/** Per document: the rule state at each line's start, and each line's spans once known. */
+/**
+ * Per document: the rule state at each line's start, and each line's spans once known; with bracket colours
+ * (REQ-DIF-123) also the brackets left open at each line's start and each line's brackets.
+ */
 export interface TokenCache<State> {
   states: (State | undefined)[];
   spans: (number[] | null | undefined)[];
+  open?: (BracketStack | undefined)[];
+  brackets?: (number[] | undefined)[];
+  /** How many brackets the lines before each line hold; past `MAX_BRACKETS` the cache drops its brackets for good. */
+  found?: (number | undefined)[];
 }
 
 export interface RangeOptions {
@@ -55,6 +64,8 @@ export interface RangeOptions {
   readonly budgetMs: number;
   readonly defaultForeground: number;
   readonly now: () => number;
+  /** The language's bracket pairs to colour, and whether each pair counts its own levels; none colours no bracket. */
+  readonly brackets?: { readonly pairs: readonly BracketPair[]; readonly independent: boolean };
 }
 
 /**
@@ -80,6 +91,14 @@ export function tokenizeRange<State>(
     if (options.now() - started > options.budgetMs) return { from, to: Math.max(from, at), partial: true };
     const state = cache.states[at]!;
     const text = line(at);
+    // A plain line has no tokens to tell code from comments, so it has no brackets and carries the open ones on.
+    if (cache.open) {
+      cache.open[at] ??= null;
+      cache.open[at + 1] = cache.open[at];
+      cache.brackets![at] = [];
+      cache.found ??= [];
+      cache.found[at + 1] = cache.found[at] ??= 0;
+    }
     if (text.length > options.maxLineLength) {
       cache.spans[at] = null;
       cache.states[at + 1] = state;
@@ -101,6 +120,19 @@ export function tokenizeRange<State>(
       } else {
         cache.spans[at] = lineSpans(result.tokens, text.length, options.defaultForeground);
         cache.states[at + 1] = result.ruleStack;
+        if (cache.open && options.brackets) {
+          const found = lineBrackets(text, result.tokens, options.brackets.pairs, cache.open[at]!, options.brackets.independent);
+          cache.found![at + 1] = cache.found![at]! + found.marks.length / 3;
+          // A document of brackets past the limit is coloured without them, as long as its cache lives (REQ-DIF-123).
+          if (cache.found![at + 1]! > MAX_BRACKETS) {
+            delete cache.open;
+            delete cache.brackets;
+            delete cache.found;
+          } else {
+            cache.brackets![at] = found.marks;
+            cache.open[at + 1] = found.stack;
+          }
+        }
       }
     } catch {
       cache.spans[at] = null;
@@ -114,6 +146,9 @@ export function tokenizeRange<State>(
 export function invalidateFrom<State>(cache: TokenCache<State>, line: number): void {
   cache.spans.length = Math.min(cache.spans.length, line);
   cache.states.length = Math.min(cache.states.length, line + 1);
+  if (cache.open) cache.open.length = Math.min(cache.open.length, line + 1);
+  if (cache.brackets) cache.brackets.length = Math.min(cache.brackets.length, line);
+  if (cache.found) cache.found.length = Math.min(cache.found.length, line + 1);
 }
 
 /**

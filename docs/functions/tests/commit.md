@@ -68,7 +68,7 @@ Checks the checkbox maths on the mockup tree. A group is checked when every row 
 <a id="ut-cmt-026"></a>
 ## UT-CMT-026 — the staging entries name the effect
 
-**Where:** `tools/manifest.test.mjs:593` · **Covers:** REQ-CMT-026
+**Where:** `tools/manifest.test.mjs:586` · **Covers:** REQ-CMT-026
 
 Reads `package.nls.json` and the manifest. The titles of `gongjubao.stage` and `gongjubao.unstage` must be exactly `Stage` and `Unstage`, and no contributed command title may be the bare strings `Add to Index` or `Remove from Index`. The point is one vocabulary: the sections are called Staged and Unstaged, so the entries that move files between them use the same words.
 

@@ -35,9 +35,9 @@ Reading what installed extensions contribute — theme files, their labels, gram
 
 Oniguruma, loaded once per process: `loadWASM` refuses a second call.
 
-- `class GrammarRegistry { grammarFor, setTheme, dispose }` — The installed extensions' TextMate grammars (REQ-DIF-058): the grammar for a language id, with the languages it embeds and the grammars injected into it, from the same contributions the editor uses.
+- `class GrammarRegistry { grammarFor, bracketsFor, setTheme, dispose }` — The installed extensions' TextMate grammars (REQ-DIF-058): the grammar for a language id, with the languages it embeds and the grammars injected into it, from the same contributions the editor uses.
 
-Requirements: REQ-ARC-045, REQ-DIF-058
+Requirements: REQ-ARC-045, REQ-DIF-058, REQ-DIF-123
 
 ## icon-files.ts
 
@@ -72,4 +72,6 @@ What a view gets for a range of a document (REQ-DIF-058).
 - `siblingDocuments(uris: readonly vscode.Uri[]): Promise<vscode.TextDocument[]>` — The documents of a view's other columns, for `TokenService.tokens`'s `siblings`; one that cannot be opened is left out.
 - `class TokenService { tokens, tokensOfText, dispose }` — The tokeniser: a document's lines, coloured by its language's grammar in the active theme, a range at a time.
 
-Requirements: REQ-CNF-044, REQ-DIF-058
+Settings read: `editor`
+
+Requirements: REQ-CNF-044, REQ-DIF-058, REQ-DIF-123

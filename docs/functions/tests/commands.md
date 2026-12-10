@@ -5,7 +5,7 @@ Back to [the reference](../REFERENCE.md#commands-menus-vcs-popup-and-keybindings
 <a id="ut-cmd-001"></a>
 ## UT-CMD-001 — everything is a command
 
-**Where:** `tools/manifest.test.mjs:305` · **Covers:** REQ-CMD-001
+**Where:** `tools/manifest.test.mjs:298` · **Covers:** REQ-CMD-001
 
 Feeds small fake manifests to the command-surface checker and asserts it reports each way "everything is a command" can break: a menu entry naming an undeclared command, a declared command never registered in source, a registered command nobody declared (so the palette cannot reach it), and a command outside the `gongjubao.` namespace. A fully consistent command is accepted, which proves the checker can pass.
 
@@ -20,14 +20,14 @@ flowchart LR
 <a id="ut-cmd-002"></a>
 ## UT-CMD-002 — palette hygiene
 
-**Where:** `tools/manifest.test.mjs:365` · **Covers:** REQ-CMD-002
+**Where:** `tools/manifest.test.mjs:358` · **Covers:** REQ-CMD-002
 
 Asserts the checker rejects a command with no category and a context-menu command that has no `commandPalette` `when` clause, and that the real manifest hides `gongjubao.showThreeWay` (`when: false`), which does nothing without the path its callers pass. This is the manifest half of "no repository-specific command in the palette without a repository".
 
 <a id="ut-cmd-003"></a>
 ## UT-CMD-003 — context keys
 
-**Where:** `tools/manifest.test.mjs:393` · **Covers:** REQ-CMD-003
+**Where:** `tools/manifest.test.mjs:386` · **Covers:** REQ-CMD-003
 
 Rejects a `when` clause using a key the extension never sets (in menus, and also in keybindings and views), accepts every key the extension publishes, and asserts the published list contains the six keys the requirement demands (`hasRepository`, `repositoryCount`, `operationInProgress`, `branchProtected`, `logSelectionSize`, `hasConflicts`). A further case checks the scraped key list matches what the context-keys module exports.
 

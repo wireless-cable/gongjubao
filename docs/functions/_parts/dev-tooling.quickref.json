@@ -334,5 +334,11 @@
     "command": null,
     "access": "node tools/test-report.mjs [--results <dir>] [--html <file>] [--markdown <file>] [--title <text>]",
     "git": false
+  },
+  {
+    "action": "Report dependency updates, audit findings and GitHub Actions pins behind their latest release, for the root and the companion",
+    "command": null,
+    "access": "npm run deps [-- --json]",
+    "git": false
   }
 ]

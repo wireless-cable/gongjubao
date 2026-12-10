@@ -104,12 +104,16 @@ export function pairLines(a: readonly string[], b: readonly string[]): [number, 
   return pairs;
 }
 
+/** A line's marks in a replaced block: its changed `[from, to)` ranges, or `'whole'` for a line in no pair. */
+export type LineMarks = [number, number][] | 'whole';
+
 /**
- * REQ-DIF-108: what to mark in each line of a replaced block, `a` and `b` its lines on each side: a paired line its
- * `changedRanges` against its pair, a line in no pair all of it.
+ * REQ-DIF-108, REQ-DIF-123: what to mark in each line of a replaced block, `a` and `b` its lines on each side: a paired
+ * line its `changedRanges` against its pair, a line in no pair `'whole'`, drawn as a whole line so a run of them is
+ * one continuous area.
  */
-export function blockRanges(a: readonly string[], b: readonly string[]): { a: [number, number][][]; b: [number, number][][] } {
-  const out = { a: a.map((line): [number, number][] => line.length > 0 ? [[0, line.length]] : []), b: b.map((line): [number, number][] => line.length > 0 ? [[0, line.length]] : []) };
+export function blockMarks(a: readonly string[], b: readonly string[]): { a: LineMarks[]; b: LineMarks[] } {
+  const out = { a: a.map((): LineMarks => 'whole'), b: b.map((): LineMarks => 'whole') };
   for (const [i, j] of pairLines(a, b)) {
     const ranges = changedRanges(a[i]!, b[j]!);
     out.a[i] = ranges.a;
@@ -117,3 +121,16 @@ export function blockRanges(a: readonly string[], b: readonly string[]): { a: [n
   }
   return out;
 }
+
+/**
+ * REQ-DIF-123: a line's class on one side of the two-column diff or a merge view side, which takes VS Code's diff
+ * colours: a changed line is `tw-old` (the removed colour) on the older side `a`, `tw-new` (the inserted colour) on `b`.
+ */
+export const sideClass = (chunk: Pick<Chunk, 'kind'>, side: 'a' | 'b'): string =>
+  chunk.kind === 'replace' ? `tw-replace ${side === 'a' ? 'tw-old' : 'tw-new'}` : lineClass(chunk);
+
+/** Class names joined with spaces, the empty ones left out. */
+export const classNames = (...names: readonly (string | false | undefined)[]): string => names.filter(Boolean).join(' ');
+
+/** REQ-DIF-123: the corner classes of a block's line: `tw-first` on its first line, `tw-last` on its last. */
+export const edgeClass = (first: boolean, last: boolean): string => classNames(first && 'tw-first', last && 'tw-last');

@@ -65,24 +65,30 @@ function fromHsl(h: number, s: number, l: number): Rgba {
 export const READABLE = 4.5;
 
 /**
- * `colour` as it is when it reads at 4.5:1 on every one of
+ * The ratio a token is moved to on a diff highlight (REQ-DIF-058 as amended by REQ-DIF-123): WCAG's minimum for
+ * large text and graphical objects, so most tokens keep the theme's own colour, as in VS Code's diff.
+ */
+export const ON_HIGHLIGHT = 3;
+
+/**
+ * `colour` as it is when it reads at `target` (4.5:1 unless given) on every one of
  * `backgrounds`; otherwise its lightness moved, its hue and saturation kept (a comment still reads as a
- * comment), just far enough to reach 4.5:1 on the worst of them. Lighter on a dark background, darker on
+ * comment), just far enough to reach the target on the worst of them. Lighter on a dark background, darker on
  * a light one; where that end cannot reach it, the other end if it does better. Unparseable input comes
  * back as it was.
  */
-export function readableOn(colour: string, backgrounds: readonly string[]): string {
+export function readableOn(colour: string, backgrounds: readonly string[], target = READABLE): string {
   const token = parseColour(colour);
   const grounds = backgrounds.map(parseColour).filter((each): each is Rgba => each !== null).map((each) => over(each, [0, 0, 0, 1]));
   if (!token || grounds.length === 0) return colour;
   const flat = over(token, grounds[0] as Rgba);
   const worst = (c: Rgba) => Math.min(...grounds.map((ground) => ratio(c, ground)));
-  if (worst(flat) >= READABLE) return colour;
+  if (worst(flat) >= target) return colour;
   const [h, s, l] = toHsl(flat);
-  // The lightness, from `l` towards `end`, where the ratio first reaches 4.5 (a bisection; the ratio
+  // The lightness, from `l` towards `end`, where the ratio first reaches the target (a bisection; the ratio
   // against one background is monotonic along that path once past the background's own lightness).
-  // Aimed a little past 4.5, so the colour still reaches it once rounded to whole channels.
-  const aim = READABLE + 0.05;
+  // Aimed a little past it, so the colour still reaches it once rounded to whole channels.
+  const aim = target + 0.05;
   const towards = (end: number): Rgba => {
     let [near, far] = [l, end];
     if (worst(fromHsl(h, s, far)) < aim) return fromHsl(h, s, far);
@@ -95,7 +101,7 @@ export function readableOn(colour: string, backgrounds: readonly string[]): stri
   };
   const darkGround = grounds.reduce((sum, ground) => sum + luminance(ground), 0) / grounds.length < 0.18;
   const first = parseColour(hex(towards(darkGround ? 1 : 0))) as Rgba;
-  if (worst(first) >= READABLE) return hex(first);
+  if (worst(first) >= target) return hex(first);
   const second = parseColour(hex(towards(darkGround ? 0 : 1))) as Rgba;
   return hex(worst(second) > worst(first) ? second : first);
 }
@@ -123,31 +129,35 @@ function painted(layers: readonly string[]): string {
  */
 export function highlightBackgrounds(theme: (name: string) => string): { selectors: string[]; background: string }[] {
   const editor = theme('editor-background');
-  const replace = mixed(theme('editorGutter-modifiedBackground'), 22);
-  const line = (kind: string, background: string) => ({ selectors: [`.tw-${kind} .tm-N`], background: painted([editor, background]) });
-  // A changed character's mark nests inside or outside the token's span, or is one span with it.
-  const text = (kind: string, gutter: string, own: string) => ({
+  const either = (name: string, fallback: string) => theme(name) || theme(fallback);
+  const removed = either('diffEditor-removedLineBackground', 'diffEditor-removedTextBackground');
+  const inserted = either('diffEditor-insertedLineBackground', 'diffEditor-insertedTextBackground');
+  const line = (selectors: string[], background: string) => ({ selectors: selectors.map((each) => `${each} .tm-N`), background: painted([editor, background]) });
+  // A changed character's mark nests inside or outside the token's span, or is one span with it; a whole line in no
+  // pair is the line itself. Either way the text colour is drawn in a layer under the line, and the side's line colour
+  // lies over it (REQ-DIF-123, `mark-shapes.ts`).
+  const text = (kind: string, over: string, own: string) => ({
     selectors: [`.tw-text-${kind} .tm-N`, `.tm-N .tw-text-${kind}`, `.tw-text-${kind}.tm-N`],
-    background: painted([editor, replace, mixed(theme(gutter), 50), theme(own)]),
+    background: painted([editor, theme(own), over]),
   });
   return [
-    line('delete', theme('diffEditor-removedLineBackground')),
-    line('insert', theme('diffEditor-insertedLineBackground')),
-    line('replace', replace),
-    line('conflict', mixed(theme('mergeEditor-conflict.unhandledFocused.border'), 14)),
-    // After the lines, so a changed character's rule wins over its line's (same specificity, later).
-    text('removed', 'editorGutter-deletedBackground', 'diffEditor-removedTextBackground'),
-    text('inserted', 'editorGutter-addedBackground', 'diffEditor-insertedTextBackground'),
+    line(['.tw-delete', '.tw-old'], removed),
+    line(['.tw-insert', '.tw-new'], inserted),
+    line(['.tw-line.tw-replace'], mixed(theme('editorGutter-modifiedBackground'), 22)),
+    line(['.tw-conflict'], mixed(theme('mergeEditor-conflict.unhandledFocused.border'), 14)),
+    // After the lines, so a changed character's rule wins over its line's (same or higher specificity, later).
+    text('removed', removed, 'diffEditor-removedTextBackground'),
+    text('inserted', inserted, 'diffEditor-insertedTextBackground'),
   ];
 }
 
-/** The rules that move each token colour (`colorMap[id]`, as `--tm-<id>`) to 4.5:1 on each highlight where it is under. */
+/** The rules that move each token colour (`colorMap[id]`, as `--tm-<id>`) to `ON_HIGHLIGHT` on each highlight where it is under. */
 export function highlightRules(colorMap: readonly unknown[], theme: (name: string) => string): string[] {
   const rules: string[] = [];
   for (const { selectors, background } of highlightBackgrounds(theme)) {
     colorMap.forEach((colour, id) => {
       if (id === 0 || typeof colour !== 'string' || !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(colour)) return;
-      const readable = readableOn(colour, [background]);
+      const readable = readableOn(colour, [background], ON_HIGHLIGHT);
       if (readable !== colour) rules.push(`${selectors.map((each) => each.replaceAll('tm-N', `tm-${id}`)).join(', ')} { color: ${readable}; }`);
     });
   }
