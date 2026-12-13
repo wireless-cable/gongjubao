@@ -28,7 +28,7 @@
   "command.gongjubao.merge.acceptBoth.title": "Accept Both",
   "command.gongjubao.merge.acceptBoth.category": "GongJuBao",
   "extension.displayName": "GongJuBao — a toolkit for Git",
-  "extension.description": "A complete Git workflow for VS Code: commit graph, unified multi-repository staging, blame, and history rewriting with guards.",
+  "extension.description": "A complete Git workflow for VS Code: commit graph, unified multi-repository staging, blame, and history rewriting with guards. An optional review mode shows the exact git command for each action before it runs, to help you learn git.",
   "command.gongjubao.showGitPanel.title": "Show Git Panel",
   "command.gongjubao.showGitPanel.category": "GongJuBao",
   "command.gongjubao.showCommitView.title": "Show Commit View",

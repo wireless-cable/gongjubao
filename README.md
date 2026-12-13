@@ -1,6 +1,6 @@
 # <img src="docs/design/icons/gongjubao/outline-v1/128.png" width="48" height="48" alt=""> GongJuBao
 
-A toolkit for Git in VS Code. It has a commit graph, one staging page for all repositories, side-by-side diffs, a merge view, interactive rebase, blame and file history.
+A toolkit for Git in VS Code. It has a commit graph, one staging page for all repositories, side-by-side diffs, a merge view, interactive rebase, blame and file history. If you want to learn git, turn on the optional review mode: it shows the exact git command for each action before it runs, so you see what each button does.
 
 Documentation: [docs/SETTINGS.md](docs/SETTINGS.md) lists each setting with its default. All settings start with `gongjubao.`.
 
@@ -10,6 +10,9 @@ GongJuBao adds two places to VS Code: the **Git panel** and the **Commit view** 
 Activity Bar. It works with every git repository in the workspace, nested ones too. It runs the `git` that is
 on your computer, and it shows every git command in the Git console.
 
+- **Review mode** ([screenshot](docs/images/review.png)). Shows each git command that changes your work on a
+  page before it runs, as the line git reads. You see what each button does in git, and the command runs
+  only when you select **Continue**. It is off by default. [Learn more](#review-mode).
 - **Log with a commit graph** ([screenshot](docs/images/log.png)). One row for each commit, with lanes,
   branch and tag labels, and the details and files of the selected commit. Filter by text, branch, author,
   date, path or signature. Cherry-pick, revert, reset, create branches and tags from a commit's menu.
@@ -35,8 +38,6 @@ on your computer, and it shows every git command in the Git console.
   before each line, in a pane beside the file, or for the cursor line only.
 - **File history** ([screenshot](docs/images/history.png)). The history of a file, a folder or the selected
   lines, each revision with its diff. Open the repository as it was at a revision.
-- **Review mode** ([screenshot](docs/images/review.png)). Shows each git command that changes your work on a page before it runs. The command runs
-  only when you select **Continue**. It is off by default.
 
 In an untrusted workspace, the log, history, diff and blame work. Every command that changes the repository
 is off.
@@ -92,6 +93,14 @@ Dark theme, on a test repository.
 ### Review mode
 
 ![The review page of a commit, before it runs](docs/images/review.png)
+
+Review mode is also a way to learn git. Before a command that changes your work runs, a page shows the
+exact command line. It also says what the command does, with a link to the git documentation. Each button in
+GongJuBao is one or more git commands, so you see which ones. You can check the command, copy it with
+**Copy**, and run it yourself in a terminal later. **Continue** runs exactly the command you read, and
+nothing else. **Cancel** runs nothing. For an operation of several steps, the page shows every step.
+Turn it on with **Set Review Mode…**: the `gongjubao.reviewMode` setting is `none` (the default), `some`
+or `all`.
 
 ## Who made GongJuBao
 

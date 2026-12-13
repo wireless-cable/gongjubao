@@ -3,9 +3,9 @@
 # renumber.awk - resolve lazy heading numbers and regenerate the TOC in a Markdown file.
 #
 # Usage:
-#   gawk -f ~/renumber.awk doc.md > out.tmp && mv out.tmp doc.md   # rewrite in place
-#   gawk -f ~/renumber.awk doc.md                                  # preview on stdout
-#   gawk -v first=29 -f ~/renumber.awk part.md                     # a file holding section 29 onwards
+#   gawk -f tools/renumber.awk doc.md > out.tmp && mv out.tmp doc.md   # rewrite in place
+#   gawk -f tools/renumber.awk doc.md                                  # preview on stdout
+#   gawk -v first=29 -f tools/renumber.awk part.md                     # a file holding section 29 onwards
 #
 # Do NOT use `gawk -i inplace` with this script. The inplace extension renames its temp
 # file during ENDFILE, which gawk runs BEFORE END - and this script emits everything from

@@ -6,6 +6,13 @@ All notable changes to this extension are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-13
+
+- Documentation only, no change to the extension. The README and the extension's description name review mode
+  first: the review page shows the exact git command of each action before it runs, which helps you learn git if you
+  want it. The README screenshots show the current version.
+- Ships together with **GongJuBao Companion 1.2.2**, unchanged.
+
 ## [1.0.4] - 2026-12-13
 
 - The Changes view shows each repository with changes as a root row: its name in the repository's colour, its branch,
