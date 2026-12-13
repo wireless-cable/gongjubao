@@ -192,6 +192,18 @@
     "git": true
   },
   {
+    "action": "Show Repository Column",
+    "command": "gongjubao.logShowRepositoryColumn",
+    "access": "Right-click the Log's column header while Repository is hidden, with more than one repository; or its item in the column menu; not in the Command Palette",
+    "git": false
+  },
+  {
+    "action": "Hide Repository Column",
+    "command": "gongjubao.logHideRepositoryColumn",
+    "access": "Right-click the Log's column header while Repository shows, with more than one repository; or its item in the column menu; not in the Command Palette",
+    "git": false
+  },
+  {
     "action": "Show Author Column",
     "command": "gongjubao.logShowAuthorColumn",
     "access": "Right-click the Log's column header while Author is hidden; not in the Command Palette",

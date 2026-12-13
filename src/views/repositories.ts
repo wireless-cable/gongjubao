@@ -8,8 +8,11 @@ import {
   applyScope, describeScope, reconcileScope, scopeOf, searchList, orderByLabel,
   ALL_REPOSITORIES, type RepositoryScope,
 } from '../core/workspace/scope';
-import { BADGE_SLOTS, SLOT_COLOURS } from '../core/workspace/identity';
+import { colourRepositoryRow } from '../theme/repository-colour';
 import type { ScalarMark } from '../scalar';
+import { branchWords, rootIcon, rootStateOf, rootTracking } from '../core/changes/roots';
+import type { HeaderInfo } from '../core/conflicts/header';
+import { localise } from '../l10n';
 
 /**
  * The Repositories view in the Git container (REQ-TW-001, REQ-TW-004, REQ-TW-005).
@@ -27,6 +30,8 @@ export class RepositoriesView implements vscode.TreeDataProvider<Repository>, vs
   private readonly subscriptions: vscode.Disposable[] = [];
   /** REQ-GIT-061: whether a repository is registered with Scalar; undefined without `scalar`. */
   scalarMark: (root: string) => ScalarMark = () => undefined;
+  /** REQ-CNF-035: a repository's operation header, for the branch a rebase works on (the Changes view reads it). */
+  headerOf: (root: string) => HeaderInfo | undefined = () => undefined;
 
   /** Show again, for what the repositories' own events do not cover (Scalar's registrations). */
   refresh(): void {
@@ -59,10 +64,10 @@ export class RepositoriesView implements vscode.TreeDataProvider<Repository>, vs
     const { state, identity } = repository;
     const item = new vscode.TreeItem(identity.label, vscode.TreeItemCollapsibleState.None);
 
-    const branch = state.detached
-      ? `${state.status.branch.oid?.slice(0, 7) ?? '?'} (detached)`
-      : (state.branch ?? state.unbornBranch ?? 'no branch');
-    const tracking = state.upstream && (state.ahead || state.behind) ? `  ↓${state.behind} ↑${state.ahead}` : '';
+    // REQ-CMT-102: the branch words and *↓ ↑* a Changes root has, from one source.
+    const root = rootStateOf(state, this.headerOf(repository.root), Boolean(repository.stalled));
+    const branch = localise(branchWords(root));
+    const tracking = rootTracking(root) ? `  ${rootTracking(root)}` : '';
     const changes = state.status.entries.filter((entry) => entry.unstaged !== 'ignored').length;
     item.description = `${branch}${tracking}${changes > 0 ? `  ${changes} change${changes === 1 ? '' : 's'}` : ''}`;
     // A status that did not answer is said on the row, not left as a blank state.
@@ -86,10 +91,7 @@ export class RepositoriesView implements vscode.TreeDataProvider<Repository>, vs
       ].filter(Boolean).join('\n\n'),
     );
 
-    item.iconPath = new vscode.ThemeIcon(
-      state.operation !== 'none' || repository.stalled ? 'warning' : state.detached ? 'git-commit' : 'git-branch',
-      new vscode.ThemeColor(SLOT_COLOURS[identity.slot % BADGE_SLOTS] as string),
-    );
+    colourRepositoryRow(item, identity.slot, rootIcon(root));
     // `:scalar` registered, `:unscalar` not registered, nothing without `scalar` (REQ-GIT-060); then `:linkable`;
     // then REQ-GIT-070's `:shallow`, last, as its menu matches `/:shallow$/`.
     // REQ-EDT-058: `:linkable` when its upstream's remote is on a host whose pages are known.

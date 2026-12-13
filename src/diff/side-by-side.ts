@@ -402,7 +402,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
    * REQ-DIF-090: any two documents, as another part of VS Code compared them. A writable file on
    * the right is the editable column; everything else is read-only and no arrow writes git.
    */
-  showDocuments(left: vscode.Uri, right: vscode.Uri, title: string): Promise<boolean> {
+  showDocuments(left: vscode.Uri, right: vscode.Uri, title: string, workingRoot?: string): Promise<boolean> {
     const text = async (uri: vscode.Uri) => (await vscode.workspace.openTextDocument(uri)).getText();
     const editable = right.scheme === 'file' && vscode.workspace.fs.isWritableFileSystem('file') !== false;
     const describe = (uri: vscode.Uri) => (uri.scheme === 'file' ? vscode.workspace.asRelativePath(uri) : uri.toString(true));
@@ -419,8 +419,9 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
         { title: describe(right), detail: right.toString(true), text: b, role: editable ? 'working' : 'document' },
       ),
       workingFile: editable ? right.fsPath : null,
-      // A document the user compared, not a path a repository named: nothing to confine it to.
-      workingRoot: null,
+      // A document the user compared, not a path a repository named: nothing to confine it to, unless the caller
+      // names the repository the right-hand file is in (REQ-DIF-124), whose saves are then confined and kept.
+      workingRoot: editable && workingRoot !== undefined ? workingRoot : null,
       workingSide: editable ? 1 : null,
       index: null,
       uris: [left, right],

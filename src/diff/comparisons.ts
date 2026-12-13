@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import { lstat, realpath, stat } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { HEAD, INDEX, WORKING, isOptionLike, type Revision } from '../core/diff/revision';
 import {
   DEFAULT_LEFT, invocationOf, isWholeCommit, leftSideFor, missingTargetMessage, type Invocation,
@@ -17,6 +19,13 @@ import { registerMenuCommand } from '../log/menu-commands';
 import { repositoryRootOf } from '../core/workspace/scope';
 import { remoteChoices } from '../core/sync/remote-choices';
 import { comparisonId } from '../core/compare/stack';
+import { otherWorktrees, parseWorktrees, worktreeDescription, worktreeListArgs, type Worktree } from '../core/branches/manage';
+import { WorktreeListingError } from '../core/compare/worktree';
+import { failureNotification } from '../core/notify/notification';
+import { message } from '../core/l10n/message';
+import { present as notify } from '../notify/present';
+import type { GitConsole } from '../console/git-console';
+import { gitVersionAt } from '../branches/worktree-create';
 
 /**
  * The comparison command set (REQ-DIF-010, REQ-DIF-011).
@@ -40,6 +49,8 @@ interface Context {
    * and a repository-relative folder, absent for the repository itself; undefined when it was not handed a folder.
    */
   locateFolder: (node?: unknown) => Promise<{ root: string; folder?: string } | undefined>;
+  /** Where a failure's git output is, for its notification's Show details in console. */
+  console: GitConsole;
 }
 
 /**
@@ -258,6 +269,80 @@ export function registerComparisons(context: Context): vscode.Disposable[] {
     await diffs.openDiff({ repositoryRoot: target.root, path: target.path, left, right });
   };
 
+  const present = async (path: string) => lstat(path).then(() => true, () => false);
+  // Regular files only, symbolic links followed: a FIFO or a device would block or never end when read.
+  const isFile = async (path: string) => stat(path).then((each) => each.isFile(), () => false);
+
+  /**
+   * REQ-DIF-124: a worktree of `root`'s repository other than its own, picked by the user; undefined when there is
+   * none (said), when git cannot list them (said) or when the pick is dismissed.
+   */
+  /** A git failure as every operation reports it (REQ-NTF-002): what failed where, git's words, the console. */
+  const gitFailed = (operation: string, where: string, result: { stderr: string; exitCode: number }): void => {
+    const notification = failureNotification({ operation, repository: where, stderr: result.stderr, exitCode: result.exitCode });
+    const entry = context.console.lastEntryId;
+    if (entry !== undefined) notification.consoleEntryId = entry;
+    void notify(notification, context.console);
+  };
+
+  /**
+   * REQ-DIF-125: a worktree comparison of `root` against the worktree `label` that could not be listed, said: a
+   * side over the limit as a warning, a failing `ls-files` as a git failure. Anything else is not this, and rethrown.
+   */
+  const listingFailed = (error: unknown, root: string, label: string): void => {
+    if (!(error instanceof WorktreeListingError)) throw error;
+    const where = error.side === root ? vscode.l10n.t('this working tree') : label;
+    if ('count' in error.failure) {
+      void safeWindow.showWarningMessage(localise(message(
+        'Compare with Worktree was not started: {0} has {1} files, more than {2}. Compare a smaller folder.', where, error.failure.count, error.failure.limit)));
+      return;
+    }
+    gitFailed(vscode.l10n.t('list the files'), where, error.failure);
+  };
+
+  const pickWorktree = async (root: string, title: string): Promise<{ worktree: Worktree; label: string } | undefined> => {
+    const { git } = context.manager;
+    let listed = '';
+    const result = await git.run(worktreeListArgs(await gitVersionAt(git, root)), { cwd: root, onStdout: (chunk) => (listed += chunk) });
+    if (result.exitCode !== 0) {
+      gitFailed(vscode.l10n.t('list the worktrees'), basename(root), result);
+      return undefined;
+    }
+    const worktrees = parseWorktrees(listed);
+    const here = await realpath(root).catch(() => root);
+    const checkedOut = new Set((await Promise.all(worktrees.map(async (each) => ((await present(join(each.path, '.git'))) ? each.path : null))))
+      .filter((path): path is string => path !== null));
+    const others = otherWorktrees(worktrees, [root, here], (path) => checkedOut.has(path));
+    if (others.length === 0) {
+      void safeWindow.showInformationMessage(vscode.l10n.t('This repository has no other worktree to compare with.'));
+      return undefined;
+    }
+    const picked = await vscode.window.showQuickPick(
+      others.map((worktree) => ({ label: basename(worktree.path), description: localise(worktreeDescription(worktree, false)), detail: worktree.path, worktree })),
+      { title, placeHolder: vscode.l10n.t('Select the worktree to compare with'), matchOnDetail: true });
+    return picked ? { worktree: picked.worktree, label: picked.label } : undefined;
+  };
+
+  /**
+   * REQ-DIF-124: `path` in the worktree `picked` (read-only, left) against this one's (right). From a Compare view row
+   * (`row`, REQ-DIF-125) a side the file is not on is empty; from the command both must be there.
+   */
+  const openWorktreeFile = async (root: string, picked: { worktree: { path: string }; label: string }, path: string, row: boolean): Promise<void> => {
+    const theirs = join(picked.worktree.path, path);
+    const ours = join(root, path);
+    const [left, right] = [await isFile(theirs), await isFile(ours)];
+    const missing = !await present(join(picked.worktree.path, '.git'))
+      ? vscode.l10n.t('The worktree {0} no longer exists at {1}.', picked.label, picked.worktree.path)
+      : !left && (!row || !right) ? vscode.l10n.t('The worktree {0} has no file {1}.', picked.label, path)
+        : !right && !row ? vscode.l10n.t('This working tree has no file {0}.', path) : undefined;
+    if (missing) {
+      void safeWindow.showInformationMessage(missing);
+      return;
+    }
+    const name = path.split('/').at(-1) ?? path;
+    await diffs.openFiles({ left: left ? theirs : null, leftRoot: picked.worktree.path, root, path, right, title: `${name} (${picked.label} ↔ Local)` });
+  };
+
   return [
     // REQ-LOG-133: HEAD against a remote branch, always asked, the upstream first (preselected);
     // the repository the row belongs to, else the log's.
@@ -283,7 +368,8 @@ export function registerComparisons(context: Context): vscode.Disposable[] {
     // REQ-DIF-114: the Compare view's rows and roots, and its title bar.
     vscode.commands.registerCommand('gongjubao.openComparedFile', async (node?: unknown) => {
       const file = context.compare.fileOf(context.comparePage.rowOf(node));
-      if (file) await diffs.openDiff(file);
+      if (file?.worktree) await openWorktreeFile(file.repositoryRoot, { worktree: { path: file.worktree.path }, label: file.worktree.label }, file.path, true);
+      else if (file) await diffs.openDiff(file);
     }),
     vscode.commands.registerCommand('gongjubao.closeComparison', (node?: unknown) => {
       const id = rootOf(node);
@@ -300,8 +386,14 @@ export function registerComparisons(context: Context): vscode.Disposable[] {
     }),
     vscode.commands.registerCommand('gongjubao.compare.widen', async (node?: unknown) => {
       const id = rootOf(node);
-      if (id === undefined) return;
-      await context.compare.widen(id);
+      const comparison = id !== undefined ? context.compare.find(id) : undefined;
+      if (id === undefined || !comparison) return;
+      try {
+        await context.compare.widen(id);
+      } catch (error) {
+        listingFailed(error, comparison.root, comparison.ref);
+        return;
+      }
       await showFocused();
     }),
     vscode.commands.registerCommand('gongjubao.compare.closeAll', () => context.compare.closeAll()),
@@ -333,6 +425,39 @@ export function registerComparisons(context: Context): vscode.Disposable[] {
       if (!root) return;
       const revision = await pickRevision(context, root, 'Compare with Branch or Tag');
       if (revision) await compareAgainst('compareWithBranch', invocation, revision);
+    }),
+
+    // REQ-DIF-124: the file as it is on disk in another worktree of its repository, uncommitted changes included,
+    // against this one's working file. One file only: a working tree against a working tree has no ref to list by.
+    vscode.commands.registerCommand('gongjubao.compareWithWorktree', async (a?: unknown, b?: unknown) => {
+      const invocation = invocationOf(a, b);
+      const title = titleOf('compareWithWorktree');
+      if (isWholeCommit(invocation)) {
+        void safeWindow.showWarningMessage(localise(missingTargetMessage(title)));
+        return;
+      }
+      // REQ-DIF-125: a folder (or the repository) is a root of the Compare view against that worktree's folder.
+      const folder = invocation.kind === 'node' ? await context.locateFolder(invocation.node) : undefined;
+      const target = folder ? undefined : requireFile(context, 'compareWithWorktree', invocation);
+      const root = folder?.root ?? target?.root;
+      if (root === undefined) return;
+      const picked = await pickWorktree(root, title);
+      if (!picked) return;
+      if (target) {
+        await openWorktreeFile(root, picked, target.path, false);
+        return;
+      }
+      if (!await present(join(picked.worktree.path, '.git'))) {
+        void safeWindow.showInformationMessage(vscode.l10n.t('The worktree {0} no longer exists at {1}.', picked.label, picked.worktree.path));
+        return;
+      }
+      try {
+        await context.compare.open(root, picked.label, { ...(folder?.folder ? { folder: folder.folder } : {}), worktree: picked.worktree.path });
+      } catch (error) {
+        listingFailed(error, root, picked.label);
+        return;
+      }
+      await showFocused();
     }),
 
     vscode.commands.registerCommand('gongjubao.compareWithRevision', async (a?: unknown, b?: unknown) => {

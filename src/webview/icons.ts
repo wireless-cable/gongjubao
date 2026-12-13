@@ -181,22 +181,10 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
     });
     menu.append(item);
   }
-  menu.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      // The menu's Escape only: the page's own Escape closes the merge view.
-      event.stopPropagation();
-      menu.remove();
-      // DESIGN §7.4: focus back to the opener; a menu opened at a point has none, and stays as it was.
-      if (anchor instanceof HTMLElement) anchor.focus();
-      return;
-    }
-    // DESIGN §7.4: the Log's keys (menuStep), the focused row wholly in view.
-    const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button')];
-    const next = menuStep(event.key, buttons.indexOf(document.activeElement as HTMLButtonElement), buttons.length);
-    if (next === null) return;
-    event.preventDefault();
-    buttons[next]?.focus();
-    buttons[next]?.scrollIntoView({ block: 'nearest' });
+  menuKeys(menu, () => {
+    menu.remove();
+    // DESIGN §7.4: focus back to the opener; a menu opened at a point has none, and stays as it was.
+    if (anchor instanceof HTMLElement) anchor.focus();
   });
   // In the page first: its size is what decides where it fits.
   document.body.append(menu);
@@ -204,6 +192,26 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
   openedRelease = presentMenu(menu, rect ? { x: rect.left, y: rect.bottom } : anchor as { x: number; y: number }, undefined, rect ? anchor as HTMLElement : null);
   openedFrom = rect ? anchor as HTMLElement : null;
   (menu.querySelector('button') as HTMLButtonElement | null)?.focus();
+}
+
+/**
+ * DESIGN §7.4, every drawn menu's keys: `menuStep` over its buttons, the focused one wholly in view, and Escape runs
+ * `done`. Escape stops here: the page's own Escape clears the Log's selection or closes the merge view.
+ */
+export function menuKeys(menu: HTMLElement, done: () => void): void {
+  menu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      done();
+      return;
+    }
+    const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button')];
+    const next = menuStep(event.key, buttons.indexOf(document.activeElement as HTMLButtonElement), buttons.length);
+    if (next === null) return;
+    event.preventDefault();
+    buttons[next]?.focus();
+    buttons[next]?.scrollIntoView({ block: 'nearest' });
+  });
 }
 
 /** The button `openMenu`'s open menu came from, so a second click on it closes the menu. */

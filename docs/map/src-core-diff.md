@@ -54,7 +54,7 @@ The comparison commands, and the action ids they correspond to (REQ-DIF-010).
 
 - `COMPARISON_COMMANDS: readonly ComparisonCommand[]`
 
-Requirements: REQ-ARC-020, REQ-DIF-010, REQ-DIF-011
+Requirements: REQ-ARC-020, REQ-DIF-010, REQ-DIF-011, REQ-DIF-124
 
 ## external.ts
 

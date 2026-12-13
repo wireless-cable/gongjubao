@@ -97,7 +97,8 @@ Tags, remotes, worktrees, and operating on every root (REQ-BRN-040…041, 050…
 - `pruneArgs(remote: string): string[]`
 - `parsePruneDryRun(stdout: string): string[]` — The refs a prune would remove.
 - `interface Worktree`
-- `worktreeListArgs(): string[]`
+- `WORKTREE_LIST_Z_SINCE` — `worktree list -z`: NUL-terminated fields, so a path keeps a newline or a trailing space (git 2.36 release notes).
+- `worktreeListArgs(version: GitVersion | null = null): string[]` — The listing `parseWorktrees` reads, `-z` where git has it.
 - `parseWorktrees(porcelain: string): Worktree[]` — Read `git worktree list --porcelain`.
 - `removeWorktreeArgs(path: string, force = false): string[]`
 - `worktreeLosses(status: string, unreachableHead: string | null, keptAs?: string, nested: readonly NestedRepository[] = []): (Message | string)[]` — What deleting or pruning a worktree loses that git does not refuse over: its ignored files, which `worktree remove` deletes without a word (modified and untracked ones make it refuse), and a detached HEAD on a commit no branch or tag contai
@@ -119,10 +120,11 @@ Tags, remotes, worktrees, and operating on every root (REQ-BRN-040…041, 050…
 - `interface NestedEntry` — A repository inside a top-level one: a submodule, or a plain repository in its folder.
 - `interface WorktreeTop` — A repository no other open one contains, and the nested ones inside it.
 - `worktreeTops(repositories: readonly { readonly root: string; readonly kind: string }[]): WorktreeTop[]` — The repositories the Worktrees view lists: only those not inside another one's folder.
+- `otherWorktrees(worktrees: readonly Worktree[], here: readonly string[], checkedOut: (path: string) => boolean): Worktree[]` — The worktrees Compare with Worktree… offers (REQ-DIF-124): every one except those at a path in `here` (the repository the file is in, as the manager and the filesystem spell it).
 - `worktreeDescription(worktree: Worktree, thisWindow: boolean): Message` — A row's description: the branch (or the short hash, detached), *this window*, and its state.
 - `worktreeTooltip(worktree: Worktree, nested: readonly NestedEntry[]): Message[]` — A row's tooltip, one Markdown paragraph per message: the full path, the branch, and the nested repositories it carries.
 
-Requirements: REQ-BRN-031, REQ-BRN-033, REQ-BRN-040, REQ-BRN-041, REQ-BRN-050, REQ-BRN-051, REQ-BRN-060, REQ-BRN-062, REQ-BRN-070
+Requirements: REQ-BRN-031, REQ-BRN-033, REQ-BRN-040, REQ-BRN-041, REQ-BRN-050, REQ-BRN-051, REQ-BRN-060, REQ-BRN-062, REQ-BRN-070, REQ-DIF-124
 
 ## popup.ts
 

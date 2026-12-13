@@ -18,6 +18,7 @@ import { localise } from '../l10n';
 import { message } from '../core/l10n/message';
 import { gitReason } from '../core/git/delimited';
 import type { WorktreePage } from './worktree-page';
+import { gitVersionAt } from './worktree-create';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { resolveRepository } from '../git/operations';
 import { safeWindow } from '../notify/messages';
@@ -412,7 +413,8 @@ export class BranchManagement {
   // --- Worktrees (REQ-BRN-060…063) -----------------------------------------------------
 
   async worktreesOf(repository: Repository): Promise<Worktree[]> {
-    return parseWorktrees(await this.repositories.git.text(worktreeListArgs(), { cwd: repository.root }));
+    const { git } = this.repositories;
+    return parseWorktrees(await git.text(worktreeListArgs(await gitVersionAt(git, repository.root)), { cwd: repository.root }));
   }
 
   /** REQ-BRN-061: from a branch, to a location, with an offer to open it. */
@@ -688,7 +690,8 @@ export class BranchManagement {
     const nestedGone: { root: string; paths: string[]; keeps: { sha: string; ref: string }[] }[] = [];
     for (const nested of (await this.nestedIn(target.root)).filter((each) => each.kind === 'plain')) {
       const root = join(target.root, nested.path);
-      const records = parseWorktrees((await this.repositories.git.textOrNull(worktreeListArgs(), { cwd: root })) ?? '')
+      const { git } = this.repositories;
+      const records = parseWorktrees((await git.textOrNull(worktreeListArgs(await gitVersionAt(git, root)), { cwd: root })) ?? '')
         .filter((each) => each.prunable !== null && gone.some((worktree) => each.path !== worktree.path && isWithin(worktree.path, each.path)));
       // A detached one's commit on no branch or tag of its repository is kept there, as the outer one's.
       const keepsHere: { sha: string; ref: string }[] = [];

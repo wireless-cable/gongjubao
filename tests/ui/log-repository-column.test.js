@@ -202,8 +202,8 @@ describe('E2E-TW-005 — the Log\'s Repository column: one width, every name rea
  * @covers REQ-TW-034
  *
  * 120 rows: 50 in `app` (slot 0, charts.blue), 10 in `gongjubao-sdk` (slot 1, charts.green), 60 in `docs` (slot 3,
- * charts.orange). The Repositories view colours its icon with `SLOT_COLOURS[slot]` (UT-TW-034 checks that both read
- * the one list); here each bar's computed colour is compared with that token resolved in the page.
+ * charts.orange). The Repositories view colours its icon with `repositoryColour(slot)` (UT-CMT-103 checks that every
+ * place reads that one function); here each bar's computed colour is compared with that token resolved in the page.
  */
 describe('E2E-TW-034 — the Log names a repository once per run, with one bar, and pins the name while scrolling', function () {
   this.timeout(180_000);
@@ -360,5 +360,64 @@ describe('E2E-TW-034 — the Log names a repository once per run, with one bar, 
     assert.ok(seen.rows.find((row) => row.at === 10).cellWidth < wide - 5, `the Repository cell did not give way (the control): ${JSON.stringify(seen)}`);
     assert.ok(fits(seen, 10), `the pin stayed at the old width during the drag: ${JSON.stringify(seen)}`);
     await showRuns();
+  });
+});
+
+/**
+ * E2E-LOG-140 — the Repository column is the column menu's first checkbox with more than one repository, and
+ * `log.hiddenColumns` with `repository` hides it while the row's label keeps the repository.
+ *
+ * @covers REQ-LOG-140
+ *
+ * The page's own settings and rows as E2E-TW-005 gives them; the item's click is the host's (IT-LOG-140).
+ */
+describe('E2E-LOG-140 — Repository in the column menu, and hidden by log.hiddenColumns', function () {
+  this.timeout(120_000);
+  const menu = () => evaluate(`
+    document.querySelectorAll('.column-menu').forEach((old) => old.remove());
+    document.querySelector('#columns .col-author').click();
+    const items = [...document.querySelectorAll('.column-menu button')];
+    const seen = items.map((item) => ({ text: item.textContent, role: item.getAttribute('role'), checked: item.getAttribute('aria-checked') }));
+    document.querySelector('.column-menu')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return seen;`);
+  const send = (hidden, repositories = REPOSITORIES) => evaluate(`
+    window.postMessage({ kind: 'settings', settings: ${JSON.stringify({ ...settings(), hiddenColumns: hidden, repositories })} }, '*');
+    window.postMessage({ kind: 'graph', rows: ${JSON.stringify(ROWS)}, width: 1, more: false }, '*');`);
+  const cells = () => evaluate(`return { cells: document.querySelectorAll('.row .repository').length, header: !!document.querySelector('#columns .col-repository'),
+    label: document.querySelector('.row')?.getAttribute('aria-label') ?? '' };`);
+
+  before(async () => {
+    await ready();
+    await openGitPanel();
+    await openLogWebview();
+    await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));");
+  });
+
+  after(async () => {
+    await leaveWebview();
+    await runCommandByKeyboard('GongJuBao: Refresh Log');
+    await leaveWebview();
+  });
+
+  it('lists Repository first, ticked while shown; hidden, no column and the label still says in <name>', async () => {
+    await send([]);
+    await driver().wait(async () => (await cells()).cells >= 6, TIMEOUT, 'the Repository cells');
+    const shown = await menu();
+    assert.deepEqual(shown.slice(0, 4).map((item) => [item.text, item.role, item.checked]), [
+      ['Repository', 'menuitemcheckbox', 'true'], ['Author', 'menuitemcheckbox', 'true'],
+      ['Date', 'menuitemcheckbox', 'true'], ['Hash', 'menuitemcheckbox', 'true'],
+    ]);
+    await send(['repository']);
+    await driver().wait(async () => (await cells()).cells === 0, TIMEOUT, 'the Repository cells stayed');
+    const hidden = await cells();
+    assert.equal(hidden.header, false, 'the Repository header stayed');
+    assert.match(hidden.label, /, in app(,|$)/, JSON.stringify(hidden));
+    assert.deepEqual((await menu())[0], { text: 'Repository', role: 'menuitemcheckbox', checked: 'false' });
+  });
+
+  it('does not list Repository with one repository', async () => {
+    await send([], []);
+    await driver().wait(async () => (await cells()).cells === 0, TIMEOUT, 'a Repository cell with one repository');
+    assert.deepEqual((await menu()).map((item) => item.text).slice(0, 3), ['Author', 'Date', 'Hash']);
   });
 });

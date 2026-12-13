@@ -13,8 +13,9 @@
  *   unchooses every row. A chosen row is shaded; the focus is only the ring, so the two never look alike.
  */
 
-import { choose, keptPlace, rowContext, type FromTreePage, type RowAction, type PickMode, type ToTreePage, type TreeRow } from '../core/tree-page';
+import { choose, keptPlace, pinAt, pinParents, rowContext, type FromTreePage, type RowAction, type PickMode, type ToTreePage, type TreeRow } from '../core/tree-page';
 import { icon } from './icons';
+import { repositoryPin } from '../core/workspace/identity';
 import { liveRegion } from './waiting';
 
 interface VsCodeApi { postMessage(message: unknown): void }
@@ -32,6 +33,10 @@ export interface TreeHooks<R extends TreeRow> {
   lead?(row: R, api: TreeApi): HTMLElement[];
   /** Instead of the row's glyph (the user's file icon theme). */
   glyph?(row: R): HTMLElement | null;
+  /** Before the label (an operation header's repository). */
+  before?(row: R): HTMLElement[];
+  /** After the description (a root's *↓ ↑*). */
+  after?(row: R): HTMLElement[];
   /** After the actions (the status letter). */
   trail?(row: R): HTMLElement[];
   /** Classes and properties of the row element. */
@@ -61,6 +66,8 @@ export const themeColour = (id: string) => `var(--vscode-${id.replace(/\./g, '-'
 const ROW = 22;
 const OVERSCAN = 30;
 const WHOLE = 200;
+/** REQ-CMT-105: below 5 rows of height nothing is pinned. */
+const PIN_FROM = 5 * ROW;
 
 export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElement, hooks: TreeHooks<R> = {}): TreeApi {
   const vscode = acquireVsCodeApi();
@@ -94,6 +101,98 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
   const below = element('div', 'pad');
   for (const pad of [above, below]) pad.setAttribute('role', 'none');
 
+  /**
+   * REQ-CMT-105: the rows pinned at the top while their rows scroll (`row.pin`), outside the tree so a reader and a
+   * query of the tree's rows meet each row once. `parents[i]`: the pinnable row that holds row `i`, or -1 (`pinParents`).
+   */
+  const pins = element('div', 'pins');
+  pins.setAttribute('aria-hidden', 'true');
+  pins.hidden = true;
+  tree.after(pins);
+  let parents: number[] = [];
+  let pinKey = '';
+
+  /** What a frame reads of the layout, before it writes anything. */
+  interface Measure { top: number; height: number; width: number; box: DOMRect }
+  const measure = (): Measure => ({ top: tree.scrollTop, height: tree.clientHeight, width: tree.clientWidth, box: tree.getBoundingClientRect() });
+
+  /** The pinned rows for the scroll position: each pinnable row whose rows are at its place, moved up with its last row. */
+  function pinned(view: Measure): { index: number; y: number }[] {
+    if (parents.length === 0 || tree.hidden || view.height < PIN_FROM) return [];
+    const shown: { index: number; y: number }[] = [];
+    for (let depth = 0; ; depth++) {
+      const at = repositoryPin((index) => pinAt(rows, parents, index, depth), view.top + depth * ROW, ROW, rows.length);
+      if (!at) break;
+      const index = pinAt(rows, parents, at.index, depth)!;
+      if (depth > 0 && parents[index] !== shown[depth - 1]!.index) break;
+      shown.push({ index, y: Math.min(depth * ROW + at.offset, depth > 0 ? shown[depth - 1]!.y + ROW : 0) });
+    }
+    return shown;
+  }
+
+  /** Writes only: the pinned copies for a measured frame. */
+  function pin(view: Measure): void {
+    const shown = pinned(view);
+    pins.hidden = shown.length === 0;
+    if (shown.length === 0) {
+      pinKey = '';
+      pins.replaceChildren();
+      return;
+    }
+    pins.style.top = `${view.box.top}px`;
+    pins.style.left = `${view.box.left}px`;
+    pins.style.width = `${view.width}px`;
+    pins.style.height = `${Math.max(...shown.map(({ y }) => y + ROW))}px`;
+    const key = shown.map(({ index }) => rows[index]!.id).join('\0');
+    if (key !== pinKey) {
+      pinKey = key;
+      pins.replaceChildren(...shown.map(({ index }) => {
+        const copy = rowElement(rows[index]!);
+        copy.removeAttribute('id');
+        copy.removeAttribute('role');
+        return copy;
+      }));
+    }
+    [...pins.children].forEach((copy, at) => {
+      const { index, y } = shown[at]!;
+      (copy as HTMLElement).style.top = `${y}px`;
+      mark(copy as HTMLDivElement, rows[index]!);
+      // The focus ring is the row's in the list, never its pinned copy's.
+      copy.classList.remove('focused');
+    });
+  }
+
+  /**
+   * One frame for a scroll, a resize or a restyle: every layout read first (`measure`), then the writes (the slice in
+   * view past `WHOLE` rows, the pinned rows), so no write forces a layout before a read.
+   */
+  let queued = false;
+  function schedule(): void {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      const view = measure();
+      if (rows.length > WHOLE) {
+        const first = Math.floor(view.top / ROW);
+        const last = first + Math.ceil(view.height / ROW);
+        if ((first < start + OVERSCAN / 2 && start > 0) || (last > start + drawn.length - OVERSCAN / 2 && start + drawn.length < rows.length)) {
+          slice(view);
+          drawn.forEach((item, index) => mark(item, rows[start + index]!));
+        }
+      }
+      if (parents.length > 0 || !pins.hidden) pin(view);
+    });
+  }
+
+  /** REQ-CMT-105: how far the pinned rows above row `at` cover it, so a focused row is scrolled out from under them. */
+  const covered = (at: number): number => {
+    if (parents.length === 0 || tree.clientHeight < PIN_FROM) return 0;
+    let above = 0;
+    for (let index = parents[at] ?? -1; index >= 0; index = parents[index]!) above++;
+    return above * ROW;
+  };
+
   /** The rows again, from a rows message: the slice in view, then the focused row brought into it. */
   function draw(): void {
     tree.dataset.mode = mode;
@@ -101,16 +200,17 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
     restyle();
   }
 
-  function slice(): void {
+  function slice(view?: Pick<Measure, 'top' | 'height'>): void {
     if (rows.length <= WHOLE) {
       start = 0;
       drawn = rows.map(rowElement);
       tree.replaceChildren(...drawn);
       return;
     }
-    const first = Math.floor(tree.scrollTop / ROW);
+    const { top, height } = view ?? { top: tree.scrollTop, height: tree.clientHeight };
+    const first = Math.floor(top / ROW);
     start = Math.max(0, first - OVERSCAN);
-    const end = Math.min(rows.length, first + Math.ceil(tree.clientHeight / ROW) + 1 + OVERSCAN);
+    const end = Math.min(rows.length, first + Math.ceil(height / ROW) + 1 + OVERSCAN);
     above.style.height = `${start * ROW}px`;
     below.style.height = `${(rows.length - end) * ROW}px`;
     drawn = rows.slice(start, end).map(rowElement);
@@ -122,28 +222,16 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
     const at = indexOf(focused);
     if (at >= 0 && tree.clientHeight > 0) {
       const top = at * ROW;
-      if (top < tree.scrollTop) tree.scrollTop = top;
+      if (top < tree.scrollTop + covered(at)) tree.scrollTop = Math.max(0, top - covered(at));
       else if (top + ROW > tree.scrollTop + tree.clientHeight) tree.scrollTop = top + ROW - tree.clientHeight;
       if (at < start || at >= start + drawn.length) slice();
     }
     drawn.forEach((item, index) => mark(item, rows[start + index]!));
     tree.setAttribute('aria-activedescendant', at >= 0 && focused !== null ? domId(focused) : '');
+    schedule();
   }
 
-  let sliding = false;
-  tree.addEventListener('scroll', () => {
-    if (rows.length <= WHOLE || sliding) return;
-    sliding = true;
-    requestAnimationFrame(() => {
-      sliding = false;
-      const first = Math.floor(tree.scrollTop / ROW);
-      const last = first + Math.ceil(tree.clientHeight / ROW);
-      if ((first < start + OVERSCAN / 2 && start > 0) || (last > start + drawn.length - OVERSCAN / 2 && start + drawn.length < rows.length)) {
-        slice();
-        drawn.forEach((item, index) => mark(item, rows[start + index]!));
-      }
-    });
-  });
+  tree.addEventListener('scroll', schedule);
 
   /** What the selection and the focus set on a row's element. */
   function mark(item: HTMLDivElement, row: R): void {
@@ -192,9 +280,9 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
     }
     const label = element('span', row.highlight ? 'label highlight' : 'label', row.label);
     if (row.labelColour) label.style.color = themeColour(row.labelColour);
-    item.append(label);
+    item.append(...(hooks.before?.(row) ?? []), label);
     if (row.description) item.append(element('span', 'description', row.description));
-    item.append(element('span', 'spacer'));
+    item.append(...(hooks.after?.(row) ?? []), element('span', 'spacer'));
 
     const actions = element('span', 'actions');
     // Own keys only: the table came through JSON, so `constructor` would read Object's.
@@ -389,6 +477,8 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
     const wasSelected = focused !== null && selected.has(focused);
     const previous = rows;
     rows = message.rows;
+    parents = rows.some((row) => row.pin) ? pinParents(rows) : [];
+    pinKey = '';
     actionTable = message.actions;
     mode = message.mode;
     hooks.received?.(message);
@@ -436,6 +526,7 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
     }
   });
 
+  window.addEventListener('resize', schedule);
   post({ type: 'ready' });
   return api;
 }

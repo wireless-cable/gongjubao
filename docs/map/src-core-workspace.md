@@ -12,10 +12,11 @@ Requirements: REQ-GIT-034, REQ-GIT-035
 
 ## identity.ts
 
-Repository identity as a decoration, never a tree level (REQ-GIT-033).
+Repository identity: a short label and a stable colour per repository (REQ-GIT-033, REQ-TW-005, REQ-CMT-103).
 
-- `SLOT_COLOURS` — A slot's colour: a VS Code `charts.*` theme token, the one source for the Repositories view's icon and the Log's Repository bar, so a repository has one hue in both (REQ-TW-005, REQ-TW-034).
 - `BADGE_SLOTS`
+- `repositoryColour(slot: number): string` — REQ-CMT-103: a repository's colour as a theme colour id, for the host (`new vscode.ThemeColor(…)`).
+- `repositoryColourVar(slot: number): string` — REQ-CMT-103: the same colour as a CSS value for a webview.
 - `interface RepositoryIdentity`
 - `deriveIdentities(roots: readonly string[]): RepositoryIdentity[]` — Derive a label per repository, lengthening it only as far as needed to disambiguate.
 - `hashPath(path: string): number` — FNV-1a, 32-bit.
@@ -24,7 +25,7 @@ Repository identity as a decoration, never a tree level (REQ-GIT-033).
 - `continuesRun(rootAt: (index: number) => unknown, index: number): boolean` — REQ-TW-034: whether row `index` is in the same repository as the row above it, so it does not repeat the name.
 - `repositoryPin(rootAt: (index: number) => unknown, scrollTop: number, rowHeight: number, rowCount: number): { index: number; offset: number } | undefined` — REQ-TW-034: the repository name pinned at the top of a scrolled list, or `undefined` when the top row's run shows its own name (its first row starts at the top or below it).
 
-Requirements: REQ-GIT-033, REQ-TW-005, REQ-TW-034
+Requirements: REQ-CMT-103, REQ-GIT-033, REQ-TW-005, REQ-TW-034
 
 ## layout.ts
 

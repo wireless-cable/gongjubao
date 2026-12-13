@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { colourRepositoryRow } from '../theme/repository-colour';
 import { basename } from 'node:path';
 import { branchListArgs, parseBranchRefs, parseTrack, type BranchRef } from '../core/branches/popup';
 import {
@@ -305,6 +306,9 @@ export class BranchListView implements vscode.TreeDataProvider<BranchListNode>, 
         const item = new vscode.TreeItem(node.label, state.Expanded);
         item.id = `branches:${node.root}`;
         item.iconPath = new vscode.ThemeIcon('repo');
+        // REQ-CMT-103: with several repositories (the only time this row is shown), its icon and name in its colour.
+        const slot = this.repositories.all.find((each) => each.root === node.root)?.identity.slot;
+        if (slot !== undefined) colourRepositoryRow(item, slot, 'repo');
         item.tooltip = node.root;
         item.contextValue = 'branchListRepository';
         return item;

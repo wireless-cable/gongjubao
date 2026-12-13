@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { favouriteBranches, recentBranches } from '../branches/popup';
 import { branchListArgs, parseBranchRefs } from '../core/branches/popup';
-import { COLUMNS, toggleColumn, normaliseLayout, type ColumnId, type ColumnLayout } from '../core/log/columns';
+import { isHideable, toggleColumn, normaliseLayout, type ColumnLayout } from '../core/log/columns';
 import { ignoredIn } from '../blame/ignore-revs';
 import { UPSTREAMS_ARGS, parseUpstreams, incomingArgs, upstreamName, upstreamsFor, type Tracking } from '../core/log/incoming';
 import { createNonce, webviewDocument, inlineScript } from '../core/log/csp';
@@ -29,7 +29,7 @@ import {
 import {
   changedFilesArgs, rangeFilesArgs, parseNameStatus, FILE_ACTIONS, commitDiffRevisions, parentDiffArgs,
 } from '../core/log/files';
-import { isWritableSetting, isCommitHash, pageInvocation, commitHashes, sameKind, isTextFilter } from '../core/log/menu';
+import { isWritableSetting, isCommitHash, pageInvocation, commitHashes, revisionChoices, sameKind, isTextFilter } from '../core/log/menu';
 import { MAX_SELECTION } from '../core/log/selection';
 import { containedPath } from '../core/git/containment';
 import { SignatureLookup, MAX_SIGNATURE_LOOKUP, privateCodes } from '../git/signatures';
@@ -72,9 +72,11 @@ import { pageFile } from '../page-files';
 /** The page's messages whose answer depends on the loaded rows (see `receive`). */
 const STATE_READERS: ReadonlySet<string> = new Set([
   'select', 'requestDetails', 'invoke', 'openFileDiff', 'fileAction',
-  'requestContained', 'goToRevision',
+  'requestContained', 'goToRevision', 'pickRevision',
 ]);
 
+/** REQ-LOG-139: the most commits a bundle's Quick Pick lists; a longer list is cut and its placeholder says so. */
+const MAX_BUNDLE_CHOICES = 1_000;
 /** REQ-LOG-021: where the column order and widths are kept, per workspace. */
 const COLUMN_LAYOUT_KEY = 'gongjubao.log.columnLayout';
 /**
@@ -685,6 +687,17 @@ ${inlineScript(nonce, asset('webview.js'))}`);
         // commit author's text, and a revision expression in it is not to be evaluated.
         if (isCommitHash(message.revision)) await this.goToRef(message.revision);
         return;
+      case 'pickRevision': {
+        // REQ-LOG-139: *Show N more…* of a bundle's menu; only commit hashes are read, the subjects are labels.
+        const total = Array.isArray(message.revisions) ? message.revisions.length : 0;
+        const picked = await vscode.window.showQuickPick(revisionChoices(message.revisions, MAX_BUNDLE_CHOICES), {
+          placeHolder: total > MAX_BUNDLE_CHOICES
+            ? vscode.l10n.t('Select a commit to go to (first {0} of {1})', MAX_BUNDLE_CHOICES.toLocaleString(), total.toLocaleString())
+            : vscode.l10n.t('Select a commit to go to'),
+        });
+        if (picked) await this.goToRef(picked.hash);
+        return;
+      }
       case 'requestSignatures':
         // REQ-ARC-031: a restored older page may send anything; only hashes are read.
         await this.lookUpSignatures(commitHashes(message.hashes, MAX_SIGNATURE_LOOKUP));
@@ -844,8 +857,8 @@ ${inlineScript(nonce, asset('webview.js'))}`);
         // REQ-LOG-020: one column at a time, through `toggleColumn`, which never hides Subject
         // and drops anything that is not a column. Written where the user's value lives, so a
         // workspace that set its own is not overruled by a global write it would then ignore.
-        if (!(COLUMNS as readonly string[]).includes(message.column)) return;
-        const hidden = toggleColumn(read<string[]>('log.hiddenColumns') ?? [], message.column as ColumnId);
+        if (!isHideable(message.column)) return;
+        const hidden = toggleColumn(read<string[]>('log.hiddenColumns') ?? [], message.column);
         const config = vscode.workspace.getConfiguration('gongjubao.log');
         const target = config.inspect('hiddenColumns')?.workspaceValue !== undefined
           ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;

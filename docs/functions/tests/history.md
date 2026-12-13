@@ -118,7 +118,7 @@ Pure checks: pin up to the cap of three; a fourth replaces the least recently us
 <a id="ut-his-024"></a>
 ## UT-HIS-024 — history is reachable from where the file is
 
-**Where:** `tools/log-details.test.mjs:597` · **Covers:** REQ-HIS-024
+**Where:** `tools/log-details.test.mjs:624` · **Covers:** REQ-HIS-024
 
 A static scan of `package.json`. Show History must be in the Explorer's Git submenu with no folder-only restriction, so it appears for files and folders. The editor's Git submenu must carry Show History and Show History for Selection, the latter only when `editorHasSelection`. The submenu's first group must be `1_history`.
 

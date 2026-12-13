@@ -52,6 +52,8 @@ and collected in section *Enforcement* as the candidate `check:design`.
   - [11.9 History tabs](#119-history-tabs)
   - [11.10 Log ref chips and columns](#1110-log-ref-chips-and-columns)
   - [11.11 Log repository names and the Long Edges toggle](#1111-log-repository-names-and-the-long-edges-toggle)
+  - [11.12 Repository roots in the Changes view (decided)](#1112-repository-roots-in-the-changes-view-decided)
+  - [11.13 Grouping lanes in the compact graph (decided)](#1113-grouping-lanes-in-the-compact-graph-decided)
 - [12. Enforcement](#12-enforcement)
 - [13. Decisions](#13-decisions)
 - [14. Inconsistency inventory](#14-inconsistency-inventory)
@@ -243,6 +245,23 @@ A row a decision settled names it (**D***n*); a codicon marked *(new)* is decide
   blame colours and `gongjubao.readOnlyBackground` are). **[script]**
 - **Never colour alone.** A state carried by colour also has a shape, weight or text (the Log's
   highlighters already do: `src/webview/graph.css:495`).
+- **Repository and branch colours** (one colour for each repository and each kind of ref,
+  everywhere). **[script]**
+  - **Repository colour:** the slot's `charts.*` colour, from one function each side: `repositoryColour(slot)`
+    gives the theme colour id (host: `new vscode.ThemeColor(…)`), `repositoryColourVar(slot)` gives
+    `var(--vscode-charts-<hue>, var(--vscode-foreground))` (webview), both in `src/core/workspace/identity.ts`.
+    No other code names a `charts.*` id for a repository or indexes `SLOT_COLOURS`. It colours, for that
+    repository only: its icon, its name where the name heads a row, a run or a column of that repository (D2),
+    and its 3 px bar. Today: the Repositories view, the Log's Repository column, the Changes roots
+    (section 11.12), and the repository rows of Branches and Worktrees with more than one repository.
+  - **Branch colour:** by kind only, never by branch or repository: the checked-out branch
+    `gitDecoration.modifiedResourceForeground`, a local branch `gitDecoration.addedResourceForeground`, a
+    remote branch `gitDecoration.untrackedResourceForeground`, a tag `gitDecoration.renamedResourceForeground`.
+    Only a Log chip (section 11.10) has a ref colour, and only `graph.css`'s `.chip[data-kind]` rules hold them.
+    A branch name in a row's text is `foreground` as a label and `descriptionForeground` as a description; the
+    checked-out branch in Branches keeps the list's highlight (REQ-BRN-085).
+  - **Not identity:** the graph's lane colours (`gongjubao.graphLane1…6`) are by lane position (REQ-A11Y-010).
+    They share hues with the repository colours, but a lane's colour never means a branch or a repository.
 
 ## 6. Typography
 
@@ -978,6 +997,16 @@ Decided:
   twistie, and fills as soon as an edit makes a file differ. Only a comparison from a ref (Compare with Current,
   Compare with Remote, the Log) still answers *Nothing differs between these versions.* with no root, and one file
   from a ref opens its diff (REQ-DIF-042's rules); the mockup's *Empty* row is superseded.
+- **Compare with Worktree…** sits directly after Compare with Branch or Tag… in the editor's and the Explorer's *Git*
+  submenus and on the Changes view's rows (the palette sorts by name). Its quick pick lists the other worktrees as the
+  Worktrees view names them (folder name; branch, or short hash and *detached*; the full path as detail). **On a file**
+  it opens the side-by-side diff directly, titled `name (<folder> ↔ Local)`: that worktree's file on disk left and
+  read-only, this one right. **On a folder, a Changes section or the repository** it opens a root like any other,
+  `<folder> ↔ Local` with the folder and count as description, the same icon, rows, letters and colours, live on the
+  same refresh. It differs from a ref's root in three ways: there is no ref, so its menu has Close and Widen to
+  Repository but no Change Ref…; both sides are working trees, so **untracked files are listed** (ignored ones are
+  not) and contents decide (A only here, D only there, M different; no renames); and a side a file is not on opens as
+  an empty read-only document. A side over 20 000 files opens no root and says so: the user narrows to a folder.
 
 The mockup's option B is drawn with native rows and names native keys; where it differs, this section holds.
 
@@ -1139,6 +1168,11 @@ Accept Ours; Drop Commit; Modify Commit.
     measured on git 2.56, a merge pull brings the old commits back and a rebase pull leaves the remote's history in
     place of the rewrite. Only a Modify or Drop gets this; an amend, a reset or a command-line rebase of a pushed
     commit keeps *Update and Retry*.
+  - *Push on a branch that is not checked out* (Log local-branch chip, Branches local row, branches popup): pushes
+    that branch with its own upstream. The review's title names it, *Push {branch} — {repo}*, as every push review
+    does. A rejection offers no *Update and Retry*, because Update pulls into the checked-out branch. Its text says
+    *"{remote} has commits {branch} does not. Check out {branch} and update it, then push again[, or force push
+    it]."*, the last clause only when *Force push anyway* is offered.
 - **Saving and resuming partial work.**
   - *The button.* While a `CONFLICT` box is left, **Save** (`save` icon, secondary, tooltip *Write the merged file
     without staging it, each open CONFLICT as markers, to go on later*) sits between Cancel and Save and Stage, so
@@ -1278,8 +1312,11 @@ keyboard focus on the toggle (shots).
   of the Subject cell. It is the first column after the lanes, also when the references are on the left. All rows
   and the header have the same width for it: the widest name and its bar, at most 8em, at most 20% of the row. It
   gives way like Author and Date, in proportion, down to the bar and about one character. Its header title is
-  *Repository*. A cell is a 3 px bar in the repository's colour (the Repositories view's colour), 5 px, then the
-  name in `descriptionForeground`, cut with an ellipsis. The bar stays at the column's x, under its title. The
+  *Repository*. A cell is a 3 px bar the row's full height in the repository's colour (the Repositories view's), 5 px,
+  then the name in `descriptionForeground`, cut with an ellipsis. A run of consecutive rows from one repository shows
+  the name on its first row only, and its bars join into one; the next repository starts with its name and colour.
+  While a run's first row is above the top, its name is pinned at the top of the list over the column, and moves up
+  with the run's last row. The bar stays at the column's x, under its title. The
   path is in the tooltip. The cell is `aria-hidden`, and the row's label says *in <name>*. With one repository,
   there is no column.
   - **Bar colour (to fix).** `charts.orange` is empty in both high contrast themes, so that repository's bar is
@@ -1316,6 +1353,200 @@ keyboard focus on the toggle (shots).
   - At 7552354b the chip showed only the ✕, and a 3em floor on the chip wrapped the toolbar
     (✕ only,
     wraps).
+
+### 11.12 Repository roots in the Changes view (decided)
+
+> **Status: decided**: **B and A**, switched in the view's `…` menu, B the default; **D2**; a root also
+> with one repository; *↓ ↑* and the count on the root; the colour bar and the pinned root in both layouts; no root
+> for a repository without changes. Then confirmed: B the default; *↓ ↑* on every copy of a root in B; the name in
+> the repository colour also in the Repositories view and the repository rows of Branches and Worktrees; the graph's
+> lane colours unchanged; the fold kept, the section counts per repository in A and over all in B, and a click on the
+> pinned root scrolling to the real root. Mockup: changes-roots.html (open with
+> `#dark/b`, `#light/a`, `#hc/b` …).
+
+Every repository that has changes is a **root row**: the repository's name in its colour, then its branch, as
+*gongjubao (main)*. File rows no longer show the repository.
+
+**The layout switch.**
+
+- **Setting** `gongjubao.changes.layout`, scope `window`: `"sections"` (B, the default) or `"repositories"` (A).
+  `gongjubao.changes.groupByRepository` is removed. No migration: its `true` is B, and B is the default.
+- **Menu.** The Changes view's `…` menu, group `1_toggles`, after *View as List* / *View as Tree*: in B
+  **Show Repositories First**, in A **Show Sections First**. One title shows at a time, as the other two toggles,
+  on the setting's value (`config.gongjubao.changes.layout`). The command writes the setting in the workspace settings when
+  they have a value for it, else in the user settings. The view keeps its selection
+  and the fold state of each root.
+- **B, sections first (default).** Level 0: the sections (Conflicts, Staged, Unstaged, Unversioned Files,
+  Ignored Files). Level 1: one root for each repository with changes in that section. Then the folders and files,
+  as today. A repository shows once in each section it has changes in. Staged keeps one band across all its rows,
+  and the line under it (REQ-CMT-091).
+- **A, repositories first.** Level 0: one root for each repository with changes. Level 1: that repository's
+  sections. Then its folders and files. The Staged band and its line are drawn in each repository.
+- **Order of roots:** the Repositories view's order (by label), in both layouts.
+- **One repository:** the root row is there too, in both layouts, so the branch is always on screen.
+- **No changes:** a repository without changes has no root. With no changes at all, the empty page is today's.
+- **Operation header** (REQ-CNF-035): in A, the first row under its repository's root, at level 1. In B, above the
+  sections as today, one for each repository in an operation; with more than one repository it starts with the
+  repository's name in its colour, and it has the repository's bar.
+- **View as List:** the roots stay; the files under a root are flat, the folder as their description.
+
+**The root row.**
+
+From left to right, in the 22 px row:
+
+| Part | Content | Colour |
+|---|---|---|
+| Bar | 3 px, the row's full height, at x = 0 | the repository colour |
+| Twistie | open or closed | as every row |
+| Icon | `git-branch`; `git-commit` on a detached HEAD; `warning` during a merge, rebase, cherry-pick or revert (the Repositories view's icons) | the repository colour |
+| Name | the repository's label (`deriveIdentities`), weight normal | the repository colour (D2) |
+| Branch | *(main)*, *(a1b2c3d, detached)*, *(main, no commits yet)*, *(rebasing release/2.4)*, with its parentheses, 4 px after the name | `descriptionForeground` |
+| Ahead, behind | *↓1 ↑2*, only with an upstream and only the numbers that are not 0, 4 px after the branch | `descriptionForeground` |
+| Row actions | on hover and keyboard focus only, before the count | as every row |
+| Count | at the right end, in the status letter's column | `descriptionForeground` |
+
+- **Count.** In A, every change of the repository (counted as REQ-CMT-100). In B, the repository's changes in
+  that section.
+- **Ahead, behind in B:** on every copy of the root, so a root reads the same wherever it is.
+- **Row actions and the mark.** As a section row's, for the changes under this root only: Rollback, Stash…,
+  and Stage (Unstage under Staged). In A, Stage stages all of the repository's changes. The checkbox mark is ✓
+  when every change under the root is staged and – when some are; Space stages or unstages them all.
+- **Fold.** Left and Right fold and unfold; the fold state is kept over a refresh, as a folder's. In B each copy
+  folds by itself. A closed root keeps its bar, its count and its *↓ ↑*.
+- **Tooltip.** *gongjubao — /path/to/gongjubao*, then *On main, tracking origin/main* (or *No upstream branch*,
+  *Detached at a1b2c3d*, *No commits yet*, *Rebasing release/2.4 onto main, 2 of 5*), then
+  *1 behind, 2 ahead · 5 changes*.
+- **Hover, selection, focus.** The list's own colours; the bar is drawn on top of their backgrounds. The focus
+  outline, and in high contrast the dashed hover outline, go round the whole row, bar included.
+
+**The colour bar.**
+
+- Every row of a repository has the 3 px bar at x = 0: in A, the root and every row under it; in B, the root and
+  every row under it, not the section rows. Rows next to each other in one repository have one unbroken bar.
+- The bar is drawn over the indent guides, the Staged band and the hover and selection backgrounds.
+- `aria-hidden`; the root's name says which repository.
+
+**The pinned root.**
+
+- While the first row at the top of the list is under a root, that root is pinned at the top, over the rows,
+  with the list's background, its bar, and a 1 px shadow below (`scrollbar.shadow`; in high contrast a 1 px
+  `contrastBorder` line). It moves up with the last row under it, so the next root never overlaps it
+  (`repositoryPin`, as the Log's Repository column, REQ-TW-034).
+- **B:** the section row of the top row is pinned too, above the root: at most two pinned rows. The section moves up
+  with its last row as the root does.
+- **A:** only the root is pinned. The Staged band says which section a file is in.
+- A pinned row is the row itself: clicks, hover actions, the twistie and the tooltip work on it. A click on its
+  label scrolls the list so the row is at the top. The keyboard does not stop on a pinned copy; the focus
+  outline is on the row in the list, scrolled into view.
+- Below 5 rows of height (110 px), nothing is pinned.
+
+**Narrow view.**
+
+The name takes at most half the row. The branch gives way first, down to 2em, then the name, each with an
+ellipsis. *↓ ↑*, the count and the row actions do not give way. The tooltip has the whole name and branch.
+
+**File rows.**
+
+The description keeps only the submodule pointer and a conflict's type. The repository name goes: today it shows
+twice, *workspace · workspace* in the issue (`describe()` adds it when the workspace has more than one
+repository, and `repositoryBadge` adds it again when more than one has changes, `src/views/changes.ts`). The
+tooltip keeps *Repository:*.
+
+**Screen reader.**
+
+- Root, A: *gongjubao, branch main, 1 behind, 2 ahead, 5 changes*, `aria-level` 1. Detached: *gongjubao, detached
+  at a1b2c3d, …*; an operation: *gongjubao, rebasing release/2.4, …*; no commits: *gongjubao, branch main, no
+  commits yet, …*. A closed root adds `aria-expanded="false"`, as every row.
+- Root, B: the same words with the section's count (*3 unstaged changes*), `aria-level` 2.
+- Everything under a root is one level deeper than today. The bar and the pinned copy are `aria-hidden`.
+- The switch's command names say the layout: *Show Repositories First*, *Show Sections First*.
+
+**Colour and contrast.**
+
+The repository colour is section 5's *repository identity* colour. D2 puts it on text. On VS Code 1.149's side bar
+backgrounds these slots are under 4.5:1 as text: green (4.07) and orange (2.77) and yellow (2.93) in Light
+Modern; green (4.15) and orange (2.83) in Light 2026; orange (4.19) in Dark High Contrast. Every slot passes in
+Dark Modern, Dark 2026 and Light High Contrast. Kept as decided; these slots are open for a later decision. The name is
+text, so the colour is never the only cue.
+
+**Colour consistency: what differs today, and the code to change** (section 5, *Repository and branch colours*).
+
+| Place | Repository colour today | Branch colour today | Change |
+|---|---|---|---|
+| Repositories view, `src/views/repositories.ts:91` | icon: `ThemeColor(SLOT_COLOURS[slot % BADGE_SLOTS])`; name uncoloured | branch in the description, uncoloured | use `repositoryColour(slot)`; the name in the repository colour through a `FileDecoration` colour on the row's `resourceUri`, the route REQ-BRN-085's *gone* label takes |
+| Log Repository column, `src/webview/main.ts:414` | bar: `var(--vscode-<charts>, var(--vscode-foreground))` built inline; name and pinned name in `descriptionForeground` (`graph.css` `.repository`, `#repository-pin`) | none | the bar from `repositoryColourVar(slot)`; the name and the pinned name in it too (D2) |
+| Log ref chips, `src/webview/graph.css:410-431` | none | by kind, `gitDecoration.*` | none: the one place of the ref colours |
+| Log lanes, `src/core/log/lane-colours.ts` | none | by lane position (`graphLane1…6` default to `charts.*`) | none (not identity) |
+| Branches view, `src/branches/branch-list.ts:307` | repository row: `repo` icon, no colour | current branch: `check` icon and the highlight; the rest uncoloured | repository row: icon and name in `repositoryColour(slot)` with more than one repository |
+| Worktrees view, `src/branches/worktrees.ts:124` | repository row: `repo` icon, no colour | branch in the description, uncoloured | as Branches |
+| Changes, `src/views/changes.ts:240-243` | none: the name as text on each file row, twice | none | the root row and the bar of this section, from `repositoryColourVar(slot)` |
+
+The Repositories view's icon has no fallback colour (`ThemeColor` takes none); the Log's bar has one. In VS Code
+1.149 every `charts.*` slot colour has a value in all six default themes (`charts.orange`: `#AB5A00` in Dark High
+Contrast, `#0F4A85` in Light High Contrast), so they agree there; in Light High Contrast the orange slot is a
+dark blue, close to the blue slot's `#0063d3`. `SLOT_COLOURS` then stays private to `identity.ts`.
+
+**Requirements this changes.**
+
+REQ-GIT-033 (repository identity is a decoration, never a level), REQ-GIT-038 (the repository on each row) and
+REQ-CMT-010 (`changes.groupByRepository`, off by default) say the opposite of a root level. The documentation
+agent rewrites them to this section. REQ-CNF-035 (*the first row*) gets A's place under the root.
+
+### 11.13 Grouping lanes in the compact graph (decided)
+
+Decided: **A** of the mockups in [design/225](design/225/) (1 per row, 2 fixed, 3 A, 4 A, 5 A).
+a-bundle draws it (dark,
+light, hc). The rows there are the real `layout()` and
+`CompactGraph` output for the histories of `gen-data.mjs`; only the grouping is the mockup's. B and C stay in the
+folder as the options that were not chosen.
+
+- **Where.** Only in the compact graph (`log.compactGraph` on), after `CompactGraph` has packed the row's columns
+  (section 11.4). Compact off draws as today.
+- **Threshold.** A row draws **at most 5 columns**, a constant, no setting. Let W be the row's packed column count
+  and c the node's column. W ≤ 5: no change. W > 5:
+  - c ≤ 3: columns 0 to 3 as today, every column from 4 up into the **bundle** at column 4.
+  - c ≥ 4: columns 0 to 2 as today, the node at column 3, every other column from 3 up into the bundle at
+    column 4.
+
+  The node and HEAD's first-parent chain (column 0) are never in the bundle. The map is per row: a segment's top
+  uses its row's map, its bottom the next row's. A lane goes into the bundle or comes out of it with a curve, as a
+  lane changes column today. The lanes end at 70 px (5 lanes); the graph column (REQ-LOG-114) adds the one-lane margin every graph has, so it is
+  at most 84 px.
+- **The bundle's line.** Segments of a row that land on the same pair of drawn columns are one line. One segment:
+  drawn as today, in its lane colour. n ≥ 2: one line in `descriptionForeground`, width `min(1.5 × √n, 6)` px,
+  round caps; never a lane colour, so it cannot read as one more lane. The current branch's 2.5 px rule does not
+  apply inside it (the current branch is never in it).
+- **The bundle's arrows.** The arrows of a row in one drawn column and one direction are one stack. One arrow: as
+  today. n ≥ 2: a stub of the bundle's width, 4 px long, then `min(n, 3)` arrowheads, 8 px wide and 3.5 px long,
+  3 px apart along the direction, all in `descriptionForeground`.
+- **Hover.** The pointer on the bundle's column in a row that has a bundle: the bundle's lines and arrows in that row
+  and the segments to the next row are drawn in `focusBorder`, and a tooltip says
+  *n links to <subject> grouped · click to choose one*, as the mockup's *16 links to v0.98.0 grouped*. n is the
+  distinct commits at the far ends of the bundle's arrows (the lanes in the bundle when it has no arrow);
+  `<subject>` is the commit the grouped links share at this end: the row below for upward arrows, the row above for
+  downward ones, for lines alone the parent they all lead to. *n links grouped* only when they share none, as when a
+  row's two stacks end at different commits.
+- **Click.** A click on a stack of arrows (the same hit area as an arrow today: the column, the half of the row the
+  arrows point into):
+  - one target: goes there, as an arrow's click does today;
+  - more: a drawn menu (section 7.4, `ij-menu`) at the pointer. A title line *n links to <subject> · go to* (not an item; n the distinct commits listed,
+    `<subject>` the commit the stack's links share at this end, as the mockup's *16 links to v0.98.0 · go to*), then
+    one item per target in row order, at most **8**: a dot in the lane's colour, the subject, the short hash right
+    at 70 %. With more than 8 targets, a separator and a last item *Show N more…* (N = targets − 8), which opens a
+    Quick Pick of every target (label the subject, description the short hash, the same order); Enter there goes
+    to the commit. The Quick Pick lists at most 1,000; a cut list says *first 1,000 of N* in its placeholder.
+  - Keys: the first item has the focus; `Up` / `Down` wrap, `Home` / `End`, `Enter` or `Space` choose, `Escape`
+    and `Tab` close and give the focus back to the row (`menuStep`, `presentMenu`). A click outside closes it.
+  - Choosing an item selects that commit's row and scrolls it into view, as Go To Parent / Child Commit does.
+- **Screen reader and keyboard.** The canvas stays `aria-hidden`; the bundle is not a tab stop. The row's label does
+  not change. The menu is `role="menu"` with `aria-label` *Links to <subject>*, the commit the stack's links share at this end; each item is
+  `role="menuitem"`, its name *Go to <subject>, <short hash>*; *Show N more…* is named as it reads. Go To Parent /
+  Child Commit (`Right` / `Left`) already follow each grouped link one at a time.
+- **Repository column.** With more than one repository, the column menu (a click on a header title, and the
+  header's right-click menu) lists **Repository** first, before Author, Date and Hash, as a checkbox item with the
+  same tick. `gongjubao.log.hiddenColumns` takes the value `repository`; the item toggles it as for the other
+  columns. Hidden: no Repository column; the row's label keeps *in <name>*. The same item shows it again. With one repository the item is not listed (there is no column).
+  *Reset Column Order and Widths* does not change what is hidden.
 
 ## 12. Enforcement
 
@@ -1592,6 +1823,8 @@ so they show the theme's own values. `_base.css` holds the shared components, th
 | compare-ref.html | Compare with Branch or Tag… as a file tree in the Commit side bar (section 11.6): today (one diff from a file, the Changes view's Compared section from a ref) and three options, each run from a folder in Explorer: (A) the Compared section narrowed to the folder, with Change Ref… and live refresh, (B) a Compare view of its own under Changes, present only while a comparison is open, one root per comparison (chosen), (C) the Log's changed-files pane; tree and flat lists, status letters, close, switch ref, several at once, working-tree changes, keyboard. Rendered with headless Chrome 152 and `themes.css`'s values; selection, focus, deleted/renamed decoration and tab colours are VS Code's registered defaults as remembered, not read | dark, light, hc |
 | conflict-list.html | the conflicting files and the merge editor switch (decided: A; section 11.8): today (conflicted rows in Unstaged, Accept Yours / Theirs only in the right-click menu, Abort only behind the status bar); (A) a Conflicts section at the top of Changes, the type as description, *Open in Merge View*, *Accept Yours*, *Accept Theirs* as row actions (*Keep Modified* / *Keep Deleted* for delete/modify), an operation header with Abort (chosen); (B) a Conflicts tab; the existing title-bar switch, hidden while the built-in Git is off, and the proposal. Rendered with headless Chrome 152 and `themes.css`'s values; list selection, conflict decoration, status bar and tab colours are VS Code's registered defaults as remembered, not read | dark, light, hc |
 | modify-commit.html | Drop Commit and Modify Commit (decided; section 11.8): the Rewrite group today and with *Modify Commit…*, a refused item's reason; the commit's changes staged with only Amend or Abort (Changes, the message view, the Log); Amend with unstaged changes left; a pushed commit, the warning and the force push after it; replaying and the notification; a later commit conflicting during the replay of a Modify and of a Drop; the refusals from the one guard. Rendered with headless Chrome 152 and `themes.css`'s values; the same remembered defaults, and `charts.blue` | dark, light, hc |
+| 226/changes-roots.html | repository roots with their branch in the Changes view (decided; section 11.12): (B) sections first, the default, and (A) repositories first, each with two repositories, one repository, the states (operation header, hover, collapsed, detached HEAD, a rebase, no commits yet, keyboard focus, the tooltip), scrolled with the pinned root (in B with its section), the `…` menu's switch and 220 px; D2, the colour bar. Open with `#<theme>/<b or a>`. Rendered with headless Chrome 152 and `themes.css`'s values; `charts.*` read from VS Code 1.149 (2026 themes, Dark High Contrast); highlight, untracked, selection and menu colours are registered defaults as remembered, not read | B dark, light, hc; A dark, light, hc |
+| design/225 | grouping lanes in the compact graph past 5 columns, and hiding the Repository column (section *Grouping lanes in the compact graph*, decided: A; B and C kept as the options not chosen): (A) a grey bundle, stacked arrowheads, a menu of the other ends, the column menu; (B) 5 each side of the node, a coloured cable, opened in place, the view's `…` menu; (C) a ribbon with a count badge, the node on it, all lanes on a click, *Colour Only*. Each page: 24 branches off one tag today and grouped, 6 columns, hover and click, the Repository column. Rows computed by the real `layout()` and `CompactGraph`; rendered with headless Chrome 152 and `themes.css` | A dark, light, hc; B dark, light, hc; C dark, light, hc |
 
 index.html lists every mockup with its renders, grouped by area; it works opened from disk.
 

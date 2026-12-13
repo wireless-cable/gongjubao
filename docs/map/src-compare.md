@@ -8,7 +8,7 @@ The Compare view (REQ-DIF-114, DESIGN §11.6) on the shared tree page, drawn by 
 
 - `class ComparePage { showOnly }` — The Compare view (REQ-DIF-114, DESIGN §11.6) on the shared tree page, drawn by the Changes page's rules: a file's name in its status colour and its letter at the right, D struck through, no boxes.
 
-Requirements: REQ-DIF-114
+Requirements: REQ-DIF-114, REQ-DIF-125
 
 ## comparisons.ts
 
@@ -18,4 +18,13 @@ A row of the Compare view: a comparison's root, or one of its folders and files.
 - `interface ComparedFile` — What a comparison's file opens: the ref on the left, the working tree on the right (a deleted file: empty).
 - `class Comparisons { focus, flattened, comparisons, list, open, changeRef, widen, close, closeAll, setFlatten, refresh, find, getChildren, getTreeItem, fileOf, dispose }` — The Compare view's comparisons (REQ-DIF-114, DESIGN §11.6), as a tree source the shared tree page draws: one root per comparison, newest first, its files as a tree or a list (the view's own toggle).
 
-Requirements: REQ-DIF-114
+Requirements: REQ-DIF-114, REQ-DIF-125
+
+## worktree-files.ts
+
+How many files are statted or hashed at once.
+
+- `class WorktreeHashes { get, set, keep, size }` — One comparison's content hashes, by absolute path (REQ-DIF-125).
+- `worktreeDiff(git: Git, ours: string, theirs: string, folder: string | undefined, hashes: WorktreeHashes, limit = WORKTREE_FILE_LIMIT): Promise<ChangedFile[]>` — REQ-DIF-125: what differs between `folder` (or the repository) in the worktree at `theirs` and in this one at `ours`, from both disks.
+
+Requirements: REQ-DIF-125

@@ -22,6 +22,11 @@ export interface Comparison {
   readonly listing?: readonly [string, string];
   /** Repository-relative, without a trailing slash; absent for the whole repository. */
   readonly folder?: string;
+  /**
+   * REQ-DIF-125: the left side is another worktree's working tree, at this absolute path; `ref` is then its folder
+   * name, for the label. Its files are listed from both disks, not by `git diff`.
+   */
+  readonly worktree?: string;
   /** What differs, repository-relative (`git diff --name-status -M <ref>`); untracked files are not in it. */
   readonly files: readonly ChangedFile[];
 }
@@ -29,8 +34,9 @@ export interface Comparison {
 export type Stack = readonly Comparison[];
 
 /** One comparison per repository, sides and folder: running the same again focuses it (DESIGN §11.6). */
-export const comparisonId = (comparison: Pick<Comparison, 'root' | 'ref' | 'folder' | 'right' | 'listing'>): string =>
-  JSON.stringify([comparison.root, comparison.ref, comparison.folder ?? '', ...(comparison.right !== undefined || comparison.listing ? [comparison.right ?? '', comparison.listing ?? null] : [])]);
+export const comparisonId = (comparison: Pick<Comparison, 'root' | 'ref' | 'folder' | 'right' | 'listing' | 'worktree'>): string =>
+  JSON.stringify([comparison.root, comparison.ref, comparison.folder ?? '', ...(comparison.right !== undefined || comparison.listing ? [comparison.right ?? '', comparison.listing ?? null] : []),
+    ...(comparison.worktree !== undefined ? [{ worktree: comparison.worktree }] : [])]);
 
 /**
  * The listing: tracked files only, so untracked ones are left out, renames found (`-M`), the ref

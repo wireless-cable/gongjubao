@@ -265,6 +265,6 @@ export function parseApiAnswer(host: Host, body: unknown): FoundPullRequest[] {
  * A host's title as the quick pick shows it: one line, no controls or bidirectional marks
  * (`shownText`), and no `$(` that VS Code would draw as an icon; at most 200 characters.
  */
-function shownTitle(title: string): string {
+export function shownTitle(title: string): string {
   return shownText(title.replace(/\s+/g, ' '), 200).replaceAll('$(', '$ (');
 }

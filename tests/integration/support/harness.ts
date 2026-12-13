@@ -130,7 +130,7 @@ export async function withWorkspaceSettings<T>(values: Record<string, unknown>, 
 
 /** The shape `activate` returns, declared structurally so tier 2 imports no `src/`. */
 export interface ChangeRow {
-  kind: 'section' | 'directory' | 'file' | 'action' | 'operation';
+  kind: 'section' | 'directory' | 'file' | 'action' | 'operation' | 'repository';
   id: string;
   label: string;
   path: string;

@@ -47,12 +47,13 @@ export const INLINE_ACTIONS: readonly { command: string; icon: string; offered: 
   // REQ-CMT-098: go to the source, first as VS Code's Source Control puts Open File (`inline@1`); only on
   // a file row with a working-tree file: not a deleted one (`deleted` staged, `missing` not), not a delete/modify conflict.
   { command: 'gongjubao.showLocalVersion', icon: 'go-to-file', offered: (v) => /^file\.(?!deleted|missing)\w+(\.staged|\.partial)?$/.test(v) },
-  { command: 'gongjubao.rollback', icon: 'revert', offered: (v) => /^(file\.(?!unversioned|ignored|conflicted)\w+(\.staged|\.partial)?$|(directory|section)\.(unstaged|staged(\.partial)?)$)/.test(v) },
-  { command: 'gongjubao.deleteUntracked', icon: 'trash', offered: (v) => /^(file|directory|section)\.unversioned$/.test(v) },
-  { command: 'gongjubao.stashRow', icon: 'archive', offered: (v) => /^(file\.(?!unversioned|ignored|conflicted)\w+(\.partial)?|(directory|section)\.unstaged)$/.test(v) },
+  // REQ-CMT-102: a root row offers what its section offers (`repository.unstaged`); above its sections, Rollback, Stash… and Stage (`repository.all`).
+  { command: 'gongjubao.rollback', icon: 'revert', offered: (v) => /^(file\.(?!unversioned|ignored|conflicted)\w+(\.staged|\.partial)?$|(directory|section|repository)\.(unstaged|staged(\.partial)?)$|repository\.all$)/.test(v) },
+  { command: 'gongjubao.deleteUntracked', icon: 'trash', offered: (v) => /^(file|directory|section|repository)\.unversioned$/.test(v) },
+  { command: 'gongjubao.stashRow', icon: 'archive', offered: (v) => /^(file\.(?!unversioned|ignored|conflicted)\w+(\.partial)?|(directory|section|repository)\.unstaged|repository\.all)$/.test(v) },
   // REQ-CMT-099: a Staged folder or section with a partly staged file under it stages the rest (`.staged.partial`).
-  { command: 'gongjubao.stage', icon: 'add', offered: (v) => /^(file\.(?!ignored|conflicted)\w+(\.partial)?|(directory|section)\.(unstaged|unversioned|staged\.partial))$/.test(v) },
-  { command: 'gongjubao.unstage', icon: 'remove', offered: (v) => /^(file\.\w+\.(staged|partial)|(directory|section)\.staged(\.partial)?)$/.test(v) },
+  { command: 'gongjubao.stage', icon: 'add', offered: (v) => /^(file\.(?!ignored|conflicted)\w+(\.partial)?|(directory|section|repository)\.(unstaged|unversioned|staged\.partial)|repository\.all)$/.test(v) },
+  { command: 'gongjubao.unstage', icon: 'remove', offered: (v) => /^(file\.\w+\.(staged|partial)|(directory|section|repository)\.staged(\.partial)?)$/.test(v) },
   // REQ-CNF-034: a conflict row's actions. A content conflict merges or takes a side; a
   // delete/modify (`.deletion`) has no text to merge and keeps one of the two outcomes (REQ-CNF-002).
   { command: 'gongjubao.openMergeEditor', icon: 'git-merge', offered: (v) => v === 'file.conflicted' },
@@ -94,6 +95,14 @@ export interface PageRow extends TreeRow {
   staged: boolean;
   /** REQ-CMT-091: the thin line between Staged and what follows it is drawn above this row. */
   divider: boolean;
+  /** REQ-CMT-102: a root row's repository colour slot (REQ-CMT-103), its *↓ ↑* and its count; null on other rows. */
+  slot: number | null;
+  /** REQ-CNF-035 in B: an operation header's or action row's repository name, before the label, in its colour. */
+  prefix: string | null;
+  tracking: string | null;
+  count: number | null;
+  /** REQ-CMT-105: the row stays at the top while its rows scroll (a root; in B, a section too). */
+  pin: boolean;
 }
 
 /**
@@ -188,8 +197,17 @@ export function isFromPage(value: unknown): value is FromPage {
   return typeof message === 'object' && message !== null && message.type === 'toggle' && typeof message.id === 'string' && typeof message.checked === 'boolean';
 }
 
-/** REQ-CMT-091: which rows get the line above them: the first top-level row after the Staged section. */
+/**
+ * REQ-CMT-091: which rows get the line above them: the first row after a Staged section at that section's level (the
+ * top level in B; in A, in each repository).
+ */
 export function dividers(rows: readonly { level: number; staged: boolean }[]): boolean[] {
-  return rows.map((row, index) => row.level === 1 && !row.staged
-    && rows.slice(0, index).reverse().find((before) => before.level === 1)?.staged === true);
+  // `last[level]`: whether the latest row at that level was staged, while no shallower row came after it. One pass.
+  const last: boolean[] = [];
+  return rows.map((row) => {
+    const before = last[row.level];
+    last.length = row.level + 1;
+    last[row.level] = row.staged;
+    return !row.staged && before === true;
+  });
 }

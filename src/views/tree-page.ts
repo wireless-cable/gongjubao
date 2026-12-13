@@ -4,6 +4,9 @@ import {
 } from '../core/tree-page';
 import { createNonce, inlineScript, webviewDocument } from '../core/log/csp';
 import { pageFile } from '../page-files';
+import { repositoryNames } from '../theme/repository-colour';
+
+const NO_CANCEL = new vscode.CancellationTokenSource().token;
 
 /** What a tree page draws: a tree data provider's own `getChildren` and `getTreeItem`, read as they are. */
 export interface TreeSource<T> {
@@ -331,9 +334,9 @@ ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
     return true;
   }
 
-  /** A label's colour from a file decoration (REQ-BRN-085's *gone*), for a page whose tree had one. */
-  protected decorationOf(_uri: vscode.Uri): vscode.FileDecoration | undefined {
-    return undefined;
+  /** A label's colour from a file decoration: a repository row's (REQ-CMT-103); a page's own (REQ-BRN-085's *gone*). */
+  protected decorationOf(uri: vscode.Uri): vscode.FileDecoration | undefined {
+    return repositoryNames.provideFileDecoration(uri, NO_CANCEL) as vscode.FileDecoration | undefined;
   }
 
   /** The page's empty state, else null. */

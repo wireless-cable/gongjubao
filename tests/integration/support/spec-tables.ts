@@ -239,7 +239,9 @@ export const EXPLORER_GIT_MENU: readonly ExplorerGitRow[] = [
   { command: 'gongjubao.showDiff', group: '2_inspect@2', scope: 'file' },
   { command: 'gongjubao.compareWithRevision', group: '2_inspect@3', scope: 'file' },
   { command: 'gongjubao.compareWithBranch', group: '2_inspect@4', scope: 'file' },
-  { command: 'gongjubao.showHistory', group: '2_inspect@5', scope: 'file' },
+  // REQ-DIF-124, beside Compare with Branch or Tag….
+  { command: 'gongjubao.compareWithWorktree', group: '2_inspect@5', scope: 'file' },
+  { command: 'gongjubao.showHistory', group: '2_inspect@6', scope: 'file' },
 
   { command: 'gongjubao.rollback', group: '3_undo@1', scope: 'file' },
 

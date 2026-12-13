@@ -284,6 +284,16 @@ describe('UT-BRN-005 — Pull into the current branch, and Update without a chec
     expect(pullIntoArgs({ ...row, name: 'gone/main', ref: 'refs/remotes/gone/main' }, false, nested)).toBeNull();
   });
 
+  it('offers Push… on local sections only, never on a remote branch', () => {
+    const push = BRANCH_ACTIONS.find((action) => action.id === 'push');
+    expect(actionLabel(push, 'feat')).toBe('Push…');
+    for (const section of ['local', 'current', 'favourites', 'recent']) {
+      expect(enablementOf(push, { branch: 'feat', section, currentBranch: 'main', upstream: null }).enabled).toBe(true);
+    }
+    // It pushed the checked-out branch from an origin row.
+    expect(enablementOf(push, { branch: 'origin/feat', section: 'remote', currentBranch: 'main', upstream: null }).enabled).toBe(false);
+  });
+
   it('keeps Update to local branches', () => {
     const update = BRANCH_ACTIONS.find((action) => action.id === 'update');
     expect(enablementOf(update, { branch: 'origin/feature', section: 'remote', currentBranch: 'main', upstream: 'x' }).enabled)

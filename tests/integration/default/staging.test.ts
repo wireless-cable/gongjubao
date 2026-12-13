@@ -87,7 +87,9 @@ describe('IT-CMT-012 — a folder checkbox applies to every file under it', func
   const folder = async (section: string) => {
     const { changes } = await api();
     const top = changes.getChildren().find((row) => row.kind === 'section' && row.section === section);
-    return top ? changes.getChildren(top).find((row) => row.kind === 'directory' && row.label === 'fold') : undefined;
+    // REQ-CMT-102: under the section, the repository's root row.
+    return top ? changes.getChildren(top).flatMap((row) => (row.kind === 'repository' ? changes.getChildren(row) : [row]))
+      .find((row) => row.kind === 'directory' && row.label === 'fold') : undefined;
   };
 
   beforeEach(async () => {

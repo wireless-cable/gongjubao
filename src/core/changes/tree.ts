@@ -1,9 +1,9 @@
 /**
- * The changes tree (REQ-CMT-010, REQ-CMT-013, REQ-CMT-014).
+ * The changes tree (REQ-CMT-010, REQ-CMT-013, REQ-CMT-014, REQ-CMT-101, REQ-CMT-102).
  *
- * One tree over the unified path space. Repository identity rides on the row as a badge
- * and never becomes a level, so a file at `app/vendor/sdk/client.ts` sits at that path
- * with an `sdk` badge — not under an `sdk` node the user must expand first.
+ * One tree over the unified path space: a file at `app/vendor/sdk/client.ts` keeps that path. Each repository with
+ * changes is a root row, open by default, under each section (sections first) or above its own sections (repositories
+ * first).
  *
  * Pure, so the grouping, the collapsing and the section split are provable without a
  * tree view.
@@ -18,7 +18,7 @@ export interface ChangeEntry {
   /** Workspace-relative, as every surface addresses files (REQ-GIT-030). */
   path: string;
   status: ChangeStatus;
-  /** Workspace-relative repository root, for the badge. */
+  /** Workspace-relative repository root, for its root row. */
   repository: string;
   /**
    * A containing repository's offset, the workspace folder's path inside it
@@ -91,11 +91,11 @@ export interface TreeNode {
    * `action`: REQ-CNF-032's first row, Resolve Conflicts or Continue; `operation`: REQ-CNF-035's header above it. For
    * both, `path` is the repository's workspace path.
    */
-  kind: 'section' | 'directory' | 'file' | 'action' | 'operation';
+  kind: 'section' | 'directory' | 'file' | 'action' | 'operation' | 'repository';
   /** Stable across rebuilds, so expansion and selection survive a refresh. */
   id: string;
   label: string;
-  /** Workspace-relative path; empty for a section. */
+  /** Workspace-relative path; empty for a section; a `repository` row's: the repository's workspace path. */
   path: string;
   children: TreeNode[];
   entry?: ChangeEntry;
@@ -109,7 +109,12 @@ export interface TreeNode {
   rewrite?: 'modify' | 'drop';
   /** REQ-CMT-080: a folder of more than FOLD_OVER changes starts folded; its count of changed files. */
   folded?: number;
+  /** REQ-CMT-102: a `repository` row's count of changes, as REQ-CMT-100 counts them. */
+  count?: number;
 }
+
+/** REQ-CMT-101: `sections` (B) puts a root under each section, `repositories` (A) a root above its own sections. */
+export type ChangesLayout = 'sections' | 'repositories';
 
 /** REQ-CMT-080: a folder holding more than this many changed files starts folded. */
 export const FOLD_OVER = 100;
@@ -139,10 +144,11 @@ interface TreeOptions {
   /** REQ-CMT-014: off by default. */
   showIgnored?: boolean;
   /**
-   * REQ-CMT-010 permits this and requires it default to off. Even when on it groups
-   * *within* the path tree; it never becomes a level above the paths.
+   * REQ-CMT-101, REQ-CMT-102: the layout with repository roots, and the repositories in the Repositories view's order
+   * (workspace path and label). Without it the tree has no roots (a comparison's files).
    */
-  groupByRepository?: boolean;
+  layout?: ChangesLayout;
+  repositories?: readonly { path: string; label: string }[];
 }
 
 /** REQ-CMT-013: untracked files live in their own collapsible section. */
@@ -168,10 +174,21 @@ export const SECTION_ORDER: readonly SectionId[] = ['conflicts', 'staged', 'unst
  */
 export function buildTree(entries: readonly ChangeEntry[], options: TreeOptions = {}): TreeNode[] {
   const visible = entries.filter((entry) => options.showIgnored || entry.status !== 'ignored');
+  if (options.layout === 'repositories') {
+    return byRepository(visible, options).map(({ path, label, members }) => {
+      const sections = sectionsOf(members, options, `repo:${path}:`);
+      return root(`repo:${path}`, path, label, sections, undefined, count(members, true));
+    });
+  }
+  return sectionsOf(visible, options, '');
+}
 
+/** The sections of `entries` in display order; with a layout, sections first (B): a root per repository under each. */
+function sectionsOf(entries: readonly ChangeEntry[], options: TreeOptions, prefix: string): TreeNode[] {
   const bySection = new Map<SectionId, ChangeEntry[]>();
-  for (const entry of visible) {
-    bySection.set(entry.side, [...(bySection.get(entry.side) ?? []), entry]);
+  for (const entry of entries) {
+    const members = bySection.get(entry.side);
+    if (members) members.push(entry); else bySection.set(entry.side, [entry]);
   }
 
   const sections: TreeNode[] = [];
@@ -181,17 +198,41 @@ export function buildTree(entries: readonly ChangeEntry[], options: TreeOptions 
 
     sections.push({
       kind: 'section',
-      id: `section:${id}`,
+      id: `${prefix}section:${id}`,
       label: `${SECTION_LABELS[id]} (${members.length})`,
       path: '',
       section: id,
-      children: fold(options.groupByRepository
-        ? groupByRepository(members, id, options)
-        : subtreeFor(members, id, options)),
+      children: options.layout === 'sections'
+        ? byRepository(members, options).map(({ path, label, members: mine }) =>
+          root(`${id}:repo:${path}`, path, label, fold(subtreeFor(mine, id, options)), id, count(mine, false)))
+        : fold(subtreeFor(members, id, options)),
     });
   }
   return sections;
 }
+
+/** REQ-CMT-102: the repositories with entries, in the order given (the Repositories view's), any other after them by path. */
+function byRepository(entries: readonly ChangeEntry[], options: TreeOptions): { path: string; label: string; members: ChangeEntry[] }[] {
+  const members = new Map<string, ChangeEntry[]>();
+  for (const entry of entries) {
+    const mine = members.get(entry.repository);
+    if (mine) mine.push(entry); else members.set(entry.repository, [entry]);
+  }
+  const known = options.repositories ?? [];
+  const order = [...known.map((each) => each.path), ...[...members.keys()].filter((path) => !known.some((each) => each.path === path)).sort()];
+  return order.filter((path) => members.has(path)).map((path) => ({
+    path, label: known.find((each) => each.path === path)?.label ?? (path === '' ? 'workspace' : path), members: members.get(path)!,
+  }));
+}
+
+/** REQ-CMT-102: counted as REQ-CMT-100 counts: no ignored file; with `twice`, a file staged and changed again twice. */
+function count(entries: readonly ChangeEntry[], twice: boolean): number {
+  return entries.filter((entry) => entry.status !== 'ignored').length + (twice ? entries.filter((entry) => entry.partial !== undefined).length : 0);
+}
+
+const root = (id: string, path: string, label: string, children: TreeNode[], section: SectionId | undefined, changes: number): TreeNode => ({
+  kind: 'repository', id, label, path, children, count: changes, ...(section !== undefined ? { section } : {}),
+});
 
 /**
  * REQ-DIF-042: the files of a multi-file comparison, as the same directory tree (or flat list)
@@ -280,31 +321,6 @@ function emit(node: Builder, prefix: string, section: SectionId): TreeNode[] {
   }
 
   return out;
-}
-
-/**
- * The optional group-by-repository mode (REQ-CMT-010).
- *
- * Even here the repository is a wrapper around a path tree, and the paths inside remain
- * their real workspace-relative paths — the mode changes what is grouped, never what a
- * file is called.
- */
-function groupByRepository(entries: readonly ChangeEntry[], section: SectionId, options: TreeOptions): TreeNode[] {
-  const byRepository = new Map<string, ChangeEntry[]>();
-  for (const entry of entries) {
-    byRepository.set(entry.repository, [...(byRepository.get(entry.repository) ?? []), entry]);
-  }
-
-  return [...byRepository]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([repository, members]) => ({
-      kind: 'directory' as const,
-      id: `${section}:repo:${repository}`,
-      label: repository === '' ? 'workspace' : repository,
-      path: repository,
-      section,
-      children: subtreeFor(members, section, { ...options, groupByRepository: false }),
-    }));
 }
 
 /** Every file node under a subtree, in display order. */

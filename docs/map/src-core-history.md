@@ -100,6 +100,7 @@ The pull request a commit came from (REQ-EDT-057).
 - `apiRequest(location: PullRequestLocation, sha: string, token: string): { url: string; headers: Record<string, string> } | null` — The API request that lists the pull requests containing `sha`, or `null` for a host this does not ask.
 - `interface FoundPullRequest` — A pull request an API named: its validated number and its title, shown as text only.
 - `parseApiAnswer(host: Host, body: unknown): FoundPullRequest[]` — The pull requests in an API answer, validated: only a positive integer number is kept, the title only as a string of at most 200 characters.
+- `shownTitle(title: string): string` — A host's title as the quick pick shows it: one line, no controls or bidirectional marks (`shownText`), and no `$(` that VS Code would draw as an icon; at most 200 characters.
 
 Requirements: REQ-EDT-057
 

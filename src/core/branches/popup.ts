@@ -232,7 +232,7 @@ export const BRANCH_ACTIONS: readonly BranchAction[] = [
   { id: 'rename', label: 'Rename Branch {0}', only: ['local', 'current', 'favourites', 'recent'] },
   { id: 'update', label: 'Update', only: ['local', 'current', 'favourites', 'recent'] },
   { id: 'delete', label: 'Delete' },
-  { id: 'push', label: 'Push' },
+  { id: 'push', label: 'Push…', only: ['local', 'current', 'favourites', 'recent'] },
   { id: 'showInLog', label: 'Show in VCS Log' },
   { id: 'newWorktree', label: 'New Worktree…' },
 ];

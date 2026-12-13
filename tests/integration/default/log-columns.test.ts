@@ -89,6 +89,34 @@ describe('IT-LOG-020 — the header hides and shows columns, and the choice pers
 });
 
 /**
+ * IT-LOG-140 — the Repository column is hidden and shown as the other columns are, and a reset keeps it hidden.
+ *
+ * @covers REQ-LOG-140
+ */
+describe('IT-LOG-140 — the Repository column can be hidden from the column menu', function () {
+  this.timeout(60_000);
+  afterEach(async () => {
+    await vscode.workspace.getConfiguration('gongjubao.log').update('hiddenColumns', undefined, vscode.ConfigurationTarget.Global);
+  });
+
+  it('hides Repository from the drawn menu and VS Code\'s, keeps it hidden through a reset, and shows it again', async () => {
+    const extension = await api();
+    const posted = await openLog();
+    const hidden = () => vscode.workspace.getConfiguration('gongjubao.log').get('hiddenColumns');
+    await extension.graph.receive({ kind: 'toggleColumn', column: 'repository' });
+    assert.deepEqual(lastSettings(posted).hiddenColumns, ['repository']);
+    // Reset Column Order and Widths changes the order and the widths only.
+    await vscode.commands.executeCommand('gongjubao.logResetColumns', columnContext(['repository'], true));
+    await extension.graph.receive({ kind: 'setColumnLayout', layout: {} });
+    assert.deepEqual(hidden(), ['repository']);
+    await vscode.commands.executeCommand('gongjubao.logShowRepositoryColumn', columnContext(['repository'], true));
+    assert.deepEqual(lastSettings(posted).hiddenColumns, []);
+    await vscode.commands.executeCommand('gongjubao.logHideRepositoryColumn', columnContext([], true));
+    assert.deepEqual(hidden(), ['repository']);
+  });
+});
+
+/**
  * IT-LOG-021 — the order and widths the header was dragged to persist per workspace.
  *
  * @covers REQ-LOG-021

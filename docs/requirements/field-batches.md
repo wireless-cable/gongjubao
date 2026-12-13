@@ -1568,21 +1568,20 @@ defect that no longer exists. See its package's `Found` entry.
 
 #### 29.9.2 Which repository a changed file belongs to
 
-> **REQ-GIT-038 (SHOULD)** — Repository identity is visible without hovering
+> **REQ-GIT-038 (SHOULD)** — Repository identity is visible without hovering — **superseded 2026-12-12, by
+> [REQ-CMT-102](#2939-repository-roots-in-the-changes-view)**
 > **Observed (v0.3.0):** *"the commit entries are already tree based, but they currently
 > don't reflect to which Repository each item belongs to"*.
-> **What is already there, and why the report is still right.**
-> [REQ-GIT-033](../../REQUIREMENTS.md#44-nested-repositories-and-the-unified-working-set) requires repository identity to be *"rendered as a
-> decoration on a row — badge, stripe, tooltip"*, and the changes tree renders it as a
-> **tooltip**: `Repository: …`, which satisfies the letter of that requirement and is invisible
-> until the pointer rests on the row. The `Main` mockup drew it as a 3 px stripe.
-> **Requirement:** Where a workspace has changes in more than one repository, the changes tree
-> SHOULD show each row's repository without requiring a hover. It MUST NOT become a grouping
-> level — [REQ-GIT-033](../../REQUIREMENTS.md#44-nested-repositories-and-the-unified-working-set) forbids that, and
-> `changes.groupByRepository` already offers grouping to those who want it.
-> **Acceptance:** With changes in two repositories, each row states its repository in the view
-> itself; with changes in one, no row is decorated, because there is nothing to tell apart.
-> **Tests:** `UT-CMT-076`, (planned) `E2E-CMT-076`
+> **What it said:** where a workspace has changes in more than one repository, each row of the
+> changes tree SHOULD show its repository without a hover, as a decoration and never as a
+> level; with changes in one repository, no row is decorated. The text on each file row
+> showed the name twice (*workspace · workspace*), because the row's description and its
+> repository badge both added it.
+> **Superseded by:** a later decision: the repository is a root row, with
+> one repository too (REQ-CMT-102), so a file row carries no repository name and no badge.
+> **The id is kept, not deleted:** the unit test `UT-CMT-076` names it. Nothing here governs;
+> REQ-CMT-102 carries the obligation.
+> **Tests:** `UT-CMT-076`: it tests that the badge is gone and a file row carries no repository name.
 
 #### 29.9.3 Branching from where the changes are
 
@@ -3864,7 +3863,7 @@ Ctrl+Enter continues.
 > **Requirement:** A row's context menu MUST reuse the commands the branches popup and the Log's ref chips run, in
 > the groups switch, sync, apply, compare, edit, acting in the row's repository: Checkout (not on the current
 > branch nor one out in another worktree), Open Worktree, New Branch From…, Checkout and Rebase onto Current, Pull
-> and Push (current branch), Update, Fetch, Rebase Current onto Selected, Merge into Current, Compare with Current,
+> (current branch), Push (current branch, or the row's local branch: that branch), Update, Fetch, Rebase Current onto Selected, Merge into Current, Compare with Current,
 > Show Diff with Working Tree, Rename…, Delete, Delete on Remote…. New: **Copy Branch Name(s)** (`Ctrl+C` in the
 > view, one name per line), **Rename…** on `F2` (a local branch), **Fetch This Branch** (`git fetch
 > --end-of-options <remote> +refs/heads/X:refs/remotes/<remote>/X`, forced as `remote.<r>.fetch` is, so a branch
@@ -4035,6 +4034,53 @@ Ctrl+Enter continues.
 > row; with it selected its link is drawn whole; a click on the upper arrow selects the parent; Compact off draws the
 > lane again; the command flips the setting.
 > **Tests:** `UT-LOG-134`, `IT-LOG-134`, `E2E-LOG-134`
+
+> **REQ-LOG-139 (SHOULD)** — The compact graph draws at most 5 columns; the rest share one grey bundle
+> 1 row, 2 fixed, 3 A (a grey bundle with stacked arrowheads), 4 A (a click lists the other ends); DESIGN.md §11.13.
+> **Requirement:** With `gongjubao.log.compactGraph` on, a row MUST draw at most 5 columns. In a row of W > 5 packed
+> columns with the node in column c: c ≤ 3 keeps columns 0 to 3 and draws every column from 4 up in column 4, the
+> *bundle*; c ≥ 4 keeps columns 0 to 2, draws the node in column 3 and every other column from 3 up in the bundle. The
+> node and HEAD's first-parent line MUST never be in the bundle. A segment's top MUST use its row's map and its bottom
+> the next row's. The segments of a row that land on the same pair of drawn columns MUST be one line: a single one as
+> before; n ≥ 2 in `descriptionForeground`, `min(1.5 × √n, 6)` px wide with round caps. The arrows of a row in the
+> bundle that point one way MUST be one stack: a single one as before; n ≥ 2 a 4 px stub as wide as the bundle, then
+> `min(n, 3)` arrowheads 8 px wide and 3.5 px long, 3 px apart, in `descriptionForeground`. The graph column MUST be
+> at most 5 lanes wide (REQ-LOG-114). With the pointer on the bundle's column of a row that has one, that row's bundle
+> lines, its stacks and the bundle lines from the row above MUST be drawn in `focusBorder`, and the row's tooltip MUST
+> say *n links to <subject> grouped · click to choose one*, where n is the distinct commits at the far ends of the
+> bundle's arrows (the lanes in the bundle when it has no arrow) and <subject> the commit the grouped links share at
+> this end (the row below for upward arrows, above for downward ones; for lines alone, the parent they all lead to);
+> *n links grouped* only when they share none, as when a row's two stacks end at different commits. A click on a
+> stack, where an arrow's click lands (REQ-LOG-134), MUST go to the commit when all its arrows point at one, and
+> otherwise MUST open a drawn menu at the pointer (`role="menu"`, named *Links to <subject>* after the commit the
+> stack's links share at this end): a title line *n links to <subject> · go to* (n the distinct commits listed) that
+> is not an item, then one item per commit at the far ends in row order, at most 8, each a dot in the lane's
+> colour, the subject and the short hash, named *Go to <subject>, <short hash>*; with more than 8, a separator and
+> *Show N more…* (N the rest), which MUST open a Quick Pick of every commit (label the subject, description the short
+> hash, the same order; subjects without `$(` icons or control marks; at most 1 000, the placeholder saying how many
+> of how many when cut). The first item MUST have the focus; Up and Down wrap, Home and End, Enter or Space choose,
+> Escape and Tab close and give the focus back to the row and keep the Log's selection, a click anywhere outside the
+> menu (the same row included) closes it. Choosing a commit MUST select and
+> reveal it as an arrow's click does. The canvas stays hidden from screen readers and the bundle is not a tab stop.
+> With the setting off the graph MUST be drawn as before.
+> **Acceptance:** 24 branches off one commit: no row draws past column 4 and the column is at most 5 lanes and its
+> margin; the bundle's arrowheads are `descriptionForeground`, `focusBorder` under the pointer with the tooltip; a
+> click on the stack opens the menu with 8 items and *Show N more…*, whose keys work; an item and the Quick Pick each
+> select their commit. A row of 5 columns or fewer is drawn as before.
+> **Tests:** `UT-LOG-139`, `IT-LOG-139`, `E2E-LOG-139`
+
+> **REQ-LOG-140 (SHOULD)** — The Repository column can be hidden from the Log's column menu
+> 5 A (the column menu); DESIGN.md §11.13.
+> **Requirement:** With more than one repository, the Log's column menu (a click on a header title, and the header's
+> right-click menu) MUST list **Repository** first, before Author, Date and Hash, as a checkbox item ticked while the
+> column shows (the right-click menu as *Show* or *Hide Repository Column*). `gongjubao.log.hiddenColumns` MUST accept
+> `repository`; the item MUST toggle it as for the other columns. While hidden, the Log MUST draw no Repository column
+> or header, and the row's accessible name MUST keep *in <name>*. *Reset Column Order and Widths* MUST NOT change what
+> is hidden. With one repository the item MUST NOT be listed.
+> **Acceptance:** with three repositories the menu lists Repository, Author, Date, Hash, all ticked; hidden, no cell
+> and no header, the label says *in app*, the item unticked; a reset keeps it hidden; the item shows it again; with
+> one repository the menu begins with Author.
+> **Tests:** `UT-LOG-140`, `IT-LOG-140`, `E2E-LOG-140`
 
 > **REQ-DIF-113 (SHOULD)** — The user's editor keys in the diff and merge tabs
 > the full set of editing keys at once,
@@ -4967,3 +5013,147 @@ end yet is written, redacted as one line, after 1 s without output (a prompt), a
 > column and no row under it shows a name; at row 49.5 it is half a row above the top and row 50 shows
 > `gongjubao-sdk`; at row 50 nothing is pinned; at row 52 `gongjubao-sdk` is pinned at the top.
 > **Tests:** `UT-TW-034`, `E2E-TW-034`
+
+### 29.38 Compare a file with another worktree's copy
+
+> **Observed:** *"comparing items should also have an option to compare with worktrees — need not only a compare with
+> branch, but also a compare with worktree version"*. Compare with Branch or Tag… reads a committed revision; a file's
+> uncommitted state in another worktree of the repository could not be compared.
+
+> **REQ-DIF-124 (SHOULD)** — Compare with Worktree… compares a file with its copy in another worktree
+> **Requirement:** Compare with Worktree… MUST be offered on a file wherever Compare with Branch or Tag… is (the
+> Command Palette, the editor's and the Explorer's Git submenu, a file row of the Changes view), directly after it in
+> the menus, and not on a folder. It MUST list the repository's worktrees from `git worktree list --porcelain`, with
+> `-z` from git 2.36 so that a path keeps a newline or a trailing space, in a quick pick, each by its folder name, its
+> branch (or short hash, detached) and its full path, leaving out the worktree the file is in, a bare repository, a
+> prunable worktree and a folder with no `.git` entry (a submodule's git directory). A listing git fails or refuses
+> MUST give an error message, not *no other worktree*. The chosen worktree's file on disk, uncommitted changes
+> included, MUST open read-only on the left against this working tree's file on the right, in the side-by-side view
+> unless `gongjubao.diff.viewer` is `native` or the file is not text; a save from the right-hand side is confined to
+> this repository, as Compare with Branch or Tag…'s. In VS Code's own diff the left side is a copy read when the
+> diff opens and does not follow later edits; a binary file, or one over `diffEditor.maxFileSize`, is not read and
+> VS Code is given the file itself, and a file that cannot be read MUST give the extension's own error message. Both sides MUST be regular files (a symbolic link to one
+> counts). With no other worktree the command MUST say so and show no picker; a file that is not there in the chosen
+> worktree or in this one, or a worktree folder that has gone, MUST say which with no diff, the worktree's folder name
+> first; paths with spaces MUST work. The command MUST change nothing in the repository: refs, reflog, index,
+> worktree records and config.
+> **Acceptance:** with no other worktree, the command says *This repository has no other worktree to compare with.*;
+> with a detached worktree in `other tree` whose `top.ts` has an uncommitted edit, the picker offers only it,
+> detached, with its full path, and the side-by-side view shows its `top.ts` left and this one's right; with
+> `diff.viewer` `native` the left is a read-only document with that text; a file only here, or a FIFO in its place
+> there, says *The worktree other tree has no file …*; a worktree in `nl⏎worktree /etc` is offered as that one path
+> and `/etc` is not; a `git worktree list` that exits 128 gives *Could not list the worktrees of …*; with the
+> worktree's folder deleted, the command says there is no other worktree and its record is still there; refs,
+> reflog, staged entries, worktree records and admin files and config are the same after as before; with `native`, a
+> binary file and one over a 0.001 MB `diffEditor.maxFileSize` open as the file itself, and an unreadable one gives
+> *Could not read …*.
+> **Tests:** `UT-DIF-124`, `IT-DIF-124`
+
+> **REQ-DIF-125 (SHOULD)** — Compare with Worktree… on a folder lists what differs from the same folder of another worktree
+> **Observed:** folders were asked for too, after REQ-DIF-124 compared one file.
+> **Requirement:** Compare with Worktree… on a folder (an Explorer folder, a folder or section of the Changes view) or
+> on the repository MUST, after the REQ-DIF-124 picker, open a root of the Compare view (REQ-DIF-114) labelled
+> `<worktree folder name> ↔ Local`, with the folder and count as its description, listing the files that differ
+> between that folder in the chosen worktree and in this one, both as they are on disk. Each side's files are git's
+> tracked and untracked ones, ignored ones left out (`git ls-files -c -o --exclude-standard -z -- [<folder>]`, run in
+> that side's worktree), regular files only (a symbolic link to one counts); a file only in the other worktree is
+> deleted (D), only here added (A), on both with different contents modified (M); files with the same contents are
+> not listed. Opening a row MUST open REQ-DIF-124's comparison of that file, the side the file is not on empty. The
+> root MUST be listed again on a refresh of its repository, one listing at a time; a refresh that fails keeps the last
+> listing. A listing git fails MUST give git's failure notification (with Show details in console) and no root; a side
+> over 20 000 files MUST give the warning *Compare with Worktree was not started: {0} has {1} files, more than {2}.
+> Compare a smaller folder.* and list nothing; Widen to Repository that cannot list MUST say the same and keep the
+> root. The root MUST offer Close and, narrowed to a folder, Widen to Repository, but not Change Ref…. The command MUST
+> change nothing in the repository.
+> A submodule is one path, and is not compared (skipped).
+> A symbolic link to a regular file is followed, and its target's contents are compared.
+> An edit in the other worktree shows at this repository's next refresh: no watcher covers that tree.
+> **Acceptance:** with `src/ui` holding same.ts, kept.ts (edited there) and gone.ts (deleted here), theirs.ts
+> untracked there, new.ts untracked here and x.log ignored here, the root reads `other tree ↔ Local | src/ui · 4
+> files` and lists gone.ts and theirs.ts deleted, kept.ts modified, new.ts added; rows open side by side as
+> theirs ↔ ours, gone.ts with an empty right and new.ts with an empty left; from the repository's root top.ts is
+> listed too; an edit to same.ts here lists it on the next refresh, an edit there on the next refresh of this
+> repository and not of another; a `ls-files` that exits 128 gives *Could not list the files in … fatal: refused* and
+> no root, and on Widen to Repository the same message with the root kept; refs, reflog, staged entries,
+> worktree records and admin files and config are unchanged.
+> **Tests:** `UT-DIF-125`, `IT-DIF-125`
+
+### 29.39 Repository roots in the Changes view
+
+> **Observed:** the Changes view shows no repository, and on a file row the name showed twice
+> (*workspace · workspace*). Decided 2026-12-12: *"B (and A, toggleable through the ... menu in the changes window)"*,
+> *"D2 (make sure that wherever we use the colors for repositories and branches, that we are consistent in the color
+> used)"*, a root with one repository too, *"yes"* to the counts, *"yes, and also on B"* to the colour bar and the
+> pinned root, and no root for a repository without changes.
+
+> **REQ-CMT-101 (MUST)** — The Changes view has two layouts, switched in its `…` menu
+> **Requirement:** The Changes view MUST offer two layouts, switched by two entries of its `…` (view title) menu, the
+> current one marked. **Sections first** (B) MUST list the sections Staged, Unstaged and Unversioned Files (and
+> Ignored Files, and the Compared section, as they are today) at the top level, and under each section a root row
+> (REQ-CMT-102) for each repository that has rows in it, the rows of that section and repository below the root.
+> **Repository first** (A) MUST list a root row for each repository at the top level, and under it that repository's own
+> sections, each with its own rows. The layout MUST be kept across restarts and be the same for every window of the
+> workspace. The default layout MUST be Sections first (B); the groups of directories, the folding of
+> REQ-CMT-080 and every row action MUST work the same in both layouts. A row action on a root or on a section under a
+> root MUST apply to the files under it only, as REQ-CMT-099 does for a folder. The counts of a section
+> (`Staged (n)`) MUST stay the counts over every repository in B, and over the root's repository in A.
+> **Acceptance:** With changes in two repositories, B lists Staged, Unstaged, Unversioned at the top, each holding two
+> roots; A lists two roots, each holding its own sections; choosing the other entry in the `…` menu switches at once,
+> keeps the selection and the folding of rows that exist in both, and is the layout again after a reload. No setting
+> `changes.groupByRepository` exists. Stage on a root in A stages that repository's unstaged files and no other's.
+> **Tests:** `UT-CMT-101`, `IT-CMT-101`, `E2E-CMT-101`
+
+> **REQ-CMT-102 (MUST)** — A repository with changes is a root row, in the Changes view, with one repository too
+> **Supersedes:** [REQ-GIT-038](#2992-which-repository-a-changed-file-belongs-to). **Amends:** REQ-GIT-033, REQ-CMT-010.
+> **Requirement:** A repository that has at least one row in the Changes view MUST be drawn as a root row (in B, once
+> under each section that holds rows of it), also when it is the only open repository. A repository with no changes
+> MUST have no root. The root MUST show, in this order: the repository's icon, its name drawn in the repository's
+> colour (REQ-CMT-103), its current branch (or the detached-HEAD or operation state the Repositories view shows) in the
+> description colour, `↓n` for the commits behind its upstream and `↑n` for the commits ahead (each only when not 0),
+> and at the right the number of changes under the root. A root MUST be open when first drawn, MAY be folded by its
+> chevron or by Left, and the fold MUST be kept per root across refreshes. A file row, a folder row and a section row
+> MUST NOT carry the repository's name or a repository badge in its text; the root says it (a file row's tooltip keeps
+> its *Repository:* line, DESIGN.md §11.12). A
+> screen reader MUST read a root as a tree item with its name, branch, behind and ahead counts and change count, and a
+> file row's level and position as under any parent.
+> **Acceptance:** With one repository `app` on `main`, 2 behind, 1 ahead, 5 changes: one root `app (main) ↓2 ↑1 5`, the
+> name in the computed colour of the repository's slot, and no file row says `app`. A second repository with no changes
+> has no root. With a repository whose upstream matches its HEAD, no arrows show. A row's accessible name does not
+> contain the repository name; its root's does.
+> **Tests:** `UT-CMT-102`, `IT-CMT-102`, `E2E-CMT-102`
+
+> **REQ-CMT-103 (MUST)** — A repository and a branch have one colour, the same wherever it is drawn
+> **Requirement:** The colour of a repository MUST be one value for the repository (the colour of its icon in the
+> Repositories view, the palette of REQ-TW-034), and a view MUST draw a repository in that value wherever it names
+> one: the Repositories view (icon and name), the Log's Repository column (bar and name), the Changes view's root rows,
+> bars and pinned root, and the repository rows of Branches and Worktrees with more than one repository. A branch has
+> one colour for its kind (checked out, local, remote, tag), drawn only on a Log chip (DESIGN.md §5); elsewhere a
+> branch name is in the text or description colour. The graph's lane colours are by lane, not by repository or
+> branch. A colour MUST be taken from the one function that gives it, not repeated in a view. Where a colour used for
+> text does not reach 4.5:1 against the background (a light theme), the text MUST still be drawn in that colour and a
+> non-colour cue (the icon, the bar) MUST carry the identity as well.
+> **Acceptance:** For two repositories in the Repositories view, the Log and the Changes view in Dark Modern, Light Modern
+> and High Contrast, the computed colour of a repository's icon, its Log bar and name, its Changes root name and its
+> Changes bar is the same string. Changing the palette in one place changes all.
+> **Tests:** `UT-CMT-103`, `E2E-CMT-103`
+
+> **REQ-CMT-104 (SHOULD)** — A colour bar runs down a root's rows
+> **Requirement:** In both layouts, a bar in the repository's colour (REQ-CMT-103) MUST run down the left edge of a root
+> row and of every row below it up to the next root, the row's full height, so that a root and its rows have one
+> unbroken bar and a run of one repository never has a gap. The bar MUST be as wide as the Log's Repository bar
+> (REQ-TW-034), MUST NOT shift the rows' indentation, and MUST be hidden from a screen reader.
+> **Acceptance:** In A and in B, each root and all rows under it, in every section, show a bar whose computed colour is
+> that of the repository's slot; the bar has no gap from the root to its last row; a row's left padding is the same as
+> without the bar.
+> **Tests:** `UT-CMT-104`, `E2E-CMT-104`
+
+> **REQ-CMT-105 (SHOULD)** — A root stays at the top while its rows scroll
+> **Requirement:** In both layouts, when a root row is above the top of the list and at least one of its rows is in
+> view, the root MUST stay pinned at the top of the list, over the rows, until its last row leaves the top, moving up with
+> that row. In B the section of the top row is pinned above its root (at most two pinned rows); in A only the root is
+> pinned. A pinned row MUST NOT hide the row it pins for. The pinned root MUST keep its actions, its fold and its colours, MUST be hidden from a screen reader (the real
+> root is read), and a click on it MUST scroll to the real root and focus it.
+> **Acceptance:** In A with 120 rows under `app` then 30 under `docs`: at row 10.5 `app` is at the top, at row 119.5 it
+> is half a row above the top and `docs` shows from row 120; in B the same with the root under Unstaged. A click on the
+> pinned root focuses the real one.
+> **Tests:** `E2E-CMT-105`

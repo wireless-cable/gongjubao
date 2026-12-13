@@ -16,7 +16,7 @@ import {
   parseProtectedPatterns, skippedPatternMessage, forcePushAllowed,
   forcePushConfirmation, REJECTION_ACTIONS, rejectionChoices, isNonFastForward,
   outgoingArgs, parseOutgoing, describePush, FIELD_SEPARATOR, shouldReviewPush, upstreamPushArgs,
-  forceIfIncludesUnavailable, forceRefusal, forceRefusalMessage, trackingRefFor, rejectionReason, remoteLines,
+  forceIfIncludesUnavailable, forceRefusal, forceRefusalMessage, trackingRefFor, rejectionReason, remoteLines, pushedBranch, upstreamArgs, hasUpstream, notCheckedOutRejection,
 } from '../src/core/sync/push.ts';
 import { buildEnvironment } from '../src/core/git/invocation.ts';
 import { lastLine, progressLines } from '../src/core/git/delimited.ts';
@@ -44,6 +44,36 @@ describe('UT-SYN-031 — pushing tags', () => {
 
 /** @covers REQ-SYN-030, REQ-SYN-032 */
 describe('UT-SYN-030 — what a push would send, and where', () => {
+  it('keeps a branch whose name starts with refs/ under refs/heads/, so it never names a tag or another branch', () => {
+    // Kept as it was, `refs/tags/v9` pushed the tag and `refs/heads/zzz` the branch zzz past its protection.
+    expect(pushArgs({ remote: 'origin', branch: 'refs/tags/v9' }).at(-1)).toBe('refs/heads/refs/tags/v9:refs/heads/refs/tags/v9');
+    expect(pushArgs({ remote: 'origin', branch: 'refs/heads/zzz', force: true }).at(-1)).toBe('refs/heads/refs/heads/zzz:refs/heads/refs/heads/zzz');
+    expect(pushArgs({ remote: 'origin', branch: 'feat', target: 'refs/tags/v1' }).at(-1)).toBe('refs/heads/feat:refs/heads/refs/tags/v1');
+  });
+
+  it('reads one branch\'s own upstream, and none for a branch named HEAD', () => {
+    expect(upstreamArgs('feat')).toEqual(['for-each-ref', '--format=%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream)', '--end-of-options', 'refs/heads/feat']);
+    // git answers `refs/heads/HEAD` with the checked-out branch's upstream (git 2.56).
+    expect(upstreamArgs('HEAD')).toBeNull();
+    expect(hasUpstream('origin\trefs/heads/feat\trefs/remotes/origin/feat\n')).toBe(true);
+    expect(hasUpstream('\t\t\n')).toBe(false);
+    expect(hasUpstream('')).toBe(false);
+  });
+
+  it('pushes the local branch a Log chip or a Branches row names, not the checked-out one', () => {
+    // A chip on `feature/x` pushed the current branch.
+    expect(pushedBranch({ name: 'feature/x', ref: 'refs/heads/feature/x' })).toBe('feature/x');
+    const argv = pushArgs({ remote: 'origin', branch: pushedBranch({ ref: 'refs/heads/feature/x' }), force: true });
+    expect(argv.slice(-1)).toEqual(['refs/heads/feature/x:refs/heads/feature/x']);
+    expect(argv).toContain('--force-with-lease');
+    expect(argv).not.toContain('--force');
+    // A remote-tracking ref, a tag, a repository row or nothing: the checked-out branch, as before.
+    // A crafted row: `refs/heads/*` as a refspec source pushed every branch.
+    for (const other of [{ ref: 'refs/remotes/origin/x' }, { ref: 'refs/tags/v1' }, { ref: 'refs/heads/' }, { ref: 'refs/heads/*' }, { ref: 'refs/heads/-x' }, { root: '/r' }, undefined]) {
+      expect(pushedBranch(other)).toBeNull();
+    }
+  });
+
   it('asks git for the outgoing commits, options terminated', () => {
     const argv = outgoingArgs('origin/main..main');
     expect(argv).toContain('--end-of-options');
@@ -198,6 +228,17 @@ describe('UT-SYN-034 — force push is safe by default', () => {
 
 /** @covers REQ-SYN-036 */
 describe('UT-SYN-036 — a rejected push', () => {
+  it('offers Update and Retry only for the checked-out branch, and says what to do instead', () => {
+    expect(rejectionChoices('feat', ['main'], true)).toEqual([REJECTION_ACTIONS.update, REJECTION_ACTIONS.force]);
+    // Update pulls into the checked-out branch: for another branch only force, where it is allowed.
+    expect(rejectionChoices('feat', ['main'], false)).toEqual([REJECTION_ACTIONS.force]);
+    expect(rejectionChoices('main', ['main'], false)).toEqual([]);
+    expect(render(notCheckedOutRejection('origin', 'feat', true)))
+      .toBe('origin has commits feat does not. Check out feat and update it, then push again, or force push it.');
+    expect(render(notCheckedOutRejection('origin', 'main', false)))
+      .toBe('origin has commits main does not. Check out main and update it, then push again.');
+  });
+
   it('reports every line of its stderr to the progress, however the pipe split it', () => {
     // A rejected push's stderr as a host blocked for 300 ms received it (measured, git 2.56): one
     // chunk, then the same split mid-line and mid-percentage.

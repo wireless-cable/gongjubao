@@ -10,6 +10,7 @@ import { isProtected } from '../commit/amend';
 import { UNIT_SEPARATOR } from '../git/delimited';
 import { message, type Message } from '../l10n/message';
 import { atLeast, type GitVersion } from '../git/pathspec';
+import { isRefName } from '../log/commit-menu';
 
 /** REQ-SYN-031, with the specification's verified labels. `off` is the default. */
 export const PUSH_TAG_MODES = ['off', 'currentBranch', 'all'] as const;
@@ -78,16 +79,38 @@ export function pushArgs(request: PushRequest): string[] {
   // A branch name is a repository-supplied string; `git branch` refuses to create one
   // beginning with `-` and the plumbing does not.
   args.push('--end-of-options', request.remote);
-  // Both sides fully qualified: unqualified, a typed target `v1.0`
-  // names the remote's tag `v1.0`, and a force push overwrites it. A commit (Push All up to
-  // here, `commit`) is sent as itself.
-  const source = request.commit ? request.branch : qualified(request.branch);
-  args.push(`${source}:${qualified(request.target ?? request.branch)}`);
+  // Both sides fully qualified, always under `refs/heads/`: unqualified, a typed target `v1.0`
+  // names the remote's tag `v1.0`, and a force push overwrites it; a branch named `refs/tags/v9`
+  // kept as it is pushed the tag. A commit (Push All up to here, `commit`) is sent as itself.
+  const source = request.commit ? request.branch : `refs/heads/${request.branch}`;
+  args.push(`${source}:refs/heads/${request.target ?? request.branch}`);
   return args;
 }
 
-function qualified(name: string): string {
-  return name.startsWith('refs/') ? name : `refs/heads/${name}`;
+/**
+ * The local branch a menu row names (`refs/heads/<name>`), or null for any other ref or row. A Push
+ * opened on a branch pushes that branch; null leaves the push to the checked-out one.
+ */
+export function pushedBranch(ref: { ref?: unknown } | undefined): string | null {
+  const full = ref?.ref;
+  if (typeof full !== 'string' || !full.startsWith('refs/heads/')) return null;
+  const name = full.slice('refs/heads/'.length);
+  // A row's ref is the page's word for it: `refs/heads/*` as a refspec source pushed every branch.
+  return isRefName(name) ? name : null;
+}
+
+/**
+ * `for-each-ref` for one branch's upstream, in `UPSTREAM_FORMAT`; null for a branch named `HEAD`,
+ * for which git reports the checked-out branch's upstream (measured on git 2.56: `refs/heads/HEAD`
+ * printed `refs/remotes/origin/main`), so such a branch is taken to have none.
+ */
+export function upstreamArgs(branch: string): string[] | null {
+  return branch === 'HEAD' ? null : ['for-each-ref', `--format=${UPSTREAM_FORMAT}`, '--end-of-options', `refs/heads/${branch}`];
+}
+
+/** Whether `upstreamArgs`' output names an upstream. */
+export function hasUpstream(line: string): boolean {
+  return (line.trim().split('\t')[2] ?? '') !== '';
 }
 
 /** What `for-each-ref` is asked for: where git itself would push the branch (`%(push)`). */
@@ -213,12 +236,21 @@ export function rewrittenSincePush(reflog: string, tracking: string | null, trac
   return reflog.split('\n').some((line) => line.trim() === tracking);
 }
 
+/** What a rejection says when the branch is not checked out, so Update is not offered (`rejectionChoices`). */
+export const notCheckedOutRejection = (remote: string, branch: string, forceOffered: boolean): Message => forceOffered
+  ? message('{0} has commits {1} does not. Check out {1} and update it, then push again, or force push it.', remote, branch)
+  : message('{0} has commits {1} does not. Check out {1} and update it, then push again.', remote, branch);
+
 /** What the rejection of a rewritten branch says. */
 export const rewrittenRejection = (branch: string, remote: string, target: string): Message =>
   message('{0} was rewritten here after it was pushed, so {1}/{2} still has the old commits. Updating would bring them back; publish the rewrite with a force push, or leave it as it is.', branch, remote, target);
 
-export function rejectionChoices(branch: string | null, patterns: readonly string[]): string[] {
-  const choices: string[] = [REJECTION_ACTIONS.update];
+/**
+ * `checkedOut`: whether the pushed branch is the one checked out. Update and Retry pulls into the
+ * checked-out branch, so it is no answer for another branch's rejection and is not offered then.
+ */
+export function rejectionChoices(branch: string | null, patterns: readonly string[], checkedOut = true): string[] {
+  const choices: string[] = checkedOut ? [REJECTION_ACTIONS.update] : [];
   if (forcePushAllowed(branch, patterns)) choices.push(REJECTION_ACTIONS.force);
   return choices;
 }

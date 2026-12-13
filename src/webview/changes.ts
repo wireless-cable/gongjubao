@@ -16,12 +16,16 @@ import { drawnAsAsked, type IconsUpdate, type PageIcon, type PageRow } from '../
 import { icon } from './icons';
 import { bandColours, bandStrength, parseColour, type Rgba } from './band';
 import { element, themeColour, treePage, type TreeApi } from './tree';
+import { rootIndexes } from '../core/changes/roots';
+import { repositoryColourVar } from '../core/workspace/identity';
 
 const tree = document.getElementById('changes') as HTMLDivElement;
 const empty = document.getElementById('empty') as HTMLDivElement;
 
 /** REQ-CMT-093: the theme's definitions the rows have named, each sent once; no prototype, as the ids are a theme's. */
 let icons: Record<string, PageIcon> = Object.create(null);
+/** REQ-CMT-104: each row's repository colour slot, by row id: the slot of the root it is in; none outside a root. */
+let bars = new Map<string, number>();
 /** REQ-CMT-091: the status colours of the Staged rows on its band, as `--vscode-` names (`tintBand`). */
 let onBand: string[] = [];
 const fontStyle = document.createElement('style');
@@ -65,12 +69,27 @@ treePage<PageRow>(tree, empty, {
     if (row.partial && row.status) item.style.setProperty('--partial-band', `var(--partial-band-${row.status.colour.replace(/\./g, '-')}, 0%)`);
     // The name in its status colour, as the native tree and VS Code's SCM view draw it.
     if (row.status) item.style.setProperty('--status', themeColour(row.status.colour));
+    // REQ-CMT-103, REQ-CMT-104: the bar of the root a row is in; a root's icon and name in the same colour.
+    const slot = bars.get(row.id);
+    if (slot !== undefined) {
+      item.dataset.bar = '';
+      item.style.setProperty('--repository', repositoryColourVar(slot));
+    }
+  },
+  before(row) {
+    return row.prefix ? [element('span', 'prefix', row.prefix)] : [];
+  },
+  after(row) {
+    if (!row.tracking) return [];
+    return [element('span', 'tracking', row.tracking)];
   },
   glyph(row) {
     const themed = row.themeIcon !== null && Object.hasOwn(icons, row.themeIcon) ? icons[row.themeIcon] : undefined;
     return themed ? themeIcon(themed) : null;
   },
   trail(row) {
+    // REQ-CMT-102: a root's count, in the status letter's column.
+    if (row.count !== null && row.kind === 'repository') return [element('span', 'count', String(row.count))];
     if (!row.status) return [];
     const status = element('span', 'status', row.status.badge);
     status.style.color = themeColour(row.status.colour);
@@ -85,6 +104,12 @@ treePage<PageRow>(tree, empty, {
   },
   space: toggle,
   received(message) {
+    const roots = rootIndexes(message.rows);
+    bars = new Map(message.rows.flatMap((row, index) => {
+      // A row in a root has its root's; an operation header or action row above the sections (B), its own.
+      const slot = roots[index]! >= 0 ? message.rows[roots[index]!]!.slot : row.slot;
+      return slot === null || slot === undefined ? [] : [[row.id, slot] as const];
+    }));
     const update = message as unknown as IconsUpdate;
     if (update.iconsReset) icons = Object.create(null);
     Object.assign(icons, update.icons);

@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import {
   pushArgs, outgoingArgs, parseOutgoing, describePush, forcePushAllowed,
   forcePushConfirmation, rejectionChoices, isNonFastForward, rewrittenSincePush, rewrittenRejection,
-  REJECTION_ACTIONS, PUSH_TAG_MODES, PUSH_TAG_MODE_LABELS, forceIfIncludesUnavailable, forceRefusal, forceRefusalMessage, trackingRefFor, UPSTREAM_FORMAT, rejectionReason, remoteLines,
+  REJECTION_ACTIONS, PUSH_TAG_MODES, PUSH_TAG_MODE_LABELS, forceIfIncludesUnavailable, forceRefusal, forceRefusalMessage, trackingRefFor, upstreamArgs, hasUpstream, notCheckedOutRejection, rejectionReason, remoteLines,
   type PushRequest, type PushTagMode,
 } from '../core/sync/push';
 import { lastLine, progressLines, gitReason } from '../core/git/delimited';
@@ -59,8 +59,9 @@ export class Pusher {
   private async review(
     repository: Repository,
     upTo?: { hash: string; abbreviated: string },
+    named?: string | null,
   ): Promise<PushRequest | undefined> {
-    const branch = repository.state.branch;
+    const branch = named ?? repository.state.branch;
     if (!branch) {
       void safeWindow.showWarningMessage(vscode.l10n.t('Cannot push from a detached HEAD — check out a branch first.'));
       return undefined;
@@ -72,14 +73,15 @@ export class Pusher {
       return undefined;
     }
 
-    const upstream = repository.state.upstream;
+    // The pushed branch's own upstream, which for a branch not checked out is not the state's.
+    const upstream = await this.upstreamOf(repository, branch);
     const remote = remotes.length === 1
       ? remotes[0] as string
       : await vscode.window.showQuickPick(remotes, { title: vscode.l10n.t('Push {0}', branch), placeHolder: vscode.l10n.t('Select a remote') });
     if (!remote) return undefined;
 
     // REQ-SYN-032: no upstream means offering to set one, defaulting to on.
-    const setUpstream = upstream === null || upstream === undefined;
+    const setUpstream = !hasUpstream(upstream);
     // REQ-SYN-038: the same review surface, over the ancestors of the chosen commit that the
     // target lacks — never the whole branch. `pushArgs` already spells `source:target`, so
     // this is a ref and not a second push path, which is what the requirement asks by name.
@@ -124,7 +126,7 @@ export class Pusher {
       const picked = await vscode.window.showQuickPick(rows(), {
         title: upTo
           ? vscode.l10n.t('Push All up to {0} — {1}', upTo.abbreviated, repository.identity.label)
-          : vscode.l10n.t('Push — {0}', repository.identity.label),
+          : vscode.l10n.t('Push {0} — {1}', branch, repository.identity.label),
         placeHolder: summary,
       });
       if (!picked) return undefined;
@@ -155,16 +157,17 @@ export class Pusher {
     }
   }
 
-  async push(repository?: Repository, force = false): Promise<void> {
+  /** `branch`: the local branch to push; absent or null, the checked-out one. */
+  async push(repository?: Repository, force = false, branch?: string | null): Promise<void> {
     const target = await resolveRepository(this.repositories, repository);
     if (!target) return;
 
     // REQ-SYN-033: refused *before* the review, not after. Making someone choose a remote
     // and a target ref for a push that was never going to be allowed is a refusal that
     // wastes their time to deliver, and it hides the reason behind two dialogs.
-    if (force && !this.forceAllowedOn(target, target.state.branch)) return;
+    if (force && !this.forceAllowedOn(target, branch ?? target.state.branch)) return;
 
-    const request = await this.review(target);
+    const request = await this.review(target, undefined, branch);
     if (!request) return;
 
     // Checked again against the *target* ref, which the review may have changed.
@@ -241,14 +244,19 @@ export class Pusher {
     return `${vscode.l10n.t('Commits on {0} that this push would drop:', `${request.remote}/${request.target ?? request.branch}`)}\n${shown}`;
   }
 
+  /** `branch`'s upstream as `upstreamArgs` reads it, or `''` when it has none or none can be read. */
+  private async upstreamOf(repository: Repository, branch: string): Promise<string> {
+    const args = upstreamArgs(branch);
+    return args ? (await this.repositories.git.textOrNull(args, { cwd: repository.root })) ?? '' : '';
+  }
+
   /** `remote`'s `refs/heads/<target>` as a remote-tracking ref here (`trackingRefFor`), or null. */
   private async trackingRef(repository: Repository, remote: string, branch: string, target: string): Promise<string | null> {
-    const upstream = await this.repositories.git.textOrNull(
-      ['for-each-ref', `--format=${UPSTREAM_FORMAT}`, '--end-of-options', `refs/heads/${branch}`], { cwd: repository.root });
+    const upstream = await this.upstreamOf(repository, branch);
     const guess = `refs/remotes/${remote}/${target}`;
     const guessed = (await this.repositories.git.textOrNull(['rev-parse', '--verify', '-q', '--end-of-options', guess], { cwd: repository.root })) !== null;
     const fetch = (await this.repositories.git.textOrNull(['config', '--get-all', '--end-of-options', `remote.${remote}.fetch`], { cwd: repository.root })) ?? '';
-    return trackingRefFor(upstream ?? '', remote, target, fetch, (ref) => ref === guess && guessed);
+    return trackingRefFor(upstream, remote, target, fetch, (ref) => ref === guess && guessed);
   }
 
   private async send(repository: Repository, request: PushRequest): Promise<void> {
@@ -350,10 +358,14 @@ export class Pusher {
       }
       return;
     }
-    const choices = rejectionChoices(target, this.patterns(repository));
+    // Push All up to Here sends a commit of the checked-out branch (`pushUpTo`).
+    const checkedOut = request.commit === true || request.branch === repository.state.branch;
+    const choices = rejectionChoices(target, this.patterns(repository), checkedOut);
 
     const picked = await safeWindow.showWarningMessage(
-      vscode.l10n.t('{0} has commits {1} does not. Update and try again, or leave it as it is.', request.remote, request.branch),
+      checkedOut
+        ? vscode.l10n.t('{0} has commits {1} does not. Update and try again, or leave it as it is.', request.remote, request.branch)
+        : localise(notCheckedOutRejection(request.remote, request.branch, choices.includes(REJECTION_ACTIONS.force))),
       ...choices,
     );
 

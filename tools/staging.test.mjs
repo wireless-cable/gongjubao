@@ -12,7 +12,7 @@ import {
   COMPARISONS, COMPARISON_SIDES, stageArgs, unstageArgs, unstageArgsUnborn, stageAllArgs, stageAllTrackedArgs,
 } from '../src/core/changes/staging.ts';
 import {
-  entriesFor, repositoryBadge, repositoryCount,
+  entriesFor,
 } from '../src/core/changes/from-status.ts';
 import { parseStatus } from '../src/core/repository/status.ts';
 import { PathResolver } from '../src/core/workspace/resolve.ts';
@@ -225,37 +225,3 @@ describe('the checkbox on a file that is both staged and further modified', () =
   });
 });
 
-/**
- * UT-CMT-076 — which repository a changed row came from, without a hover.
- *
- * @covers REQ-GIT-038
- */
-describe('UT-CMT-076 — the repository on a changed row', () => {
-  const entry = (path, repository) => ({ path, repository, status: 'modified', side: 'unstaged' });
-  const label = (path) => (path === '' ? 'workspace' : path.split('/').at(-1));
-
-  it('names the repository when more than one has changes', () => {
-    // Each row shows which repository it belongs to, not only in the tooltip.
-    const entries = [entry('app/a.ts', 'app'), entry('app/vendor/sdk/b.ts', 'app/vendor/sdk')];
-    expect(repositoryBadge(repositoryCount(entries), entries[0], label)).toBe('app');
-    expect(repositoryBadge(repositoryCount(entries), entries[1], label)).toBe('sdk');
-  });
-
-  it('says nothing when there is nothing to tell apart', () => {
-    // One repository with changes: naming it on every row is noise that carries no
-    // information, and the tooltip still has it for anyone who wants it.
-    const entries = [entry('app/a.ts', 'app'), entry('app/b.ts', 'app')];
-    expect(repositoryBadge(repositoryCount(entries), entries[0], label)).toBeNull();
-  });
-
-  it('names the workspace root, which is a repository like any other', () => {
-    const entries = [entry('a.ts', ''), entry('vendor/sdk/b.ts', 'vendor/sdk')];
-    expect(repositoryBadge(repositoryCount(entries), entries[0], label)).toBe('workspace');
-  });
-
-  it('returns null rather than an empty label, so a caller cannot append nothing', () => {
-    // A caller joining with a separator would otherwise leave a stray `·` on every row.
-    const entries = [entry('a.ts', '')];
-    expect(repositoryBadge(repositoryCount(entries), entries[0], label)).toBeNull();
-  });
-});

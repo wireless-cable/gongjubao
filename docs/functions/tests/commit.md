@@ -5,7 +5,7 @@ Back to [the reference](../REFERENCE.md#commit-staging-and-rollback).
 <a id="ut-cmt-010"></a>
 ## UT-CMT-010 — grouping is by path, never by repository
 
-**Where:** `tools/changes.test.mjs:41` · **Covers:** REQ-CMT-010
+**Where:** `tools/changes.test.mjs:49` · **Covers:** REQ-CMT-010
 
 Builds the tree from the mockup set: a host repository, a repository nested inside it, and a sibling. Every repository's files land in one tree, in path order. A nested repository's file sits at its real path (`app/vendor/sdk/client.ts`) while its entry still records the repository it belongs to, and every directory node exists because some file has that path segment, never because a repository does. Node ids are stable across two builds and unique, so expansion state survives a refresh.
 
@@ -19,28 +19,28 @@ Feeds `toChangeStatus` pairs of (index status, working-tree status) as `git stat
 <a id="ut-cmt-012"></a>
 ## UT-CMT-012 — inclusion checkboxes (comment reference only)
 
-**Where:** `tools/changes.test.mjs:2` (file header) and `tools/changes.test.mjs:188` (`@covers REQ-CMT-012, REQ-CMT-024`) · **Covers:** REQ-CMT-012
+**Where:** `tools/changes.test.mjs:2` (file header) and `tools/changes.test.mjs:191` (`@covers REQ-CMT-012, REQ-CMT-024`) · **Covers:** REQ-CMT-012
 
 No test block carries this ID in its title. It is named in the header comment of `tools/changes.test.mjs` and the `@covers` tag above the describe titled `UT-CMT-024 — two checkbox states, and an empty box where a third would be` (see [UT-CMT-024](#ut-cmt-024)). That describe checks the maths of group checkboxes: a group is checked only when every row under it is, otherwise empty; a node with nothing included is unchecked; no node ever reports anything but `checked` or `unchecked`; a group's state is derived from its rows, never stored. REQ-CMT-012 itself (tri-state checkbox) was withdrawn on 2026-09-06 and replaced by REQ-CMT-024, so this ID is kept only for the surviving checkbox behaviour.
 
 <a id="ut-cmt-013"></a>
 ## UT-CMT-013 — unversioned and ignored sections
 
-**Where:** `tools/changes.test.mjs:116` and `tools/changes.test.mjs:253` (the second block is titled `UT-CMT-013 / UT-CMT-020 — the index is the model`) · **Covers:** REQ-CMT-013
+**Where:** `tools/changes.test.mjs:119` and `tools/changes.test.mjs:256` (the second block is titled `UT-CMT-013 / UT-CMT-020 — the index is the model`) · **Covers:** REQ-CMT-013
 
 Two blocks. The first (shared with UT-CMT-014) feeds a tracked, an untracked and an ignored file to `buildTree`: the untracked file gets its own section, labelled `Unversioned Files (1)`, after Unstaged; a section with no rows is omitted. The second checks `stagesImplicitly`: modified and added files are staged by an inclusion, untracked and ignored files never are, so nothing untracked is committed unless it is ticked on purpose.
 
 <a id="ut-cmt-014"></a>
 ## UT-CMT-014 — unversioned and ignored sections
 
-**Where:** `tools/changes.test.mjs:116` · **Covers:** REQ-CMT-014
+**Where:** `tools/changes.test.mjs:119` · **Covers:** REQ-CMT-014
 
 Same describe as UT-CMT-013. Ignored files are left out of the tree by default; with `showIgnored` the tree gains a trailing section labelled `Ignored Files (1)`, after Unversioned Files.
 
 <a id="ut-cmt-020"></a>
 ## UT-CMT-020 — the index is the model
 
-**Where:** `tools/staging.test.mjs:136` and `tools/changes.test.mjs:253` (titled `UT-CMT-013 / UT-CMT-020 — the index is the model`) · **Covers:** REQ-CMT-020
+**Where:** `tools/staging.test.mjs:136` and `tools/changes.test.mjs:256` (titled `UT-CMT-013 / UT-CMT-020 — the index is the model`) · **Covers:** REQ-CMT-020
 
 Checks that what the view shows is read from git and from nothing else. From `git status --porcelain=v2` records (staging.test.mjs): `MM` becomes two rows, staged and unstaged; a staged-only change is in Staged alone and an unstaged-only change in Unstaged alone; a staged delete is `deleted` while a file only gone from disk is `missing`; untracked and ignored files get their own sides and are never in Staged; a conflicted file is conflicted on both sides. From the tree side (changes.test.mjs): the checked set comes from `Inclusion.fromIndex` of the entries rather than a remembered list, a change made in a terminal shows as checked on the next refresh, an `MM` file appears in both sections, and the sections are ordered Staged, Unstaged, Unversioned.
 
@@ -61,7 +61,7 @@ Checks the static definition of the six comparisons: all six exist with their re
 <a id="ut-cmt-024"></a>
 ## UT-CMT-024 — two checkbox states, and an empty box where a third would be
 
-**Where:** `tools/changes.test.mjs:189` · **Covers:** REQ-CMT-024
+**Where:** `tools/changes.test.mjs:192` · **Covers:** REQ-CMT-024
 
 Checks the checkbox maths on the mockup tree. A group is checked when every row under it is in the index and empty when any one is not, or when none is. No node ever reports anything but `checked` or `unchecked`, because the platform can draw no third state. A group's state is derived from its rows each time it is asked, never stored, so the two cannot disagree. A file reports its own state directly. A click's assumption: assuming every row under a group included draws the group and each row checked while the original stays unchecked, and assuming them excluded again draws each row unchecked. The describe also carries the `@covers REQ-CMT-012` tag that [UT-CMT-012](#ut-cmt-012) refers to.
 
@@ -311,11 +311,11 @@ The wording of the pre-commit notice. For two repositories it reads `Commits to 
 `amendRefusal` returns nothing when no repository objects. When one objects (for example a protected branch) the whole action is refused and the text names that repository and the reason, and not the ones that were fine. When several object each is named with its reason, and the text explains that the repositories do not correspond to one action, which is why it is all or nothing.
 
 <a id="ut-cmt-076"></a>
-## UT-CMT-076 — the repository on a changed row
+## UT-CMT-076 — no repository name on a changed row
 
-**Where:** `tools/staging.test.mjs:233` · **Covers:** REQ-GIT-038 (another area's requirement; no REQ-CMT trace)
+**Where:** `tools/changes.test.mjs:454` · **Covers:** REQ-GIT-038 (superseded by REQ-CMT-102; another area's requirement, no REQ-CMT trace)
 
-Checks `repositoryBadge`: when more than one repository has changes, each row is named with its repository label (the workspace root is called `workspace`); when only one repository has changes it returns null so no noise is added; it returns null rather than an empty string so a caller joining with a separator cannot leave a stray dot. Its ID uses the CMT prefix but the behaviour belongs to the repository badge on the Changes tree.
+Once the repository badge on each row; now that it is gone. `from-status` exports no `repositoryBadge`, and in a tree built with the sections-first layout no file or folder row is labelled with a repository's name: only the root rows (`docs`, `app`, `sdk`, in the Repositories view's order) are. On main it fails: `repositoryBadge` is still exported.
 
 <a id="it-cmt-021"></a>
 ## IT-CMT-021 — Stage and Unstage on file, folder and section rows
@@ -430,7 +430,7 @@ in a WSL window Delete… on an unversioned file failed with *Unable to delete f
 
 **Where:** `tools/changes-rows.test.mjs:15` · **Covers:** REQ-CMT-090, REQ-CMT-091, REQ-GIT-001
 
-Pure, on `src/core/changes/rows.ts`. The visible rows are a walk that enters only open rows, with each row's level, position among its siblings and whether it is open (`null` for a file); a folder's or section's mark is ✓ when every file under it is, empty when none is, – otherwise; the inline actions are those of REQ-CMT-081 per context value; a row's menu context is `{webviewSection: 'row', viewItem, rowId, preventDefaultContextMenuItems}` and a command's argument is read back to its row id only in that shape. The line of REQ-CMT-091 goes above the first top-level row after Staged and nowhere else, and not at all with nothing staged or only Staged. The empty page says *Looking for Git repositories…* while a scan runs with no repository, offers Initialize and Clone once it ended without one, and *There are no changes…* with Show Git Panel with a repository. The empty-state cases were red before `emptyState`, and the line's before `dividers`; the rest were written after the code.
+Pure, on `src/core/changes/rows.ts`. The visible rows are a walk that enters only open rows, with each row's level, position among its siblings and whether it is open (`null` for a file); a folder's or section's mark is ✓ when every file under it is, empty when none is, – otherwise; the inline actions are those of REQ-CMT-081 per context value; a row's menu context is `{webviewSection: 'row', viewItem, rowId, preventDefaultContextMenuItems}` and a command's argument is read back to its row id only in that shape. The line of REQ-CMT-091 goes above the first top-level row after Staged and nowhere else, and not at all with nothing staged or only Staged; it reads each row a bounded number of times (one pass: at most two reads a row over 4 004 rows, counted through a `Proxy`; the version that searched back from each row read 6 015 009 and failed). The empty page says *Looking for Git repositories…* while a scan runs with no repository, offers Initialize and Clone once it ended without one, and *There are no changes…* with Show Git Panel with a repository. The empty-state cases were red before `emptyState`, and the line's before `dividers`; the rest were written after the code.
 
 <a id="it-cmt-090"></a>
 ## IT-CMT-090 — the Changes page
@@ -451,7 +451,7 @@ A layout case reads the labels at 51, 81 and 89 px for levels 1–3 (the native 
 <a id="ut-cmt-091"></a>
 ## UT-CMT-091 — the Staged band keeps its texts at 4.5:1
 
-**Where:** `tools/changes-rows.test.mjs:115` · **Covers:** REQ-CMT-091
+**Where:** `tools/changes-rows.test.mjs:127` · **Covers:** REQ-CMT-091
 
 Pure, on `src/webview/band.ts` and the colours captured from the page in eight built-in themes (VS Code 1.138). The band is the added colour mixed into the side bar at the strength `bandStrength` picks; on it, every text a Staged row draws (foreground, description, added, modified, deleted, renamed) that reads at 4.5:1 off the band still reads at 4.5:1. The strengths: Dark 2026 7 % (the description holds it), Light 2026 3 %, Light Modern 1 % (the added colour, 4.60:1 off the band), High Contrast 1 % (the deleted colour, 4.58:1), Dark+ 13 %, Dark Modern, Light+ and High Contrast Light 14 %. The control: at the fixed 14 % it replaced, the letter A in Light Modern is 3.86:1, the review's measurement. Those are the strengths with every status in Staged. Since only the statuses of the Staged rows shown hold the band back: `bandColours` gives the status colours of the rows in Staged, once each, without an unstaged row's, a partly staged row's (its own band) or a heading's; with only modified files staged the band is Dark 2026 7 %, Light 2026 8 %, Dark+ 13 % and 14 % in the other five, Light Modern and High Contrast among them; a deleted file staged in High Contrast, or an added one in Light Modern, takes it to 1 %, and unstaging it brings 14 % back. The page writes `--band` from `bandStrength` with the foreground, the description and `bandColours` of each rows message, and the stylesheet mixes with it. The strengths and the stylesheet case were red first (the guessed values and the fixed 14 %); `band.ts` was written before its test. The status-colour case was red on 88b56825 (no `bandColours`; the page passed every status), green after.
 
@@ -477,7 +477,7 @@ sequenceDiagram
 <a id="ut-cmt-096"></a>
 ## UT-CMT-096 — no box, and the partly staged band and mark
 
-**Where:** `tools/changes-rows.test.mjs:208` · **Covers:** REQ-CMT-096
+**Where:** `tools/changes-rows.test.mjs:220` · **Covers:** REQ-CMT-096
 
 Pure, on `src/core/changes/rows.ts`, `src/webview/band.ts` and the colours UT-CMT-091 reads (eight built-in themes, VS Code 1.138). `isPartlyStaged` holds for a file staged and changed again and for nothing else: not a fully staged file, not an unstaged one, not a folder holding a partly staged file. The band is Staged's rule in the modified colour, held back only by what the row draws: the foreground, the description, the mark in the modified colour and the row's own status colour, so the page writes one strength per status (`--partial-band-<status colour>`) and a row takes its own. For every status (added, modified, deleted, renamed) and theme, every one of those texts that reads at 4.5:1 off the band reads at 4.5:1 on it. A modified row: Dark 2026 7 %, Light 2026 8 %, Dark Modern 14 %, Light Modern 14 % (the band (232,225,214)), Dark+ 11 %, Light+ 14 %, High Contrast 14 %, High Contrast Light 14 %; before, all six status colours held it and Light Modern and High Contrast were 1 %. An added row (`AM`) is as faint as Staged's where the added colour is near 4.5:1: Light 2026 3 %, Light Modern 1 %. The control: a fixed 14 % fails some text. No colour of its own is contributed. The page script draws no box, toggles `.partial` from the row, writes a `--partial-band-<status colour>` per status from `bandStrength` with the modified colour and sets a partly staged row's `--partial-band` to its status's and draws the `partial` icon; the stylesheet has no `.box`, mixes the modified colour at `--partial-band` on `:where(.row).partial` and colours `.partial-mark` with it. The first build's cases (a contributed colour) were red before that code; this version was written with the code.
 
@@ -498,7 +498,7 @@ A real window, the Commit view, `p96/part.txt` staged and changed again, `p96/wh
 <a id="ut-cmt-097"></a>
 ## UT-CMT-097 — staging keeps the place in the list
 
-**Where:** `tools/changes-rows.test.mjs:286` · **Covers:** REQ-CMT-097
+**Where:** `tools/changes-rows.test.mjs:298` · **Covers:** REQ-CMT-097
 
 Pure, on `keptPlace` (`src/core/tree-page.ts`), over row ids before and after a redraw and the rows in view before. A file staged from the middle of the view into a new Staged section (three rows above) scrolls by 3, following neither the file's gone row nor its new one; the first row in view staged scrolls by 1 (the rows after it stay, the one above comes into its place) and the focus goes to the next row; a focused row still there keeps the focus, and the last row staged gives it to the row before; nothing moved scrolls by 0, and nothing left in view too. Red first: the function did not exist. `drawnAsAsked` (`src/core/changes/rows.ts`) tells a row the user staged or unstaged (its box ticked in Unstaged, or cleared in Staged, as `asAsked` draws it before git runs) from any other: a cleared Unstaged row, a ticked Staged row, a mixed one and one with no box are not; red first, it did not exist.
 
@@ -582,7 +582,7 @@ Real VS Code and the real review host against the scratch repository at review l
 <a id="ut-cmt-085"></a>
 ## UT-CMT-085 — folders open, a folder of more than 100 changes folded with its count
 
-**Where:** `tools/changes.test.mjs:306` · **Covers:** REQ-CMT-080
+**Where:** `tools/changes.test.mjs:309` · **Covers:** REQ-CMT-080
 
 Pure, `buildTree`: 12 changes in three folders fold none; `outer/big` with 192 changes is folded with 192, and `outer` above it with 193 (counted over all descendants), while `small` is not; a folded folder's id is the same for 150 and 192 changes (a rebuild keeps the user's expansion, which VS Code keys on the id) and differs from the same folder's at 100 (100 is not more than 100), so a folder that crosses the bound starts folded. Before: no folder was ever marked folded, two cases failed.
 
@@ -775,6 +775,83 @@ flowchart LR
 
 No test block exists. The header of the IT-CMT-022 suite says that what remains unexercised is the click on the menu itself in a real window, and that this is E2E-CMT-022's job. It is a planned UI test.
 
+<a id="ut-cmt-101"></a>
+## UT-CMT-101 — the two layouts
+
+**Where:** `tools/changes.test.mjs:338` · **Covers:** REQ-CMT-101
+
+`buildTree` with `layout: 'sections'` (B) puts Staged, Unstaged and Unversioned Files at the top and under each a root per repository with rows in that section, in the order given (the Repositories view's, by label), the section counts over every repository; with `layout: 'repositories'` (A) a root per repository at the top and its own sections under it, the counts per repository, and a file staged and changed again counted twice on the root. Every id is unique and stable in both layouts, and file and folder ids are the same in both, so their folding carries over a switch. View as List keeps the roots. Staged's line is drawn once under it in B and in each repository in A (`dividers`). On main it fails: there is no layout and no root row.
+
+<a id="it-cmt-101"></a>
+## IT-CMT-101 — the layout switch in a multi-root window
+
+**Where:** `tests/integration/multi-root/changes-roots.test.ts:22` · **Covers:** REQ-CMT-101
+
+Multi-root, changes in two of the three repositories. `changes.groupByRepository` no longer exists and `changes.layout` defaults to `sections`. Show Sections First gives the sections at the top with a root under each for the two repositories with changes, none for the third, and the section counts over both. The `…` menu offers the other layout only, on the setting. Show Repositories First writes the setting to the user settings and puts a root per repository at the top with its own sections and their counts; the page draws its slot and count. Stage on one root stages that repository's file and leaves the other repository's untracked. On main it fails: the commands do not exist.
+
+<a id="e2e-cmt-101"></a>
+## E2E-CMT-101 — the layouts as drawn
+
+**Where:** `tests/ui/changes-roots.test.js:76` · **Covers:** REQ-CMT-101
+
+scratch with `nested-sdk` nested in it, changes in both. In B the page draws Staged with the `nested-sdk` root, then Unversioned Files with `nested-sdk` and `workspace`; after Show Repositories First from the Command Palette, the two roots at the top with their sections, the root's count every change of the repository. Screenshots of both in Dark Modern, Light Modern and High Contrast (`.vscode-test/screenshots/changes-roots-<b|a>-<theme>.png`). On main it fails: no root row is drawn.
+
+<a id="ut-cmt-102"></a>
+## UT-CMT-102 — the root row's content
+
+**Where:** `tools/changes.test.mjs:395` · **Covers:** REQ-CMT-102, REQ-GIT-038
+
+One root with one repository with changes, none for a repository without; the branch in words (*(main)*, *(a1b2c3d, detached)*, *(main, no commits yet)*, *(rebasing release/2.4)*); `↓` behind and `↑` ahead only with an upstream and only when not 0; the words a screen reader hears, with the section's count under a section. During a rebase, HEAD is detached, so the branch comes from the operation header: *(rebasing release/2.4)*, *rebasing release/2.4* for a screen reader, and the tooltip line *Rebasing release/2.4 onto main, 2 of 5*. This case was red with *(rebasing a1b2c3d)*. The tooltip lines are the design's: *On main, tracking origin/main*, *No upstream branch*, *Detached at a1b2c3d* and *No commits yet*, then *2 behind, 1 ahead · 5 changes*. `rootIcon` gives the Repositories view's icons, with a stalled status as `warning`. `branchWords` gives *a1b2c3d, detached*, and `src/views/repositories.ts` must use `rootIcon`, `branchWords` and `rootTracking`. These cases were red before those functions existed. Holds UT-CMT-076. On main it fails: `roots.ts` does not exist.
+
+<a id="it-cmt-102"></a>
+## IT-CMT-102 — a root's name and fold
+
+**Where:** `tests/integration/multi-root/changes-roots.test.ts:22` · **Covers:** REQ-CMT-102
+
+Multi-root, repositories first. The root's accessible name is its label, branch and change count, and no file row's name contains a repository's label. A root folded through the page stays folded, with no row drawn under it, after a file changes and the repositories are read again. In a merge stopped on a conflict in the third repository, sections first (B): the operation header's page row has the prefix *docs:* and the repository's slot, so the page draws the name in its colour and the bar; its name starts with the label. Repositories first (A): the header is the first row under its root, with no prefix. Red with the name at the end of the description and no slot. The merge is aborted and the branches deleted afterwards. On main it fails: there is no root row.
+
+<a id="e2e-cmt-102"></a>
+## E2E-CMT-102 — a root as rendered
+
+**Where:** `tests/ui/changes-roots.test.js:107` · **Covers:** REQ-CMT-102
+
+With changes in scratch only: one root, under its section, named `workspace`, its branch as the description, the count 40 at the right, its accessible name with the section's count; its name and icon in one colour that is not the text's; no file row's description or name says a repository. On main it fails: no root row.
+
+<a id="ut-cmt-103"></a>
+## UT-CMT-103 — one colour per repository from one function
+
+**Where:** `tools/changes.test.mjs:463` · **Covers:** REQ-CMT-103
+
+`repositoryColour(slot)` gives the slot's `charts.*` id and `repositoryColourVar(slot)` the same colour as a CSS variable with the foreground as its fallback, a distinct one per slot. The palette is not exported, no `.ts` file under `src/` but `identity.ts` names a `charts.*` colour, and the Repositories view, the Log, the Changes page and the Changes tree call the functions. On main it fails: the functions do not exist and the palette is exported.
+
+<a id="e2e-cmt-103"></a>
+## E2E-CMT-103 — the same colour in three views
+
+**Where:** `tests/ui/changes-roots.test.js:173` · **Covers:** REQ-CMT-103
+
+In Default Dark Modern, Default Light Modern and Default High Contrast: each repository's root name, icon and bar in the Changes view, its name and bar in the Log's Repository column, and its name and icon in the Repositories view compute to one colour, and the two repositories' colours differ. On main it fails: the Changes view has no root and the Log's name is in the description colour.
+
+<a id="ut-cmt-104"></a>
+## UT-CMT-104 — the bar's runs and the pinned rows
+
+**Where:** `tools/changes.test.mjs:487` · **Covers:** REQ-CMT-104, REQ-CMT-105
+
+`rootIndexes` gives each row the root it is in: one unbroken run from a root to its last row, none for a section in B or an operation header. `pinParents` (`src/core/tree-page.ts`) gives each row the pinnable row that holds it, one number a row, and `pinAt` walks that to the rows pinned above it: the root, and in B its section too. On main it fails: `roots.ts` does not exist.
+
+<a id="e2e-cmt-104"></a>
+## E2E-CMT-104 — the bar as drawn
+
+**Where:** `tests/ui/changes-roots.test.js:150` · **Covers:** REQ-CMT-104
+
+In A and in B: every row from a root to its last row has a 3 px bar at x = 0 in the root name's colour, each row's top is the bottom of the row above (no gap), and the left padding is the row's level indent; in B a section row has no bar. On main it fails: no bar.
+
+<a id="e2e-cmt-105"></a>
+## E2E-CMT-105 — the pinned root
+
+**Where:** `tests/ui/changes-roots.test.js:216` · **Covers:** REQ-CMT-105
+
+In A and in B, `nested-sdk`'s longest root: scrolled 10.5 rows into it, its pinned copy is at the top (in B under its pinned section) and hidden from a screen reader; half a row before its last row leaves, the copy is 11 px higher; a click on the copy's label focuses the real root and scrolls it to just under the pins above it. On main it fails: nothing is pinned.
+
 ## Planned tests, not implemented
 
 Test IDs named by the requirements that exist nowhere in the code as a test title. IDs documented above as comment-only (IT-CMT-078, E2E-CMT-022, UT-CMT-012) are also not implemented as tests. Unit tests for some of these requirements do exist under their own `UT-` IDs above; the row says where.
@@ -784,8 +861,8 @@ Test IDs named by the requirements that exist nowhere in the code as a test titl
 | IT-CMT-001 | REQ-CMT-001 | Type a message, switch to the editor, reload the window, and find the message intact. |
 | E2E-CMT-002 | REQ-CMT-002 | Message editor above the changes tree with an adjustable, persisted split. |
 | IT-CMT-003 | REQ-CMT-003 | Selecting a file shows its diff in a preview pane with configurable placement. |
-| IT-CMT-010 | REQ-CMT-010 | Changes in a repository and in a nested one appear in one tree at real paths with repository badges and no repository node. |
-| IT-CMT-016 | REQ-CMT-010 | Same unified-tree behaviour across repositories (also referenced by REQ-GIT-030, REQ-GIT-033, REQ-TW-004). |
+| IT-CMT-010 | REQ-CMT-010 | Changes in a repository and in a nested one appear at real paths, each under its own root row, and no row carries a repository name. |
+| IT-CMT-016 | REQ-CMT-010 | Same unified-path behaviour across repositories (also referenced by REQ-GIT-030, REQ-GIT-033, REQ-TW-004): each root open, its files in view. |
 | IT-CMT-011 | REQ-CMT-011 | Every status carries a badge, distinguishable with colours disabled. |
 | E2E-CMT-011 | REQ-CMT-011 | Status badges as rendered in the real tree. |
 | IT-CMT-013 | REQ-CMT-013 | A new untracked file is never committed unless ticked. |

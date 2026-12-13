@@ -4,6 +4,8 @@ import { WORKING, type Revision } from '../core/diff/revision';
 import { parseNameStatus } from '../core/log/files';
 import { decorate } from '../core/changes/decoration';
 import type { TreeNode } from '../core/changes/tree';
+import { worktreeDiff, WorktreeHashes } from './worktree-files';
+import { OneQueued } from '../core/compare/queue';
 import {
   changeRef, close, comparisonId, listingOf, open, rootLabel, rowsOf, widen, type Comparison, type Stack,
 } from '../core/compare/stack';
@@ -13,10 +15,16 @@ export type CompareNode =
   | { readonly kind: 'root'; readonly id: string; readonly comparison: Comparison }
   | { readonly kind: 'row'; readonly id: string; readonly comparison: Comparison; readonly node: TreeNode };
 
-/** What a comparison's file opens: the ref on the left, the working tree on the right (a deleted file: empty). */
-export interface ComparedFile { repositoryRoot: string; path: string; left: Revision; right: Revision }
+/**
+ * What a comparison's file opens: the ref on the left, the working tree on the right (a deleted file: empty). With
+ * `worktree` (REQ-DIF-125) the left is that worktree's file on disk, its folder name `label`.
+ */
+export interface ComparedFile { repositoryRoot: string; path: string; left: Revision; right: Revision; worktree?: { path: string; label: string } }
 
-interface Git { text(args: string[], options: { cwd: string }): Promise<string> }
+interface Git {
+  text(args: string[], options: { cwd: string }): Promise<string>;
+  run(args: string[], options: { cwd: string; onStdout?: (chunk: string) => void }): Promise<{ exitCode: number; stderr: string }>;
+}
 
 /**
  * The Compare view's comparisons (REQ-DIF-114, DESIGN §11.6), as a tree source the shared tree page
@@ -30,6 +38,10 @@ export class Comparisons implements vscode.Disposable {
   private focused: string | undefined;
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this.changed.event;
+  /** REQ-DIF-125: each worktree comparison's content hashes, by its id; dropped when it leaves the stack. */
+  private readonly hashes = new Map<string, WorktreeHashes>();
+  /** A worktree comparison's listing on a refresh: one at a time, at most one more waiting (three cold ones overlapping took three times one). */
+  private readonly listing = new OneQueued<Comparison['files']>();
 
   /** `setComparing` publishes `gongjubao.comparing`, which shows the view. */
   constructor(private readonly git: Git, private readonly setComparing: (on: boolean) => void) {}
@@ -49,12 +61,21 @@ export class Comparisons implements vscode.Disposable {
 
   /** What a comparison lists, without opening it. */
   list(comparison: Omit<Comparison, 'files'>): Promise<Comparison['files']> {
+    if (comparison.worktree !== undefined) {
+      const id = comparisonId(comparison);
+      const hashes = this.hashes.get(id) ?? new WorktreeHashes();
+      this.hashes.set(id, hashes);
+      return worktreeDiff(this.git, comparison.root, comparison.worktree, comparison.folder, hashes);
+    }
     return this.git.text(listingOf(comparison), { cwd: comparison.root }).then(parseNameStatus);
   }
 
   private set(next: { stack: Stack; focus: string }): void {
     const was = this.stack.length > 0;
     this.stack = next.stack;
+    // A closed or widened worktree comparison's hashes go with it.
+    const kept = new Set(this.stack.map(comparisonId));
+    for (const id of this.hashes.keys()) if (!kept.has(id)) this.hashes.delete(id);
     this.focused = next.focus;
     if (was !== this.stack.length > 0) this.setComparing(this.stack.length > 0);
     this.changed.fire();
@@ -64,9 +85,10 @@ export class Comparisons implements vscode.Disposable {
    * A comparison of `ref` with the working tree (or with `right`), over `folder` (repository-relative) or the
    * repository; `listing` lists the files when that is not the two sides (a commit of the Log).
    */
-  async open(root: string, ref: string, options: Pick<Comparison, 'folder' | 'right' | 'listing'> = {}, files?: Comparison['files']): Promise<Comparison> {
-    const { folder, right, listing } = options;
-    const sides = { root, ref, ...(folder ? { folder } : {}), ...(right !== undefined ? { right } : {}), ...(listing ? { listing } : {}) };
+  async open(root: string, ref: string, options: Pick<Comparison, 'folder' | 'right' | 'listing' | 'worktree'> = {}, files?: Comparison['files']): Promise<Comparison> {
+    const { folder, right, listing, worktree } = options;
+    const sides = { root, ref, ...(folder ? { folder } : {}), ...(right !== undefined ? { right } : {}), ...(listing ? { listing } : {}),
+      ...(worktree !== undefined ? { worktree } : {}) };
     const comparison: Comparison = { ...sides, files: files ?? await this.list(sides) };
     this.set(open(this.stack, comparison));
     return comparison;
@@ -74,7 +96,8 @@ export class Comparisons implements vscode.Disposable {
 
   async changeRef(id: string, ref: string): Promise<void> {
     const old = this.find(id);
-    if (!old) return;
+    // A worktree's root has no ref to change (its menu does not offer it).
+    if (!old || old.worktree !== undefined) return;
     const { listing: _listing, ...rest } = old;
     this.set(changeRef(this.stack, id, ref, await this.list({ ...rest, ref })));
   }
@@ -99,11 +122,19 @@ export class Comparisons implements vscode.Disposable {
     this.changed.fire();
   }
 
-  /** Live (DESIGN §11.6): every root listed again, as the Changes view refreshes. */
-  async refresh(): Promise<void> {
+  /**
+   * Live (DESIGN §11.6): every root listed again, as the Changes view refreshes. A worktree's root (REQ-DIF-125) is
+   * listed only when its repository is among `roots`, the repositories this refresh is for; a listing of it that
+   * fails (its folder went, a side grew past the limit) keeps what it last listed.
+   */
+  async refresh(roots?: readonly string[]): Promise<void> {
     if (this.stack.length === 0) return;
     const listed = this.stack;
-    const stack = await Promise.all(listed.map(async (each) => ({ ...each, files: await this.list(each) })));
+    const stack = await Promise.all(listed.map(async (each) => {
+      if (each.worktree === undefined) return { ...each, files: await this.list(each) };
+      if (roots !== undefined && !roots.includes(each.root)) return each;
+      return { ...each, files: await this.listing.run(comparisonId(each), () => this.list(each)).catch(() => each.files) };
+    }));
     // A root closed or opened while git listed keeps the newer stack.
     if (this.stack !== listed) return;
     // Every refresh cycle lists again (an edit can change a listing and no status letter): redrawn only on a change.
@@ -131,8 +162,9 @@ export class Comparisons implements vscode.Disposable {
       item.id = element.id;
       item.description = description;
       item.tooltip = `${label} · ${description}`;
-      // `compareRoot.folder` offers Widen to Repository; both offer Change Ref… and Close.
-      item.contextValue = element.comparison.folder ? 'compareRoot.folder' : 'compareRoot';
+      // `compareRoot.folder` offers Widen to Repository; both offer Change Ref… and Close. A worktree's root
+      // (`compareRoot.worktree[.folder]`) has no Change Ref….
+      item.contextValue = `compareRoot${element.comparison.worktree !== undefined ? '.worktree' : ''}${element.comparison.folder ? '.folder' : ''}`;
       return item;
     }
     const { node, comparison } = element;
@@ -164,7 +196,8 @@ export class Comparisons implements vscode.Disposable {
     const row = element as CompareNode | undefined;
     if (row?.kind !== 'row' || row.node.kind !== 'file') return undefined;
     return { repositoryRoot: row.comparison.root, path: row.node.path, left: { kind: 'commit', rev: row.comparison.ref },
-      right: row.comparison.right !== undefined ? { kind: 'commit', rev: row.comparison.right } : WORKING };
+      right: row.comparison.right !== undefined ? { kind: 'commit', rev: row.comparison.right } : WORKING,
+      ...(row.comparison.worktree !== undefined ? { worktree: { path: row.comparison.worktree, label: row.comparison.ref } } : {}) };
   }
 
   dispose(): void {

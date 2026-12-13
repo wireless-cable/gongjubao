@@ -81,6 +81,8 @@ export interface TreeRow {
   choosable: boolean;
   /** Whether the row has a click command of its own (a Changes file; a failed remote's Retry). */
   opens: boolean;
+  /** The row stays at the top of the list while its rows scroll under it (the Changes view's roots, REQ-CMT-105). */
+  pin?: boolean;
   /** A file's status letter at the right end in its theme colour, its name in that colour; `struck` for a deletion. */
   status?: { badge: string; colour: string; label: string; struck?: boolean } | null;
 }
@@ -182,4 +184,32 @@ export function rowArguments(pages: readonly RowOwner[], args: readonly unknown[
   // VS Code names the webview the menu came from; another page's row (Changes) is that page's to read.
   const page = typeof owner === 'string' ? pages.find((each) => each.viewId === owner) : pages.find((each) => each.owns(id));
   return page ? [page.rowOf(first), page.rowsOf(first), ...rest.slice(1)] : [...args];
+}
+
+/** A row as a tree page has it: enough to find the rows above it (REQ-CMT-104, REQ-CMT-105). */
+export interface RootedRow { kind?: string; level: number; pin?: boolean }
+
+/** REQ-CMT-105: for each row, the index of the nearest pinnable row (`pin`) above it that holds it, or -1. One pass. */
+export function pinParents(rows: readonly RootedRow[]): number[] {
+  const open: number[] = [];
+  return rows.map((row, index) => {
+    while (open.length > 0 && rows[open[open.length - 1]!]!.level >= row.level) open.pop();
+    const parent = open.length > 0 ? open[open.length - 1]! : -1;
+    if (row.pin) open.push(index);
+    return parent;
+  });
+}
+
+/**
+ * REQ-CMT-105: the row pinned at `depth` (0 the outermost) while row `index` is at the top: in the chain of its
+ * pinnable ancestors and itself when pinnable; undefined past the chain's end.
+ */
+export function pinAt(rows: readonly RootedRow[], parents: readonly number[], index: number, depth: number): number | undefined {
+  const first = rows[index]?.pin ? index : parents[index] ?? -1;
+  let length = 0;
+  for (let at = first; at >= 0; at = parents[at]!) length++;
+  if (depth >= length) return undefined;
+  let at = first;
+  for (let step = length - 1; step > depth; step--) at = parents[at]!;
+  return at;
 }

@@ -217,6 +217,8 @@ The second suite ("only the Push row pushes") answers the review by replacing th
 
 A fourth block (`push-held.test.ts`) puts a pre-push hook that leaves `sleep 20 &` in the repository and pushes with the progress notification replaced, cancelling it once the remote has moved. The push must be reported as *Pushed main to origin.* and the whole command must end within 10 s. Red on bacf9ca6: nothing was said, because the cancel after git's exit was reported as a cancel.
 
+A fifth block (psh229): `other` tracks `origin/other` and gets a commit without being checked out; `main` gets one too. Push with the Log chip's argument `{ name: 'other', kind: 'localBranch' }`, the review answered Push, moves the remote's `other` to that commit and leaves the remote's `main`, the local branches and tags, HEAD, the index and the working tree as they were. Force Push with the same argument after `other` is rewritten lands the rewrite with `--force-with-lease` and never `--force`, the refspec `refs/heads/other:refs/heads/other`; when the remote's `other` then moves without a fetch here, the next forced push of a rewrite is refused (*Could not force push*) and the remote keeps the other commit. Red on c9b15a58: *Pushed main to origin.*, and the force push was refused as `main` is protected. The review's title is *Push other — <repository>*. With `other` checked out, Force Push on the `main` chip is refused as protected before any review. A branch `fresh` with no upstream, while `main` has one, gets the *Set the upstream* row and the push sets `fresh@{upstream}` to `origin/fresh`. A rejected push of `other` (the remote moved on) says *origin has commits other does not. Check out other and update it, then push again, or force push it.* with the one button *Force push anyway*. Red on 7ab31458: the title *Push — workspace* and the *Update and try again* text; the protected and upstream cases failed with those two lines of the push reverted.
+
 ```mermaid
 flowchart LR
   A["Local commit made"] --> B["Run Push, review left open"]
@@ -227,7 +229,7 @@ flowchart LR
 <a id="it-syn-032"></a>
 ## IT-SYN-032 — setting the upstream is offered, and can be declined
 
-**Where:** `tests/integration/default/push.test.ts:136` · **Covers:** REQ-SYN-032
+**Where:** `tests/integration/default/push.test.ts:284` · **Covers:** REQ-SYN-032
 
 A new local branch `topic` with one commit and no upstream is pushed to the scratch remote, with the review answered by replacing the quick pick and every `git push` recorded through the extension's git observer. Picking **Push** straight away pushes once with `--set-upstream`. Picking the **Set the upstream** row first turns it off and brings the review back; picking **Push** then pushes once, without `--set-upstream`. Before the fix that row was an information line, and picking it started a push that set the upstream.
 
@@ -244,7 +246,7 @@ flowchart LR
 
 **Where:** `tools/push.test.mjs:46` · **Covers:** REQ-SYN-030, REQ-SYN-032
 
-Pure tests of the data behind the Push review. The outgoing-commits query ends options before the range. Hash and subject are read from git's own NUL-separated records (real git 2.55 output), so a subject with a colon, doubled spaces or a pipe survives intact, only the first separator divides a record, and the empty trailing record that `-z` leaves is ignored. The summary reads "2 commits to origin/main", "1 commit to origin/main" or "Nothing to push to origin/main.", and when the target branch differs it names the target and the push argument is `feature/x:main`. `--set-upstream` appears only when asked for (REQ-SYN-032), and options are terminated before the remote and the refspec. `outgoingArgs(range, remote)` (c1, no tracking ref) puts `--not --remotes=<remote> --not` before `--end-of-options`; without a remote there is no `--not`.
+Pure tests of the data behind the Push review. The outgoing-commits query ends options before the range. Hash and subject are read from git's own NUL-separated records (real git 2.55 output), so a subject with a colon, doubled spaces or a pipe survives intact, only the first separator divides a record, and the empty trailing record that `-z` leaves is ignored. The summary reads "2 commits to origin/main", "1 commit to origin/main" or "Nothing to push to origin/main.", and when the target branch differs it names the target and the push argument is `feature/x:main`. `--set-upstream` appears only when asked for (REQ-SYN-032), and options are terminated before the remote and the refspec. `outgoingArgs(range, remote)` (c1, no tracking ref) puts `--not --remotes=<remote> --not` before `--end-of-options`; without a remote there is no `--not`. Push on a row that names a local branch (`refs/heads/feature/x`) pushes `refs/heads/feature/x:refs/heads/feature/x`, forced with `--force-with-lease` and never `--force`; a remote-tracking ref, a tag, `refs/heads/*`, `refs/heads/-x`, a repository row or no row leaves the checked-out branch (psh229; red on c9b15a58: no `pushedBranch`). A branch named `refs/tags/v9` or `refs/heads/zzz`, or a typed target `refs/tags/v1`, stays under `refs/heads/` on both sides. The upstream read is `for-each-ref --format=<UPSTREAM_FORMAT> --end-of-options refs/heads/<b>`, none for a branch named `HEAD` (git answers it with the checked-out branch's upstream); `hasUpstream` is true only with a tracking ref.
 
 <a id="ut-syn-031"></a>
 ## UT-SYN-031 — pushing tags
@@ -256,42 +258,42 @@ Pure test: the push tag modes are off, currentBranch and all, each labelled, and
 <a id="ut-syn-033"></a>
 ## UT-SYN-033 — protected branches
 
-**Where:** `tools/push.test.mjs:113` · **Covers:** REQ-SYN-033
+**Where:** `tools/push.test.mjs:143` · **Covers:** REQ-SYN-033
 
 Pure test of the protected-branch list. With `main` and `release/*`, force push is not allowed on `main` or `release/1.0` and allowed on `feature/x`. The manifest's default list is non-empty and protects `main`. A broken pattern (an empty string, or `release/**`) is reported individually and skipped while valid ones (`main`) still protect. The skipped message reads "Skipped invalid protected branch pattern 'release/**': ...". A detached HEAD (no branch name) is treated as unprotected.
 
 <a id="ut-syn-034"></a>
 ## UT-SYN-034 — force push is safe by default
 
-**Where:** `tools/push.test.mjs:151` · **Covers:** REQ-SYN-034
+**Where:** `tools/push.test.mjs:181` · **Covers:** REQ-SYN-034
  On git 2.29.3 (oldgit) `forceIfIncludesUnavailable` gives the message naming 2.30, the running version and the setting that turns it off; on 2.30, 3.0 and an unknown version it gives nothing, since git says so itself.
 Pure test of force push. A forced push uses `--force-with-lease --force-if-includes` and never `--force`; with safe force switched off it uses `--force-with-lease` alone, still never `--force`. The manifest ships `useSafeForcePush` as true. A push without force asked for contains no force flag. The confirmation names remote and branch, says it may overwrite commits at the remote and ends with "Are you sure you want to proceed?". It also states which of the two it will do: the default says it is refused if the remote has commits the branch does not include, the lease-only variant says a fetch lets it overwrite.
 
 <a id="it-syn-035"></a>
 ## IT-SYN-035 — Force Push keeps a commit it has only fetched, never integrated
 
-**Where:** `tests/integration/default/push.test.ts:196` · **Covers:** REQ-SYN-034
+**Where:** `tests/integration/default/push.test.ts:344` · **Covers:** REQ-SYN-034
 
 Alice pushes `feature`; Bob, a second clone of the bare remote, pushes a commit on it; Alice rewords her commit, and the automatic fetch (`fetcher.tick()`) moves her `origin/feature` to Bob's commit (the control). Force Push from Alice, answered *Push* and *Force Push*, must leave the bare remote's `feature` at Bob's commit, and the confirmation's detail must name "BOB WORK" among the commits it would drop. On main the push overwrote it: `--force-with-lease` compares only with the fetched ref. The refused push then shows "Could not force push: origin/feature has commits that were fetched but are not in what you push (--force-if-includes)", and no "has commits … does not" rejection question (pushmsg; before, it asked that and offered Force Push again). A second case: the remote with `receive.denyNonFastForwards=true` refuses the force push (feature does not move, the control); the error reads "Could not force push: … (non-fast-forward)." and no rejection question is asked (the review's case 10; before, it asked it and looped). A third case: a pre-receive hook that prints "POLICY: no rewrites on feature" and refuses; feature does not move (the control), and the error is "Could not force push: feature -> feature (pre-receive hook declined). The remote said: POLICY: no rewrites on feature" (case 12; before, the hook's reason was not shown). A fourth: the review's hostile hook (`tests/fixtures/hostile-hook.sh`) refuses; the one error shows its POLICY line (the control) with no match for VS Code's link pattern and no control, zero-width or bidi character (msgsafe; before, its markdown command link reached `showErrorMessage` unchanged). A later case (msgsafe re-review 1) has a pre-receive hook print a markdown command link and refuse a force push: the hook's line must reach the progress notification (the control) with no link left in any reported text. Since 2026-10-27 the first stderr line blocks the host for 500 ms, as the busy 0.11.4 release run did, so git's later lines arrive in one chunk; before `progressLines` the progress took each chunk's last line and the hook's line was lost.
 
 <a id="ut-syn-036"></a>
 ## UT-SYN-036 — a rejected push
 
-**Where:** `tools/push.test.mjs:200` · **Covers:** REQ-SYN-036
+**Where:** `tools/push.test.mjs:230` · **Covers:** REQ-SYN-036
  A force push's own refusals (pushmsg, git 2.56 output made on purpose): `(stale info)` is the lease, `(remote ref updated since checkout)` the includes check, and neither `(non-fast-forward)` nor `(fetch first)` is either; the lease's message names the remote branch and `--force-with-lease` ("differs from what was last fetched, or was never fetched"); `rejectionReason` reads git's own reason from a `[rejected]` or `[remote rejected]` line, `main -> main (non-fast-forward)` for a remote's own rule, and nothing from another failure; `remoteLines` reads a pre-receive hook's two `remote:` lines without git's padding, drops a colour sequence, stops at 10 lines, and finds nothing in a plain error. The tracking ref for the dropped-commits list follows git's mapping: an upstream `origin refs/heads/main refs/remotes/up/main` gives `refs/remotes/up/main`; another target gives `refs/remotes/<remote>/<target>` only with the default fetch refspec and if it exists; with `+refs/heads/*:refs/remotes/mirror/*` there is no guess even if the ref exists (the review's case 5).
-Pure test of how a rejected push is recognised and answered. Git's non-fast-forward refusal is recognised in its "fetch first", "Updates were rejected" and "stale info" forms, and a different failure (or empty text) is not. On an ordinary branch the choices are Update then Force, in that order. On a protected branch (`main`, or `release/1.0` under `release/*`) Force is absent rather than offered and refused. Update is always first and always present, so a caller that takes the first choice can only ever update and nothing can auto-force. `progressLines` reports every line of a rejected push's stderr (git 2.56 output, the hook's two lines among them), in order and trimmed, with `\r`-redrawn percentages as their own lines, both from one chunk and from three split mid-percentage and mid-line; the control is `lastLine` of the one chunk, which is the verdict, not the hook's line.
+Pure test of how a rejected push is recognised and answered. Git's non-fast-forward refusal is recognised in its "fetch first", "Updates were rejected" and "stale info" forms, and a different failure (or empty text) is not. On an ordinary branch the choices are Update then Force, in that order. On a protected branch (`main`, or `release/1.0` under `release/*`) Force is absent rather than offered and refused. Update is always first and always present for the checked-out branch, so a caller that takes the first choice can only ever update and nothing can auto-force. For a branch that is not checked out (psh229) Update is absent: only Force on `feat`, nothing on `main`, and the text reads "origin has commits feat does not. Check out feat and update it, then push again, or force push it.", without the force clause on `main`. `progressLines` reports every line of a rejected push's stderr (git 2.56 output, the hook's two lines among them), in order and trimmed, with `\r`-redrawn percentages as their own lines, both from one chunk and from three split mid-percentage and mid-line; the control is `lastLine` of the one chunk, which is the verdict, not the hook's line.
 
 <a id="it-syn-039"></a>
 ## IT-SYN-039 — Commit and Push pushes the committed branch, and only to the ref it tracks
 
-**Where:** `tests/integration/default/push.test.ts:451` · **Covers:** REQ-SYN-037
+**Where:** `tests/integration/default/push.test.ts:599` · **Covers:** REQ-SYN-037
 
 `other` exists at the remote and has a local commit the remote lacks; `feat` tracks `origin/feat`; the scratch repository sets `push.default=matching`, and `commitAndPush.pushDialog` is `protectedOnly` (`feat` is not protected), so it pushes at once. Commit and Push of a staged file on `feat` must bring the remote's `feat` to the new commit and leave the remote's `other` where it was. On main the bare `git push` published `other` too. A second case (the review of the first fix): with a `fork` remote and `remote.pushDefault=fork`, Commit and Push must not reach origin; with the fork not fetched git has no push target, so the review opens (under `never`: no push target wins over the setting). The first fix pushed to the upstream's remote, origin. A third case (decision 5A): with the new key unset and a leftover pair `showPushDialogForCommitAndPush: true`, `showPushDialogOnlyForProtected: true` in the workspace's `settings.json`, Commit and Push on the unprotected `feat` pushes at once and opens no review, as the old code did. The first two cases are red on `main`, where `commitAndPush.pushDialog` was not declared.
 
 <a id="ut-syn-037"></a>
 ## UT-SYN-037 — whether Commit-and-Push stops to review
 
-**Where:** `tools/push.test.mjs:290` · **Covers:** REQ-SYN-037
+**Where:** `tools/push.test.mjs:331` · **Covers:** REQ-SYN-037
 
 Pure test of `shouldReviewPush` (decision 5A: one choice). The manifest ships `commitAndPush.pushDialog` with the values `always`, `protectedOnly`, `never` and the default `always`, and no `showPushDialogForCommitAndPush` or `showPushDialogOnlyForProtected`. `always` reviews every branch; `protectedOnly` reviews a protected branch and not an unprotected one; `never` reviews none. Red on `main`, where the two booleans were declared. UT-SET-010's converter case maps the old pair's four combinations as the code applied them.
 
@@ -300,7 +302,7 @@ Pure test of `shouldReviewPush` (decision 5A: one choice). The manifest ships `c
 
 **Where:** `tools/publish.test.mjs:34` · **Covers:** REQ-SYN-038
 
-Pure test. The request for a commit is the ordinary push request with the commit hash as source and `refs/heads/main` as target, producing `push --progress --end-of-options origin 497b7e3:refs/heads/main` (one push path, a refspec). The review range is `origin/main..<commit>`, so only ancestors the target lacks are shown. Using the real commit-menu logic: the row is disabled with the reason "497b7e3 is already on the remote branch, so there is nothing to send." when the commit is already pushed, and disabled off the current branch; it is enabled for an unpushed commit of the current branch (the control); and merge commits and protected branches do not disable it.
+Pure test. The request for a commit is the ordinary push request with the commit hash as source and `main` as target, producing `push --progress --end-of-options origin 497b7e3:refs/heads/main` (one push path, a refspec). The review range is `origin/main..<commit>`, so only ancestors the target lacks are shown. Using the real commit-menu logic: the row is disabled with the reason "497b7e3 is already on the remote branch, so there is nothing to send." when the commit is already pushed, and disabled off the current branch; it is enabled for an unpushed commit of the current branch (the control); and merge commits and protected branches do not disable it.
 
 <a id="it-syn-043"></a>
 ## IT-SYN-043 — Push All up to Here…
@@ -353,14 +355,14 @@ flowchart TD
 <a id="ut-syn-040"></a>
 ## UT-SYN-040 — credentials are the platform's business, not ours
 
-**Where:** `tools/push.test.mjs:322` · **Covers:** REQ-SYN-040
+**Where:** `tools/push.test.mjs:363` · **Covers:** REQ-SYN-040
 
 A static scan of every source file under `src/`: no input box is created with `password` set to anything but `false` (also a quoted key or the shorthand `{ password }`), except the one for Open Pull Request's host token in `src/history/pull-request.ts` (REQ-EDT-057), which must store through `this.secrets.store` and never through `globalState`, `workspaceState` or a file, whose typed value is used only by the check and `secrets.store`, and whose stored value, read through `secrets.get`, goes only to `apiRequest`, which puts it only in the Authorization header; every key written to `globalState`, `workspaceState` or storage is free of words like pass, secret, token, credential, auth (and the commit draft key does exist); and no code sets `credential.helper=` to an actual value (an empty value that disables a helper is allowed).
 
 <a id="ut-syn-041"></a>
 ## UT-SYN-041 — a missing credential fails, it does not hang
 
-**Where:** `tools/push.test.mjs:381` · **Covers:** REQ-SYN-041
+**Where:** `tools/push.test.mjs:422` · **Covers:** REQ-SYN-041
 
 Pure test of the environment built for every git call: `GIT_TERMINAL_PROMPT` is `0` for both read and mutate intents, and a call site that passes its own environment with `GIT_TERMINAL_PROMPT=1` cannot turn it back on.
 

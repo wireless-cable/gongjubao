@@ -10,6 +10,7 @@ import { read } from '../settings';
 import { incomingSideOf } from '../core/conflicts/merge-session';
 import { sideNames } from '../core/conflicts/header';
 import { TreePage } from './tree-page';
+import { rootTracking } from '../core/changes/roots';
 import type { ChangesView } from './changes';
 import type { FileIcons } from './file-icons';
 
@@ -81,17 +82,42 @@ export class ChangesPage extends TreePage<TreeNode, PageRow> {
   protected override rowFor(node: TreeNode, place: { level: number; position: number; siblings: number; expanded: boolean | null }, item: vscode.TreeItem, id: string): PageRow {
     const row = super.rowFor(node, place, item, id);
     const decoration = node.kind === 'file' && node.entry ? decorate(node.entry.status) : null;
-    const words = [row.label, decoration?.label ?? '', isPartlyStaged(node) ? vscode.l10n.t('partly staged') : '', row.description].filter(Boolean);
+    const parts = this.rootParts(node);
+    // An operation header's or action row's repository is read first, as it is drawn first (`prefix`).
+    const words = [parts.prefix ? this.changes.repositoryOf(node)?.identity.label ?? '' : '', row.label, decoration?.label ?? '', isPartlyStaged(node) ? vscode.l10n.t('partly staged') : '', row.description].filter(Boolean);
     return {
-      ...row, kind: node.kind, name: words.join(', '), mark: this.changes.markOf(node),
-      icon: node.kind === 'file' ? (node.entry?.submodule ? 'submodule' : 'file') : node.kind === 'directory' ? 'folder'
+      // REQ-CMT-102: a root's name is its own words (`rootSpoken`).
+      ...row, kind: node.kind, name: node.kind === 'repository' ? row.name : words.join(', '), mark: this.changes.markOf(node),
+      // REQ-CMT-103: a root's icon is coloured by the page, from its slot.
+      ...(node.kind === 'repository' ? { iconColour: null } : {}),
+      icon: node.kind === 'file' ? (node.entry?.submodule ? 'submodule' : 'file') : node.kind === 'directory' ? 'folder' : node.kind === 'repository' ? row.icon
         : node.kind === 'action' ? (node.action === 'continue' ? 'play' : 'merged') : node.kind === 'operation' ? operationIcon(node.rewrite) : null,
       themeIcon: this.themeIconOf(node, place.expanded),
       status: decoration ? { badge: decoration.badge, colour: decoration.colour, label: decoration.label } : null,
       staged: node.section === 'staged', divider: false, partial: isPartlyStaged(node),
+      ...parts,
     };
   }
 
+  /**
+   * REQ-CMT-102, REQ-CMT-105: a root's slot, *↓ ↑* and count; which rows pin (a root; in B, a section). In B, with more
+   * than one repository, an operation header or action row above the sections: its repository's name before the
+   * label and its slot, for the colour and the bar (under a root in A, it has the root's).
+   */
+  private rootParts(node: TreeNode): Pick<PageRow, 'slot' | 'tracking' | 'count' | 'pin' | 'prefix'> {
+    const repository = this.changes.repositoryOf(node);
+    const pin = node.kind === 'repository' || (node.kind === 'section' && this.sectionsFirst);
+    const none = { slot: null, tracking: null, count: null, pin, prefix: null };
+    if (!repository) return none;
+    if (node.kind !== 'repository') {
+      return this.sectionsFirst && this.changes.namesRepositories
+        ? { ...none, slot: repository.identity.slot, prefix: vscode.l10n.t('{0}:', repository.identity.label) } : none;
+    }
+    return { ...none, slot: repository.identity.slot, tracking: rootTracking(this.changes.rootState(repository)) || null, count: node.count ?? null };
+  }
+
+  /** The layout, read once a draw rather than once a row. */
+  private sectionsFirst = true;
   private titles: Map<string, string> | undefined;
   /** What the page holds of the theme's icons. */
   private readonly iconsSent = new IconsSent();
@@ -119,6 +145,7 @@ export class ChangesPage extends TreePage<TreeNode, PageRow> {
   }
 
   protected override draw(): void {
+    this.sectionsFirst = this.changes.layout === 'sections';
     this.titles = undefined;
     this.iconIds = undefined;
     super.draw();

@@ -536,6 +536,34 @@ body[data-vscode-theme-kind^='vscode-high-contrast'] #scroller:focus-within .row
 
 /* The look is the shared `.ij-menu` (base.css, DESIGN §7.4, REQ-LOG-131). */
 
+/* REQ-LOG-139: the bundle's menu: a title line that is not an item, then a lane dot, the subject, the short hash. */
+.bundle-menu-title {
+  padding: 0 2em;
+  line-height: 24px;
+  color: var(--vscode-descriptionForeground);
+}
+.bundle-menu [role='menuitem'] {
+  gap: 6px;
+}
+.bundle-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.bundle-subject {
+  overflow: hidden;
+  max-width: 40em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bundle-hash {
+  margin-left: auto;
+  padding-left: 2em;
+  opacity: .7;
+  font-family: var(--vscode-editor-font-family);
+}
+
 /* --- Chrome ------------------------------------------------------------------------- */
 
 .toolbar {

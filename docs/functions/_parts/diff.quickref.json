@@ -12,6 +12,12 @@
     "git": true
   },
   {
+    "action": "Compare with Worktree…",
+    "command": "gongjubao.compareWithWorktree",
+    "access": "Command Palette · right-click a file, folder or section in Changes (Revisions group) · Git submenu of the editor and Explorer context menus",
+    "git": true
+  },
+  {
     "action": "Compare with Revision",
     "command": "gongjubao.compareWithRevision",
     "access": "Command Palette · right-click a file in Changes (Revisions group) · Git submenu of the editor and Explorer context menus · log file or commit menu",

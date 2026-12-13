@@ -25,6 +25,7 @@ import { conflictedEntries } from './core/repository/status';
 import { describeOperation, operationSummary } from './core/repository/operation';
 import { GitConsole } from './console/git-console';
 import { RepositoriesView } from './views/repositories';
+import { repositoryNames } from './theme/repository-colour';
 import { Scalar } from './scalar';
 import { sweepSandboxes } from './review/sandbox';
 import { blameOfRevision, revisionBlames } from './blame/revision-blame';
@@ -68,6 +69,7 @@ import { Fetcher } from './sync/fetch';
 import { Puller } from './sync/pull';
 import { Updater } from './sync/update';
 import { Pusher } from './sync/push';
+import { pushedBranch } from './core/sync/push';
 import { BranchesPopup } from './branches/popup';
 import { BranchCreator } from './branches/create';
 import { Checkout } from './branches/checkout';
@@ -929,9 +931,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
 
   // REQ-TW-001: the Git container's Repositories view.
   const repositoriesView = new RepositoriesView(manager);
+  // REQ-CMT-103: a repository row's name in the repository's colour.
+  context.subscriptions.push(vscode.window.registerFileDecorationProvider(repositoryNames));
   // REQ-GIT-060…062: Scalar from the repository's context menu; never `scalar delete`.
   const scalar = new Scalar(located.path, getExecutor, manager, (scalarExecutor) => gitConsole.follow(scalarExecutor, 'scalar'), reviewPanel);
   repositoriesView.scalarMark = (root) => scalar.mark(root);
+  repositoriesView.headerOf = (root) => changesView.headerOf(root);
   const scalarRow = (run: (repository: Repository) => Promise<void>) => async (clicked?: Repository) => {
     const repository = clicked && manager.all.find((each) => each.root === clicked.root);
     if (repository) await run(repository);
@@ -1165,6 +1170,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
       await changesView.refresh();
     }),
   );
+  const setChangesLayout = (layout: 'sections' | 'repositories') => {
+    const settings = vscode.workspace.getConfiguration('gongjubao.changes');
+    const inWorkspace = settings.inspect('layout')?.workspaceValue !== undefined;
+    return settings.update('layout', layout, inWorkspace ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global);
+  };
   const toggleIgnored = () => contextKeys.update({ 'gongjubao.changesShowIgnored': changesView.toggleIgnored() });
   const toggleFlatten = () => contextKeys.update({ 'gongjubao.changesFlat': changesView.toggleFlatten() });
   context.subscriptions.push(
@@ -1174,6 +1184,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     vscode.commands.registerCommand('gongjubao.hideIgnoredFiles', toggleIgnored),
     vscode.commands.registerCommand('gongjubao.toggleFlattenTree', toggleFlatten),
     vscode.commands.registerCommand('gongjubao.viewAsTree', toggleFlatten),
+    // REQ-CMT-101: the layout, in the workspace settings when they hold it, else in the user settings.
+    vscode.commands.registerCommand('gongjubao.showRepositoriesFirst', () => setChangesLayout('repositories')),
+    vscode.commands.registerCommand('gongjubao.showSectionsFirst', () => setChangesLayout('sections')),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('gongjubao.changes.layout')) changesView.refresh();
+    }),
   );
 
   // REQ-CMT-021: staging and unstaging act on the whole selection (REQ-CMT-015).
@@ -1696,13 +1712,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
       return at ? { root: at.root, folder: at.path } : undefined;
     }
     const row = changesPage.rowOf(node);
-    if (!row || (row.kind !== 'directory' && row.kind !== 'section')) return undefined;
+    if (!row || (row.kind !== 'directory' && row.kind !== 'section' && row.kind !== 'repository')) return undefined;
     const first = (each: TreeNode): TreeNode['entry'] => each.entry ?? each.children.map(first).find(Boolean);
     const entry = first(row);
     const root = entry ? manager.absoluteRoot(entry.repository) : undefined;
     if (!entry || !root) return undefined;
     // ponytail: a section in a window of several repositories narrows to its first file's; per repository when asked.
-    if (row.kind === 'section') return { root };
+    if (row.kind === 'section' || row.kind === 'repository') return { root };
     const folder = repositoryPathOf({ ...entry, path: row.path });
     return folder === '' ? { root } : { root, folder };
   };
@@ -1711,10 +1727,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     comparePage,
     vscode.window.registerWebviewViewProvider(ComparePage.viewId, comparePage, { webviewOptions: { retainContextWhenHidden: false } }),
     // DESIGN §11.6: live, listed again on each refresh cycle, so also on an edit that leaves the status letters as they were.
-    manager.onDidRefresh(() => { void comparisons.refresh(); }),
+    manager.onDidRefresh((roots) => { void comparisons.refresh(roots); }),
     vscode.commands.registerCommand('gongjubao.compare.viewAsList', () => setCompareFlat(true)),
     vscode.commands.registerCommand('gongjubao.compare.viewAsTree', () => setCompareFlat(false)),
-    ...registerComparisons({ manager, diffs, locate, logRepositoryRoot, compare: comparisons, comparePage, locateFolder }));
+    ...registerComparisons({ manager, diffs, locate, logRepositoryRoot, compare: comparisons, comparePage, locateFolder, console: gitConsole }));
 
   // REQ-SYN-001…003, REQ-SYN-010…011: fetch, auto-fetch and pull.
   const fetcher = new Fetcher(manager, output);
@@ -1824,6 +1840,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
   });
   // REQ-SYN-037: Commit-and-Push shows the review when the settings ask it to.
   runner.useReviewedPush((repository) => pusher.push(repository));
+  /** A row or chip on a local branch pushes that branch, in the repository the row names; anything else, the checked-out one. */
+  const pushOn = (row: unknown, force: boolean): Promise<void> => {
+    const ref = asBranchArgument(row);
+    return pusher.push(invokedOn(ref), force, pushedBranch(branchRefFrom(ref)));
+  };
   context.subscriptions.push(
     fetcher,
     registerRowCommand('gongjubao.fetch', (row?: unknown) => fetcher.fetch(fetchScope(invokedOn(row)))),
@@ -1838,8 +1859,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     vscode.commands.registerCommand('gongjubao.updateProject', (row?: unknown) => updater.update(invokedOn(row))),
     // REQ-SYN-030…036: push, and force push as a separate command so the safe one is
     // never one mis-click away from the destructive one.
-    registerRowCommand('gongjubao.push', (row?: unknown) => pusher.push(invokedOn(row))),
-    vscode.commands.registerCommand('gongjubao.forcePush', (row?: unknown) => pusher.push(invokedOn(row), true)),
+    registerRowCommand('gongjubao.push', (row?: unknown) => pushOn(row, false)),
+    vscode.commands.registerCommand('gongjubao.forcePush', (row?: unknown) => pushOn(row, true)),
     // Commit, then Force Push with its own confirmation (REQ-SYN-034, REQ-SYN-035).
     vscode.commands.registerCommand('gongjubao.commitAndForcePush', async () => {
       const repository = manager.all[0];
@@ -1900,6 +1921,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     registerMenuCommand('gongjubao.historySaveFilePatch', () => undefined),
     registerMenuCommand('gongjubao.historyBlameRevision', () => undefined),
     // The Log-only items of the column-header menu (COLUMN_MENU).
+    registerMenuCommand('gongjubao.logShowRepositoryColumn', () => undefined),
+    registerMenuCommand('gongjubao.logHideRepositoryColumn', () => undefined),
     registerMenuCommand('gongjubao.logShowAuthorColumn', () => undefined),
     registerMenuCommand('gongjubao.logHideAuthorColumn', () => undefined),
     registerMenuCommand('gongjubao.logShowDateColumn', () => undefined),

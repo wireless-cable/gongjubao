@@ -38,7 +38,7 @@ describe('UT-SYN-038 — Push All up to Here…', () => {
     // and the local branch stays at c4. `pushArgs` already spells `source:target`, so this
     // is a refspec and not a second push path — which REQ-SYN-038 asks for by name.
     const request = pushUpToRequest('origin', '497b7e3', 'main');
-    expect(request).toEqual({ remote: 'origin', branch: '497b7e3', target: 'refs/heads/main', commit: true });
+    expect(request).toEqual({ remote: 'origin', branch: '497b7e3', target: 'main', commit: true });
     expect(pushArgs(request)).toEqual([
       'push', '--progress', '--end-of-options', 'origin', '497b7e3:refs/heads/main',
     ]);

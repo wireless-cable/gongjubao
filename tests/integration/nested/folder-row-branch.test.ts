@@ -51,7 +51,7 @@ describe('IT-BRN-071 — New Branch… on a Changes folder row branches that fol
 
     // The row VS Code hands the command: a folder holding the changed file, as the tree built it.
     const folders = (node?: ChangeRow): ChangeRow[] => changes.getChildren(node).flatMap((child) =>
-      child.kind === 'directory' ? [child, ...folders(child)] : child.kind === 'section' ? folders(child) : []);
+      child.kind === 'directory' ? [child, ...folders(child)] : child.kind === 'section' || child.kind === 'repository' ? folders(child) : []);
     const holding = (row: ChangeRow): boolean => JSON.stringify(row.children).includes('client.ts');
     await waitFor(() => folders().some(holding), 'a folder row holding the changed file');
     const row = folders().find(holding) as ChangeRow;

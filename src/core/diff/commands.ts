@@ -19,6 +19,8 @@ interface ComparisonCommand {
 export const COMPARISON_COMMANDS: readonly ComparisonCommand[] = [
   { id: 'gongjubao.showDiff', action: 'Diff.ShowDiff', title: 'Show Diff' },
   { id: 'gongjubao.compareWithBranch', action: 'Git.CompareWithBranch', title: 'Compare with Branch or Tag…' },
+  // REQ-DIF-124, which the table does not list.
+  { id: 'gongjubao.compareWithWorktree', action: '—', title: 'Compare with Worktree…' },
   { id: 'gongjubao.compareWithRevision', action: 'Compare.Specified', title: 'Compare with Revision' },
   { id: 'gongjubao.compareWithLatest', action: 'Compare.LastVersion', title: 'Compare with Latest Repository Version' },
   { id: 'gongjubao.compareWithLocal', action: 'Vcs.ShowDiffWithLocal', title: 'Compare with Local' },

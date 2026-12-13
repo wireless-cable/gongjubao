@@ -24,6 +24,18 @@
     "git": true
   },
   {
+    "action": "Show Repositories First",
+    "command": "gongjubao.showRepositoriesFirst",
+    "access": "Command Palette · Changes view title menu (toggles group), while the sections are first (the default); writes `gongjubao.changes.layout`",
+    "git": false
+  },
+  {
+    "action": "Show Sections First",
+    "command": "gongjubao.showSectionsFirst",
+    "access": "Command Palette · Changes view title menu (toggles group), while the repositories are first",
+    "git": false
+  },
+  {
     "action": "Stage",
     "command": "gongjubao.stage",
     "access": "the row's inline + icon on hover, or right-click a file, or a folder or section row in Unstaged or Unversioned Files, in Changes · Explorer Git menu · Space on the row (not in the palette list)",

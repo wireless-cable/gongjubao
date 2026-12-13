@@ -26,8 +26,8 @@ import {
   type FromWebview, type GraphRow, type GraphSettings, type ToWebview,
 } from '../core/log/protocol';
 import { REF_CUE, compactRefs, withTagsHidden } from '../core/log/refs';
-import { CompactGraph, unpackEdges, type CompactRow } from '../core/log/order';
-import { menuStep, commitContext, refContext } from '../core/log/menu';
+import { CompactGraph, COMPACT_COLUMNS, bundleLinks, unpackEdges, type CompactArrow, type CompactRow } from '../core/log/order';
+import { commitContext, refContext } from '../core/log/menu';
 import { rowLabel } from '../core/a11y/announce';
 import { mailtoHref } from '../core/git/containment';
 import { COLUMNS, columnContext, normaliseLayout, visibleColumns, formatDate, dateTooltip, authorDiffers, authorTooltip, isMergeCommit, AUTHOR_MARKER } from '../core/log/columns';
@@ -37,11 +37,11 @@ const people = new Map<string, string>();
 import { groupFiles, fileContext, onlyAffected, fileBadge } from '../core/log/files';
 import type { CommitDetails } from '../core/log/protocol';
 import { comparePair, selectionMode, collapseContained, signatureCopy, type SignatureBadge } from '../core/log/details';
-import { icon, presentMenu, setPressed } from './icons';
+import { icon, menuKeys, presentMenu, setPressed } from './icons';
 import { guardSelection } from './selection';
 import { textOn } from '../core/theme/contrast';
 import { keepSelectAllInFields } from './select-all';
-import { BADGE_SLOTS, SLOT_COLOURS, continuesRun, repositoryPin } from '../core/workspace/identity';
+import { continuesRun, repositoryColourVar, repositoryPin } from '../core/workspace/identity';
 
 keepSelectAllInFields();
 
@@ -101,7 +101,9 @@ function shapeOf(index: number): CompactRow | undefined {
 }
 
 /** The graph's width in lanes: the compact drawing's own, or the layout's (REQ-LOG-114). */
-const graphLanes = (): number => (settings.compactGraph ? Math.max(1, compact.width()) : width);
+const graphLanes = (): number => (settings.compactGraph ? Math.min(Math.max(1, compact.width()), COMPACT_COLUMNS) : width);
+/** REQ-LOG-139: the row whose bundle is under the pointer, drawn in `focusBorder`; -1 for none. */
+let hoveredBundle = -1;
 let more = false;
 /**
  * REQ-LOG-119: what the hosting service said, keyed by hash.
@@ -166,7 +168,7 @@ const graphScrollSpacer = document.getElementById('graph-scroll-spacer') as HTML
 // REQ-LOG-020: the header's right-click menu is VS Code's own, given which columns show; registered once —
 // the header's cells are redrawn, it is not. A cell's click keeps the drawn menu (`openColumnMenu`, a drop-down).
 document.getElementById('columns')?.addEventListener('contextmenu', (event) => {
-  (event.currentTarget as HTMLElement).dataset.vscodeContext = JSON.stringify(columnContext(settings.hiddenColumns));
+  (event.currentTarget as HTMLElement).dataset.vscodeContext = JSON.stringify(columnContext(settings.hiddenColumns, settings.repositories.length > 0));
 });
 
 /**
@@ -287,6 +289,10 @@ function paint(first: number, last: number): void {
   // The ring's interior for a merge node. The canvas sits *under* the rows, so this is the
   // body's own background rather than the row's — a hovered row covers the lanes entirely.
   const ringFill = style.getPropertyValue('--vscode-editor-background').trim();
+  // REQ-LOG-139: the bundle is never a lane colour, so it cannot read as one more lane; hovered, the focus colour.
+  const bundleColour = style.getPropertyValue('--vscode-descriptionForeground').trim() || fallback;
+  const bundleHot = style.getPropertyValue('--vscode-focusBorder').trim() || bundleColour;
+  const bundleWidth = (count: number): number => Math.min(1.5 * Math.sqrt(count), 6);
   const laneColour = (lane: number): string =>
     palette[Math.abs(lane) % palette.length] as string;
 
@@ -310,6 +316,12 @@ function paint(first: number, last: number): void {
       context.strokeStyle = laneColour(edge.colour);
       // REQ-LOG-134: the current branch's line a little heavier, as the mockup draws it.
       context.lineWidth = edge.current ? 2.5 : 1.5;
+      // REQ-LOG-139: segments sharing a pair of columns in the bundle, one line as wide as √n; hovered from either row.
+      if (edge.count !== undefined) {
+        context.strokeStyle = index === hoveredBundle || index + 1 === hoveredBundle ? bundleHot : bundleColour;
+        context.lineWidth = bundleWidth(edge.count);
+        context.lineCap = 'round';
+      }
       context.beginPath();
       context.moveTo(centre(edge.fromLane), y);
       // A curve rather than a diagonal where the lane changes: the bend reads as one
@@ -325,6 +337,7 @@ function paint(first: number, last: number): void {
         );
       }
       context.stroke();
+      context.lineCap = 'butt';
     }
     context.lineWidth = 1.5;
     // REQ-LOG-134: a collapsed link's two ends, each a short stub and an arrowhead pointing at the other end.
@@ -332,6 +345,28 @@ function paint(first: number, last: number): void {
       const x = centre(arrow.lane);
       const sign = arrow.down ? 1 : -1;
       context.setLineDash([]);
+      // REQ-LOG-139: a stack in the bundle: a 4 px stub as wide as the bundle, then up to 3 heads 3 px apart.
+      if (arrow.targets) {
+        const colour = index === hoveredBundle ? bundleHot : bundleColour;
+        context.strokeStyle = colour;
+        context.fillStyle = colour;
+        context.lineWidth = bundleWidth(arrow.targets.length);
+        context.beginPath();
+        context.moveTo(x, y);
+        context.lineTo(x, y + sign * 4);
+        context.stroke();
+        context.lineWidth = 1.5;
+        for (let head = 0; head < Math.min(arrow.targets.length, 3); head++) {
+          const at = y + sign * (3 + head * 3);
+          context.beginPath();
+          context.moveTo(x - 4, at);
+          context.lineTo(x + 4, at);
+          context.lineTo(x, at + sign * 3.5);
+          context.closePath();
+          context.fill();
+        }
+        continue;
+      }
       context.strokeStyle = laneColour(arrow.colour);
       context.fillStyle = laneColour(arrow.colour);
       context.beginPath();
@@ -405,13 +440,13 @@ function chipElement(kind: string, name: string): HTMLSpanElement {
 }
 
 /**
- * REQ-TW-005, REQ-TW-034: a repository's bar, in the theme token its Repositories view icon has. DESIGN §11.11 re-check:
- * `charts.orange` is empty in both high contrast themes; the foreground keeps the bar.
+ * REQ-TW-005, REQ-TW-034, REQ-CMT-103: a repository's bar, in the colour its Repositories view icon has, with the
+ * foreground as the fallback for a theme that leaves the slot's colour empty.
  */
 function repositoryBar(slot: number): HTMLSpanElement {
   const bar = document.createElement('span');
   bar.className = 'repository-bar';
-  bar.style.background = `var(--vscode-${SLOT_COLOURS[slot % BADGE_SLOTS]!.replace('.', '-')}, var(--vscode-foreground))`;
+  bar.style.background = repositoryColourVar(slot);
   return bar;
 }
 
@@ -581,7 +616,7 @@ function buildRow(row: GraphRow): HTMLDivElement {
   // the same width in every row; the bar in the repository's colour, its name, the path in the tooltip. Hidden from
   // screen readers, whose row label says "in <name>".
   const repositoryCell: HTMLSpanElement[] = [];
-  if (settings.repositories.length > 0) {
+  if (repositoryColumn()) {
     const cell = document.createElement('span');
     cell.className = 'repository';
     cell.setAttribute('aria-hidden', 'true');
@@ -590,6 +625,8 @@ function buildRow(row: GraphRow): HTMLDivElement {
       const name = document.createElement('span');
       name.className = 'repository-name';
       name.textContent = repository.label;
+      // REQ-CMT-103: the name in the repository's colour, as its bar.
+      name.style.color = repositoryColourVar(repository.slot);
       cell.title = repository.root;
       cell.append(bar, name);
     }
@@ -652,7 +689,10 @@ function applyWidths(widths: Readonly<Record<string, number>>): void {
   }
 }
 
-const COLUMN_TITLES: Readonly<Record<string, string>> = { subject: 'Subject', author: 'Author', date: 'Date', hash: 'Hash' };
+const COLUMN_TITLES: Readonly<Record<string, string>> = { repository: 'Repository', subject: 'Subject', author: 'Author', date: 'Date', hash: 'Hash' };
+
+/** REQ-TW-005, REQ-LOG-140: the Repository column is drawn with more than one repository, unless the user hid it. */
+const repositoryColumn = (): boolean => settings.repositories.length > 0 && !settings.hiddenColumns.includes('repository');
 
 /** REQ-LOG-020: which columns show, as a menu of checkable items; Subject is not offered. */
 function openColumnMenu(at: { x: number; y: number }): void {
@@ -669,7 +709,8 @@ function openColumnMenu(at: { x: number; y: number }): void {
   menu.className = 'menu ij-menu column-menu';
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', 'Columns');
-  for (const column of COLUMNS.filter((each) => each !== 'subject')) {
+  // REQ-LOG-140: Repository first, only where there is one to hide (more than one repository).
+  for (const column of [...(settings.repositories.length > 0 ? ['repository'] : []), ...COLUMNS.filter((each) => each !== 'subject')]) {
     const item = document.createElement('button');
     item.setAttribute('role', 'menuitemcheckbox');
     const shown = !settings.hiddenColumns.includes(column);
@@ -697,18 +738,7 @@ function openColumnMenu(at: { x: number; y: number }): void {
   });
   // DESIGN §7.4: a group apart is VS Code's separator, the shared menu's `<hr>`.
   menu.append(document.createElement('hr'), reset);
-  menu.addEventListener('keydown', (key) => {
-    if (key.key === 'Escape') {
-      done();
-      return;
-    }
-    const items = [...menu.querySelectorAll<HTMLButtonElement>('button')];
-    const next = menuStep(key.key, items.indexOf(document.activeElement as HTMLButtonElement), items.length);
-    if (next === null) return;
-    key.preventDefault();
-    items[next]?.focus();
-    items[next]?.scrollIntoView({ block: 'nearest' });
-  });
+  menuKeys(menu, done);
   document.body.append(menu);
   const release = presentMenu(menu, at);
   menu.querySelector('button')?.focus();
@@ -734,7 +764,7 @@ function renderHeader(): void {
   header.replaceChildren();
   applyWidths(settings.columnLayout.widths);
   // REQ-TW-005, DESIGN §11.11: the Repository column's title, first after the lanes, with more than one repository.
-  if (settings.repositories.length > 0) {
+  if (repositoryColumn()) {
     const repository = document.createElement('span');
     repository.className = 'col-repository';
     repository.textContent = 'Repository';
@@ -852,6 +882,7 @@ function placePin(at: { index: number; offset: number } | undefined): void {
   const name = document.createElement('span');
   name.className = 'repository-name';
   name.textContent = repository.label;
+  name.style.color = repositoryColourVar(repository.slot);
   pin.replaceChildren(repositoryBar(repository.slot), name);
 }
 
@@ -1046,20 +1077,116 @@ function activate(hash: string, modifiers: SelectModifiers): void {
  * REQ-LOG-134: the arrow under the pointer, if a click landed on one: in the graph's part of the row, in an arrow's
  * column, on the half of the row the arrow points into.
  */
-function arrowAt(row: HTMLDivElement, event: MouseEvent): string | null {
+function arrowAt(row: HTMLDivElement, event: MouseEvent): CompactArrow | null {
+  const at = graphPoint(row, event);
+  return at?.shape.arrows.find((arrow) => arrow.lane === at.lane && arrow.down === at.below) ?? null;
+}
+
+/** The compact row under the pointer and the drawn column it is in, or null outside the row's graph column. */
+function graphPoint(row: HTMLDivElement, event: MouseEvent): { index: number; shape: CompactRow; lane: number; below: boolean } | null {
+  if (!settings.compactGraph) return null;
   const index = compact.indexOf(row.dataset.hash ?? '');
   const shape = shapeOf(index);
-  if (!shape || shape.arrows.length === 0) return null;
+  if (!shape) return null;
   const box = row.getBoundingClientRect();
   const x = event.clientX - box.left;
   const y = event.clientY - box.top;
   // Inside the row's graph column only: a click with no position (`element.click()`, a key's activation) is at the
   // page's corner, which read as column 0's upward arrow and jumped (E2E-NTF-013 in the gate of dd10e490).
   if (x < 0 || x >= column.width || y < 0 || y > box.height) return null;
-  const lane = Math.floor((x + graphScrollX) / LANE_WIDTH);
-  const below = y >= box.height / 2;
-  return shape.arrows.find((arrow) => arrow.lane === lane && arrow.down === below)?.to ?? null;
+  return { index, shape, lane: Math.floor((x + graphScrollX) / LANE_WIDTH), below: y >= box.height / 2 };
 }
+
+/** A commit's subject for the bundle's tooltip and menu, or its short hash when it is not loaded. */
+const subjectOf = (hash: string): string => rows[compact.indexOf(hash)]?.subject ?? hash.slice(0, 8);
+
+/** REQ-LOG-139: the pointer on a row's bundle draws it in `focusBorder` and names it in the row's tooltip. */
+function hoverBundle(row: HTMLDivElement | null, event: MouseEvent): void {
+  const at = row ? graphPoint(row, event) : null;
+  const links = at && at.lane === COMPACT_COLUMNS - 1 ? bundleLinks(at.shape) : null;
+  const next = links ? at!.index : -1;
+  if (row && links) {
+    const title = links.to === undefined
+      ? `${links.count} links grouped · click to choose one`
+      : `${links.count} links to ${subjectOf(links.to)} grouped · click to choose one`;
+    if (row.title !== title) row.title = title;
+  } else if (row?.title.endsWith(' · click to choose one')) {
+    row.removeAttribute('title');
+  }
+  if (next === hoveredBundle) return;
+  hoveredBundle = next;
+  paintVisible();
+}
+scroller.addEventListener('mousemove', (event) => hoverBundle((event.target as HTMLElement).closest('.row'), event));
+scroller.addEventListener('mouseleave', (event) => hoverBundle(null, event));
+
+/**
+ * REQ-LOG-139: the commits a stack of the bundle's arrows points at, as a drawn menu at the pointer: at most 8, then
+ * *Show N more…*, which asks the host for a Quick Pick of them all. An item goes there as an arrow's click does.
+ */
+function openBundleMenu(arrow: CompactArrow, at: { x: number; y: number }, row: HTMLDivElement): void {
+  bundleMenuRelease?.();
+  document.querySelectorAll('.bundle-menu').forEach((old) => old.remove());
+  const targets = [...new Map(arrow.targets!.map((target) => [target.to, target])).values()];
+  const done = (): void => {
+    release();
+    menu.remove();
+    if (row.isConnected) row.focus();
+  };
+  const go = (hash: string): void => {
+    done();
+    post({ kind: 'goToRevision', revision: hash });
+  };
+  const menu = document.createElement('div');
+  menu.className = 'menu ij-menu bundle-menu';
+  menu.setAttribute('role', 'menu');
+  // Named by the commit every link of the stack shares at this end; the items are their other ends.
+  const subject = arrow.near === undefined ? null : subjectOf(arrow.near);
+  menu.setAttribute('aria-label', subject === null ? 'Links' : `Links to ${subject}`);
+  const title = document.createElement('div');
+  title.className = 'bundle-menu-title';
+  title.setAttribute('aria-hidden', 'true');
+  title.textContent = subject === null ? `${targets.length} links · go to` : `${targets.length} links to ${subject} · go to`;
+  menu.append(title);
+  for (const target of targets.slice(0, 8)) {
+    const item = document.createElement('button');
+    item.setAttribute('role', 'menuitem');
+    const name = subjectOf(target.to);
+    item.setAttribute('aria-label', `Go to ${name}, ${target.to.slice(0, 8)}`);
+    const dot = document.createElement('span');
+    dot.className = 'bundle-dot';
+    dot.style.background = `var(${laneColourVariable(target.colour)})`;
+    const label = document.createElement('span');
+    label.className = 'bundle-subject';
+    label.textContent = name;
+    const hash = document.createElement('span');
+    hash.className = 'bundle-hash';
+    hash.textContent = target.to.slice(0, 8);
+    item.append(dot, label, hash);
+    item.addEventListener('click', () => go(target.to));
+    menu.append(item);
+  }
+  if (targets.length > 8) {
+    const all = document.createElement('button');
+    all.setAttribute('role', 'menuitem');
+    all.textContent = `Show ${targets.length - 8} more…`;
+    all.addEventListener('click', () => {
+      done();
+      post({ kind: 'pickRevision', revisions: targets.map((target) => ({ hash: target.to, subject: subjectOf(target.to) })) });
+    });
+    menu.append(document.createElement('hr'), all);
+  }
+  menuKeys(menu, done);
+  document.body.append(menu);
+  // No opener: a click anywhere outside the menu, the same row included, closes it. The row has the focus first, so
+  // Tab gives it back there.
+  row.focus({ preventScroll: true });
+  const release = presentMenu(menu, at, () => menu.remove());
+  bundleMenuRelease = release;
+  menu.querySelector('button')?.focus();
+}
+/** The open bundle menu's `release`, so a second click on a stack drops the first menu's listeners. */
+let bundleMenuRelease: (() => void) | null = null;
 
 scroller.addEventListener('click', (event) => {
   const row = (event.target as HTMLElement).closest('.row') as HTMLDivElement | null;
@@ -1068,7 +1195,9 @@ scroller.addEventListener('click', (event) => {
   // (REQ-LOG-052): selected and revealed, loaded first when it is further down.
   const jump = arrowAt(row, event);
   if (jump !== null) {
-    post({ kind: 'goToRevision', revision: jump });
+    // REQ-LOG-139: a stack with more than one commit at its other ends asks which.
+    if (jump.targets?.some((target) => target.to !== jump.to)) openBundleMenu(jump, { x: event.clientX, y: event.clientY }, row);
+    else post({ kind: 'goToRevision', revision: jump.to });
     return;
   }
   // `metaKey` as well as `ctrlKey`: on macOS the toggle is Cmd, and a Ctrl-click there is a
@@ -1252,6 +1381,7 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
       people.clear();
       rows = [...known.rows];
       compact = new CompactGraph();
+      hoveredBundle = -1;
       compact.append(rows);
       internPeople(rows as unknown as Parameters<typeof internPeople>[0], people);
       width = known.width;

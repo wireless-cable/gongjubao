@@ -44,7 +44,7 @@
  {
   "action": "Push…",
   "command": "gongjubao.push",
-  "access": "Command Palette · Push button in the Repositories view title bar · right-click a repository row · Explorer right-click, Git submenu · local-branch chip row Push",
+  "access": "Command Palette · Push button in the Repositories view title bar · right-click a repository row · Explorer right-click, Git submenu · local-branch chip row Push · right-click a local branch in Branches or its popup: Push (that branch)",
   "git": true
  },
  {

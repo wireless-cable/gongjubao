@@ -6,6 +6,7 @@ import { MAX_SELECTION } from './selection';
 import type { FromWebview, RefKind } from './protocol';
 import { FILE_SECTION, fileMenuMessage } from './files';
 import { COLUMN_SECTION, columnMenuMessage } from './columns';
+import { shownTitle } from '../history/pull-request';
 import { message, type Message } from '../l10n/message';
 import { isFullOid } from '../git/object-id';
 
@@ -297,6 +298,21 @@ export function runFromLogMenu(id: string, args: readonly unknown[], run: (...ar
 /** The hashes in a webview message: an array, hashes only, at most `max` (REQ-ARC-031). */
 export function commitHashes(value: unknown, max: number): string[] {
   return Array.isArray(value) ? (value as unknown[]).filter(isCommitHash).slice(0, max) : [];
+}
+
+/**
+ * REQ-LOG-139: the page's list of commits for the bundle's Quick Pick, as items: the first `max` entries, of those only
+ * the ones whose hash is a commit hash; the subject one line with no controls, bidirectional marks or `$(` icon
+ * syntax, at most 200 characters (`shownTitle`), the short hash when there is none.
+ */
+export function revisionChoices(value: unknown, max: number): { label: string; description: string; hash: string }[] {
+  if (!Array.isArray(value)) return [];
+  return (value as unknown[]).slice(0, max).flatMap((entry) => {
+    const { hash, subject } = (typeof entry === 'object' && entry !== null ? entry : {}) as { hash?: unknown; subject?: unknown };
+    if (!isCommitHash(hash)) return [];
+    const label = typeof subject === 'string' ? shownTitle(subject) : '';
+    return [{ label: label.trim() === '' ? hash.slice(0, 8) : label, description: hash.slice(0, 8), hash }];
+  });
 }
 
 /**

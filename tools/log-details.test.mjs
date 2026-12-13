@@ -16,7 +16,7 @@ import {
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 import {
-  COLUMNS, visibleColumns, toggleColumn, normaliseLayout, COLUMN_MENU, COLUMN_SECTION, columnContext, columnMenuMessage,
+  COLUMNS, HIDEABLE_COLUMNS, visibleColumns, toggleColumn, normaliseLayout, COLUMN_MENU, COLUMN_SECTION, columnContext, columnMenuMessage,
   authorDiffers, authorTooltip, formatDate, dateTooltip, DATE_FORMATS,
 } from '../src/core/log/columns.ts';
 import {
@@ -87,7 +87,7 @@ describe('UT-LOG-020 — the column set and its persistence', () => {
   it('contributes the header\'s menu as VS Code\'s own: Show or Hide per column, then Reset', () => {
     expect(contributed(COLUMN_SECTION)).toEqual(contributedAs(COLUMN_MENU, COLUMN_SECTION));
     expect(COLUMN_MENU.map((entry) => titleOf(entry.command))).toEqual([
-      'Show Author Column', 'Hide Author Column', 'Show Date Column', 'Hide Date Column', 'Show Hash Column', 'Hide Hash Column',
+      'Show Repository Column', 'Hide Repository Column', 'Show Author Column', 'Hide Author Column', 'Show Date Column', 'Hide Date Column', 'Show Hash Column', 'Hide Hash Column',
       'Reset Column Order and Widths',
     ]);
     for (const { command } of COLUMN_MENU) expect(manifest.contributes.menus.commandPalette).toContainEqual({ command, when: 'false' });
@@ -107,6 +107,33 @@ describe('UT-LOG-020 — the column set and its persistence', () => {
     expect(columnMenuMessage('gongjubao.logShowHashColumn', { ...context, webviewSection: 'logCommit' })).toBeNull();
     expect(columnMenuMessage('gongjubao.createTag', context)).toBeNull();
     expect(columnMenuMessage('gongjubao.logShowHashColumn', { ...context, logColumnHash: 'no' })).toBeNull();
+  });
+});
+
+describe('UT-LOG-140 — the Repository column can be hidden from the column menu', () => {
+  /** @covers REQ-LOG-140 */
+  it('stores repository in log.hiddenColumns, toggled as the other columns are, and the manifest accepts it', () => {
+    expect(HIDEABLE_COLUMNS).toEqual(['repository', 'author', 'date', 'hash']);
+    expect(toggleColumn(['hash'], 'repository')).toEqual(['repository', 'hash']);
+    expect(toggleColumn(['repository', 'hash'], 'repository')).toEqual(['hash']);
+    // Anything else in the stored value is dropped, and Subject cannot be hidden.
+    expect(toggleColumn(['repository', 'subject', 'gone'], 'subject')).toEqual(['repository']);
+    expect(manifest.contributes.configuration.flatMap((section) => Object.entries(section.properties))
+      .find(([key]) => key === 'gongjubao.log.hiddenColumns')[1].items.enum).toEqual([...HIDEABLE_COLUMNS]);
+  });
+
+  /** @covers REQ-LOG-140 */
+  it('offers Show or Hide Repository Column first in the header\'s menu, only with more than one repository', () => {
+    const one = columnContext(['repository']);
+    expect(one).not.toHaveProperty('logRepositories');
+    expect(one).not.toHaveProperty('logColumnRepository');
+    const several = columnContext(['repository'], true);
+    expect(several).toMatchObject({ logRepositories: true, logColumnRepository: false, logColumnAuthor: true });
+    expect(columnMenuMessage('gongjubao.logShowRepositoryColumn', several)).toEqual({ kind: 'toggleColumn', column: 'repository' });
+    expect(columnMenuMessage('gongjubao.logHideRepositoryColumn', several)).toBeNull();
+    expect(columnMenuMessage('gongjubao.logHideRepositoryColumn', columnContext([], true))).toEqual({ kind: 'toggleColumn', column: 'repository' });
+    expect(columnMenuMessage('gongjubao.logShowRepositoryColumn', one)).toBeNull();
+    expect(COLUMN_MENU.slice(0, 2).map((entry) => entry.when)).toEqual(['logRepositories && !logColumnRepository', 'logRepositories && logColumnRepository']);
   });
 });
 
@@ -468,7 +495,7 @@ describe('UT-LOG-061 — per-file actions, per-parent diffs, preview placement',
   it('the page writes the file\'s and the header\'s context, and draws neither menu', () => {
     const page = readFileSync(join(ROOT, 'src', 'webview', 'main.ts'), 'utf8');
     expect(page).toContain('fileContext({');
-    expect(page).toContain('columnContext(settings.hiddenColumns)');
+    expect(page).toContain('columnContext(settings.hiddenColumns, settings.repositories.length > 0)');
     expect(page).not.toContain('file-menu');
     expect(page).not.toContain('fileAction');
   });

@@ -60,5 +60,8 @@ A tree drawn as a webview page, shared by the Changes view and the Branches and 
 - `keptPlace(before: readonly string[], at: ReadonlyMap<string, number>, first: number, last: number, focused: string | null): { shift: number; focus: string | null }` — REQ-CMT-097: what a redraw keeps of the place the user was at.
 - `interface RowOwner` — What `rowArguments` asks of a page.
 - `rowArguments(pages: readonly RowOwner[], args: readonly unknown[]): unknown[]` — A command's arguments from a Branches or Worktrees row: the page's menu hands over the row's context, which becomes the row and the rows it acts on, as the tree handed its node and selection.
+- `interface RootedRow` — A row as a tree page has it: enough to find the rows above it (REQ-CMT-104, REQ-CMT-105).
+- `pinParents(rows: readonly RootedRow[]): number[]` — REQ-CMT-105: for each row, the index of the nearest pinnable row (`pin`) above it that holds it, or -1.
+- `pinAt(rows: readonly RootedRow[], parents: readonly number[], index: number, depth: number): number | undefined` — REQ-CMT-105: the row pinned at `depth` (0 the outermost) while row `index` is at the top: in the chain of its pinnable ancestors and itself when pinnable; undefined past the chain's end.
 
-Requirements: REQ-ARC-031, REQ-BRN-085, REQ-CMT-097, REQ-TW-033
+Requirements: REQ-ARC-031, REQ-BRN-085, REQ-CMT-097, REQ-CMT-104, REQ-CMT-105, REQ-TW-033

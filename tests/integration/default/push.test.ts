@@ -132,6 +132,154 @@ describe('IT-SYN-030 — only the Push row pushes', function () {
   });
 });
 
+/**
+ * A Log chip's Push and Force Push act on the chip's branch, not the checked-out one. The chip's argument is
+ * what the Log hands the command (`invocationFor`): `{ name, kind }`; the Branches row is the view's own node.
+ *
+ * @covers REQ-SYN-030, REQ-SYN-034, REQ-LOG-121, REQ-BRN-083
+ */
+describe('IT-SYN-030 — Push on a branch that is not checked out pushes that branch', function () {
+  this.timeout(60_000);
+  const remote = () => `${root()}-remote.git`;
+  const atRemote = (ref: string) => git('--git-dir', remote(), 'for-each-ref', '--format=%(objectname)', `refs/heads/${ref}`).trim();
+  /** Local refs, index and working tree, which a push must not change (refs/remotes/ moves with it). */
+  const local = () => [git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/tags'),
+    git('rev-parse', 'HEAD'), git('ls-files', '-s'), git('status', '--porcelain=v2', '--untracked-files=all')].join('\n');
+  /** A commit on `other` made without checking it out: `other` moves, HEAD and the files stay. */
+  const commitOnOther = (message: string, parent = 'other') => {
+    const tree = git('rev-parse', `${parent}^{tree}`).trim();
+    const made = git('commit-tree', '--no-gpg-sign', tree, '-p', parent, '-m', message).trim();
+    git('update-ref', 'refs/heads/other', made);
+    return made;
+  };
+  const answered = async (run: () => Thenable<unknown>) => {
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const saved = { pick: window.showQuickPick, warn: window.showWarningMessage, error: window.showErrorMessage, info: window.showInformationMessage };
+    const said: string[] = [];
+    const titles: string[] = [];
+    const labels: string[] = [];
+    const buttons: string[][] = [];
+    window.showQuickPick = async (items: readonly vscode.QuickPickItem[], options?: { title?: string }) => {
+      titles.push(options?.title ?? '');
+      labels.push(...items.map((item) => item.label));
+      return items.find((item) => item.label.includes('Push'));
+    };
+    // The force confirmation passes options and then its button; a rejection passes its buttons alone.
+    window.showWarningMessage = async (text: string, ...rest: unknown[]) => {
+      said.push(text);
+      const shown = rest.filter((item): item is string => typeof item === 'string');
+      buttons.push(shown);
+      return shown.includes('Force Push') ? 'Force Push' : undefined;
+    };
+    window.showErrorMessage = async (text: string) => { said.push(text); return undefined; };
+    window.showInformationMessage = async (text: string) => { said.push(text); return undefined; };
+    try {
+      await run();
+    } finally {
+      Object.assign(window, { showQuickPick: saved.pick, showWarningMessage: saved.warn, showErrorMessage: saved.error, showInformationMessage: saved.info });
+    }
+    return { said, titles, labels, buttons };
+  };
+  beforeEach(async () => {
+    await reset();
+    git('branch', 'other');
+    git('push', '-q', '-u', 'origin', 'other');
+    git('commit', '-q', '--allow-empty', '-m', 'on main, not to be pushed');
+    await (await api()).repositories.rescan();
+  });
+  afterEach(() => {
+    for (const args of [['checkout', '-q', 'main'], ['branch', '-D', 'other'], ['--git-dir', remote(), 'branch', '-D', 'other']]) {
+      try { git(...args); } catch { /* already gone */ }
+    }
+  });
+
+  it('pushes the chip\'s branch, and leaves main and the local state as they were', async () => {
+    const pushed = commitOnOther('on other');
+    const main = atRemote('main');
+    assert.notEqual(git('rev-parse', 'main').trim(), main, 'the control: main has a commit to push');
+    const before = local();
+    const { said, titles } = await answered(() => vscode.commands.executeCommand('gongjubao.push', { name: 'other', kind: 'localBranch' }));
+    assert.equal(atRemote('other'), pushed, `the remote's other did not move: ${JSON.stringify(said)}`);
+    assert.match(titles.join('\n'), /^Push other — /m, `the review does not name the branch: ${JSON.stringify(titles)}`);
+    assert.equal(atRemote('main'), main, 'the checked-out branch was pushed');
+    assert.equal(local(), before, 'the push changed a local ref, the index or the working tree');
+    assert.equal(git('rev-parse', 'refs/remotes/origin/other').trim(), pushed);
+  });
+
+  it('force pushes the chip\'s rewritten branch with the lease, and the lease refuses when the remote moved', async () => {
+    const first = commitOnOther('on other');
+    git('push', '-q', 'origin', 'other');
+    // The rewrite: the same parent, another commit.
+    const rewritten = commitOnOther('on other (reworded)', `${first}~1`);
+    const main = atRemote('main');
+    const before = local();
+    const pushes: string[] = [];
+    const watching = (await api()).repositories.git.observe((record) => { if (record.args.includes('push')) pushes.push(record.args.join(' ')); });
+    let said: string[];
+    try {
+      ({ said } = await answered(() => vscode.commands.executeCommand('gongjubao.forcePush', { name: 'other', kind: 'localBranch' })));
+    } finally {
+      watching.dispose();
+    }
+    assert.equal(atRemote('other'), rewritten, `the forced push of other did not land: ${JSON.stringify(said)}`);
+    assert.equal(atRemote('main'), main, 'the checked-out branch was pushed');
+    assert.equal(local(), before, 'the push changed a local ref, the index or the working tree');
+    const command = pushes.at(-1) ?? '';
+    assert.match(command, /refs\/heads\/other:refs\/heads\/other$/, command);
+    assert.match(command, /--force-with-lease/, command);
+    assert.doesNotMatch(command, /--force(?![-\w])/, `plain --force was sent: ${command}`);
+
+    // Someone else moves the remote's other; this repository has not fetched it.
+    const theirs = git('commit-tree', '--no-gpg-sign', git('rev-parse', `${rewritten}^{tree}`).trim(), '-p', rewritten, '-m', 'theirs').trim();
+    git('push', '-q', remote(), `${theirs}:refs/heads/other`);
+    commitOnOther('on other (reworded again)', `${first}~1`);
+    const { said: refused } = await answered(() => vscode.commands.executeCommand('gongjubao.forcePush', { name: 'other', kind: 'localBranch' }));
+    assert.equal(atRemote('other'), theirs, 'the lease did not hold: their commit was overwritten');
+    assert.match(refused.join('\n'), /Could not force push/, JSON.stringify(refused));
+  });
+
+  it('refuses Force Push on a protected chip while another branch is checked out', async () => {
+    // `main` is protected by default; the check read the checked-out branch, so from `other` it let main through.
+    git('checkout', '-q', 'other');
+    await (await api()).repositories.rescan();
+    const main = atRemote('main');
+    const { said, titles } = await answered(() => vscode.commands.executeCommand('gongjubao.forcePush', { name: 'main', kind: 'localBranch' }));
+    assert.equal(atRemote('main'), main, 'a protected branch was force pushed');
+    assert.match(said.join('\n'), /main is a protected branch, so force push is not available/, JSON.stringify(said));
+    assert.deepEqual(titles, [], 'the review opened for a refused force push');
+    git('checkout', '-q', 'main');
+  });
+
+  it('offers to set the upstream from the pushed branch\'s own, not the checked-out branch\'s', async () => {
+    // `main` tracks origin/main; `fresh` has no upstream, so its review offers one and the push sets it.
+    git('branch', 'fresh');
+    try {
+      await (await api()).repositories.rescan();
+      const { said, labels } = await answered(() => vscode.commands.executeCommand('gongjubao.push', { name: 'fresh', kind: 'localBranch' }));
+      assert.ok(labels.some((label) => label.includes('Set the upstream')), `no upstream row for fresh: ${JSON.stringify(labels)}`);
+      assert.equal(atRemote('fresh'), git('rev-parse', 'fresh').trim(), `fresh was not pushed: ${JSON.stringify(said)}`);
+      assert.equal(git('rev-parse', '--symbolic-full-name', 'fresh@{upstream}').trim(), 'refs/remotes/origin/fresh');
+    } finally {
+      for (const args of [['branch', '-D', 'fresh'], ['--git-dir', remote(), 'branch', '-D', 'fresh']]) {
+        try { git(...args); } catch { /* already gone */ }
+      }
+    }
+  });
+
+  it('says how to update a rejected branch that is not checked out, and offers no Update and Retry', async () => {
+    // The remote's other moves on; this one has a commit of its own.
+    const tip = atRemote('other');
+    const theirs = git('commit-tree', '--no-gpg-sign', git('rev-parse', `${tip}^{tree}`).trim(), '-p', tip, '-m', 'theirs').trim();
+    git('push', '-q', remote(), `${theirs}:refs/heads/other`);
+    git('fetch', '-q', 'origin');
+    commitOnOther('ours');
+    const { said, buttons } = await answered(() => vscode.commands.executeCommand('gongjubao.push', { name: 'other', kind: 'localBranch' }));
+    assert.equal(atRemote('other'), theirs, 'the rejected push moved the remote');
+    assert.ok(said.includes('origin has commits other does not. Check out other and update it, then push again, or force push it.'), JSON.stringify(said));
+    assert.deepEqual(buttons.at(-1), ['Force push anyway'], `the rejection's buttons: ${JSON.stringify(buttons)}`);
+  });
+});
+
 /** @covers REQ-SYN-032 */
 describe('IT-SYN-032 — setting the upstream is offered, and can be declined', function () {
   this.timeout(30_000);

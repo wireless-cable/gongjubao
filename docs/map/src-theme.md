@@ -63,6 +63,15 @@ A key file's bytes, or why there are none: `null` is missing, not a regular file
 
 Requirements: REQ-LOG-137
 
+## repository-colour.ts
+
+A repository row's colour in a native tree or a tree page (REQ-CMT-103): the icon through a `ThemeColor`, the name through a file decoration on the row's `resourceUri`, both from `repositoryColour`.
+
+- `colourRepositoryRow(item: vscode.TreeItem, slot: number, icon: string): void` — REQ-CMT-103: a repository row's icon and name in the repository's colour.
+- `repositoryNames: vscode.FileDecorationProvider` — REQ-CMT-103: the decoration behind `colourRepositoryRow`: the name in the slot's colour, nothing else.
+
+Requirements: REQ-CMT-103
+
 ## tokens.ts
 
 What a view gets for a range of a document (REQ-DIF-058).

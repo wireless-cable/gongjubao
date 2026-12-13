@@ -115,7 +115,7 @@ A real window. The Log page sent no chips: no tint, the toolbar named *Log filte
 <a id="it-tw-010"></a>
 ## IT-TW-010 — the Git console can be copied and cleared
 
-**Where:** `tests/integration/default/view-commands.test.ts:176` · **Covers:** REQ-TW-010 (the code also tags REQ-TST-054)
+**Where:** `tests/integration/default/view-commands.test.ts:178` · **Covers:** REQ-TW-010 (the code also tags REQ-TST-054)
 
 A rescan makes the extension run real git commands. The test empties the clipboard, runs **Copy Git Console to Clipboard**, and asserts something was copied that mentions a git command. It then runs **Clear Git Console**, puts a sentinel on the clipboard, copies again, and asserts the copy is shorter than before. It asserts "shorter", not "empty", because the console may record the copy command itself.
 
@@ -322,7 +322,7 @@ With the panel closed, no visible editor is the "GongJuBao Git Console" output (
 <a id="ut-tw-013"></a>
 ## UT-TW-013 — the repository and worktree lists are searchable
 
-**Where:** `tools/log-details.test.mjs:568` · **Covers:** REQ-TW-013
+**Where:** `tools/log-details.test.mjs:595` · **Covers:** REQ-TW-013
 
 Unit test of `searchList`: a case-insensitive substring match (`sdk` finds both `app-vendor-sdk` and `SDK`), an empty or blank query is no filter rather than no matches, no fuzzy matching (`avs` finds nothing), and no match returns an empty list without throwing.
 
@@ -343,21 +343,21 @@ Tests the manifest rule `checkMenuContributions` with synthetic manifests, so th
 <a id="ut-tw-016"></a>
 ## UT-TW-016 — the repository a row menu names
 
-**Where:** `tools/toolwindow.test.mjs:384` · **Covers:** REQ-TW-016
+**Where:** `tools/toolwindow.test.mjs:383` · **Covers:** REQ-TW-016
 
 Unit test of `repositoryRootOf`, the single place that decides whether a command argument is a repository row. A row object with a known root gives that root. No argument (title-bar call) or null gives nothing. A branch name or commit hash gives nothing, so the row menu can never merge a branch called `/w/app`. An object with an unknown or non-string root, or `{}`, gives nothing, so a stale row selects nothing. With no repositories open, everything gives nothing.
 
 <a id="ut-tw-017"></a>
 ## UT-TW-017 — what the branch switcher offers
 
-**Where:** `tools/branches.test.mjs:454` · **Covers:** REQ-TW-017
+**Where:** `tools/branches.test.mjs:464` · **Covers:** REQ-TW-017
 
 Unit test of the two decisions behind the Switch Branch picker. `createOffer` returns the trimmed name when it is not an existing branch and git would accept it, and nothing for an existing name, empty or blank text, or a name git refuses. `switchableRefs` keeps local and remote branches and drops tags, since checking out a tag detaches HEAD and belongs to another flow.
 
 <a id="ut-tw-018"></a>
 ## UT-TW-018 — when to arrange the default layout
 
-**Where:** `tools/toolwindow.test.mjs:428` · **Covers:** REQ-TW-018
+**Where:** `tools/toolwindow.test.mjs:427` · **Covers:** REQ-TW-018
 
 Unit test of `shouldArrange` and two constants. It arranges when the flag is undefined, and not when it is exactly `true`. Any other value (`false`, `null`, `0`, `''`, `'true'`, `{}`) arranges again, so a corrupt flag is not a lock-out. `GIT_CONTAINER` is `workbench.view.extension.gongjubao-git`, the command read out of a running host (a `.focus` suffix is the pattern for a view and opens nothing for a container), and the flag key contains `gongjubao`.
 
@@ -405,7 +405,7 @@ A manifest read. `initialSize` of `gongjubao.repositories` is greater than 0 and
 <a id="ut-tw-023"></a>
 ## UT-TW-023 — repositories in a readable order
 
-**Where:** `tools/toolwindow.test.mjs:460` · **Covers:** REQ-TW-023
+**Where:** `tools/toolwindow.test.mjs:459` · **Covers:** REQ-TW-023
 
 Unit test of `orderByLabel`. `zebra`, `alpha`, `Mango` come out as `alpha`, `Mango`, `zebra` (locale compare, not code point). The order follows the displayed label even when absolute paths order the other way. The caller's list is not mutated.
 

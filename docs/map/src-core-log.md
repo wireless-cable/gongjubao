@@ -26,11 +26,14 @@ The commits pane's columns (REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-023).
 - `type ColumnId`
 - `ALWAYS_VISIBLE: ColumnId` — Subject is not hideable (REQ-LOG-020).
 - `visibleColumns(hidden: readonly string[]): ColumnId[]`
-- `toggleColumn(hidden: readonly string[], column: ColumnId): ColumnId[]` — Toggling Subject is a no-op rather than an error — the menu simply never offers it.
+- `HIDEABLE_COLUMNS` — What `log.hiddenColumns` can hold: REQ-LOG-140's Repository (drawn only with more than one repository, first after the lanes, outside the column layout) and the three after Subject.
+- `type HideableColumn`
+- `toggleColumn(hidden: readonly string[], column: HideableColumn | 'subject'): HideableColumn[]` — Toggling Subject is a no-op rather than an error — the menu simply never offers it.
+- `isHideable`
 - `COLUMN_SECTION` — The column header's right-click menu is VS Code's own (`webview/context` over the header's `data-vscode-context`, `columnContext`).
-- `COLUMN_MENU: readonly { readonly command: string; readonly group: string; readonly when?: string; readonly column?: ColumnId; readonly show?: boolean }[]`
-- `columnContext(hidden: readonly string[]): Record<string, unknown>` — What the header hands VS Code's menu: which columns show, for the `when` clauses.
-- `columnMenuMessage(command: string, context: unknown): | { kind: 'toggleColumn'; column: ColumnId } | { kind: 'setColumnLayout'; layout: Record<string, never> } | null` — The page message a clicked entry stands for, or null: a context that is not the header's, a command not in the table, or a Show of a column the context says is shown (a Hide of a hidden one), which would toggle it the wrong way.
+- `COLUMN_MENU: readonly { readonly command: string; readonly group: string; readonly when?: string; readonly column?: HideableColumn; readonly show?: boolean }[]`
+- `columnContext(hidden: readonly string[], repositories = false): Record<string, unknown>` — What the header hands VS Code's menu: which columns show, for the `when` clauses; Repository only with several.
+- `columnMenuMessage(command: string, context: unknown): | { kind: 'toggleColumn'; column: HideableColumn } | { kind: 'setColumnLayout'; layout: Record<string, never> } | null` — The page message a clicked entry stands for, or null: a context that is not the header's, a command not in the table, or a Show of a column the context says is shown (a Hide of a hidden one), which would toggle it the wrong way.
 - `interface ColumnLayout` — REQ-LOG-021: widths and order, persisted per workspace.
 - `normaliseLayout(stored: Partial<ColumnLayout> | undefined): ColumnLayout` — Normalise a persisted layout.
 - `interface Identity` — REQ-LOG-022: mark a commit whose author and committer differ.
@@ -42,7 +45,7 @@ The commits pane's columns (REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-023).
 - `dateTooltip(iso: string): string` — The tooltip is always the full ISO-8601 value, whatever the cell shows.
 - `isMergeCommit(row: { readonly edges: readonly { readonly parentIndex: number }[] }): boolean` — Whether a row is a merge (REQ-LOG-001).
 
-Requirements: REQ-LOG-001, REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-023
+Requirements: REQ-LOG-001, REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-023, REQ-LOG-140
 
 ## commit-graph.ts
 
@@ -264,9 +267,10 @@ What the log's webview is allowed to ask the extension to do.
 - `notListed` — The commit is not a row of any Log now (a reload went back to the first page while the menu was open).
 - `runFromLogMenu(id: string, args: readonly unknown[], run: (...args: any[]) => unknown, deps: { readonly owners: Iterable<LogMenuOwner>; readonly warn: (text: Message | string) => void; /** A context this build does not accept (REQ-ARC-031: a restored older page), for the log. */ readonly refused: (id: string) => void; }): unknown` — Run `run` with the arguments the call carried, or, from the Log's menu, with the row's: only when the Log that lists the commit allows it; otherwise the reason is shown as a warning and nothing runs.
 - `commitHashes(value: unknown, max: number): string[]` — The hashes in a webview message: an array, hashes only, at most `max` (REQ-ARC-031).
+- `revisionChoices(value: unknown, max: number): { label: string; description: string; hash: string }[]` — REQ-LOG-139: the page's list of commits for the bundle's Quick Pick, as items: the first `max` entries, of those only the ones whose hash is a commit hash; the subject one line with no controls, bidirectional marks or `$(` icon syntax, at m
 - `menuStep(key: string, at: number, count: number): number | null` — DESIGN §7.4, every webview menu (REQ-LOG-131): the item a key moves focus to, from item `at` of `count` (-1 when none has focus).
 
-Requirements: REQ-ARC-031, REQ-CMD-012, REQ-LOG-004, REQ-LOG-020, REQ-LOG-091, REQ-LOG-121, REQ-LOG-131
+Requirements: REQ-ARC-031, REQ-CMD-012, REQ-LOG-004, REQ-LOG-020, REQ-LOG-091, REQ-LOG-121, REQ-LOG-131, REQ-LOG-139
 
 ## model.ts
 
@@ -316,6 +320,9 @@ What the graph asks git for (REQ-LOG-009), and what it does with collapsible run
 - `interface CompactEdge` — One drawn segment of a compact row: columns, not lanes; `colour` is the layout's lane, so a line keeps its hue.
 - `interface CompactArrow` — The end of a collapsed link: drawn in this row's column `lane`, pointing at the commit `to` at its other end.
 - `interface CompactRow`
+- `COMPACT_COLUMNS` — REQ-LOG-139: the most columns a compact row draws; the rest share the bundle in the last one.
+- `drawnColumn(column: number, node: number, count: number): number` — REQ-LOG-139: the drawn column of packed column `column` in a row of `count` packed columns with the node at `node`.
+- `bundleLinks(row: CompactRow): { readonly count: number; readonly to?: string } | null` — REQ-LOG-139: what the bundle of `row` stands for, for its tooltip: how many commits its arrows point at (else the lanes it holds), and the commit its links share at this end, if they share one.
 - `class CompactGraph { append, indexOf, row, width }` — REQ-LOG-134 (DESIGN §11.4 method A): the graph with long links collapsed and each row's lanes packed.
 - `linearRuns(commits: readonly CommitNode[], hasRefs: (hash: string) => boolean): CollapsedRun[]` — REQ-LOG-008: find the linear runs that can collapse to one dotted segment.
 - `mergePages(pages: readonly (readonly T[])[], dateOf: (item: T) => string, window: { skip: number; limit: number }): T[]` — Interleave several repositories' pages into one ordered page (REQ-TW-021).
@@ -324,7 +331,7 @@ What the graph asks git for (REQ-LOG-009), and what it does with collapsible run
 - `hashPageArgs(query: GraphQuery, hashes: readonly string[]): string[]` — Ask git for exactly these commits, in the order given.
 - `signatureLookupArgs(hashes: readonly string[]): string[]` — REQ-LOG-115: git's signature state for these commits, and nothing else.
 
-Requirements: REQ-GIT-021, REQ-LOG-008, REQ-LOG-009, REQ-LOG-030, REQ-LOG-100, REQ-LOG-114, REQ-LOG-115, REQ-LOG-118, REQ-LOG-134, REQ-LOG-136, REQ-PERF-006, REQ-TW-021
+Requirements: REQ-GIT-021, REQ-LOG-008, REQ-LOG-009, REQ-LOG-030, REQ-LOG-100, REQ-LOG-114, REQ-LOG-115, REQ-LOG-118, REQ-LOG-134, REQ-LOG-136, REQ-LOG-139, REQ-PERF-006, REQ-TW-021
 
 ## placement.ts
 
@@ -358,7 +365,7 @@ The one message type the extension and the webview share (REQ-ARC-031).
 - `parseMessage(value: unknown, kinds: readonly K[]): ({ kind: K } & Record<string, unknown>) | null` — Narrow an incoming value to a message, or `null` when it is not one.
 - `isTypedMessage(raw: unknown): raw is { type: string } & Record<string, unknown>` — Whether a panel message has the one field every handler switches on (REQ-ARC-031).
 
-Requirements: REQ-A11Y-020, REQ-ARC-031, REQ-BLM-034, REQ-DIF-042, REQ-GIT-005, REQ-LOG-003, REQ-LOG-004, REQ-LOG-008, REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-040, REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053, REQ-LOG-060, REQ-LOG-062, REQ-LOG-063, REQ-LOG-070, REQ-LOG-115, REQ-LOG-116, REQ-LOG-119, REQ-LOG-121, REQ-LOG-122, REQ-LOG-131, REQ-LOG-134, REQ-LOG-138, REQ-NTF-013, REQ-TW-005
+Requirements: REQ-A11Y-020, REQ-ARC-031, REQ-BLM-034, REQ-DIF-042, REQ-GIT-005, REQ-LOG-003, REQ-LOG-004, REQ-LOG-008, REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-040, REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053, REQ-LOG-060, REQ-LOG-062, REQ-LOG-063, REQ-LOG-070, REQ-LOG-115, REQ-LOG-116, REQ-LOG-119, REQ-LOG-121, REQ-LOG-122, REQ-LOG-131, REQ-LOG-134, REQ-LOG-138, REQ-LOG-139, REQ-NTF-013, REQ-TW-005
 
 ## refs.ts
 

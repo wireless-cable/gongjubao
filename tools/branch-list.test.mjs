@@ -142,6 +142,16 @@ const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'packag
 const menu = (where) => manifest.contributes.menus[where === 'view/item/context' ? 'webview/context' : where]
   .filter((entry) => /(view == |webviewId == ')gongjubao\.branches\b/.test(entry.when ?? ''));
 
+/** @covers REQ-BRN-083 */
+describe('UT-BRN-083 — Push on a local branch row', () => {
+  it('offers Push on the current branch and on one local branch row, never on a remote row', () => {
+    const push = menu('view/item/context').find((entry) => entry.command === 'gongjubao.push');
+    for (const item of ['branchListHead', 'branchListLocalBranch', 'branchListWorktreeBranch']) expect(push.when).toContain(item.replace('branchList', ''));
+    expect(push.when).toMatch(/LocalBranch\|WorktreeBranch\)\$\/ && !listMultiSelection/);
+    expect(push.when).not.toMatch(/RemoteBranch|ServerBranch/);
+  });
+});
+
 /** @covers REQ-BRN-084 */
 describe('UT-BRN-084 — the title bar: Fetch and Search, the rest under …', () => {
   it('puts Fetch, Search Branches and Collapse All in the bar and Refresh, Ask the Servers Again, New Branch… and Group by Prefix under …', () => {

@@ -398,9 +398,9 @@ export class BranchesPopup {
         return;
 
       case 'push':
-        // REQ-LOG-121: the ref is passed on. With no argument `gongjubao.push` opens its
-        // own picker, which is the wrong answer for a menu opened *on* this branch.
-        await vscode.commands.executeCommand('gongjubao.push', repository);
+        // The row's ref and repository are passed on, so the push is this local branch's, in this
+        // repository (REQ-BRN-005; `pushedBranch`). Offered on local sections only (`BRANCH_ACTIONS`).
+        await vscode.commands.executeCommand('gongjubao.push', { ...ref, root: repository.root });
         return;
 
       /**

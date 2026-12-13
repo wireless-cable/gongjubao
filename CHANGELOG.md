@@ -6,6 +6,25 @@ All notable changes to this extension are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-13
+
+- The Changes view shows each repository with changes as a root row: its name in the repository's colour, its branch,
+  `↓` behind and `↑` ahead, and the number of changes. A colour bar runs down the root's rows, and the root stays at
+  the top of the list while you scroll through them. The `…` menu switches between **Show Repositories First** and
+  **Show Sections First** (the default), saved as `gongjubao.changes.layout`; `gongjubao.changes.groupByRepository`
+  is removed. A file row no longer shows its repository's name. The Repositories view, the Log's Repository column
+  and the repository rows of Branches and Worktrees show a repository's name in the same colour.
+- **Compare with Worktree…**, next to Compare with Branch or Tag…, compares a file with its copy in another
+  worktree of the repository, as it is on disk, uncommitted changes included. On a folder or the repository it
+  lists, in the Compare view, the files that are added, deleted or changed between the two worktrees.
+- **Push** on a branch in the Log, or on a local branch in the Branches view, pushes that branch, not the one checked
+  out. A force push still uses `--force-with-lease`.
+- The compact graph in the Log draws at most 5 columns. Further lines and arrows of a row share one grey line in
+  column 5, with up to three stacked arrowheads. Point at it to see how many links it holds; click its arrows to
+  choose the commit to go to from a list. With more than one repository, the column menu can hide the Repository
+  column.
+- Ships together with **GongJuBao Companion 1.2.2**, unchanged.
+
 ## [1.0.3] - 2026-12-11
 
 - The GongJuBao icon has a transparent ground and a gold outline round the bag, so it stands out on dark and light

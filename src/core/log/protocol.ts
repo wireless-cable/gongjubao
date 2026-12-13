@@ -110,6 +110,8 @@ export type FromWebview =
   | { readonly kind: 'requestContained'; readonly hash: string }
   /** REQ-LOG-052: a hash in a commit message was followed. */
   | { readonly kind: 'goToRevision'; readonly revision: string }
+  /** REQ-LOG-139: the commits a bundle's arrows point at, to choose one in a Quick Pick. */
+  | { readonly kind: 'pickRevision'; readonly revisions: unknown }
   /** REQ-LOG-020: show or hide one column, from the header's menu. */
   | { readonly kind: 'toggleColumn'; readonly column: string }
   /** REQ-LOG-021: the header was dragged; the host normalises what it is sent. */
@@ -255,7 +257,7 @@ export const TO_WEBVIEW_KINDS = [
 ] as const;
 
 export const FROM_WEBVIEW_KINDS = [
-  'ready', 'requestMore', 'select', 'invoke', 'setSetting', 'requestDetails', 'openFileDiff', 'requestContained', 'goToRevision', 'toggleColumn', 'setColumnLayout', 'copy',
+  'ready', 'requestMore', 'select', 'invoke', 'setSetting', 'requestDetails', 'openFileDiff', 'requestContained', 'goToRevision', 'pickRevision', 'toggleColumn', 'setColumnLayout', 'copy',
   'setFilterText', 'removeFilter', 'resetFilters', 'requestSignatures', 'log',
 ] as const;
 

@@ -15,6 +15,10 @@ import {
   WORKING,
 } from '../core/diff/revision';
 import type { RepositoryManager } from '../repository/manager';
+import { readFile } from 'node:fs/promises';
+import { overLimit, textProblem } from '../core/diff/two-way';
+import { sizeOnDisk } from './local-files';
+import { join } from 'node:path';
 import { read } from '../settings';
 import { safeWindow } from '../notify/messages';
 
@@ -34,13 +38,19 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
    * REQ-DIF-070: the side-by-side view, set at activation (it reads versions through this
    * provider, so it cannot be built before it). Unset, every comparison is VS Code's own.
    */
-  sideBySide: { show(comparison: { repositoryRoot: string; path: string; leftPath: string; left: Revision; right: Revision; stage?: boolean }): Promise<boolean>; placement: vscode.ViewColumn | undefined; focusWhenReady: boolean } | undefined;
+  sideBySide: { show(comparison: { repositoryRoot: string; path: string; leftPath: string; left: Revision; right: Revision; stage?: boolean }): Promise<boolean>; showDocuments(left: vscode.Uri, right: vscode.Uri, title: string, workingRoot?: string): Promise<boolean>; placement: vscode.ViewColumn | undefined; focusWhenReady: boolean } | undefined;
 
   /**
    * REQ-DIF-090: the native diffs this extension opened itself — `diff.viewer: native`, a
    * binary file — as `left|right`, so taking over every diff in VS Code does not take these.
    */
   readonly ownNative = new Set<string>();
+  /**
+   * REQ-DIF-124: another worktree's file as read for VS Code's own diff, served read-only under this scheme. Only
+   * a URI `openFiles` made is served from here, so no URI elsewhere can make this read a file from disk.
+   * ponytail: one entry per file compared, kept for the session; a few kB each.
+   */
+  private readonly held = new Map<string, string>();
 
   constructor(private readonly repositories: RepositoryManager) {}
 
@@ -49,6 +59,8 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
   }
 
   async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
+    const held = this.held.get(uri.toString());
+    if (held !== undefined) return held;
     const ref = decodeQuery(uri.path, uri.query);
     const spec = showSpec(ref.revision, ref.path);
     if (spec === null) return '';
@@ -159,15 +171,49 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
      * Nothing on screen is touched when it happens, because the user asked to *open* a
      * comparison and losing what they were reading is a worse answer than not opening one.
      */
+    await this.openNative(left, right, title, { preview: input.preview ?? true, ...(input.viewColumn !== undefined ? { viewColumn: input.viewColumn } : {}) });
+  }
+
+  /**
+   * REQ-DIF-124: two files on disk, the left one read-only and the right one the editable working file, in the
+   * side-by-side view unless `diff.viewer` is `native` or the view declines (not text), then in VS Code's own.
+   */
+  async openFiles(input: { left: string | null; leftRoot: string; root: string; path: string; right: boolean; title: string }): Promise<void> {
+    // REQ-DIF-125: a side with no file (only in one worktree) is an empty read-only document, as a deleted file's is.
+    const empty = (root: string) => {
+      const uri = DiffProvider.uriFor({ repositoryRoot: root, path: input.path, revision: WORKING }).with({ fragment: 'empty' });
+      this.held.set(uri.toString(), '');
+      return uri;
+    };
+    const right = input.right ? vscode.Uri.file(join(input.root, input.path)) : empty(input.root);
+    if (this.sideBySide && read<string>('diff.viewer') !== 'native'
+      && await this.sideBySide.showDocuments(input.left === null ? empty(input.leftRoot) : vscode.Uri.file(input.left), right, input.title, input.root)) return;
+    if (input.left === null) return this.openNative(empty(input.leftRoot), right, input.title, { preview: true });
+    // VS Code's editor would let the user type into and save the other worktree's file: a read-only copy of its
+    // text instead, read once (it does not follow later edits). A binary file, or one over `diffEditor.maxFileSize`,
+    // is not read: VS Code is handed the file itself, as the native compare of a binary is.
+    const file = vscode.Uri.file(input.left);
+    const limitMb = vscode.workspace.getConfiguration('diffEditor').get<number>('maxFileSize') ?? 50;
+    if (overLimit([await sizeOnDisk(input.left)], limitMb)) return this.openNative(file, right, input.title, { preview: true });
+    let text: string;
+    try {
+      text = await readFile(input.left, 'utf8');
+    } catch (error) {
+      void safeWindow.showErrorMessage(vscode.l10n.t('Could not read {0}: {1}.', input.left, reasonFor(error).replace(/[\s.]+$/, '')));
+      return;
+    }
+    if (textProblem([text]) !== null) return this.openNative(file, right, input.title, { preview: true });
+    const left = DiffProvider.uriFor({ repositoryRoot: input.leftRoot, path: input.path, revision: WORKING });
+    this.held.set(left.toString(), text);
+    this.changed.fire(left);
+    await this.openNative(left, right, input.title, { preview: true });
+  }
+
+  /** VS Code's diff editor, marked as ours so REQ-DIF-090 leaves it; a refusal becomes a message (REQ-DIF-044). */
+  private async openNative(left: vscode.Uri, right: vscode.Uri, title: string, options: vscode.TextDocumentShowOptions): Promise<void> {
     this.ownNative.add(nativeKey(left, right));
     try {
-      await vscode.commands.executeCommand(
-        'vscode.diff',
-        left,
-        right,
-        title,
-        { preview: input.preview ?? true, ...(input.viewColumn !== undefined ? { viewColumn: input.viewColumn } : {}) } satisfies vscode.TextDocumentShowOptions,
-      );
+      await vscode.commands.executeCommand('vscode.diff', left, right, title, options);
     } catch (error) {
       void safeWindow.showErrorMessage(
         vscode.l10n.t('Could not open {0}: {1}.', title, reasonFor(error).replace(/[\s.]+$/, '')));

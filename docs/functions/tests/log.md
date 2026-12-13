@@ -68,14 +68,14 @@ Checks the column model. Subject, Author, Date and Hash are rendered; any column
 <a id="ut-log-022"></a>
 ## UT-LOG-022 — author and committer differing is marked
 
-**Where:** `tools/log-details.test.mjs:114` · **Covers:** REQ-LOG-022
+**Where:** `tools/log-details.test.mjs:141` · **Covers:** REQ-LOG-022
 
 Checks the author-versus-committer marker. A commit whose committer is somebody else is marked; an ordinary commit is not; the comparison is by email, so a renamed identity is not treated as a different person.
 
 <a id="ut-log-023"></a>
 ## UT-LOG-023 — date presentation
 
-**Where:** `tools/log-details.test.mjs:139` · **Covers:** REQ-LOG-023
+**Where:** `tools/log-details.test.mjs:166` · **Covers:** REQ-LOG-023
 
 Checks date presentation. Absolute and relative formats exist; relative counts back in the largest unit that fits; the full ISO timestamp is always kept for the tooltip; an unparseable value is returned unchanged rather than turned into a plausible wrong date; a future-dated commit does not count backwards.
 
@@ -124,49 +124,49 @@ Checks the highlighters. Exactly four are offered (My Commits, Merge Commits, Cu
 <a id="ut-log-050"></a>
 ## UT-LOG-050 — details content, and the signature that must not lie
 
-**Where:** `tools/log-details.test.mjs:174` · **Covers:** REQ-LOG-050
+**Where:** `tools/log-details.test.mjs:201` · **Covers:** REQ-LOG-050
 
 Checks signature parsing for the details pane. An unsigned commit (`%G?` = `N`) shows nothing at all rather than a false negative; a good signature reports its signer; `could not be checked` (`E`) stays distinct from `BAD`; a code from a future git renders nothing.
 
 <a id="ut-log-051"></a>
 ## UT-LOG-051 — containment, computed on demand and collapsed past six
 
-**Where:** `tools/log-details.test.mjs:205` · **Covers:** REQ-LOG-051
+**Where:** `tools/log-details.test.mjs:232` · **Covers:** REQ-LOG-051
 
 Checks containment helpers. `containedRefsArgs` asks git for full refnames across every ref with the hash attached to the flag; a detached-HEAD line is dropped; the list collapses past six entries and reports how many it hid. The code comment in `view.ts` states that nothing calls these yet, so this tests helpers rather than a visible feature.
 
 <a id="ut-log-052"></a>
 ## UT-LOG-052 — a linkified message
 
-**Where:** `tools/log-details.test.mjs:233` · **Covers:** REQ-LOG-052
+**Where:** `tools/log-details.test.mjs:260` · **Covers:** REQ-LOG-052
 
 Checks `linkifyMessage`. Only the first 4096 characters are searched for issue keys (webharden): a key after 5000 characters is not linked. The pattern runs through `issueMatches` under a 50 ms limit (webfollow): `(x+)+$` on thirty `x`s and a `!` gives no links, calls `onTimeout` once, while the control, the same pattern on the plain path on 25 characters, runs past it; a bad pattern is `invalid`, not `timedOut`; without a matcher (the webview's case) there are no issue links. A non-string pattern (an array from a settings file, which would stringify to `(x+)+$`) gives no links and no timeout, and `(?=(x*))` on 4096 characters yields at most 256 matches. A commit hash in a message becomes a link; an issue id becomes a link through the configured pattern and URL template; the result is ranges, not markup; a user-typed bad pattern does not throw; words that merely look like hashes are ignored; a configured issue wins over an overlapping hash. The code comment in `view.ts` states the pane computes these links but does not render them yet. The cases that expect matches pass `issueMatches` a 10 s limit (`roomy`); the cases about the limit keep the shipped 50 ms. Under 160 busy loops the 256-cap case returned no matches (`timedOut`) in 3 of 10 runs before, 0 of 10 after.
 
 <a id="ut-log-053"></a>
 ## UT-LOG-053 — what a selection of commits means
 
-**Where:** `tools/log-details.test.mjs:317` · **Covers:** REQ-LOG-053
+**Where:** `tools/log-details.test.mjs:344` · **Covers:** REQ-LOG-053
 
 Checks `selectionMode`. Exactly two commits give the compare mode (Compare Versions offered); three do not; one and none are handled; the same commit selected twice counts as one.
 
 <a id="ut-log-060"></a>
 ## UT-LOG-060 — the changed-files tree
 
-**Where:** `tools/log-details.test.mjs:344` · **Covers:** REQ-LOG-060, REQ-LOG-063
+**Where:** `tools/log-details.test.mjs:371` · **Covers:** REQ-LOG-060, REQ-LOG-063
 
 Checks the changed-files tree. `--name-status -z` is parsed including the three fields of a rename; an empty commit and a truncated stream do not throw; grouping by directory builds a tree; flat mode gives full paths, not a one-level tree; the list can be restricted to filtered paths, and no filter means no restriction.
 
 <a id="ut-log-132"></a>
 ## UT-LOG-132 — a changed file's box: its letter, its colour and a rename's old name
 
-**Where:** `tools/log-details.test.mjs:759` · **Covers:** REQ-LOG-132
+**Where:** `tools/log-details.test.mjs:786` · **Covers:** REQ-LOG-132
 
 M, A, D and R are their own letter and the modified, added, deleted and renamed colour; `R100` is R, never git's score, with its old name. A copy (`C75`) is C in the added colour with its source; a type change (T) is modified. A rename parsed from git's own `--name-status -z` output keeps its old name.
 
 <a id="ut-log-061"></a>
 ## UT-LOG-061 — per-file actions, per-parent diffs, preview placement
 
-**Where:** `tools/log-details.test.mjs:393` · **Covers:** REQ-LOG-061, REQ-LOG-062, REQ-LOG-070
+**Where:** `tools/log-details.test.mjs:420` · **Covers:** REQ-LOG-061, REQ-LOG-062, REQ-LOG-070
 
 Checks the per-file action set. Every action the requirement names is offered; Compare with Local is disabled for a file not in the working tree; opening and annotating are disabled for a file the commit deleted; a merge is diffed against one parent at a time, unambiguously; only the three preview placements (bottom, right, off) are accepted. the menu is VS Code's own, so the manifest's `webview/context` entries for `logFile` are `FILE_MENU`, one per action in `FILE_ACTIONS`' order, under titles that are the rows' words; I43: one word per action with the History's row menu, so Show Diff for This Commit, Show File at Revision, Blame Revision and Save Patch for This File… are the History's commands (`showCommitDiffForFile`, `showFileAtRevision`, `historyBlameRevision`, `historySaveFilePatch`, each contributed to both sections), the History's revert reads Revert This File's Changes like `revertFile`, and the Log-only `logFileShowDiff` and `logFileBlame` are gone (red on 4d9dedba: 3 failing); an item is hidden (`!logFileDeleted`) exactly where `isFileActionEnabled` switched it off. `fileContext` and `fileMenuMessage` turn a clicked item into the `fileAction` or `openFileDiff` (with its parent) the drawn menu posted, and refuse another command, a hash that is not a full one, an empty path, a parent below 1 and another section; the page can no longer post a `fileAction` (`FROM_WEBVIEW_KINDS`), while `openFileDiff` stays; the page writes both contexts and draws no file menu (source check). Red on 5da3a459 (5 failing).
 
@@ -307,14 +307,14 @@ Checks `indexingDisabledReason`: when a repository is over the commit threshold 
 <a id="ut-log-105"></a>
 ## UT-LOG-105 — activating a changed file compares the commit with its parent
 
-**Where:** `tools/log-details.test.mjs:489` · **Covers:** REQ-LOG-105
+**Where:** `tools/log-details.test.mjs:516` · **Covers:** REQ-LOG-105
 
 Checks which revisions a changed-file click compares. The first parent is the left side; a root commit uses the empty tree so a file it adds has an empty left side rather than an empty diff; for a merge the chosen parent index selects the parent.
 
 <a id="ut-log-106"></a>
 ## UT-LOG-106 — selection scopes the surfaces, and clearing restores them
 
-**Where:** `tools/log-details.test.mjs:516` · **Covers:** REQ-LOG-106
+**Where:** `tools/log-details.test.mjs:543` · **Covers:** REQ-LOG-106
 
 Checks repository/worktree scope. It defaults to the combined view; narrowing to one repository and clearing restores the original exactly; a scoped repository that has gone falls back to the combined view; filtering happens before the tree is built so no empty directories are left. A Worktrees row scopes by its repository's workspace path, never its filesystem path (`worktreeScope`): a worktree that is not open scopes to the repository whose list it is on, the main worktree's row and the heading to that repository, an open worktree to its own, and nothing selected or a repository no longer open to the combined view.
 
@@ -328,7 +328,7 @@ A reported defect, *"selecting a worktree item clears all in the git window and 
 <a id="ut-log-107"></a>
 ## UT-LOG-107 — an author link is built only from an address that is one
 
-**Where:** `tools/containment.test.mjs:354`, `tools/log-details.test.mjs:628` · **Covers:** REQ-LOG-107
+**Where:** `tools/containment.test.mjs:354`, `tools/log-details.test.mjs:655` · **Covers:** REQ-LOG-107
 
 Checks the details pane composition. The author shows as a name linked to the address, not the whole identity; the hash shows short and copies the full one; signature state is carried by a phrase as well as by colour; Copy Signature copies the signer and key on one line (`Robert Meier <…> key ABCD…`, an empty part left out); every abbreviated value stays reachable (REQ-LOG-108); the subject wins the row and author/date drop while the pane is open; closing the pane restores layout; both routes out of a selection (click again, Escape) exist. A second block in `containment.test.mjs` checks that the author link (`mailto:`) is built only from a well-formed address and refuses anything with an encoded line break, extra recipients, whitespace, angle brackets or query strings, rather than encoding it.
 
@@ -359,7 +359,7 @@ Test blocks with this ID:
 <a id="ut-log-115"></a>
 ## UT-LOG-115 — a signature has more than two states
 
-**Where:** `tools/log-details.test.mjs:712`, `tools/signatures.test.mjs:24` · **Covers:** REQ-LOG-115
+**Where:** `tools/log-details.test.mjs:739`, `tools/signatures.test.mjs:24` · **Covers:** REQ-LOG-115
 
 Checks signature badges. A lock only for a signature that verified; a failed signature is never called unsigned; `could not be checked` is kept apart from both; an unsigned commit gets no mark at all; the signature code is carried in the row format before the subject, which stays last.
 
@@ -813,7 +813,7 @@ The same branches. Pressing `feature/x`'s button marks every row of it `excluded
 <a id="it-log-008"></a>
 ## IT-LOG-008 — Collapse Linear Branches folds a run into the row above it
 
-**Where:** `tests/integration/default/log-columns.test.ts:128` · **Covers:** REQ-LOG-008
+**Where:** `tests/integration/default/log-columns.test.ts:156` · **Covers:** REQ-LOG-008
 
 Five commits on `main`, the second tagged `kept`. The control: expanded, every commit is a row. **Collapse Linear Branches** resolves to `true`; the two commits under the tip leave the rows, the tip carries `collapsed: 2`, and the tagged commit stays a row. The title bar then shows **Expand Linear Branches** in its place, which resolves to `false`; the run is back with no count and Collapse is shown again. The titles are read as a menu shows them: the manifest's items in the view's title menu whose `when` holds over the published context keys (`shownTitles`, DESIGN.md D12).
 
@@ -827,7 +827,7 @@ Five commits on `main`, the second tagged `kept`. The control: expanded, every c
 <a id="it-log-021"></a>
 ## IT-LOG-021 — a dragged column layout is normalised, stored per workspace, and restored
 
-**Where:** `tests/integration/default/log-columns.test.ts:96` · **Covers:** REQ-LOG-021
+**Where:** `tests/integration/default/log-columns.test.ts:124` · **Covers:** REQ-LOG-021
 
 `setColumnLayout` with order `hash, bogus, author` and widths `author 10, date 'wide', bogus 99, hash 120.4` posts `order: hash, author, subject, date` and `widths: author 40, hash 120` — the unknown column dropped, the missing ones appended, a width raised to 40 and rounded, a non-number dropped — and a newly resolved view gets the same. Reset Column Order and Widths from VS Code's header menu (`gongjubao.logResetColumns` with the header's context) puts the default order back, with no widths, after a layout was set (the control).
 
@@ -994,7 +994,7 @@ No file under `src/` outside the page code builds a webview URI, writes a `<scri
 <a id="ut-log-134"></a>
 ## UT-LOG-134 — a compact graph
 
-**Where:** `tools/log-compact.test.mjs:34` · **Covers:** REQ-LOG-134
+**Where:** `tools/log-compact.test.mjs:36` · **Covers:** REQ-LOG-134
 
 Pure, `CompactGraph` over `layout()`'s rows. A side commit whose parent is nine rows down is drawn as its first and last segment, a downward arrow on the row below the child naming the parent and an upward one on the row above the parent naming the child, in the line's own lane colour; the rows between draw main's lane alone, in column 0, and the width is 2. A link of six rows is drawn whole with no arrow. With HEAD on the side commit its line is column 0 on every row, marked current, and main moves to column 1; nothing collapses. Selecting either end keeps the link whole. A link to a parent not loaded keeps its first segment and a downward arrow naming that parent. Rows appended in slices draw as rows given at once. Before: the module did not exist, all six failed.
 
@@ -1036,6 +1036,48 @@ The extension host (`default`): `gongjubao.log.compactGraph` defaults to `true`;
 **Where:** `tests/ui/log-compact.test.js:32` · **Covers:** REQ-LOG-134
 
 A real window, the scratch repository: eight dated commits on the current branch and a side commit, newest of all, whose parent is the commit both started from, nine rows down. Read from each row's `data-lane` (its node's column) and its text indent: the toolbar's Compact toggle comes after Match Case and a separator and is pressed; the toolbar is one row (its controls' centres within 8 px) at the pane's width (426 px), at 300 px with the four toggles as `.*`, `Aa`, Compact Graph's and Long Edges' icons, and at 550 and 900 px with their words, named Regex, Match Case, Compact Graph, Long Edges at every width (screenshots of the first two for review), and again with a filter chip at the pane's width, 300 and 900 px, the chip inside the toolbar, its whole text and ✕ its text, at least three characters of its label shown at every width, counted glyph by glyph and only those that end before the ellipsis' own width at the label's right edge (red at b6078507: a 24 px chip with only its ✕ at 300 px; red again at 34b9624d once counted that way, *by* where a reader saw *b…*, DESIGN §11.11), not cut short at 900 px (red before the chip's narrow rule: two rows at 300 px); the six rows between the side link's ends are indented one lane (14 px) and every main commit is in column 0; a click in the lower half of main's newest row, in the second column, selects the parent; with the side commit selected the rows between are two lanes again (28 px); Compact off gives main its lane 1 back, reads `false` and announces *Compact graph off*; the palette's Log: Toggle Compact Graph turns it on again; a `git checkout` of the side branch moves it to column 0 and main to 1 on the reload the checkout causes, the selected row still selected. Before: no toggle; the first case failed.
+
+<a id="ut-log-139"></a>
+## UT-LOG-139 — the compact graph draws at most 5 columns, the rest in one bundle
+
+**Where:** `tools/log-compact.test.mjs:164` · **Covers:** REQ-LOG-139
+
+Pure, `CompactGraph` over `layout()`'s rows. `drawnColumn`: a row of 5 columns or fewer is unchanged; past 5, the node in columns 0 to 3 keeps 0 to 3 and puts every column from 4 up in column 4; the node in column 4 or further is drawn in 3, with 0 to 2 kept and every other column in 4. Fifty tips off one commit (HEAD the first): no row draws past column 4, a bundled row's node is left of column 4, HEAD's line is alone in column 0 and current, and no row has two lines on one pair of columns; the fan-in row draws its node in column 3 and its 46 lines into the bundle as one line with `count` 46, and its 41 arrows in column 4 as one stack whose `targets` are in row order, the arrows in columns 1 and 2 as before. Five short branches: rows of 5 columns or fewer are as before, the row before the sixth bends a lane into the next row's bundle. `bundleLinks` counts a stack's distinct far ends (or the lanes when there is no arrow) and names the commit the links share at this end: the fan-in row's upward stack and the row above's lines both name `p`, two stacks ending at different commits name none; `revisionChoices` takes the first entries up to the cap, keeps only commit hashes from the page (not `HEAD~1` or a leading dash), cuts a subject to 200 characters, writes `$(` as `$ (` and drops bidirectional marks, and uses the short hash when there is none; `pickRevision` is a page message. The fifty-lane case of UT-LOG-134 now expects the node in column 3 and the stack. Red on 8e0c97af: the new cases failed (no `drawnColumn`, `bundleLinks`, `revisionChoices`), and UT-LOG-134's fifty-lane case read lane 49.
+
+<a id="it-log-139"></a>
+## IT-LOG-139 — a bundle's Show N more… lists its commits in a Quick Pick and goes to the one chosen
+
+**Where:** `tests/integration/default/log-compact.test.ts:82` · **Covers:** REQ-LOG-139
+
+The extension host over a stub webview: `pickRevision` with `HEAD` (a revision expression, not a hash), the second loaded commit and the first opens a Quick Pick; accepting its first item selects the second commit (`selection`), so `HEAD` was not listed. The control: HEAD is not that second commit. Red on 8e0c97af: the message was refused and nothing was selected.
+
+<a id="e2e-log-139"></a>
+## E2E-LOG-139 — the bundle in a real Log
+
+**Where:** `tests/ui/log-bundle.test.js:35` · **Covers:** REQ-LOG-139
+
+A real window, the scratch repository: a new commit on HEAD and 24 branches of one commit each off it, all newer. No fixture row's `data-lane` is past column 4, HEAD's base is in column 0, and the graph column is at most 84 px (5 lanes and REQ-LOG-114's lane of margin). The pixel inside the first arrowhead in column 4 of the row above the base, where the collapsed links' upward arrows are drawn, is `descriptionForeground` (the control: it and `focusBorder` differ in the theme), `focusBorder` with the pointer on the column (and the row's tooltip *n links grouped · click to choose one*), and `descriptionForeground` again when it leaves. A click in the upper half of that column opens a `role="menu"` named *Links to bundle base*: the title *n links to bundle base · go to* (n above 8; the tooltip names the base too, the commit all the grouped links share), eight items named *Go to bundle tip k, <hash>*, a separator and *Show n − 8 more…*, the first item focused; Up wraps to the last, Home and End, Escape closes it and gives the focus to the row. With a row selected, Escape in the bundle menu and in the column menu closes it and the row stays selected (red on 44c03c7b: the page's Escape cleared it). Two clicks on the stack leave one menu, and a click elsewhere in the row closes it (red on 44c03c7b: it stayed). An item selects its commit; *Show N more…* opens VS Code's Quick Pick listing the first target's hash, and Enter selects it. Screenshots of that row under the pointer, the panel maximised, in Dark Modern, Light Modern and High Contrast go to `.vscode-test/screenshots/bundle-{dark,light,hc}.png`. Red on 8e0c97af: the rows reached column 23.
+
+<a id="ut-log-140"></a>
+## UT-LOG-140 — the Repository column can be hidden from the column menu
+
+**Where:** `tools/log-details.test.mjs:113` · **Covers:** REQ-LOG-140
+
+`HIDEABLE_COLUMNS` is Repository, Author, Date and Hash, the manifest's enum of `log.hiddenColumns` the same; `toggleColumn` toggles `repository` like the others, drops what is not hideable and never hides Subject. `columnContext` names Repository (`logRepositories`, `logColumnRepository`) only with more than one repository; *Show* and *Hide Repository Column* are the header menu's first two items, a Show of a shown or a Hide of a hidden one refused, and neither with one repository. Red on 8e0c97af: no `HIDEABLE_COLUMNS`, and the menu began with Author.
+
+<a id="it-log-140"></a>
+## IT-LOG-140 — the Repository column is hidden and shown as the other columns are
+
+**Where:** `tests/integration/default/log-columns.test.ts:96` · **Covers:** REQ-LOG-140
+
+The extension host over a stub webview: the page's `toggleColumn` for `repository` writes `["repository"]` and posts it; *Reset Column Order and Widths* (the command and the page's `setColumnLayout`) leaves it hidden; *Show Repository Column* and *Hide Repository Column* with the header's context toggle it. Red on 8e0c97af: `repository` was refused.
+
+<a id="e2e-log-140"></a>
+## E2E-LOG-140 — Repository in the column menu, and hidden by log.hiddenColumns
+
+**Where:** `tests/ui/log-repository-column.test.js:374` · **Covers:** REQ-LOG-140
+
+The real Log page given three repositories (as E2E-TW-005): the column menu opened from the Author title lists Repository, Author, Date and Hash as ticked checkboxes; with `hiddenColumns: ["repository"]` there is no Repository cell or header, the row's label still says *in app*, and the item is unticked. With one repository the menu begins with Author. Red on 8e0c97af: the menu began with Author and the cells stayed.
 
 <a id="it-log-135"></a>
 ## IT-LOG-135 — the Log's header names the worktree that scopes the window

@@ -22,7 +22,7 @@ The Branches view (REQ-BRN-080…083, DESIGN.md §11.2 placement B).
 
 Settings read: `gongjubao.branches`
 
-Requirements: REQ-BRN-004, REQ-BRN-080, REQ-BRN-081, REQ-BRN-082, REQ-BRN-083, REQ-BRN-084, REQ-BRN-085, REQ-TW-033
+Requirements: REQ-BRN-004, REQ-BRN-080, REQ-BRN-081, REQ-BRN-082, REQ-BRN-083, REQ-BRN-084, REQ-BRN-085, REQ-CMT-103, REQ-TW-033
 
 ## branch-pages.ts
 
@@ -118,4 +118,4 @@ The worktrees view (REQ-BRN-060).
 - `type WorktreeRow` — A row: the worktree, the repository whose `git worktree` acts on it, and the nested repositories it carries.
 - `class WorktreesView { refresh, getChildren, getParent, getTreeItem, dispose, search }`
 
-Requirements: REQ-BRN-060, REQ-BRN-069, REQ-LOG-106, REQ-TW-013, REQ-TW-014
+Requirements: REQ-BRN-060, REQ-BRN-069, REQ-CMT-103, REQ-LOG-106, REQ-TW-013, REQ-TW-014

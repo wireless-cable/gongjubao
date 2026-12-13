@@ -134,7 +134,7 @@ flowchart LR
 <a id="ut-edt-012"></a>
 ## UT-EDT-012 — the in-progress indicator cannot be missed
 
-**Where:** `tools/toolwindow.test.mjs:344` · **Covers:** REQ-EDT-012 (the progress-spinner case left with `progressWidget` on 2026-10-09; REQ-EDT-013 is [IT-EDT-013](notifications.md#it-edt-013))
+**Where:** `tools/toolwindow.test.mjs:343` · **Covers:** REQ-EDT-012 (the progress-spinner case left with `progressWidget` on 2026-10-09; REQ-EDT-013 is [IT-EDT-013](notifications.md#it-edt-013))
 
 Pure checks on the operation status-bar item.
 
@@ -387,7 +387,7 @@ flowchart LR
 
 **Where:** `tools/menus.test.mjs:251` · **Covers:** REQ-EDT-053
 
-Checks `package.json` against the table in `src/core/commands/explorer-git.ts`. The `gongjubao.explorerGit` submenu must list the table's rows with the same groups and order; it must have 22 rows including the original five (Add to .gitignore, Add to exclude, Show History, Open on Remote, Copy Link to Remote); every row names a command that is registered; the four rows that cannot be offered (Commit File…, Show Current Revision, Reset HEAD…, Clone…) must really be absent from the command list, with a written reason; and every row is gated on a repository existing.
+Checks `package.json` against the table in `src/core/commands/explorer-git.ts`. The `gongjubao.explorerGit` submenu must list the table's rows with the same groups and order; it must have 23 rows (the reference implementation's 22 and Compare with Worktree…, REQ-DIF-124) including the original five (Add to .gitignore, Add to exclude, Show History, Open on Remote, Copy Link to Remote); every row names a command that is registered; the four rows that cannot be offered (Commit File…, Show Current Revision, Reset HEAD…, Clone…) must really be absent from the command list, with a written reason; and every row is gated on a repository existing.
 
 <a id="it-edt-053"></a>
 ## IT-EDT-053 — the Explorer submenu's commands all exist at runtime

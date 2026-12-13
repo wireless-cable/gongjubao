@@ -22,6 +22,14 @@ import {
   Inclusion, rowKey,
 } from '../src/core/changes/inclusion.ts';
 import { REQUIRED_STATUSES } from '../tests/integration/support/spec-tables.ts';
+import { rootBranch, branchWords, rootIcon, rootTooltip, rootTracking, rootSpoken, rootIndexes } from '../src/core/changes/roots.ts';
+import { pinParents, pinAt } from '../src/core/tree-page.ts';
+import { repositoryColour, repositoryColourVar, BADGE_SLOTS } from '../src/core/workspace/identity.ts';
+import { dividers } from '../src/core/changes/rows.ts';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { renderMessage } from '../src/core/l10n/render.ts';
 
 const entry = (path, status = 'modified', repository = 'app', side = 'unstaged') =>
   ({ path, status, repository, side });
@@ -95,13 +103,8 @@ describe('UT-CMT-010 — grouping is by path, never by repository', () => {
     ]);
   });
 
-  it('offers group-by-repository, and it is off by default', () => {
-    expect(allNodes(buildTree(MOCKUP)).some((node) => node.id.includes(':repo:'))).toBe(false);
-
-    const grouped = buildTree(MOCKUP, { groupByRepository: true });
-    expect(labelsOf(grouped[0].children)).toEqual(['app', 'app/vendor/sdk', 'docs']);
-    // Even grouped, a file keeps its real workspace path.
-    expect(filesIn(grouped[0]).map((node) => node.path)).toContain('app/vendor/sdk/client.ts');
+  it('has no repository row without a layout (a comparison\'s files)', () => {
+    expect(allNodes(buildTree(MOCKUP)).some((node) => node.kind === 'repository')).toBe(false);
   });
 
   it('gives every node a stable id, so expansion survives a refresh', () => {
@@ -322,5 +325,188 @@ describe('UT-CMT-085 — folders open, a folder of more than 100 changes folded 
     expect(id(192)).toBe(id(150)); // the user's own expansion survives a refresh: VS Code keys it on the id
     expect(id(192)).not.toBe(id(100)); // 100 is not more than 100
     expect(id(100)).toBe(id(12));
+  });
+});
+
+/** The repositories of MOCKUP in the Repositories view's order (by label), as the view passes them. */
+const ROOTS = [{ path: 'docs', label: 'docs' }, { path: 'app', label: 'app' }, { path: 'app/vendor/sdk', label: 'sdk' }];
+/** MOCKUP with a staged file in `app` and an unversioned one in `docs`. */
+const MIXED = [...MOCKUP, entry('app/staged.ts', 'modified', 'app', 'staged'), entry('docs/new.md', 'unversioned', 'docs', 'unversioned')];
+const words = (value) => renderMessage(value, (pattern) => pattern, 'en');
+
+/** @covers REQ-CMT-101 */
+describe('UT-CMT-101 — the two layouts: sections first (B) and repositories first (A)', () => {
+  it('B: the sections at the top, a root per repository with rows in that section under each, counts over all', () => {
+    const tree = buildTree(MIXED, { layout: 'sections', repositories: ROOTS });
+    expect(labelsOf(tree)).toEqual(['Staged (1)', 'Unstaged (4)', 'Unversioned Files (1)']);
+    expect(tree.map((section) => section.children.map((root) => [root.kind, root.label, root.count]))).toEqual([
+      [['repository', 'app', 1]],
+      // The Repositories view's order, not the paths'.
+      [['repository', 'docs', 1], ['repository', 'app', 2], ['repository', 'sdk', 1]],
+      [['repository', 'docs', 1]],
+    ]);
+    // A root holds its section's rows of that repository only, at their real paths.
+    const sdk = tree[1].children[2];
+    expect(filesIn(sdk).map((file) => file.path)).toEqual(['app/vendor/sdk/client.ts']);
+    expect(sdk.section).toBe('unstaged');
+  });
+
+  it('A: a root per repository at the top, its own sections under it, counts per repository', () => {
+    const tree = buildTree(MIXED, { layout: 'repositories', repositories: ROOTS });
+    expect(tree.map((root) => [root.kind, root.label, root.count])).toEqual([['repository', 'docs', 2], ['repository', 'app', 3], ['repository', 'sdk', 1]]);
+    expect(labelsOf(tree[1].children)).toEqual(['Staged (1)', 'Unstaged (2)']);
+    expect(labelsOf(tree[0].children)).toEqual(['Unstaged (1)', 'Unversioned Files (1)']);
+    expect(tree[1].section).toBeUndefined();
+  });
+
+  it('A: a file staged and changed again counts twice on its root, as the activity bar counts it (REQ-CMT-100)', () => {
+    const tree = buildTree([{ ...entry('a.ts', 'modified', 'app', 'staged'), partial: 'modified' }], { layout: 'repositories', repositories: ROOTS });
+    expect(tree[0].count).toBe(2);
+  });
+
+  it('keeps every id unique and stable in both layouts, and the same file and folder ids in both', () => {
+    for (const layout of ['sections', 'repositories']) {
+      const ids = allNodes(buildTree(MIXED, { layout, repositories: ROOTS })).map((node) => node.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(allNodes(buildTree(MIXED, { layout, repositories: ROOTS })).map((node) => node.id)).toEqual(ids);
+    }
+    const below = (layout) => allNodes(buildTree(MIXED, { layout, repositories: ROOTS }))
+      .filter((node) => node.kind === 'file' || node.kind === 'directory').map((node) => node.id).sort();
+    expect(below('sections')).toEqual(below('repositories'));
+  });
+
+  it('keeps View as List: the roots stay, the files under a root are flat', () => {
+    const tree = buildTree(MOCKUP, { layout: 'sections', repositories: ROOTS, flatten: true });
+    expect(tree[0].children.every((root) => root.kind === 'repository' && root.children.every((file) => file.kind === 'file'))).toBe(true);
+  });
+
+  it('draws Staged\'s line under it in each repository in A, and once under it in B', () => {
+    const rows = (nodes, level = 1) => nodes.flatMap((node) => [{ level, staged: node.section === 'staged', kind: node.kind }, ...rows(node.children, level + 1)]);
+    const lines = (layout) => {
+      const flat = rows(buildTree(MIXED, { layout, repositories: ROOTS }));
+      return dividers(flat).flatMap((divider, index) => (divider ? [flat[index]] : []));
+    };
+    expect(lines('sections')).toEqual([{ level: 1, staged: false, kind: 'section' }]);
+    expect(lines('repositories')).toEqual([{ level: 2, staged: false, kind: 'section' }]);
+  });
+});
+
+/** @covers REQ-CMT-102, REQ-GIT-038 */
+describe('UT-CMT-102 — a repository with changes is a root row, with one repository too', () => {
+  const state = (over = {}) => ({ branch: 'main', unbornBranch: null, detached: false, hasCommits: true, oid: 'a1b2c3d4e5', operation: 'none',
+    upstream: 'origin/main', ahead: 1, behind: 2, ...over });
+  const REBASE = { operation: 'rebase', branch: 'release/2.4', other: 'main', commit: 'c0ffee1', subject: 's', head: 'a1b2c3d', progress: { done: 2, total: 5 }, rewrite: null };
+
+  it('has one root with one repository, and none for a repository without changes', () => {
+    const tree = buildTree([entry('a.ts', 'modified', 'app')], { layout: 'sections', repositories: [{ path: 'app', label: 'app' }, { path: 'docs', label: 'docs' }] });
+    expect(tree[0].children.map((root) => root.label)).toEqual(['app']);
+    expect(buildTree([entry('a.ts', 'modified', 'app')], { layout: 'repositories', repositories: [{ path: 'app', label: 'app' }, { path: 'docs', label: 'docs' }] })
+      .map((root) => root.label)).toEqual(['app']);
+  });
+
+  it('says the branch, the detached HEAD, an unborn branch and an operation as the Repositories view does', () => {
+    expect(words(rootBranch(state()))).toBe('(main)');
+    expect(words(rootBranch(state({ branch: null, detached: true })))).toBe('(a1b2c3d, detached)');
+    expect(words(rootBranch(state({ branch: null, unbornBranch: 'main', hasCommits: false })))).toBe('(main, no commits yet)');
+    expect(words(rootBranch(state({ branch: 'release/2.4', operation: 'merge' })))).toBe('(merging release/2.4)');
+  });
+
+  it('names the branch being rebased, which HEAD no longer is, from the operation header', () => {
+    const rebasing = state({ branch: null, detached: true, operation: 'rebase', header: REBASE });
+    expect(words(rootBranch(rebasing))).toBe('(rebasing release/2.4)');
+    expect(rootSpoken('gongjubao', { ...rebasing, upstream: null }, 1).map(words).join(', ')).toBe('gongjubao, rebasing release/2.4, 1 change');
+    expect(rootTooltip(rebasing, 5).map(words)).toEqual(['Rebasing release/2.4 onto main, 2 of 5', '2 behind, 1 ahead · 5 changes']);
+  });
+
+  it('has the tooltip lines of the design: where HEAD is and what it tracks, then behind, ahead and the count', () => {
+    expect(rootTooltip(state(), 5).map(words)).toEqual(['On main, tracking origin/main', '2 behind, 1 ahead · 5 changes']);
+    expect(rootTooltip(state({ upstream: null }), 1).map(words)).toEqual(['No upstream branch', '1 change']);
+    expect(rootTooltip(state({ branch: null, detached: true, upstream: null }), 2).map(words)).toEqual(['Detached at a1b2c3d', '2 changes']);
+    expect(rootTooltip(state({ branch: null, unbornBranch: 'main', hasCommits: false, upstream: null }), 3, 'unstaged').map(words))
+      .toEqual(['No commits yet', '3 unstaged changes']);
+  });
+
+  it('shares its icon and branch words with the Repositories view: a stalled status and an operation are a warning', () => {
+    expect(rootIcon(state())).toBe('git-branch');
+    expect(rootIcon(state({ detached: true }))).toBe('git-commit');
+    expect(rootIcon(state({ operation: 'rebase' }))).toBe('warning');
+    expect(rootIcon(state({ stalled: true }))).toBe('warning');
+    expect(words(branchWords(state({ branch: null, detached: true })))).toBe('a1b2c3d, detached');
+    const view = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'views', 'repositories.ts'), 'utf8');
+    expect(view).toMatch(/rootIcon\(/);
+    expect(view).toMatch(/branchWords\(/);
+    expect(view).toMatch(/rootTracking\(/);
+  });
+
+  it('shows ↓ behind and ↑ ahead only with an upstream and only when not 0', () => {
+    expect(rootTracking(state())).toBe('↓2 ↑1');
+    expect(rootTracking(state({ ahead: 0 }))).toBe('↓2');
+    expect(rootTracking(state({ ahead: 0, behind: 0 }))).toBe('');
+    expect(rootTracking(state({ upstream: null }))).toBe('');
+  });
+
+  it('is read as name, branch, behind, ahead and count; under a section, that section\'s count', () => {
+    expect(rootSpoken('gongjubao', state(), 5).map(words).join(', ')).toBe('gongjubao, branch main, 2 behind, 1 ahead, 5 changes');
+    expect(rootSpoken('gongjubao', state({ upstream: null }), 3, 'unstaged').map(words).join(', ')).toBe('gongjubao, branch main, 3 unstaged changes');
+    expect(rootSpoken('gongjubao', state({ branch: null, detached: true, upstream: null }), 1).map(words).join(', ')).toBe('gongjubao, detached at a1b2c3d, 1 change');
+  });
+
+  it('UT-CMT-076: no file or folder row is named with its repository: the root says it, and the badge is gone', () => {
+    const tree = buildTree(MOCKUP, { layout: 'sections', repositories: ROOTS });
+    const below = allNodes(tree).filter((node) => node.kind === 'file' || node.kind === 'directory');
+    expect(below.every((node) => !['app', 'sdk', 'docs'].includes(node.label) || node.kind === 'directory')).toBe(true);
+    expect(allNodes(tree).filter((node) => node.kind === 'repository').map((node) => node.label)).toEqual(['docs', 'app', 'sdk']);
+  });
+});
+
+/** @covers REQ-CMT-103 */
+describe('UT-CMT-103 — one colour per repository from one function', () => {
+  it('gives the theme colour id for the host and the same colour with a fallback for a webview', () => {
+    for (let slot = 0; slot < BADGE_SLOTS; slot++) {
+      expect(repositoryColour(slot)).toMatch(/^charts\.[a-z]+$/);
+      expect(repositoryColourVar(slot)).toBe(`var(--vscode-${repositoryColour(slot).replace('.', '-')}, var(--vscode-foreground))`);
+    }
+    expect(new Set(Array.from({ length: BADGE_SLOTS }, (_, slot) => repositoryColour(slot))).size).toBe(BADGE_SLOTS);
+    expect(repositoryColour(BADGE_SLOTS + 1)).toBe(repositoryColour(1));
+  });
+
+  it('is the only place that names a repository colour: the palette is private, and no other code names a charts colour', () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+    const sources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((each) =>
+      each.isDirectory() ? sources(join(dir, each.name)) : each.name.endsWith('.ts') ? [join(dir, each.name)] : []);
+    const naming = sources(root).filter((file) => !file.endsWith(join('workspace', 'identity.ts')))
+      .filter((file) => /SLOT_COLOURS|['"`]charts\.|--vscode-charts-/.test(readFileSync(file, 'utf8')));
+    expect(naming).toEqual([]);
+    const users = ['theme/repository-colour.ts', 'webview/main.ts', 'webview/changes.ts', 'views/changes.ts']
+      .filter((file) => /repositoryColour(Var)?\(/.test(readFileSync(join(root, file), 'utf8')));
+    expect(users).toHaveLength(4);
+  });
+});
+
+/** @covers REQ-CMT-104, REQ-CMT-105 */
+describe('UT-CMT-104 — the bar\'s runs and the pinned rows', () => {
+  // B: a section, a root with a folder and two files, a second root with one file; then a section with one root.
+  const B = [
+    { kind: 'section', level: 1, pin: true }, { kind: 'repository', level: 2, pin: true }, { kind: 'directory', level: 3 },
+    { kind: 'file', level: 4 }, { kind: 'file', level: 3 }, { kind: 'repository', level: 2, pin: true }, { kind: 'file', level: 3 },
+    { kind: 'section', level: 1, pin: true }, { kind: 'repository', level: 2, pin: true }, { kind: 'file', level: 3 },
+  ];
+  // A: an operation header above, then a root with a section and a file, a second root.
+  const A = [
+    { kind: 'operation', level: 1 }, { kind: 'repository', level: 1, pin: true }, { kind: 'section', level: 2 }, { kind: 'file', level: 3 },
+    { kind: 'repository', level: 1, pin: true }, { kind: 'section', level: 2 }, { kind: 'file', level: 3 },
+  ];
+
+  it('gives each root one unbroken run, from the root to its last row; a section in B has none', () => {
+    expect(rootIndexes(B)).toEqual([-1, 1, 1, 1, 1, 5, 5, -1, 8, 8]);
+    expect(rootIndexes(A)).toEqual([-1, 1, 1, 1, 4, 4, 4]);
+  });
+
+  it('pins a root, and in B its section above it', () => {
+    const chains = (rows) => { const parents = pinParents(rows); return rows.map((_, index) => [0, 1, 2].map((depth) => pinAt(rows, parents, index, depth)).filter((at) => at !== undefined)); };
+    expect(chains(B)).toEqual([[0], [0, 1], [0, 1], [0, 1], [0, 1], [0, 5], [0, 5], [7], [7, 8], [7, 8]]);
+    expect(chains(A)).toEqual([[], [1], [1], [1], [4], [4], [4]]);
+    // One number a row, not an array: the parent pinnable row's index.
+    expect(pinParents(B)).toEqual([-1, 0, 1, 1, 1, 0, 5, -1, 7, 8]);
   });
 });

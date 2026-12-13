@@ -26,7 +26,7 @@ import { message, type Message } from '../l10n/message';
 export function pushUpToRequest(remote: string, hash: string, branch: string): {
   remote: string; branch: string; target: string; commit: true;
 } {
-  return { remote, branch: hash, target: `refs/heads/${branch}`, commit: true };
+  return { remote, branch: hash, target: branch, commit: true };
 }
 
 /**

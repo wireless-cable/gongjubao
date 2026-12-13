@@ -27,7 +27,7 @@ export class BranchesPage extends TreePage<BranchListNode> {
 
   /** REQ-BRN-085: *gone* in the warning colour, as the tree's file decoration drew it. */
   protected override decorationOf(uri: vscode.Uri): vscode.FileDecoration | undefined {
-    return this.list.provideFileDecoration(uri);
+    return this.list.provideFileDecoration(uri) ?? super.decorationOf(uri);
   }
 }
 

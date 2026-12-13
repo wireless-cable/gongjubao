@@ -232,23 +232,23 @@ flowchart LR
 <a id="ut-brn-005"></a>
 ## UT-BRN-005 — the action set
 
-**Where:** `tools/branches.test.mjs:228`, `tools/branches.test.mjs:294` · **Covers:** REQ-BRN-005; the second block's own `@covers` says REQ-BRN-004, which looks like a typo
+**Where:** `tools/branches.test.mjs:228`, `tools/branches.test.mjs:304` · **Covers:** REQ-BRN-005; the second block's own `@covers` says REQ-BRN-004, which looks like a typo
 
-The first block covers Pull into and Update: "Pull into {0} Using Merge" names the branch the pull lands on (`Pull into main Using Merge`); the pull's source is a remote branch itself or a local branch's upstream, and the arguments are `pull --no-rebase|--rebase --end-of-options <remote> <branch>`, or nothing when there is no source; Pull into is offered on a remote branch but not in detached HEAD; Update on another branch is `fetch --end-of-options <remote> refs/heads/<b>:refs/heads/<local>` and on the current one `pull --ff-only`; Update is not offered on a remote branch. With pullsafe, the branch goes as `refs/heads/<branch>`, so `origin/--upload-pack=/tmp/x` and `origin/+main` pull those refs; a remote whose name begins with `-` gives no argv and `pullIntoOptionLike` names it, for the error the popup shows. A remote ref is split by the repository's known remotes, longest first (`remoteBranchOf`): with remotes `origin`, `team` and `team/a`, `team/a/main` is remote `team/a`, branch `main` (on main it was `team` + `a/main`); `team/x` stays `team` + `x` (the control), and a name under no known remote gives no argv.
+The first block covers Pull into and Update: "Pull into {0} Using Merge" names the branch the pull lands on (`Pull into main Using Merge`); the pull's source is a remote branch itself or a local branch's upstream, and the arguments are `pull --no-rebase|--rebase --end-of-options <remote> <branch>`, or nothing when there is no source; Pull into is offered on a remote branch but not in detached HEAD; Update on another branch is `fetch --end-of-options <remote> refs/heads/<b>:refs/heads/<local>` and on the current one `pull --ff-only`; Update is not offered on a remote branch, and Push… (that label) is offered on the local, current, favourites and recent sections and not on a remote branch (psh229). With pullsafe, the branch goes as `refs/heads/<branch>`, so `origin/--upload-pack=/tmp/x` and `origin/+main` pull those refs; a remote whose name begins with `-` gives no argv and `pullIntoOptionLike` names it, for the error the popup shows. A remote ref is split by the repository's known remotes, longest first (`remoteBranchOf`): with remotes `origin`, `team` and `team/a`, `team/a/main` is remote `team/a`, branch `main` (on main it was `team` + `a/main`); `team/x` stays `team` + `x` (the control), and a name under no known remote gives no argv.
 
 The second block is the per-branch action table. The ids are exactly the 15 rows of the requirement, in order (checkout, new branch, checkout and rebase, compare, diff with working tree, rebase current onto, merge into current, pull using merge, pull using rebase, rename, update, delete, push, show in log, new worktree). Labels with a placeholder take the real branch name (`New Branch from feature/x…`, `Checkout feature/x`, never "Selected"); labels without a name keep the specified wording (`Checkout and Rebase onto Current`, `Rebase Current onto Selected`, `Merge into Current`, `Show Diff with Working Tree`); a label with no placeholder (`Update`) is left alone. The table contains `Show in VCS Log`, but the UI layer filters it out (`src/branches/popup.ts:253`), which is why the reference says the popup does not offer it. `updateArgs` takes git's own split of the upstream (`%(upstream:remotename)\t%(upstream:remoteref)`, c13): `origin\trefs/heads/foo` fetches the remote's `foo` whatever `%(upstream:short)` reads, `team/a\trefs/heads/main` is remote `team/a`, `.` (a local upstream) gives `{ local }`, and an empty line gives null.
 
 <a id="ut-brn-006"></a>
 ## UT-BRN-006 — enablement reflects reality
 
-**Where:** `tools/branches.test.mjs:327` · **Covers:** REQ-BRN-006
+**Where:** `tools/branches.test.mjs:337` · **Covers:** REQ-BRN-006
 
 Pure unit test of which actions are enabled and why not. Rebase is disabled in a detached HEAD with `Rebase is not possible in the detached HEAD state`; Update is disabled with no upstream (`Tracked branch is not configured for feature/x`), enabled once one exists, and disabled for a branch held by another worktree (naming its path); Delete is refused for the current branch (`The branch you are on cannot be deleted`) and for a protected branch; merge and rebase onto the branch you are on are disabled; a local-only action (Rename) is disabled on a tag with a reason containing `local branches only` instead of being hidden. A final loop asserts that every disabled action, in three situations, carries a reason.
 
 <a id="ut-brn-007"></a>
 ## UT-BRN-007 — incoming and outgoing
 
-**Where:** `tools/branches.test.mjs:388` · **Covers:** REQ-BRN-007
+**Where:** `tools/branches.test.mjs:398` · **Covers:** REQ-BRN-007
 
 Pure unit tests of `parseTrack`, `describeTracking` and `lastFetchLabel`, using real `%(upstream:track)` output. `[ahead 1, behind 2]`, `[ahead 1]`, `[gone]` and empty are read correctly; no upstream is distinguished from an upstream with nothing to report; a diverged branch shows `3 incoming` and `2 outgoing`; a branch of a never-fetched repository says `never fetched` and contains no `0`; counts from a repository that has never fetched are qualified as possibly not fetched; `up to date` appears only after a fetch; an untracked branch has no text; a gone upstream is named. The fetch line is `Last fetch: never` or `Last fetch: 2026-09-02T08:30:00Z`.
 
@@ -439,7 +439,7 @@ Pure unit test of `parseRemotes` and the remote-management argument lists. Real 
 <a id="ut-brn-052"></a>
 ## UT-BRN-052 — which branches Delete Merged and Gone Branches offers
 
-**Where:** `tools/branch-list.test.mjs:275` · **Covers:** REQ-BRN-052
+**Where:** `tools/branch-list.test.mjs:285` · **Covers:** REQ-BRN-052
 
 Pure unit test of `cleanupListArgs`, `mergedProbeArgs`, `cleanupCandidates` and `cleanupDetail`. The listing is one `for-each-ref` with NUL-separated fields over `refs/heads/` and `refs/remotes/`; the merged probe names the branch by its ref (`--merged=refs/heads/main`, or `HEAD` when detached). From a fixture listing, the candidates are a merged branch, a gone merged one and a gone unmerged one; the current branch, a branch another worktree holds, a branch with commits of its own and a live upstream, and a merged `main` tracking `origin/main` (what `refs/remotes/origin/HEAD` points at) are not. The control: without the remote `HEAD`, the merged `main` is offered. Each row's detail says *merged into main*, *upstream gone, merged into main* or *upstream gone, not merged into main: its own commits become unreachable*. Both prune and the new command are in the title bar's `4_cleanup` group, and the new command in the Command Palette. Only a merged branch with no live upstream is ticked, not with HEAD detached and not `master` or `init.defaultBranch` (N1 to N3); `-lead`, `HEAD`, a worktree's branch and the one `up/HEAD` names are not offered, with a control without them; the argv of the ground-truth lost commits (`--exclude=<name> --branches --tags --remotes`), the compare-and-swap delete, the config read, section removal and `--end-of-options` restore; `branchConfigOf` keeps a dotted name's keys and not a longer name's; `heldBranches` reads a checked-out `HEAD`, a rebase's `head-name`, `BISECT_START` by name (not a bisect started detached, a hash) and the refs of `rebase-merge/update-refs`. The re-review: `deleteRefArgs` carries `--no-deref`; `symbolicHeads` and `aliasesOf` read which branches are symbolic and what points where, the lost-commit argv excludes the aliases, a symbolic ref is deleted and restored with `symbolic-ref`, the clean-up never offers one, and the question and notification name it; a bare key is kept as `true`; a detached HEAD's rows say so. A block of UT-BRN-086 checks the several-branch question: each branch *at* its tip, an unmerged one's lost commits (ten named, *and 2 more*), and one branch asked in the single delete's words.
 
@@ -531,7 +531,7 @@ Pure unit test of the divergence helpers. Roots all on `main` are not diverged; 
 <a id="ut-brn-071"></a>
 ## UT-BRN-071 — resolving what a branch action was invoked on
 
-**Where:** `tools/toolwindow.test.mjs:497` · **Covers:** REQ-BRN-071
+**Where:** `tools/toolwindow.test.mjs:496` · **Covers:** REQ-BRN-071
 
 Pure unit test of `invocationTargets`, which turns whatever a branch command was invoked with into repositories. A Repositories row `{root}` is an absolute root; a changed-file row is its workspace-relative repository (kept as a different kind, since both can be the same string and `''` is the workspace root); several files of one repository are one target; a selection spanning repositories keeps each, in order; unrecognised values (hash strings, null, numbers, empty objects) give nothing.
 
@@ -686,7 +686,7 @@ An emptied selection gives `[]`, which clears the filter (before, Escape left th
 
 **Where:** `tools/branch-list.test.mjs:126` · **Covers:** REQ-BRN-083
 
-Fetch This Branch runs `git fetch --end-of-options origin +refs/heads/feature/x:refs/remotes/origin/feature/x`, forced as `remote.<r>.fetch` is, so a force-pushed branch is not refused (gifix; red on c1afd7b8); a branch named `+evil` still has `+refs/heads/` leading the refspec, so it stays a name. Copy Branch Names copies one name per line.
+Fetch This Branch runs `git fetch --end-of-options origin +refs/heads/feature/x:refs/remotes/origin/feature/x`, forced as `remote.<r>.fetch` is, so a force-pushed branch is not refused (gifix; red on c1afd7b8); a branch named `+evil` still has `+refs/heads/` leading the refspec, so it stays a name. Copy Branch Names copies one name per line. A second block (psh229; red on c9b15a58): the row menu offers Push on the current branch and, with one row selected, on a local or worktree branch row, never on a remote or server row.
 
 <a id="it-brn-080"></a>
 ## IT-BRN-080 — Local, the prefix folder, origin's copies and an upstream gone
@@ -718,54 +718,54 @@ Then Escape (`list.clear` on the focused view) empties the selection, and the Lo
 
 **Where:** `tests/integration/default/branch-list.test.ts:185` · **Covers:** REQ-BRN-083
 
-A branch made only at the server reads *not fetched*; Fetch This Branch on its row makes `refs/remotes/origin/new` at the server's hash and the row reads *same as fetched*. Three local branches holding three versions of one file: Copy Branch Name with the three selected puts `it-brn-a\nit-brn-b\nit-brn-c` on the clipboard; Compare Selected Branches calls the three-pane view's `show` with that file, the three refs as ours, base and theirs, the branch names as the column titles and the repository's root. A second case: Rename (`gongjubao.branchList.rename`) on `it-brn-old`, its input box answered `it-brn-renamed`, renames the branch; Fetch and Checkout on a server-only `next` leaves `next` checked out tracking `origin/next`. IT-BRN-080 refreshes through Refresh Branches and IT-BRN-081 asks again through Ask the Server Again on the section.
+A branch made only at the server reads *not fetched*; Fetch This Branch on its row makes `refs/remotes/origin/new` at the server's hash and the row reads *same as fetched*. Three local branches holding three versions of one file: Copy Branch Name with the three selected puts `it-brn-a\nit-brn-b\nit-brn-c` on the clipboard; Compare Selected Branches calls the three-pane view's `show` with that file, the three refs as ours, base and theirs, the branch names as the column titles and the repository's root. A second case: Rename (`gongjubao.branchList.rename`) on `it-brn-old`, its input box answered `it-brn-renamed`, renames the branch; Fetch and Checkout on a server-only `next` leaves `next` checked out tracking `origin/next`. IT-BRN-080 refreshes through Refresh Branches and IT-BRN-081 asks again through Ask the Server Again on the section. A third case (psh229): `gongjubao.push` on the Local row of `it-brn-push`, a branch not checked out with a commit its upstream lacks, the review answered Push, moves the remote's `it-brn-push` and not its `main`, and changes no local branch, HEAD, index or working tree. Red on c9b15a58: *Pushed main to origin.*
 
 <a id="ut-brn-084"></a>
 ## UT-BRN-084 — the title bar: Fetch and Search, the rest under …
 
-**Where:** `tools/branch-list.test.mjs:146` · **Covers:** REQ-BRN-084
+**Where:** `tools/branch-list.test.mjs:156` · **Covers:** REQ-BRN-084
 
 Reads `package.json`: the view's title bar (`navigation`) holds exactly Fetch and Search Branches; under `…` are Refresh Branches, Ask the Server Again, New Branch…, Group by Prefix (shown when `!config.gongjubao.branches.groupByPrefix`) and Do Not Group by Prefix (shown when it is on); the setting defaults to `true`.
 
 <a id="ut-brn-085"></a>
 ## UT-BRN-085 — a detached HEAD in words
 
-**Where:** `tools/branch-list.test.mjs:165` · **Covers:** REQ-BRN-085
+**Where:** `tools/branch-list.test.mjs:175` · **Covers:** REQ-BRN-085
 
 `detachedWords('abc1234')` reads *detached HEAD at abc1234, checked out here*.
 
 <a id="ut-brn-086"></a>
 ## UT-BRN-086 — a command on a row inside the selection acts on the selection
 
-**Where:** `tools/branch-list.test.mjs:172` · **Covers:** REQ-BRN-086
+**Where:** `tools/branch-list.test.mjs:182` · **Covers:** REQ-BRN-086
 
 `actedOn` returns the selection when the clicked row is in it (by key, so a fresh object for the same row counts), the row alone when it is not, the row when there is no selection, and the selection when there is no row (a key). `fetchBranchArgs('origin', ['a', 'b'])` is one fetch with both refspecs. In `package.json`, Update, Fetch This Branch, Copy Branch Name(s), Compare Selected Branches, Delete and Delete on Remote are offered with several selected; every other row command of the view except Pull, Push, Fetch and Ask the Server Again carries `!listMultiSelection`. `deleteManyConfirmation` asks `Delete 2 branches?` with `Delete` for merged branches, and for three with two unmerged says how many have commits no other branch has, marks each unmerged line with its count and offers `Delete Anyway`; `deleteManyNotification` reads `Deleted 2 branches: a (at 1111111), b (at 2222222).` with `Restore All`; `remoteDeleteManyPrompt` lists `origin/x1` and `origin/x2 — leaves x2 and mine tracking a branch that is gone`. The menu case and the three several-branch cases were red first (the helpers did not exist; Delete carried `!listMultiSelection`).
 
 <a id="ut-brn-087"></a>
 ## UT-BRN-087 — Copy Branch Name in the Repositories view and on the Log's branch chips
 
-**Where:** `tools/branch-list.test.mjs:243` · **Covers:** REQ-BRN-087
+**Where:** `tools/branch-list.test.mjs:253` · **Covers:** REQ-BRN-087
 
 `branchNameToCopy` names a repository's checked-out branch, its unborn branch, and nothing when detached; a branch chip (`head`, `localBranch`, `remoteBranch`) by the name it shows (`origin/main`), a tag nothing. The three branch chips' menus offer `gongjubao.copyBranchName` and the tag's does not; `invocationFor` lets a chip's row through with its `{ name, kind }`. In `package.json` the command is on the Repositories view's item menu and hidden from the palette. Red before the change.
 
 <a id="it-brn-084"></a>
 ## IT-BRN-084 — Search Branches; Group by Prefix; Ask the Server Again from the title
 
-**Where:** `tests/integration/default/branch-list.test.ts:253`, `tests/integration/default/branch-list.test.ts:287` · **Covers:** REQ-BRN-084
+**Where:** `tests/integration/default/branch-list.test.ts:283`, `tests/integration/default/branch-list.test.ts:317` · **Covers:** REQ-BRN-084
 
 With `feature/a` and `feature/b` folded and every section collapsed, `gongjubao.branchList.search` (the quick pick stubbed to choose `feature/b`) offers `feature/b` and `origin/main`, selects the folded row (label `b`), filters the Log to `refs/heads/feature/b`, and runs no `ls-remote`. Do Not Group by Prefix sets the setting to `false` and Local lists `feature/a` flat; Group by Prefix brings the folder back (the setting reset after). `gongjubao.branchList.refreshRemote` with no row runs exactly `ls-remote --heads --end-of-options origin`.
 
 <a id="it-brn-085"></a>
 ## IT-BRN-085 — a detached HEAD row, drawn when HEAD moves
 
-**Where:** `tests/integration/default/branch-list.test.ts:318` · **Covers:** REQ-BRN-085
+**Where:** `tests/integration/default/branch-list.test.ts:348` · **Covers:** REQ-BRN-085
 
 The control: on a branch, Local starts with no detached row. After `git checkout --detach` and a rescan, with no Refresh of the view, Local starts with a row labelled with the short hash, `git-commit` icon, accessible name *detached HEAD at <hash>, checked out here*, and no row has the `check` icon. IT-BRN-080 checks the *gone* decoration: the pruned branch's row has a `resourceUri` whose decoration is `list.warningForeground` with *gone* in its tooltip, its icon is `git-branch`, and the checked-out branch's row has none.
 
 <a id="it-brn-086"></a>
 ## IT-BRN-086 — Fetch This Branch and Update act on the whole selection
 
-**Where:** `tests/integration/default/branch-list.test.ts:336` · **Covers:** REQ-BRN-086
+**Where:** `tests/integration/default/branch-list.test.ts:366` · **Covers:** REQ-BRN-086
 
 Fetch This Branch invoked on the second of two selected server branches (`x1`, `x2`, never fetched) runs one `git fetch` and makes both remote-tracking refs at the server's hashes. `u1` and `u2` track `origin/u1` and `origin/u2`, which the server moved one commit ahead; Update invoked on the first of the two selected fast-forwards both. Red before the change: only `x2` was fetched.
 
@@ -774,7 +774,7 @@ A second case: `it-brn-a` at `main` and `it-brn-b` one commit ahead of it, both 
 <a id="it-brn-087"></a>
 ## IT-BRN-087 — Copy Branch Name on a Repositories row and a Log branch chip
 
-**Where:** `tests/integration/default/branch-list.test.ts:465` · **Covers:** REQ-BRN-087
+**Where:** `tests/integration/default/branch-list.test.ts:495` · **Covers:** REQ-BRN-087
 
 With `it-brn-a` checked out and the clipboard set to *before* (the control), `gongjubao.copyBranchName` handed the repository, as the Repositories tree hands its element, copies `it-brn-a`; handed a chip's `{ name: 'origin/main', kind: 'remoteBranch' }` it copies `origin/main`; a tag chip leaves the clipboard alone. Red on dde0c476: the command was not registered.
 

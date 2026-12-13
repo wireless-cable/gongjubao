@@ -8,18 +8,18 @@ The comparison command set (REQ-DIF-010, REQ-DIF-011).
 
 - `registerComparisons(context: Context): vscode.Disposable[]`
 
-Requirements: REQ-DIF-010, REQ-DIF-011, REQ-DIF-040, REQ-DIF-041, REQ-DIF-042, REQ-DIF-045, REQ-DIF-103, REQ-DIF-114, REQ-LOG-133
+Requirements: REQ-DIF-010, REQ-DIF-011, REQ-DIF-040, REQ-DIF-041, REQ-DIF-042, REQ-DIF-045, REQ-DIF-103, REQ-DIF-114, REQ-DIF-124, REQ-DIF-125, REQ-LOG-133, REQ-NTF-002
 
 ## content.ts
 
 Virtual documents for file content at a revision (REQ-DIF-001…004, REQ-DIF-012).
 
-- `class DiffProvider { uriFor, provideTextDocumentContent, sizeOf, side, followRename, openDiff, openChanges, dispose }` — Virtual documents for file content at a revision (REQ-DIF-001…004, REQ-DIF-012).
+- `class DiffProvider { uriFor, provideTextDocumentContent, sizeOf, side, followRename, openDiff, openFiles, openChanges, dispose }` — Virtual documents for file content at a revision (REQ-DIF-001…004, REQ-DIF-012).
 - `nativeKey(left: vscode.Uri, right: vscode.Uri): string` — A comparison's identity, for `ownNative`: the URIs unencoded, because the tab reports the documents through URIs revived on the other side of an IPC boundary, whose encoding of a query differed from the one this side built (measured: the bi
 
-Settings read: `diff.viewer`
+Settings read: `diff.viewer`, `diffEditor`
 
-Requirements: REQ-DIF-001, REQ-DIF-003, REQ-DIF-005, REQ-DIF-012, REQ-DIF-044, REQ-DIF-070, REQ-DIF-090, REQ-DIF-103, REQ-RVW-024
+Requirements: REQ-DIF-001, REQ-DIF-003, REQ-DIF-005, REQ-DIF-012, REQ-DIF-044, REQ-DIF-070, REQ-DIF-090, REQ-DIF-103, REQ-DIF-124, REQ-DIF-125, REQ-RVW-024
 
 ## editor-keys.ts
 
@@ -108,7 +108,7 @@ What the page sends: edits are its own until saved; the index changes at once, t
 
 Settings read: `diffEditor`
 
-Requirements: REQ-ARC-031, REQ-ARC-041, REQ-BLM-010, REQ-BLM-030, REQ-BLM-031, REQ-BLM-034, REQ-DIF-055, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-090, REQ-DIF-092, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119, REQ-DIF-120, REQ-DIF-121, REQ-DIF-122, REQ-HIS-022
+Requirements: REQ-ARC-031, REQ-ARC-041, REQ-BLM-010, REQ-BLM-030, REQ-BLM-031, REQ-BLM-034, REQ-DIF-055, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-090, REQ-DIF-092, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119, REQ-DIF-120, REQ-DIF-121, REQ-DIF-122, REQ-DIF-124, REQ-HIS-022
 
 ## staged-follow.ts
 

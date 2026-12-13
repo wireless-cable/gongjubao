@@ -260,8 +260,8 @@ describe('UT-EDT-053 — the Explorer\'s Git submenu carries the whole menu', ()
       .toEqual(EXPLORER_GIT_MENU.map((row) => [row.command, row.group]));
   });
 
-  it('holds the twenty-two items the reference implementation shows', () => {
-    expect(submenu).toHaveLength(22);
+  it('holds the twenty-two items the reference implementation shows, and Compare with Worktree…', () => {
+    expect(submenu).toHaveLength(23);
     for (const original of ['gongjubao.addToGitignore', 'gongjubao.addToExclude',
       'gongjubao.showHistory', 'gongjubao.openOnRemote', 'gongjubao.copyLinkToRemote']) {
       expect(explorerGitCommands(), original).toContain(original);

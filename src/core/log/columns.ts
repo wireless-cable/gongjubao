@@ -19,16 +19,25 @@ export function visibleColumns(hidden: readonly string[]): ColumnId[] {
   return COLUMNS.filter((column) => column === ALWAYS_VISIBLE || !off.has(column));
 }
 
+/**
+ * What `log.hiddenColumns` can hold: REQ-LOG-140's Repository (drawn only with more than one repository, first after
+ * the lanes, outside the column layout) and the three after Subject.
+ */
+export const HIDEABLE_COLUMNS = ['repository', 'author', 'date', 'hash'] as const;
+export type HideableColumn = (typeof HIDEABLE_COLUMNS)[number];
+
 /** Toggling Subject is a no-op rather than an error — the menu simply never offers it. */
-export function toggleColumn(hidden: readonly string[], column: ColumnId): ColumnId[] {
-  if (column === ALWAYS_VISIBLE) return hidden.filter(isColumn);
-  const off = new Set(hidden.filter(isColumn));
+export function toggleColumn(hidden: readonly string[], column: HideableColumn | 'subject'): HideableColumn[] {
+  const off = new Set(hidden.filter(isHideable));
+  if (column === 'subject') return HIDEABLE_COLUMNS.filter((candidate) => off.has(candidate));
   if (off.has(column)) off.delete(column);
   else off.add(column);
-  return COLUMNS.filter((candidate) => off.has(candidate));
+  return HIDEABLE_COLUMNS.filter((candidate) => off.has(candidate));
 }
 
 const isColumn = (value: string): value is ColumnId => (COLUMNS as readonly string[]).includes(value);
+export const isHideable = (value: unknown): value is HideableColumn =>
+  typeof value === 'string' && (HIDEABLE_COLUMNS as readonly string[]).includes(value);
 
 /**
  * The column header's right-click menu is VS Code's own (`webview/context` over the header's
@@ -39,11 +48,13 @@ const isColumn = (value: string): value is ColumnId => (COLUMNS as readonly stri
  */
 export const COLUMN_SECTION = 'logColumns';
 
-const HIDEABLE = ['author', 'date', 'hash'] as const;
-const KEY = { author: 'logColumnAuthor', date: 'logColumnDate', hash: 'logColumnHash' } as const;
+const KEY = { repository: 'logColumnRepository', author: 'logColumnAuthor', date: 'logColumnDate', hash: 'logColumnHash' } as const;
 
 export const COLUMN_MENU: readonly { readonly command: string; readonly group: string; readonly when?: string;
-  readonly column?: ColumnId; readonly show?: boolean }[] = [
+  readonly column?: HideableColumn; readonly show?: boolean }[] = [
+  // REQ-LOG-140: only with more than one repository (`logRepositories`), where there is a Repository column.
+  { command: 'gongjubao.logShowRepositoryColumn', group: '1_columns', when: 'logRepositories && !logColumnRepository', column: 'repository', show: true },
+  { command: 'gongjubao.logHideRepositoryColumn', group: '1_columns', when: 'logRepositories && logColumnRepository', column: 'repository', show: false },
   { command: 'gongjubao.logShowAuthorColumn', group: '1_columns', when: '!logColumnAuthor', column: 'author', show: true },
   { command: 'gongjubao.logHideAuthorColumn', group: '1_columns', when: 'logColumnAuthor', column: 'author', show: false },
   { command: 'gongjubao.logShowDateColumn', group: '1_columns', when: '!logColumnDate', column: 'date', show: true },
@@ -53,11 +64,13 @@ export const COLUMN_MENU: readonly { readonly command: string; readonly group: s
   { command: 'gongjubao.logResetColumns', group: '2_layout' },
 ];
 
-/** What the header hands VS Code's menu: which columns show, for the `when` clauses. */
-export function columnContext(hidden: readonly string[]): Record<string, unknown> {
+/** What the header hands VS Code's menu: which columns show, for the `when` clauses; Repository only with several. */
+export function columnContext(hidden: readonly string[], repositories = false): Record<string, unknown> {
   return {
     webviewSection: COLUMN_SECTION, preventDefaultContextMenuItems: true,
-    ...Object.fromEntries(HIDEABLE.map((column) => [KEY[column], !hidden.includes(column)])),
+    ...(repositories ? { logRepositories: true } : {}),
+    ...Object.fromEntries(HIDEABLE_COLUMNS.filter((column) => repositories || column !== 'repository')
+      .map((column) => [KEY[column], !hidden.includes(column)])),
   };
 }
 
@@ -66,13 +79,13 @@ export function columnContext(hidden: readonly string[]): Record<string, unknown
  * table, or a Show of a column the context says is shown (a Hide of a hidden one), which would toggle it the wrong way.
  */
 export function columnMenuMessage(command: string, context: unknown):
-  | { kind: 'toggleColumn'; column: ColumnId } | { kind: 'setColumnLayout'; layout: Record<string, never> } | null {
+  | { kind: 'toggleColumn'; column: HideableColumn } | { kind: 'setColumnLayout'; layout: Record<string, never> } | null {
   if (typeof context !== 'object' || context === null) return null;
   const values = context as Record<string, unknown>;
   const entry = COLUMN_MENU.find((each) => each.command === command);
   if (values.webviewSection !== COLUMN_SECTION || !entry) return null;
   if (!entry.column) return { kind: 'setColumnLayout', layout: {} };
-  const shown = values[KEY[entry.column as keyof typeof KEY]];
+  const shown = values[KEY[entry.column]];
   return typeof shown === 'boolean' && shown !== entry.show ? { kind: 'toggleColumn', column: entry.column } : null;
 }
 

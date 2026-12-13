@@ -35,10 +35,11 @@ export class ComparePage extends TreePage<CompareNode> {
 
   /** Change Ref… and Close on a comparison's root. */
   protected override actionsFor(viewItem: string): RowAction[] {
-    return viewItem.startsWith('compareRoot') ? [
-      { command: 'gongjubao.compare.changeRef', icon: 'branch', title: vscode.l10n.t('Change Ref…') },
-      { command: 'gongjubao.closeComparison', icon: 'close', title: vscode.l10n.t('Close Comparison') },
-    ] : [];
+    if (!viewItem.startsWith('compareRoot')) return [];
+    const close = { command: 'gongjubao.closeComparison', icon: 'close', title: vscode.l10n.t('Close Comparison') };
+    // A worktree's root (REQ-DIF-125) has no ref to change.
+    return viewItem.startsWith('compareRoot.worktree') ? [close]
+      : [{ command: 'gongjubao.compare.changeRef', icon: 'branch', title: vscode.l10n.t('Change Ref…') }, close];
   }
 
   protected override rowFor(node: CompareNode, place: { level: number; position: number; siblings: number; expanded: boolean | null }, item: vscode.TreeItem, id: string): TreeRow {

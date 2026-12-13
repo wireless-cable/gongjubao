@@ -15,8 +15,8 @@ type Node = { kind: string; hash?: string; label?: string; section?: string; rem
 
 const remoteDir = (): string => `${root()}-remote.git`;
 const atRemote = (...args: string[]): string => git('--git-dir', remoteDir(), ...args);
-const made = ['feature/a', 'feature/b', 'gone-x', 'it-brn-a', 'it-brn-b', 'it-brn-c', 'it-brn-old', 'it-brn-renamed', 'next', 'u1', 'u2'];
-const onRemote = ['gone-x', 'moved', 'new', 'next', 'old', 'it-brn-a', 'it-brn-b', 'it-brn-c', 'u1', 'u2', 'x1', 'x2'];
+const made = ['it-brn-push', 'feature/a', 'feature/b', 'gone-x', 'it-brn-a', 'it-brn-b', 'it-brn-c', 'it-brn-old', 'it-brn-renamed', 'next', 'u1', 'u2'];
+const onRemote = ['it-brn-push', 'gone-x', 'moved', 'new', 'next', 'old', 'it-brn-a', 'it-brn-b', 'it-brn-c', 'u1', 'u2', 'x1', 'x2'];
 
 async function view() {
   const extension = await api();
@@ -248,6 +248,36 @@ describe('IT-BRN-080…083 — the Branches view', function () {
     await vscode.commands.executeCommand('gongjubao.branchList.fetchAndCheckout', next);
     assert.equal(git('rev-parse', '--abbrev-ref', 'HEAD').trim(), 'next');
     assert.equal(git('rev-parse', '--abbrev-ref', 'next@{upstream}').trim(), 'origin/next');
+  });
+
+  it('IT-BRN-083 — Push on a local branch row pushes that branch, not the checked-out one', async () => {
+    git('branch', 'it-brn-push');
+    git('push', '-q', '-u', 'origin', 'it-brn-push');
+    const tree = git('rev-parse', 'it-brn-push^{tree}').trim();
+    const pushed = git('commit-tree', '--no-gpg-sign', tree, '-p', 'it-brn-push', '-m', 'on it-brn-push').trim();
+    git('update-ref', 'refs/heads/it-brn-push', pushed);
+    git('commit', '-q', '--allow-empty', '-m', 'on main, not to be pushed');
+    const main = atRemote('rev-parse', 'main').trim();
+    const { extension, section, rows } = await view();
+    await extension.repositories.rescan();
+    await extension.branchList.refresh();
+    const row = rows(section('local')).find((node) => node.label === 'it-brn-push');
+    assert.ok(row, 'the control: the branch has a row');
+    const local = () => [git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'), git('rev-parse', 'HEAD'), git('ls-files', '-s'), git('status', '--porcelain=v2')].join('\n');
+    const before = local();
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const saved = { pick: window.showQuickPick, warn: window.showWarningMessage, error: window.showErrorMessage, info: window.showInformationMessage };
+    const said: string[] = [];
+    window.showQuickPick = async (items: readonly vscode.QuickPickItem[]) => items.find((item) => item.label.includes('Push'));
+    for (const name of ['showWarningMessage', 'showErrorMessage', 'showInformationMessage']) window[name] = async (text: string) => { said.push(text); return undefined; };
+    try {
+      await vscode.commands.executeCommand('gongjubao.push', row);
+    } finally {
+      Object.assign(window, { showQuickPick: saved.pick, showWarningMessage: saved.warn, showErrorMessage: saved.error, showInformationMessage: saved.info });
+    }
+    assert.equal(atRemote('rev-parse', 'it-brn-push').trim(), pushed, `the row's branch did not reach the remote: ${JSON.stringify(said)}`);
+    assert.equal(atRemote('rev-parse', 'main').trim(), main, 'the checked-out branch was pushed');
+    assert.equal(local(), before, 'the push changed a local ref, the index or the working tree');
   });
 
   it('IT-BRN-084 — Search Branches finds a branch in a folded folder and in a closed section; asks no server', async () => {

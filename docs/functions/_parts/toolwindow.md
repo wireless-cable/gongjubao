@@ -46,7 +46,7 @@ flowchart TD
 
 ### Repositories view
 
-**Repositories** (Git panel, left) lists every enabled repository, combined, with no choice required first. A row shows the label (the workspace-relative identity), the branch, `↓behind ↑ahead` when there is an upstream, and the change count. The icon is coloured from one of five chart colours chosen from a hash of the repository path, so two windows on one workspace agree and a reload keeps them. The tooltip carries the path, upstream, shallow-clone note and any in-progress operation. Rows are sorted by the label shown, using the user's locale, so `alpha`, `Mango`, `zebra`. The Log shows the same label and colour in a Repository column while there is more than one repository (one palette, `SLOT_COLOURS` in `src/core/workspace/identity.ts`, for both).
+**Repositories** (Git panel, left) lists every enabled repository, combined, with no choice required first. A row shows the label (the workspace-relative identity), the branch as a Changes root says it (`a1b2c3d, detached`, `rebasing release/2.4`), `↓behind ↑ahead` when there is an upstream (only the numbers that are not 0), and the change count. The icon and the label are coloured from one of five chart colours chosen from a hash of the repository path, so two windows on one workspace agree and a reload keeps them. The tooltip carries the path, upstream, shallow-clone note and any in-progress operation. Rows are sorted by the label shown, using the user's locale, so `alpha`, `Mango`, `zebra`. The Log shows the same label and colour in a Repository column while there is more than one repository (one palette, `repositoryColour` / `repositoryColourVar` in `src/core/workspace/identity.ts`, for both).
 
 | Control | Behaviour |
 |---|---|

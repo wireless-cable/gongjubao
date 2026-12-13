@@ -119,37 +119,6 @@ function sideStatus(state: FileEntry['staged'], side: 'staged' | 'unstaged'): Ch
 }
 
 /**
- * The label to put on a changed row so its repository is readable (REQ-GIT-038).
- *
- * **Only when there is something to tell apart.** With changes in one repository, naming it on
- * every row is noise that says nothing — and REQ-GIT-033 is emphatic that repository identity
- * is a decoration and never a level, so this stays a suffix on a row rather than a parent of
- * one. `changes.groupByRepository` already serves anyone who wants the grouping.
- *
- * The symptom: *"the commit entries are already tree based, but they currently
- * don't reflect to which Repository each item belongs to"*. It was reflected — in the tooltip,
- * which satisfies REQ-GIT-033's letter and is invisible until the pointer rests on the row.
- *
- * `null` rather than an empty string, so a caller cannot append nothing and leave a stray
- * separator behind.
- */
-export function repositoryBadge(
-  repositories: number,
-  entry: ChangeEntry,
-  labelOf: (repositoryPath: string) => string,
-): string | null {
-  if (repositories < 2) return null;
-  return labelOf(entry.repository);
-}
-
-/**
- * How many repositories have changes, for `repositoryBadge`: counted once per refresh, not per row (per row it made a Changes draw quadratic, 18.7 s at 20 000 changed files).
- */
-export function repositoryCount(entries: readonly ChangeEntry[]): number {
-  return new Set(entries.map((each) => each.repository)).size;
-}
-
-/**
  * REQ-CMT-100: the number on the activity bar's icon, counted as VS Code's Git counts its Source Control
  * badge (`git.countBadge: all`): each repository's merge, staged and working-tree rows, so a file staged and changed
  * again counts twice, a conflicted file once, an untracked file once and an ignored file not at all.

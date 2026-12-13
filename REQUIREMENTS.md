@@ -1087,13 +1087,20 @@ flowchart TB
 > `submodule (new commits, modified content, untracked content)`.
 > **Tests:** `UT-GIT-032`, `IT-GIT-032`, (planned) `IT-GIT-033`, `IT-GIT-031`
 
-> **REQ-GIT-033 (MUST)** — Repository is an attribute, never a level
+> **REQ-GIT-033 (MUST)** — Repository identity never hides a file
 > **Requirement:** Repository identity MUST be rendered as a decoration on a row — badge,
-> stripe, tooltip — and MUST NOT be a mandatory grouping level in any tree. The user MUST
-> never have to expand a repository node to reach a file.
-> **Acceptance:** With three repositories and one changed file each, the changes tree has
-> the depth of the paths involved and no repository nodes.
-> **Tests:** (planned) `IT-CMT-016`, (planned) `E2E-CMT-016`
+> stripe, tooltip — in every tree and list except the Changes view, and MUST NOT be a
+> mandatory grouping level there. In the Changes view the repository is a root row
+> ([REQ-CMT-102](docs/requirements/field-batches.md#2939-repository-roots-in-the-changes-view)) and nothing else: a root
+> MUST start expanded, so the user never has to expand a repository node to reach a file.
+> **Superseded in part 2026-12-12.** It read: *"Repository
+> identity MUST be rendered as a decoration on a row — badge, stripe, tooltip — and MUST NOT
+> be a mandatory grouping level in any tree."* The Changes view now has a root per
+> repository; the clause *the user MUST never have to expand a repository node* still holds.
+> **Acceptance:** With three repositories and one changed file each, in the Log and the
+> Branches view no repository is a level; in the Changes view each root is open and its file
+> is in view with no click.
+> **Tests:** (planned) `IT-GIT-033`, (planned) `IT-CMT-016`, (planned) `E2E-CMT-016`
 
 > **REQ-GIT-034 (MUST)** — Operations fan out by content, not by selection
 > **Requirement:** An operation invoked on a set of files MUST be dispatched to whichever
@@ -2250,17 +2257,21 @@ extension reproduces the non-modal model only.
 
 ### 7.2 Changes tree
 
-> **REQ-CMT-010 (MUST)** — Grouping is by path, not by repository
+> **REQ-CMT-010 (MUST)** — Grouping is by path inside a repository
 > **Reference implementation:** `ChangesView.GroupBy` with `ChangesView.GroupBy.Directory` (`Ctrl+Alt+P`)
 > and `ChangesView.GroupBy.Module` (`Ctrl+Alt+M`) (verified).
 > **Requirement:** The changes tree MUST group by directory over the unified path space of
 > [REQ-GIT-030](#44-nested-repositories-and-the-unified-working-set), and MUST be
-> flattenable to a plain list. Repository identity MUST be carried as a row decoration, not
-> as a level of the tree. A group-by-repository mode MAY be offered; if offered it MUST
-> default to off.
+> flattenable to a plain list. The repository is not a grouping the user turns on: it is the
+> root row of [REQ-CMT-102](docs/requirements/field-batches.md#2939-repository-roots-in-the-changes-view), placed by the layout of
+> [REQ-CMT-101](docs/requirements/field-batches.md#2939-repository-roots-in-the-changes-view). The setting
+> `changes.groupByRepository` MUST NOT exist.
+> **Superseded in part 2026-12-12.** It read: *"Repository identity
+> MUST be carried as a row decoration, not as a level of the tree. A group-by-repository mode
+> MAY be offered; if offered it MUST default to off."*
 > **Acceptance:** With changes in a repository and in a second repository nested inside it,
-> both appear in one tree at their real paths, each carrying its repository badge, with no
-> repository node between the workspace root and the files.
+> both appear at their real paths, each under its own root row (REQ-CMT-102), and a row's
+> path is the path inside the repository's own tree, never the repository's name.
 > **Tests:** (planned) `IT-CMT-010`, (planned) `IT-CMT-016`, `UT-CMT-010`
 
 > **REQ-CMT-011 (MUST)** — File status decoration
@@ -6279,7 +6290,7 @@ Modelled on the verified `Settings | Version Control | Git` page. Column
 | `log.collapseLinearBranches` | boolean | `false` | `Collapse Linear Branches` (REQ-LOG-008) |
 | `log.compactGraph` | boolean | `true` | `Compact` in the Log toolbar, Log: Toggle Compact Graph (REQ-LOG-134) |
 | `preferCommitDate` | boolean | `false` | `Commit Timestamp`, for the Log and Blame |
-| `log.hiddenColumns` | array | `[]` | `Columns` |
+| `log.hiddenColumns` | array | `[]` | `Columns`; Repository with more than one repository (REQ-LOG-140) |
 | `log.dateFormat` | `absolute` \| `relative` | `absolute` | — |
 | `log.groupChangedFiles` | `directory` \| `flat` | `directory` | `Group By` |
 | `log.issuePattern` | string | `""` | — |
@@ -6311,7 +6322,7 @@ Modelled on the verified `Settings | Version Control | Git` page. Column
 | `repositories.exclude` | string[] | `["**/node_modules/**"]` | *(Directory Mappings)* |
 | `repositories.maxDepth` | number | `6` | — |
 | `repositories.maxDirectories` | number | `200000` | — |
-| `changes.groupByRepository` | boolean | `false` | *(no equivalent)* |
+| `changes.layout` | `sections` \| `repositories` | `sections` | *(no equivalent; REQ-CMT-101)* |
 | `scalar.backgroundMaintenance` | boolean | `true` | — (REQ-GIT-060) |
 
 A row was **removed** from this table: `telemetry.enabled`, a boolean defaulting to `false`
@@ -7871,6 +7882,11 @@ The count column is the scheduled load; [REQ-DEL-002](#281-rules) caps it at 20.
 | `WP-5.134` | Agent tooling: a dependency report of updates, audit findings and GitHub Actions pins, read-only | TST-064 | 1 |
 | `WP-5.135` | Diff blocks continuous, rounded and in VS Code's diff colours: a changed line in its side's colour, a line in no pair coloured whole, marks the full line height, 4 px corners at a block's ends (REQ-DIF-100, 105, 108 amended) | DIF-123 | 1 |
 | `WP-5.136` | The Log's Repository column names a repository once per run of its rows, with one unbroken bar in the Repositories view's colour, and pins the top run's name while it scrolls | TW-034 | 1 |
+| `WP-5.137` | Compare with Worktree…: a file against its copy on disk in another worktree of the repository, uncommitted changes included, in the side-by-side view, next to Compare with Branch or Tag… | DIF-124 | 1 |
+| `WP-5.138` | Compare with Worktree… on a folder or the repository: a Compare view root of what differs from the same folder of another worktree, both read from disk | DIF-125 | 1 |
+| `WP-5.139` | Repository roots in the Changes view: two layouts (sections first, repository first) switched in the view's `…` menu, a root row per repository with changes (name in the repository's colour, branch, ↓behind ↑ahead, change count), also with one repository; no repository name on a file row; `changes.groupByRepository` removed | CMT-101, CMT-102 | 2 |
+| `WP-5.140` | One colour for a repository in every view that names it (a branch: by its kind, on a Log chip); a colour bar down a root's rows and the root pinned at the top while its rows scroll, in both layouts | CMT-103, CMT-104, CMT-105 | 3 |
+| `WP-5.141` | The compact graph draws at most 5 columns, the rest in one grey bundle with stacked arrowheads, a hover and a menu of the commits at its ends; the Repository column hidden from the Log's column menu | LOG-139, LOG-140 | 2 |
 
 **Safety-critical in that group:** the settings writes (REQ-SET-032, REQ-SET-033), the sparse apply (REQ-GIT-083, REQ-GIT-084) and the Unshallow fetch (REQ-GIT-070) and the SHA-256 upgrade swap (REQ-GIT-056) change a user's repository; each git operation they run is proven against real repositories before it ships, in `WP-5.60` and `WP-5.61` too.
 

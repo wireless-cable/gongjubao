@@ -67,9 +67,9 @@ export function actionItem(node: TreeNode, item: vscode.TreeItem, repositories: 
     if (!first) description = vscode.l10n.t('choose a side');
   }
   item.tooltip = tooltip;
-  const described = [description, named].filter(Boolean).join(' · ');
-  if (described) item.description = described;
-  item.accessibilityInformation = { label: [node.label, named, tooltip].filter(Boolean).join(', '), role: 'button' };
+  if (description) item.description = description;
+  // The page draws the repository's name before the label, in its colour (REQ-CMT-103).
+  item.accessibilityInformation = { label: [named, node.label, tooltip].filter(Boolean).join(', '), role: 'button' };
   return item;
 }
 
@@ -96,11 +96,11 @@ export function operationItem(node: TreeNode, item: vscode.TreeItem, repositorie
   item.contextValue = 'operation';
   item.iconPath = new vscode.ThemeIcon(operationIcon(node.rewrite));
   const named = repositories.length > 1 && repository ? repository.identity.label : undefined;
-  const described = [node.description, named].filter(Boolean).join(' · ');
-  if (described) item.description = described;
-  item.tooltip = [node.label, node.description].filter(Boolean).join('\n');
+  if (node.description) item.description = node.description;
+  item.tooltip = [named, node.label, node.description].filter(Boolean).join('\n');
   item.command = { command: 'gongjubao.showOperationActions', title: node.label, arguments: [repository?.root] };
-  item.accessibilityInformation = { label: [node.label, node.description, named].filter(Boolean).join(', ') };
+  // The page draws the repository's name before the label, in its colour (REQ-CMT-103).
+  item.accessibilityInformation = { label: [named, node.label, node.description].filter(Boolean).join(', ') };
   return item;
 }
 

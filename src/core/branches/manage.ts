@@ -14,6 +14,7 @@ import { UNIT_SEPARATOR } from '../git/delimited';
 import { notOptions } from '../git/invocation';
 import { redact } from '../git/redact';
 import { isWithin, normalisePath } from '../workspace/paths';
+import { atLeast, type GitVersion } from '../git/version';
 
 // --- Tags (REQ-BRN-040, REQ-BRN-041) ---------------------------------------------------
 
@@ -331,14 +332,23 @@ export interface Worktree {
   prunable: string | null;
 }
 
-export function worktreeListArgs(): string[] {
-  return ['worktree', 'list', '--porcelain'];
+/** `worktree list -z`: NUL-terminated fields, so a path keeps a newline or a trailing space (git 2.36 release notes). */
+export const WORKTREE_LIST_Z_SINCE = { major: 2, minor: 36 } as const;
+
+/**
+ * The listing `parseWorktrees` reads, `-z` where git has it. Below 2.36 a path holding a newline reads as two
+ * lines, so a worktree folder can name a second, made-up record; git offers nothing better there.
+ */
+export function worktreeListArgs(version: GitVersion | null = null): string[] {
+  return atLeast(version, WORKTREE_LIST_Z_SINCE) ? ['worktree', 'list', '--porcelain', '-z'] : ['worktree', 'list', '--porcelain'];
 }
 
 /**
  * Read `git worktree list --porcelain`.
  *
- * Records are blank-line separated. Measured on git 2.55, including the two states
+ * Either form of `worktreeListArgs`: with `-z` each field ends in NUL and a record in a second NUL, and a field is
+ * taken whole (measured on git 2.56: a path holding a newline or ending in a space stays one path). Without it,
+ * records are blank-line separated. Measured on git 2.55, including the two states
  * REQ-BRN-060 asks for:
  *
  *     worktree /w/wt-gone
@@ -360,8 +370,8 @@ export function parseWorktrees(porcelain: string): Worktree[] {
     current = null;
   };
 
-  for (const raw of porcelain.split('\n')) {
-    const line = raw.trim();
+  const fields = porcelain.includes('\0') ? porcelain.split('\0') : porcelain.split('\n').map((line) => line.replace(/\r$/, ''));
+  for (const line of fields) {
     if (line === '') {
       flush();
       continue;
@@ -618,6 +628,21 @@ export function worktreeTops(repositories: readonly { readonly root: string; rea
       kind: repository.kind === 'submodule' ? 'submodule' as const : 'plain' as const,
     })),
   }));
+}
+
+/**
+ * The worktrees Compare with Worktree… offers (REQ-DIF-124): every one except those at a path in `here` (the
+ * repository the file is in, as the manager and the filesystem spell it). A bare repository's record has no `HEAD`
+ * line and no files; a prunable one's folder is gone. `checkedOut` says whether a folder has a `.git` entry: a
+ * submodule's main worktree is listed as its git directory (`.git/modules/<name>`, measured on git 2.56), which has
+ * none. All three are left out.
+ */
+export function otherWorktrees(
+  worktrees: readonly Worktree[], here: readonly string[], checkedOut: (path: string) => boolean,
+): Worktree[] {
+  const same = (a: string, b: string) => isWithin(a, b) && isWithin(b, a);
+  return worktrees.filter((worktree) => worktree.head !== '' && worktree.prunable === null && checkedOut(worktree.path)
+    && !here.some((path) => same(path, worktree.path)));
 }
 
 /** A row's description: the branch (or the short hash, detached), *this window*, and its state. */

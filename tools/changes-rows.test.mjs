@@ -78,6 +78,18 @@ describe('UT-CMT-090 — the Staged band and the line after it (REQ-CMT-091)', (
     expect(dividers([{ level: 1, staged: false }, { level: 1, staged: false }])).toEqual([false, false]);
     expect(dividers([{ level: 1, staged: true }, { level: 2, staged: true }])).toEqual([false, false]);
   });
+
+  it('reads each row a bounded number of times, one pass over the rows, not one pass a row', () => {
+    // B with 50 000 files: Staged's rows, then Unstaged's, each a root over folders over files.
+    const shape = (staged) => [{ level: 0, staged }, { level: 1, staged }, ...Array.from({ length: 2_000 }, (_, at) => ({ level: at % 5 === 0 ? 2 : 3, staged }))];
+    const rows = [...shape(true), ...shape(false)];
+    let reads = 0;
+    const counted = new Proxy(rows, { get(target, key, receiver) { if (typeof key === 'string' && /^\d+$/.test(key)) reads++; return Reflect.get(target, key, receiver); } });
+    const lines = dividers(counted);
+    expect(lines.filter(Boolean)).toHaveLength(1);
+    expect(lines[2_002]).toBe(true);
+    expect(reads).toBeLessThanOrEqual(2 * rows.length);
+  });
 });
 
 /** @covers REQ-CMT-090, REQ-GIT-001 */

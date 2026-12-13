@@ -1,20 +1,29 @@
 /**
- * Repository identity as a decoration, never a tree level (REQ-GIT-033).
- *
- * The user must never expand a repository node to reach a file, so identity is a badge
- * on the row: a short label and a stable colour. The mockups render it as a coloured
- * chip on the changes tree and a 3px stripe at the left edge of a log row.
+ * Repository identity: a short label and a stable colour per repository (REQ-GIT-033, REQ-TW-005, REQ-CMT-103).
  */
 
 import { normalisePath } from './paths';
 
 /**
- * A slot's colour: a VS Code `charts.*` theme token, the one source for the Repositories view's icon and the Log's
- * Repository bar, so a repository has one hue in both (REQ-TW-005, REQ-TW-034).
+ * A slot's colour: a VS Code `charts.*` theme token. Read only through `repositoryColour` and `repositoryColourVar`,
+ * so a repository has one hue in every view that names it (REQ-TW-005, REQ-TW-034, REQ-CMT-103).
  */
-export const SLOT_COLOURS = ['charts.blue', 'charts.green', 'charts.purple', 'charts.orange', 'charts.yellow'] as const;
+const SLOT_COLOURS = ['charts.blue', 'charts.green', 'charts.purple', 'charts.orange', 'charts.yellow'] as const;
 
 export const BADGE_SLOTS = SLOT_COLOURS.length;
+
+/** REQ-CMT-103: a repository's colour as a theme colour id, for the host (`new vscode.ThemeColor(…)`). */
+export function repositoryColour(slot: number): string {
+  return SLOT_COLOURS[((slot % BADGE_SLOTS) + BADGE_SLOTS) % BADGE_SLOTS]!;
+}
+
+/**
+ * REQ-CMT-103: the same colour as a CSS value for a webview. The foreground is the fallback: a high contrast theme
+ * can leave a `charts.*` colour empty, and the bar or name would not be drawn.
+ */
+export function repositoryColourVar(slot: number): string {
+  return `var(--vscode-${repositoryColour(slot).replace('.', '-')}, var(--vscode-foreground))`;
+}
 
 export interface RepositoryIdentity {
   root: string;

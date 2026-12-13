@@ -75,3 +75,90 @@
   justify-content: center;
   line-height: 1;
 }
+
+/*
+ * REQ-CMT-102: a root row: its icon and name in the repository's colour (REQ-CMT-103), the branch after the name, then
+ * *↓ ↑*, then the count in the status letter's column. The name takes at most half the row; the branch gives way first,
+ * down to 2em; the arrows and the count do not give way.
+ */
+.row[data-kind='repository'] .glyph,
+.row[data-kind='repository'] .label {
+  color: var(--repository);
+}
+
+.row[data-kind='repository'] .label {
+  flex: 0 1 auto;
+  max-width: 50%;
+}
+
+.row[data-kind='repository'] .description {
+  min-width: 2em;
+}
+
+/* REQ-CNF-035 in B: an operation header's or action row's repository, before its label, in the repository's colour. */
+.prefix {
+  flex: 0 1 auto;
+  max-width: 50%;
+  margin-right: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--repository);
+}
+
+.tracking,
+.count {
+  flex: none;
+  color: var(--vscode-descriptionForeground);
+}
+
+.count {
+  min-width: 16px;
+  text-align: center;
+}
+
+.row.selected .tracking,
+.row.selected .count {
+  color: inherit;
+}
+
+/*
+ * REQ-CMT-104: the repository's 3 px bar at x = 0, the row's full height, over the indent guides, the Staged band and
+ * the hover and selection backgrounds; rows of one root next to each other have one unbroken bar.
+ */
+.row[data-bar]::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--repository);
+  pointer-events: none;
+}
+
+/*
+ * REQ-CMT-105: the pinned rows, over the top of the list, on the list's background, with a 1 px shadow below
+ * (high contrast: a 1 px line in the border colour). The rows are the rows' own, with their hover and actions.
+ */
+.pins {
+  position: fixed;
+  z-index: 2;
+  overflow: hidden;
+  background: var(--vscode-sideBar-background);
+  box-shadow: 0 1px 0 var(--vscode-scrollbar-shadow);
+}
+
+.pins[hidden] {
+  display: none;
+}
+
+body[data-vscode-theme-kind^='vscode-high-contrast'] .pins {
+  box-shadow: 0 1px 0 var(--vscode-contrastBorder);
+}
+
+.pins > .row {
+  position: absolute;
+  left: 0;
+  right: 0;
+}

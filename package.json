@@ -2,7 +2,7 @@
   "name": "gongjubao",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "publisher": "wireless-cable",
   "private": true,
   "engines": {
@@ -399,11 +399,19 @@
             ],
             "markdownDescription": "%configuration.gongjubao.repositories.maxDirectories.description%"
           },
-          "gongjubao.changes.groupByRepository": {
-            "type": "boolean",
-            "default": false,
+          "gongjubao.changes.layout": {
+            "type": "string",
+            "enum": [
+              "sections",
+              "repositories"
+            ],
+            "enumDescriptions": [
+              "%configuration.gongjubao.changes.layout.sections%",
+              "%configuration.gongjubao.changes.layout.repositories%"
+            ],
+            "default": "sections",
             "scope": "window",
-            "markdownDescription": "%configuration.gongjubao.changes.groupByRepository.description%"
+            "markdownDescription": "%configuration.gongjubao.changes.layout.description%"
           },
           "gongjubao.scalar.backgroundMaintenance": {
             "type": "boolean",
@@ -762,6 +770,7 @@
             "items": {
               "type": "string",
               "enum": [
+                "repository",
                 "author",
                 "date",
                 "hash"
@@ -1090,6 +1099,16 @@
         "category": "%command.gongjubao.toggleFlattenTree.category%"
       },
       {
+        "command": "gongjubao.showRepositoriesFirst",
+        "title": "%command.gongjubao.showRepositoriesFirst.title%",
+        "category": "%command.gongjubao.toggleFlattenTree.category%"
+      },
+      {
+        "command": "gongjubao.showSectionsFirst",
+        "title": "%command.gongjubao.showSectionsFirst.title%",
+        "category": "%command.gongjubao.toggleFlattenTree.category%"
+      },
+      {
         "command": "gongjubao.openSettings",
         "title": "%command.gongjubao.openSettings.title%",
         "category": "%command.gongjubao.openSettings.category%"
@@ -1387,6 +1406,11 @@
         "command": "gongjubao.compareWithBranch",
         "title": "%command.gongjubao.compareWithBranch.title%",
         "category": "%command.gongjubao.compareWithBranch.category%"
+      },
+      {
+        "command": "gongjubao.compareWithWorktree",
+        "title": "%command.gongjubao.compareWithWorktree.title%",
+        "category": "%command.gongjubao.compareWithWorktree.category%"
       },
       {
         "command": "gongjubao.compareWithRemote",
@@ -1896,6 +1920,16 @@
         "command": "gongjubao.historyBlameRevision",
         "title": "%command.gongjubao.historyBlameRevision.title%",
         "category": "%command.gongjubao.historyBlameRevision.category%"
+      },
+      {
+        "command": "gongjubao.logShowRepositoryColumn",
+        "title": "%command.gongjubao.logShowRepositoryColumn.title%",
+        "category": "%command.gongjubao.logShowRepositoryColumn.category%"
+      },
+      {
+        "command": "gongjubao.logHideRepositoryColumn",
+        "title": "%command.gongjubao.logHideRepositoryColumn.title%",
+        "category": "%command.gongjubao.logHideRepositoryColumn.category%"
       },
       {
         "command": "gongjubao.logShowAuthorColumn",
@@ -2614,6 +2648,14 @@
           "when": "gongjubao.hasRepository && gongjubao.changesFlat"
         },
         {
+          "command": "gongjubao.showRepositoriesFirst",
+          "when": "gongjubao.hasRepository && config.gongjubao.changes.layout != repositories"
+        },
+        {
+          "command": "gongjubao.showSectionsFirst",
+          "when": "gongjubao.hasRepository && config.gongjubao.changes.layout == repositories"
+        },
+        {
           "command": "gongjubao.stageAll",
           "when": "gongjubao.hasRepository"
         },
@@ -2691,6 +2733,10 @@
         },
         {
           "command": "gongjubao.compareWithBranch",
+          "when": "gongjubao.hasRepository"
+        },
+        {
+          "command": "gongjubao.compareWithWorktree",
           "when": "gongjubao.hasRepository"
         },
         {
@@ -3418,6 +3464,14 @@
           "when": "false"
         },
         {
+          "command": "gongjubao.logShowRepositoryColumn",
+          "when": "false"
+        },
+        {
+          "command": "gongjubao.logHideRepositoryColumn",
+          "when": "false"
+        },
+        {
           "command": "gongjubao.logShowAuthorColumn",
           "when": "false"
         },
@@ -3645,6 +3699,16 @@
           "command": "gongjubao.viewAsTree",
           "when": "view == gongjubao.changes && gongjubao.changesFlat",
           "group": "1_toggles@2"
+        },
+        {
+          "command": "gongjubao.showRepositoriesFirst",
+          "when": "view == gongjubao.changes && config.gongjubao.changes.layout != repositories",
+          "group": "1_toggles@3"
+        },
+        {
+          "command": "gongjubao.showSectionsFirst",
+          "when": "view == gongjubao.changes && config.gongjubao.changes.layout == repositories",
+          "group": "1_toggles@3"
         },
         {
           "command": "gongjubao.openCommitMessage",
@@ -3926,14 +3990,19 @@
           "group": "2_compare@2"
         },
         {
-          "command": "gongjubao.compareWithRevision",
+          "command": "gongjubao.compareWithWorktree",
           "when": "gongjubao.hasRepository && resourceScheme == file",
           "group": "2_compare@3"
         },
         {
+          "command": "gongjubao.compareWithRevision",
+          "when": "gongjubao.hasRepository && resourceScheme == file",
+          "group": "2_compare@4"
+        },
+        {
           "command": "gongjubao.compareWithClipboard",
           "when": "gongjubao.hasRepository && editorHasSelection",
-          "group": "2_compare@4"
+          "group": "2_compare@5"
         },
         {
           "command": "gongjubao.stageChange",
@@ -4104,9 +4173,14 @@
           "group": "2_inspect@4"
         },
         {
-          "command": "gongjubao.showHistory",
+          "command": "gongjubao.compareWithWorktree",
           "when": "gongjubao.hasRepository",
           "group": "2_inspect@5"
+        },
+        {
+          "command": "gongjubao.showHistory",
+          "when": "gongjubao.hasRepository",
+          "group": "2_inspect@6"
         },
         {
           "command": "gongjubao.rollback",
@@ -4219,22 +4293,22 @@
       "webview/context": [
         {
           "command": "gongjubao.deleteUntracked",
-          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file|directory|section)\\.unversioned$/",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file|directory|section|repository)\\.unversioned$/",
           "group": "5_rollback@2"
         },
         {
           "command": "gongjubao.stashRow",
-          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file|directory|section)\\.(?!conflict)/",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file|directory|section|repository)\\.(?!conflict)/",
           "group": "6_stash@1"
         },
         {
           "command": "gongjubao.stage",
-          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file\\.\\w+(\\.partial)?$|(directory|section)\\.(unstaged|unversioned|staged\\.partial))/",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file\\.\\w+(\\.partial)?$|(directory|section|repository)\\.(unstaged|unversioned|staged\\.partial)|repository\\.all)/",
           "group": "1_stage@1"
         },
         {
           "command": "gongjubao.unstage",
-          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file\\.\\w+\\.(staged|partial)$|(directory|section)\\.staged)/",
+          "when": "webviewId == 'gongjubao.changes' && viewItem =~ /^(file\\.\\w+\\.(staged|partial)$|(directory|section|repository)\\.staged)/",
           "group": "1_stage@2"
         },
         {
@@ -4273,9 +4347,14 @@
           "group": "4_revisions@1"
         },
         {
-          "command": "gongjubao.compareWithRevision",
+          "command": "gongjubao.compareWithWorktree",
           "when": "webviewId == 'gongjubao.changes'",
           "group": "4_revisions@2"
+        },
+        {
+          "command": "gongjubao.compareWithRevision",
+          "when": "webviewId == 'gongjubao.changes'",
+          "group": "4_revisions@3"
         },
         {
           "command": "gongjubao.rollback",
@@ -4399,7 +4478,7 @@
         },
         {
           "command": "gongjubao.push",
-          "when": "webviewId == 'gongjubao.branches' && viewItem == branchListHead",
+          "when": "webviewId == 'gongjubao.branches' && (viewItem == branchListHead || viewItem =~ /^branchList(LocalBranch|WorktreeBranch)$/ && !listMultiSelection)",
           "group": "2_sync@3"
         },
         {
@@ -4474,12 +4553,12 @@
         },
         {
           "command": "gongjubao.compare.changeRef",
-          "when": "webviewId == 'gongjubao.compare' && viewItem =~ /^compareRoot/",
+          "when": "webviewId == 'gongjubao.compare' && viewItem =~ /^compareRoot(\\.folder)?$/",
           "group": "1_compare@1"
         },
         {
           "command": "gongjubao.compare.widen",
-          "when": "webviewId == 'gongjubao.compare' && viewItem == compareRoot.folder",
+          "when": "webviewId == 'gongjubao.compare' && viewItem =~ /^compareRoot(\\.worktree)?\\.folder$/",
           "group": "1_compare@2"
         },
         {
@@ -4958,34 +5037,44 @@
           "group": "3_apply@2"
         },
         {
+          "command": "gongjubao.logShowRepositoryColumn",
+          "when": "webviewSection == logColumns && logRepositories && !logColumnRepository",
+          "group": "1_columns@1"
+        },
+        {
+          "command": "gongjubao.logHideRepositoryColumn",
+          "when": "webviewSection == logColumns && logRepositories && logColumnRepository",
+          "group": "1_columns@2"
+        },
+        {
           "command": "gongjubao.logShowAuthorColumn",
           "when": "webviewSection == logColumns && !logColumnAuthor",
-          "group": "1_columns@1"
+          "group": "1_columns@3"
         },
         {
           "command": "gongjubao.logHideAuthorColumn",
           "when": "webviewSection == logColumns && logColumnAuthor",
-          "group": "1_columns@2"
+          "group": "1_columns@4"
         },
         {
           "command": "gongjubao.logShowDateColumn",
           "when": "webviewSection == logColumns && !logColumnDate",
-          "group": "1_columns@3"
+          "group": "1_columns@5"
         },
         {
           "command": "gongjubao.logHideDateColumn",
           "when": "webviewSection == logColumns && logColumnDate",
-          "group": "1_columns@4"
+          "group": "1_columns@6"
         },
         {
           "command": "gongjubao.logShowHashColumn",
           "when": "webviewSection == logColumns && !logColumnHash",
-          "group": "1_columns@5"
+          "group": "1_columns@7"
         },
         {
           "command": "gongjubao.logHideHashColumn",
           "when": "webviewSection == logColumns && logColumnHash",
-          "group": "1_columns@6"
+          "group": "1_columns@8"
         },
         {
           "command": "gongjubao.logResetColumns",

@@ -18,11 +18,9 @@ Requirements: REQ-CMT-011, REQ-EDT-021, REQ-EDT-022
 Turning the working-tree status into changes-tree entries (REQ-CMT-010, REQ-CMT-011).
 
 - `entriesFor(repositoryPath: string, status: WorkingTreeStatus, resolver: PathResolver, offset?: string): ChangeEntry[]` — Map one repository's status into workspace-relative entries.
-- `repositoryBadge(repositories: number, entry: ChangeEntry, labelOf: (repositoryPath: string) => string): string | null` — The label to put on a changed row so its repository is readable (REQ-GIT-038).
-- `repositoryCount(entries: readonly ChangeEntry[]): number` — How many repositories have changes, for `repositoryBadge`: counted once per refresh, not per row (per row it made a Changes draw quadratic, 18.7 s at 20 000 changed files).
 - `changeCount(statuses: readonly { readonly entries: readonly { staged: string; unstaged: string; conflict?: string }[] }[]): number` — REQ-CMT-100: the number on the activity bar's icon, counted as VS Code's Git counts its Source Control badge (`git.countBadge: all`): each repository's merge, staged and working-tree rows, so a file staged and changed again counts twice, a 
 
-Requirements: REQ-CMT-010, REQ-CMT-011, REQ-CMT-021, REQ-CMT-100, REQ-CNF-001, REQ-CNF-034, REQ-GIT-030, REQ-GIT-032, REQ-GIT-033, REQ-GIT-038
+Requirements: REQ-CMT-010, REQ-CMT-011, REQ-CMT-021, REQ-CMT-100, REQ-CNF-001, REQ-CNF-034, REQ-GIT-030, REQ-GIT-032
 
 ## hidden.ts
 
@@ -66,6 +64,22 @@ What goes into the commit (REQ-CMT-012, REQ-CMT-020).
 
 Requirements: REQ-CMT-012, REQ-CMT-020, REQ-CMT-021, REQ-CMT-023, REQ-CMT-024
 
+## roots.ts
+
+A repository's root row in the Changes view (REQ-CMT-102, REQ-CMT-104, REQ-CMT-105): its branch in words, its *↓ ↑* counts, what a screen reader hears, and which rows its colour bar and its pinned copy cover.
+
+- `interface RootState` — What a root (and a Repositories view row) reads of a repository's state.
+- `rootStateOf(state: Omit<RootState, 'oid' | 'header' | 'stalled'> & { status: { branch: { oid?: string | null } } }, header?: HeaderInfo | null, stalled?: boolean): RootState` — A repository's state as a root reads it; `header` and `stalled` as the caller knows them.
+- `branchWords(state: RootState): Message`
+- `rootBranch(state: RootState): Message` — The branch after a root's name, in parentheses: *(main)*.
+- `rootIcon(state: Pick<RootState, 'operation' | 'detached' | 'stalled'>): 'warning' | 'git-commit' | 'git-branch'` — The Repositories view's icon, which a root has too: an operation or a stalled status, a detached HEAD, a branch.
+- `rootTracking(state: Pick<RootState, 'upstream' | 'ahead' | 'behind'>): string` — ↓1 ↑2*: only with an upstream, and only the numbers that are not 0; '' otherwise.
+- `rootSpoken(label: string, state: RootState, count: number, section?: SectionId): Message[]` — The root as a screen reader hears it: *gongjubao, branch main, 1 behind, 2 ahead, 5 changes*; under a section (B) the count is that section's (*3 unstaged changes*).
+- `rootTooltip(state: RootState, count: number, section?: SectionId): Message[]` — A root's tooltip after its name and path: *On main, tracking origin/main* (or *No upstream branch*, *Detached at a1b2c3d*, *No commits yet*, an operation's header with its progress), then *1 behind, 2 ahead · 5 changes*.
+- `rootIndexes(rows: readonly RootedRow[]): number[]` — REQ-CMT-104: for each row, the index of the root row it is in (the root itself included), or -1 for a row in no root (a section in B, an operation header).
+
+Requirements: REQ-CMT-102, REQ-CMT-104, REQ-CMT-105, REQ-CNF-035
+
 ## rows.ts
 
 The Changes view as rows for its webview (REQ-CMT-085).
@@ -86,9 +100,9 @@ The Changes view as rows for its webview (REQ-CMT-085).
 - `class IconsSent { reset, take }` — Each definition and the fonts are sent to the page once, not with every draw (500 images and their fonts were megabytes a keystroke).
 - `type FromPage`
 - `isFromPage(value: unknown): value is FromPage` — The page's messages, checked at the boundary (REQ-ARC-031): anything else is dropped.
-- `dividers(rows: readonly { level: number; staged: boolean }[]): boolean[]` — REQ-CMT-091: which rows get the line above them: the first top-level row after the Staged section.
+- `dividers(rows: readonly { level: number; staged: boolean }[]): boolean[]` — REQ-CMT-091: which rows get the line above them: the first row after a Staged section at that section's level (the top level in B; in A, in each repository).
 
-Requirements: REQ-ARC-031, REQ-CMT-081, REQ-CMT-085, REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-096, REQ-CMT-097, REQ-CMT-098, REQ-CMT-099, REQ-CNF-002, REQ-CNF-034, REQ-CNF-035, REQ-GIT-001, REQ-TW-033
+Requirements: REQ-ARC-031, REQ-CMT-081, REQ-CMT-085, REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-096, REQ-CMT-097, REQ-CMT-098, REQ-CMT-099, REQ-CMT-102, REQ-CMT-103, REQ-CMT-105, REQ-CNF-002, REQ-CNF-034, REQ-CNF-035, REQ-GIT-001, REQ-TW-033
 
 ## staging.ts
 
@@ -107,13 +121,14 @@ Requirements: REQ-CMT-013, REQ-CMT-020, REQ-CMT-021, REQ-CMT-022, REQ-GIT-022, R
 
 ## tree.ts
 
-The changes tree (REQ-CMT-010, REQ-CMT-013, REQ-CMT-014).
+The changes tree (REQ-CMT-010, REQ-CMT-013, REQ-CMT-014, REQ-CMT-101, REQ-CMT-102).
 
 - `interface ChangeEntry`
 - `partlyStagedOnce(entries: readonly ChangeEntry[]): ChangeEntry[]` — REQ-CMT-092: a file staged and changed again shows once, under Staged, marked partly staged, instead of once in each section.
 - `repositoryPathOf(entry: Pick<ChangeEntry, 'path' | 'repository' | 'offset'>): string` — The path git in the owning repository expects, from the workspace-relative one (REQ-GIT-030 → REQ-GIT-034).
 - `type SectionId` — REQ-CMT-021: Staged and Unstaged, reflecting the real index.
 - `interface TreeNode`
+- `type ChangesLayout` — REQ-CMT-101: `sections` (B) puts a root under each section, `repositories` (A) a root above its own sections.
 - `FOLD_OVER` — REQ-CMT-080: a folder holding more than this many changed files starts folded.
 - `SECTION_LABELS: Record<SectionId, string>` — REQ-CMT-013: untracked files live in their own collapsible section.
 - `SECTION_ORDER: readonly SectionId[]` — Display order: what must be resolved first (REQ-CNF-034), then what will be committed, then what will not.
@@ -122,4 +137,4 @@ The changes tree (REQ-CMT-010, REQ-CMT-013, REQ-CMT-014).
 - `filesIn(node: TreeNode): TreeNode[]` — Every file node under a subtree, in display order.
 - `allNodes(nodes: readonly TreeNode[]): TreeNode[]` — Every node, flattened, for lookups by id.
 
-Requirements: REQ-CMT-010, REQ-CMT-013, REQ-CMT-014, REQ-CMT-021, REQ-CMT-080, REQ-CMT-092, REQ-CNF-001, REQ-CNF-002, REQ-CNF-032, REQ-CNF-033, REQ-CNF-034, REQ-CNF-035, REQ-DIF-042, REQ-GIT-030, REQ-GIT-032, REQ-GIT-034, REQ-RWR-005
+Requirements: REQ-CMT-010, REQ-CMT-013, REQ-CMT-014, REQ-CMT-021, REQ-CMT-080, REQ-CMT-092, REQ-CMT-100, REQ-CMT-101, REQ-CMT-102, REQ-CNF-001, REQ-CNF-002, REQ-CNF-032, REQ-CNF-033, REQ-CNF-034, REQ-CNF-035, REQ-DIF-042, REQ-GIT-030, REQ-GIT-032, REQ-GIT-034, REQ-RWR-005

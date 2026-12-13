@@ -149,7 +149,7 @@ All repositories are presented through one path space rooted at the workspace: a
 
 - **Innermost wins.** A path resolves to the innermost enabled repository containing it. The resolver is a pure function of the path and the enabled-repository list, and `RepositoryManager.locate(uri)` is the one place a file `Uri` is converted into it; ties between equally deep roots are broken by name; a disabled repository falls through to its host; case-insensitive matching is available.
 - **A nested repository is not a change in its host.** Status output of the host is filtered to what the host owns, and an entry that collapses a nested repository is dropped.
-- **Repository is an attribute, never a level.** Identity is a label, a badge slot and a tooltip. It is shown only once more than one repository is involved. (Grouping by repository exists only as the opt-in `gongjubao.changes.groupByRepository`.)
+- **Repository never hides a file.** Identity is a label, a badge slot and a tooltip in every tree except the Changes view, where each repository with changes is an open root row, with one repository too (REQ-CMT-102); no file is behind a collapsed node you must open.
 - **Operations fan out by content.** An operation on a set of files goes to exactly the repositories those files resolve to; a repository with nothing in the set is not visited. Paths owned by no repository are reported, not dropped, and the fan-out is described before it runs as "{n} repositories — {names}. Not atomic."
 - **Per-repository state stays separate.** HEAD, upstream, operation, stash and branches are never merged across repositories.
 

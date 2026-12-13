@@ -215,6 +215,8 @@ export interface CompactEdge {
   readonly colour: number;
   /** On HEAD's first-parent chain: drawn heavier, never collapsed. */
   readonly current: boolean;
+  /** Set when 2 or more segments of the bundle land on this pair of drawn columns: drawn as one line. */
+  readonly count?: number;
 }
 
 /** The end of a collapsed link: drawn in this row's column `lane`, pointing at the commit `to` at its other end. */
@@ -224,6 +226,10 @@ export interface CompactArrow {
   /** Down at the child's end (the parent is below), up at the parent's end. */
   readonly down: boolean;
   readonly to: string;
+  /** Set for a stack of 2 or more arrows in the bundle: each arrow's commit and colour, in row order. */
+  readonly targets?: readonly { readonly to: string; readonly colour: number }[];
+  /** A stack's commit at this end, which every link in it shares: the row below for upward arrows, above for down. */
+  readonly near?: string;
 }
 
 export interface CompactRow {
@@ -233,6 +239,35 @@ export interface CompactRow {
   readonly current: boolean;
   readonly edges: readonly CompactEdge[];
   readonly arrows: readonly CompactArrow[];
+  /** How many packed columns the bundle holds (absent: the row draws all its columns). */
+  readonly bundled?: number;
+  /** The commit the bundle's links share at this row's end, when they share one (REQ-LOG-139's tooltip and menu). */
+  readonly bundleTo?: string;
+}
+
+/** REQ-LOG-139: the most columns a compact row draws; the rest share the bundle in the last one. */
+export const COMPACT_COLUMNS = 5;
+const BUNDLE = COMPACT_COLUMNS - 1;
+
+/**
+ * REQ-LOG-139: the drawn column of packed column `column` in a row of `count` packed columns with the node at `node`.
+ * The node and the columns left of the bundle keep their place; a node past the bundle takes the column before it.
+ */
+export function drawnColumn(column: number, node: number, count: number): number {
+  if (count <= COMPACT_COLUMNS) return column;
+  if (node < BUNDLE) return Math.min(column, BUNDLE);
+  return column === node ? BUNDLE - 1 : column < BUNDLE - 1 ? column : BUNDLE;
+}
+
+/**
+ * REQ-LOG-139: what the bundle of `row` stands for, for its tooltip: how many commits its arrows point at (else the
+ * lanes it holds), and the commit its links share at this end, if they share one. Null for a row with no bundle.
+ */
+export function bundleLinks(row: CompactRow): { readonly count: number; readonly to?: string } | null {
+  if (row.bundled === undefined) return null;
+  const targets = new Set(row.arrows.filter((arrow) => arrow.lane === BUNDLE).flatMap((arrow) => (arrow.targets ?? [arrow]).map((each) => each.to)));
+  const count = targets.size > 0 ? targets.size : row.bundled;
+  return row.bundleTo === undefined ? { count } : { count, to: row.bundleTo };
 }
 
 interface GraphRowShape {
@@ -407,22 +442,61 @@ export class CompactGraph {
     const row = this.rows[k]!;
     const here = this.columns(k, selected);
     const below = k + 1 < this.rows.length ? this.columns(k + 1, selected) : null;
+    const node = here.indexOf(row.lane);
+    const nodeBelow = below ? below.indexOf(this.rows[k + 1]!.lane) : node;
+    const top = (lane: number): number => drawnColumn(here.indexOf(lane), node, here.length);
+    const bottom = below ? (lane: number): number => drawnColumn(below.indexOf(lane), nodeBelow, below.length) : top;
     const edges: CompactEdge[] = [];
     const arrows: CompactArrow[] = [];
+    const wide = here.length > COMPACT_COLUMNS;
+    const wideBelow = below !== null && below.length > COMPACT_COLUMNS;
+    /** The parents the segments in the bundle lead to: one of them is the commit they share. */
+    const leading = new Set<string>();
     row.edges.forEach((edge, i) => {
       if (this.hidden(k, i, selected)) return;
       // A segment off the bottom of the loaded rows keeps its lane's place, as the layout does.
-      const to = below ? below.indexOf(edge.toLane) : here.indexOf(edge.fromLane);
-      edges.push({ fromLane: here.indexOf(edge.fromLane), toLane: to, colour: edge.fromLane, current: this.kept(k, i) });
+      const drawn = { fromLane: top(edge.fromLane), toLane: bottom(edge.toLane), colour: edge.fromLane, current: this.kept(k, i) };
+      edges.push(drawn);
+      if ((wide && drawn.fromLane === BUNDLE) || (wideBelow && drawn.toLane === BUNDLE)) leading.add(edge.target);
       const path = this.collapsed(k, i, selected);
-      if (path && k === path.t - 1) arrows.push({ lane: here.indexOf(edge.fromLane), colour: edge.fromLane, down: false, to: this.rows[path.s]!.hash });
+      if (path && k === path.t - 1) arrows.push({ lane: top(edge.fromLane), colour: edge.fromLane, down: false, to: this.rows[path.s]!.hash });
     });
     this.rows[k - 1]?.edges.forEach((edge, i) => {
       const path = this.collapsed(k - 1, i, selected);
       // In the colour of the lane the line runs down, as its other end's arrow is.
-      if (path && k - 1 === path.s) arrows.push({ lane: here.indexOf(edge.toLane), colour: edge.toLane, down: true, to: edge.target });
+      if (path && k - 1 === path.s) arrows.push({ lane: top(edge.toLane), colour: edge.toLane, down: true, to: edge.target });
     });
-    return { lane: here.indexOf(row.lane), colour: row.lane, current: this.current().has(k), edges, arrows };
+    const shape = { lane: drawnColumn(node, node, here.length), colour: row.lane, current: this.current().has(k), edges, arrows };
+    if (!wide && !wideBelow) return shape;
+    const grouped = this.bundle(k, edges, arrows, wide);
+    if (!wide) return { ...shape, ...grouped };
+    // The commit shared at this end: an upward arrow's link ends at the row below, a downward one's at the row above.
+    const ends = new Set(grouped.arrows.filter((arrow) => arrow.lane === BUNDLE).map((arrow) => this.rows[k + (arrow.down ? -1 : 1)]?.hash));
+    const shared = ends.size > 0 ? ends : leading;
+    const bundleTo = shared.size === 1 ? [...shared][0] : undefined;
+    return { ...shape, ...grouped, bundled: here.length - BUNDLE, ...(bundleTo === undefined ? {} : { bundleTo }) };
+  }
+
+  /** REQ-LOG-139: the segments on one pair of drawn columns as one line, the arrows in the bundle as stacks. */
+  private bundle(k: number, edges: readonly CompactEdge[], arrows: readonly CompactArrow[], stacked: boolean): Pick<CompactRow, 'edges' | 'arrows'> {
+    const lines = new Map<number, CompactEdge>();
+    for (const edge of edges) {
+      const key = edge.fromLane * 1024 + edge.toLane;
+      const seen = lines.get(key);
+      lines.set(key, seen ? { ...seen, current: false, count: (seen.count ?? 1) + 1 } : edge);
+    }
+    if (!stacked) return { edges: [...lines.values()], arrows };
+    const kept = arrows.filter((arrow) => arrow.lane !== BUNDLE);
+    for (const down of [true, false]) {
+      const stack = arrows.filter((arrow) => arrow.lane === BUNDLE && arrow.down === down);
+      if (stack.length < 2) { kept.push(...stack); continue; }
+      // A commit not loaded yet sorts last; two of them compare equal (Infinity - Infinity is NaN).
+      const at = (hash: string): number => this.at.get(hash) ?? Infinity;
+      const targets = stack.map(({ to, colour }) => ({ to, colour })).sort((a, b) => (at(a.to) - at(b.to)) || 0);
+      const near = this.rows[k + (down ? -1 : 1)]?.hash;
+      kept.push({ lane: BUNDLE, colour: targets[0]!.colour, down, to: targets[0]!.to, targets, ...(near === undefined ? {} : { near }) });
+    }
+    return { edges: [...lines.values()], arrows: kept };
   }
 
   /**

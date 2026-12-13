@@ -18,7 +18,7 @@ import {
   orderByLabel,
   invocationTargets,
 } from '../src/core/workspace/scope.ts';
-import { deriveIdentities, assignSlots, hashPath, BADGE_SLOTS, SLOT_COLOURS, continuesRun, repositoryPin } from '../src/core/workspace/identity.ts';
+import { deriveIdentities, assignSlots, hashPath, BADGE_SLOTS, continuesRun, repositoryPin } from '../src/core/workspace/identity.ts';
 import { shouldArrange, ARRANGED_KEY, GIT_CONTAINER } from '../src/core/workspace/layout.ts';
 import {
   branchWidget,
@@ -259,16 +259,15 @@ describe('UT-TW-034 — the Log names a repository once per run of its rows, and
     expect(repositoryPin(() => undefined, 50, 20, 10)).toBeUndefined();
   });
 
-  it('has one colour token per slot, the one the Repositories view and the Log both use', () => {
-    expect(SLOT_COLOURS).toHaveLength(BADGE_SLOTS);
-    expect(SLOT_COLOURS.every((token) => /^charts\.[a-z]+$/.test(token))).toBe(true);
-    const sources = ['src/views/repositories.ts', 'src/webview/main.ts']
+  it('colours the Repositories view\'s icon and the Log\'s bar from the one function (REQ-CMT-103)', () => {
+    const sources = ['src/theme/repository-colour.ts', 'src/webview/main.ts']
       .map((file) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', file), 'utf8'));
     for (const source of sources) {
-      expect(source).toMatch(/SLOT_COLOURS\[/);
+      expect(source).toMatch(/repositoryColour(Var)?\(/);
       expect(source).not.toMatch(/'charts\.(blue|green)'|'blue', 'green'/);
     }
   });
+
 });
 
 /** A tooltip is a list of messages; the status bar joins them with newlines. */

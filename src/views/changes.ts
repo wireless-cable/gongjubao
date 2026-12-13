@@ -1,7 +1,8 @@
 import { lastLine, gitReason } from '../core/git/delimited';
 import * as vscode from 'vscode';
 import { codeSpan } from '../core/markdown';
-import { buildTree, filesIn, partlyStagedOnce, repositoryPathOf, type TreeNode, type ChangeEntry } from '../core/changes/tree';
+import { buildTree, filesIn, partlyStagedOnce, repositoryPathOf, type TreeNode, type ChangeEntry, type ChangesLayout } from '../core/changes/tree';
+import { rootBranch, rootIcon, rootSpoken, rootStateOf, rootTooltip, type RootState } from '../core/changes/roots';
 import { decorate, propagates, type ChangeStatus } from '../core/changes/decoration';
 import { Inclusion } from '../core/changes/inclusion';
 import { groupMark, isPartlyStaged, type Mark } from '../core/changes/rows';
@@ -12,13 +13,14 @@ import { PATHSPEC_MAGIC_ENV } from '../core/git/invocation';
 import { fanOut } from '../core/workspace/fanout';
 import { repositoryPathFrom } from '../core/workspace/resolve';
 import { parseVersion } from '../core/git/pathspec';
-import { entriesFor, repositoryBadge, repositoryCount } from '../core/changes/from-status';
+import { entriesFor } from '../core/changes/from-status';
 import { read } from '../settings';
 import { submoduleDescription } from '../core/repository/status';
 import { actionRows, actionItem, operationRows, operationItem } from './changes-action';
 import type { HeaderInfo } from '../core/conflicts/header';
 import { conflictKind, conflictLabel, isDeletion } from '../core/conflicts/types';
-import { shouldShowIdentity } from '../core/workspace/identity';
+import { repositoryColour } from '../core/workspace/identity';
+import { orderByLabel } from '../core/workspace/scope';
 import { localise } from '../l10n';
 import { readFileSync } from 'node:fs';
 import { conflictBlocksIn } from '../core/conflicts/markers';
@@ -29,7 +31,7 @@ import { safeWindow } from '../notify/messages';
 /**
  * The changes tree (REQ-CMT-010…015).
  *
- * One tree over every repository, with identity as a badge on the row. The checkbox
+ * One tree over every repository, each repository with changes a root row (REQ-CMT-101, REQ-CMT-102). The checkbox
  * state is managed here rather than by VS Code, because a directory's state is derived
  * from its files (REQ-CMT-012) and the platform's automatic propagation cannot express
  * that.
@@ -45,8 +47,6 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
   readonly onDidChangeTreeData = this.changed.event;
   private readonly subscriptions: vscode.Disposable[] = [];
   private entries: ChangeEntry[] = [];
-  /** How many repositories `entries` come from, counted once per refresh (`repositoryBadge`). */
-  private repositoriesWithChanges = 0;
   /** Refreshes so far, so a checkbox click knows whether git's publish already redrew. */
   private refreshes = 0;
   /** REQ-CMT-082: the changes the hidden lists keep out of the tree, at the last refresh. */
@@ -118,7 +118,6 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     // REQ-TW-033: the changed files the filter hides, for the empty page's words; an ignored one is no change.
     this.hiddenByFilter = before - changed(this.entries);
 
-    this.repositoriesWithChanges = repositoryCount(this.entries);
     // REQ-CMT-020: the index is the model, so the checkbox state is read from it.
     this.inclusion = Inclusion.fromIndex(this.entries);
 
@@ -153,16 +152,39 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     return this.headers.size === 1 ? [...this.headers.values()][0] : undefined;
   }
 
+  /** REQ-CMT-101: the layout, `gongjubao.changes.layout`. */
+  get layout(): ChangesLayout {
+    return read<string>('changes.layout') === 'repositories' ? 'repositories' : 'sections';
+  }
+
   private rebuild(): void {
+    const layout = this.layout;
     this.roots = buildTree(this.entries, {
-      showIgnored: read<boolean>('changes.groupByRepository') ? false : this.showIgnored,
-      groupByRepository: read<boolean>('changes.groupByRepository'),
+      showIgnored: this.showIgnored,
       flatten: this.flattened,
+      layout,
+      // REQ-CMT-102: the roots in the Repositories view's order.
+      repositories: orderByLabel(this.included, (repository) => repository.identity.label)
+        .map((repository) => ({ path: repository.workspacePath, label: repository.identity.label })),
     });
     // REQ-CNF-032, REQ-CNF-033: Resolve Conflicts or Continue, first and above every section; REQ-CNF-035: the
-    // operation header above that.
-    this.roots.unshift(...operationRows(this.included, this.headers), ...actionRows(this.included, this.modifyWaiting));
+    // operation header above that. Repositories first (A): the first rows under the repository's root, when it has one.
+    const top = [...operationRows(this.included, this.headers), ...actionRows(this.included, this.modifyWaiting)];
+    const rootOf = (row: TreeNode) => layout === 'repositories' ? this.roots.find((each) => each.kind === 'repository' && each.path === row.path) : undefined;
+    for (const row of [...top].reverse()) rootOf(row)?.children.unshift(row);
+    this.roots.unshift(...top.filter((row) => rootOf(row) === undefined));
     this.changed.fire(undefined);
+  }
+
+  /** The repository of a `repository` row, an operation header or an action row (each has its workspace path). */
+  repositoryOf(node: TreeNode): Repository | undefined {
+    return node.kind === 'repository' || node.kind === 'operation' || node.kind === 'action'
+      ? this.repositories.all.find((each) => each.workspacePath === node.path) : undefined;
+  }
+
+  /** Whether a row names its repository: with more than one open, as `operationItem` and `actionItem` do. */
+  get namesRepositories(): boolean {
+    return this.repositories.all.length > 1;
   }
 
   /** Resolves to the new state, which the adapter publishes for the check mark (DESIGN.md D12). */
@@ -180,17 +202,6 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
 
   getChildren(element?: TreeNode): TreeNode[] {
     return element ? element.children : this.roots;
-  }
-
-  /**
-   * A repository's short name, from the identity every other surface uses (REQ-GIT-031).
-   *
-   * Falls back to the workspace-relative path, which is what the entry carries: a repository
-   * that has gone between the status and this render is still worth naming honestly.
-   */
-  private labelFor(repositoryPath: string): string {
-    const repository = this.repositories.all.find((each) => each.workspacePath === repositoryPath);
-    return repository?.identity.label ?? (repositoryPath === '' ? 'workspace' : repositoryPath);
   }
 
   getTreeItem(node: TreeNode): vscode.TreeItem {
@@ -218,10 +229,13 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     item.contextValue = node.kind === 'file' && node.entry
       ? `file.${node.entry.status}${node.entry.partial !== undefined ? '.partial' : node.section === 'staged' ? '.staged'
         : node.entry.status === 'conflicted' && isDeletion(conflictKind(node.entry.conflict ?? '')) ? '.deletion' : ''}`
-      : `${node.kind}.${node.section}${node.section === 'staged' && filesIn(node).some(isPartlyStaged) ? '.partial' : ''}`;
+      // REQ-CMT-102: a root under a section is that section's (`repository.unstaged`); a root above its sections, `repository.all`.
+      : node.kind === 'repository' && node.section === undefined ? 'repository.all'
+        : `${node.kind}.${node.section}${node.section === 'staged' && filesIn(node).some(isPartlyStaged) ? '.partial' : ''}`;
 
     if (node.kind === 'action') return actionItem(node, item, this.repositories.all, this.roots);
     if (node.kind === 'operation') return operationItem(node, item, this.repositories.all);
+    if (node.kind === 'repository') this.rootItem(node, item);
 
     if (node.kind === 'file' && node.entry) {
       const { entry } = node;
@@ -229,18 +243,10 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
       // REQ-GIT-032: a gitlink is a pointer to another repository, and the row says so rather
       // than passing for a file.
       if (entry.submodule) item.iconPath = new vscode.ThemeIcon('file-submodule');
-      /**
-       * REQ-GIT-038: which repository, without a hover.
-       *
-       * The tooltip below has carried this since WP-1.1 and nobody hovers a row to find out
-       * what they are looking at. Suffixed to the description rather than made a level —
-       * REQ-GIT-033 forbids the level — and only when more than one repository has changes,
-       * which `repositoryBadge` decides.
-       */
-      const badge = repositoryBadge(this.repositoriesWithChanges, entry, (path) => this.labelFor(path));
-      // REQ-CNF-034, REQ-CNF-002: a conflict row says its type (*both modified*, *deleted by them*).
+      // REQ-CNF-034, REQ-CNF-002: a conflict row says its type (*both modified*, *deleted by them*). REQ-CMT-102: no
+      // repository name: the root row above says it.
       const described = [entry.status === 'conflicted' ? conflictLabel(entry.conflict ?? '') : '', this.describe(entry)].filter(Boolean).join('  ');
-      item.description = badge === null ? described : `${described}${described ? '  ' : ''}· ${badge}`;
+      if (described) item.description = described;
       item.tooltip = new vscode.MarkdownString(
         [
           codeSpan(entry.path),
@@ -313,14 +319,38 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
   }
 
   /**
-   * Repository identity as a decoration on the row (REQ-GIT-033, REQ-CMT-010). The status letter is not
+   * A submodule's pointer (REQ-GIT-032); the repository is its root row's (REQ-CMT-102). The status letter is not
    * repeated here: it is the file decoration's, once, at the right end (REQ-CMT-081).
    */
   private describe(entry: ChangeEntry): string {
-    const identity = this.repositories.all.find((repository) => repository.workspacePath === entry.repository);
-    const pointer = entry.submodule ? localise(submoduleDescription(entry.submodule)) : '';
-    const many = shouldShowIdentity(this.repositories.all.map((repository) => repository.root));
-    return [pointer, many && identity ? identity.identity.label : ''].filter(Boolean).join('  ');
+    return entry.submodule ? localise(submoduleDescription(entry.submodule)) : '';
+  }
+
+  /** What a root row reads of its repository's state, with the operation header's branch (REQ-CNF-035). */
+  rootState(repository: Repository): RootState {
+    return rootStateOf(repository.state, this.headers.get(repository.root), Boolean(repository.stalled));
+  }
+
+  /** REQ-CNF-035: a repository's operation header facts, as last read; for the Repositories view's branch words. */
+  headerOf(root: string): HeaderInfo | undefined {
+    return this.headers.get(root);
+  }
+
+  /**
+   * REQ-CMT-102: a repository's root row: the Repositories view's icon in the repository's colour (REQ-CMT-103), the
+   * name, the branch as the description, its *↓ ↑* and count drawn by the page, and its words for a screen reader.
+   */
+  private rootItem(node: TreeNode, item: vscode.TreeItem): void {
+    const repository = this.repositoryOf(node);
+    if (!repository) return;
+    const state = this.rootState(repository);
+    item.description = localise(rootBranch(state));
+    item.iconPath = new vscode.ThemeIcon(rootIcon(state), new vscode.ThemeColor(repositoryColour(repository.identity.slot)));
+    item.accessibilityInformation = { label: rootSpoken(repository.identity.label, state, node.count ?? 0, node.section).map(localise).join(', ') };
+    item.tooltip = new vscode.MarkdownString([
+      `**${codeSpan(repository.identity.label)}** — ${codeSpan(repository.root)}`,
+      ...rootTooltip(state, node.count ?? 0, node.section).map(localise),
+    ].join('\n\n'));
   }
 
   uriFor(entry: ChangeEntry): vscode.Uri {

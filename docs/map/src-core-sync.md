@@ -71,6 +71,9 @@ Push, and everything that has to be true before one (REQ-SYN-030…036).
 - `FORCE_IF_INCLUDES_SINCE` — Older git: `--force-if-includes` arrived in git 2.30.
 - `forceIfIncludesUnavailable(version: GitVersion | null): Message | null` — Why a safe force push cannot run on this git, or `null` when it can (as for `--update-refs`).
 - `pushArgs(request: PushRequest): string[]` — `git push` for one request.
+- `pushedBranch(ref: { ref?: unknown } | undefined): string | null` — The local branch a menu row names (`refs/heads/<name>`), or null for any other ref or row.
+- `upstreamArgs(branch: string): string[] | null` — `for-each-ref` for one branch's upstream, in `UPSTREAM_FORMAT`; null for a branch named `HEAD`, for which git reports the checked-out branch's upstream (measured on git 2.56: `refs/heads/HEAD` printed `refs/remotes/origin/main`), so such a 
+- `hasUpstream(line: string): boolean` — Whether `upstreamArgs`' output names an upstream.
 - `PUSH_TARGET_FORMAT` — What `for-each-ref` is asked for: where git itself would push the branch (`%(push)`).
 - `upstreamPushArgs(branch: string, target: string): string[] | null` — Commit and Push without the review: the one branch, named in full, to the branch git itself would push it to, and nothing else.
 - `parseProtectedPatterns(patterns: readonly string[]): { valid: string[]; invalid: PatternProblem[]; }` — Split a configured pattern list into the usable and the broken.
@@ -79,8 +82,9 @@ Push, and everything that has to be true before one (REQ-SYN-030…036).
 - `forcePushConfirmation(remote: string, branch: string, safe: boolean): Message` — REQ-SYN-035: the specification's verified body, with the target named as the requirement asks.
 - `REJECTION_ACTIONS`
 - `rewrittenSincePush(reflog: string, tracking: string | null, trackingInBranch: boolean): boolean` — Whether a non-fast-forward rejection is this branch's own rewrite, not new commits at the remote: the remote-tracking ref is a position the branch held (its reflog, `git reflog show --format=%H refs/heads/<b>`), and no longer an ancestor of
+- `notCheckedOutRejection` — What a rejection says when the branch is not checked out, so Update is not offered (`rejectionChoices`).
 - `rewrittenRejection` — What the rejection of a rewritten branch says.
-- `rejectionChoices(branch: string | null, patterns: readonly string[]): string[]`
+- `rejectionChoices(branch: string | null, patterns: readonly string[], checkedOut = true): string[]` — `checkedOut`: whether the pushed branch is the one checked out.
 - `forceRefusal(stderr: string): 'lease' | 'includes' | null` — Why git refused a force push, from its own `[rejected]` line (measured on git 2.56): `(stale info)` when the remote moved since it was fetched (`--force-with-lease`), `(remote ref updated since checkout)` when it holds commits fetched but n
 - `forceRefusalMessage(reason: 'lease' | 'includes', remote: string, target: string): Message` — What a refused force push says, by reason.
 - `rejectionReason(stderr: string): string | null` — Git's own reason for a refused push, the text of its `[rejected]` or `[remote rejected]` line after the arrow (`main -> main (non-fast-forward)`), or null.

@@ -16,7 +16,7 @@ Everything that talks to a remote: getting new commits (Fetch, Pull…, Update P
 | Pull… | Command Palette, Repositories view title bar, right-click a repository row, Explorer Git submenu, ref chips (as *Pull into Current Using Merge*, which runs plain `git pull --no-rebase`) |
 | Pull All Repositories | with two or more repositories: Command Palette, Repositories view title bar overflow menu, **All Repositories** at the top of the repository picker Pull… opens |
 | Continue / Cancel Pull with Rebase in All Repositories | the warning that lists the conflicts of a pull with rebase (**Continue**, **Cancel Pull**); Command Palette |
-| Push… | Command Palette, Repositories view title bar, right-click a repository row, Explorer Git submenu, local-branch chip |
+| Push… | Command Palette, Repositories view title bar, right-click a repository row, Explorer Git submenu, local-branch chip, right-click a local branch in Branches or its popup |
 | Force Push… | Command Palette, Repositories view title bar overflow menu, right-click a repository row |
 | Push All up to Here… / Add Commits to Remote Branch… | the Publish group of the Log's commit context menu; also Command Palette |
 | Push Tag | right-click a tag chip; Command Palette (asks which tag) |
@@ -122,7 +122,7 @@ flowchart TD
 
 ### Push and Force Push
 
-Push… never sends anything until you pick **Push** in a review. The review is a quick pick titled "Push - {repository}" listing:
+Push… never sends anything until you pick **Push** in a review. The review is a quick pick titled "Push {branch} — {repository}" listing:
 
 - **Push** with a summary such as "3 commits to origin/main" (or "Nothing to push to origin/main."). This is the only row that pushes.
 - **Set the upstream**, shown only when the branch has no upstream: a toggle, on by default; picking it flips it and shows the review again (REQ-SYN-032)
@@ -132,7 +132,7 @@ Push… never sends anything until you pick **Push** in a review. The review is 
 
 Every row is redrawn after each choice, so the target and tag mode shown are the ones that will be used.
 
-It asks for a remote first when the repository has several. A detached HEAD or a repository without a remote gets a warning instead of a review. After a successful push the notification reads "Pushed {branch} to {remote}" with ", and set it as the upstream" when applicable. While it runs, a cancellable "Pushing {branch} to {remote}" notification shows git's and its hooks' stderr line by line, the seconds it has run and a *Show Git Console* link (REQ-TW-032; Fetch, Pull and Update Project show the same); a push that waits behind another command of the same repository says "Waiting for git … to finish…" there, and Cancel ends it at once without starting it. A push whose git exited 0 is reported as pushed even when Cancel came after git had exited, and a hook's background job that holds git's output does not hold the push past 1 s after git exits (the Git console then says *git exited; a process it started still holds its output*).
+Push on a local-branch chip in the Log, on a local branch row in Branches or in the branches popup reviews and pushes **that** branch (`refs/heads/<branch>:refs/heads/<target>`, its own upstream, and its own protection for Force Push), not the checked-out one. Both sides of the refspec are always under `refs/heads/`, so a branch named `refs/tags/v9` is that branch and never the tag. When such a push is rejected, Update and Retry is not offered, because Update pulls into the checked-out branch; the warning reads "{remote} has commits {branch} does not. Check out {branch} and update it, then push again, or force push it." with **Force push anyway**, or without the last clause and with no button on a protected branch. It asks for a remote first when the repository has several. A detached HEAD or a repository without a remote gets a warning instead of a review. After a successful push the notification reads "Pushed {branch} to {remote}" with ", and set it as the upstream" when applicable. While it runs, a cancellable "Pushing {branch} to {remote}" notification shows git's and its hooks' stderr line by line, the seconds it has run and a *Show Git Console* link (REQ-TW-032; Fetch, Pull and Update Project show the same); a push that waits behind another command of the same repository says "Waiting for git … to finish…" there, and Cancel ends it at once without starting it. A push whose git exited 0 is reported as pushed even when Cancel came after git had exited, and a hook's background job that holds git's output does not hold the push past 1 s after git exits (the Git console then says *git exited; a process it started still holds its output*).
 
 **Protected branches.** `gongjubao.protectedBranches` (default `main`, `master`, `release/*`) lists patterns. Force Push is unavailable on a match: it is refused with an error naming the branch and the setting, before the review opens, and checked again against the target ref if you changed it. A bad pattern is reported in the log individually and skipped; the rest still apply. Detached HEAD counts as unprotected.
 

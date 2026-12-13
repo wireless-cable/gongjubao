@@ -32,7 +32,9 @@ describe('IT-CMT-015 — the Commit window title bar', function () {
   /** The top level of the tree, which is what flattening changes. */
   const topLevel = async (): Promise<string[]> => {
     const changes = (await api()).changes;
+    // REQ-CMT-102: the rows under each section's repository root.
     return changes.getChildren().flatMap((node) => changes.getChildren(node))
+      .flatMap((node) => (node.kind === 'repository' ? changes.getChildren(node) : [node]))
       .map((node) => (node.kind === 'file' ? `file:${node.entry?.path}` : `dir:${node.label}`))
       .sort();
   };

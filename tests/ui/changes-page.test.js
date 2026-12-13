@@ -611,7 +611,8 @@ describe('E2E-CMT-097 — staging keeps the rows in view where they are', functi
     await driver().actions().keyDown(Key.CONTROL).sendKeys('1').keyUp(Key.CONTROL).perform();
     await nearTheEnd();
     const files = (await view()).rows.filter((row) => row.section === 'Unstaged' && /^f\d\d\.txt$/.test(row.label));
-    const target = files[1].label;
+    // A row from the middle: the first rows in view lie under the pinned section and repository rows.
+    const target = files[Math.floor(files.length / 2)].label;
     await clickRow(target);
     await driver().wait(async () => (await selectedLabels()).join() === target, 10_000, `${target} selected`);
     writeFileSync(join(REPO, 's97', target), 'base\n');

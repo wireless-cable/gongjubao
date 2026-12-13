@@ -660,8 +660,8 @@ describe('UT-CMD-012 — the webview menu runs the same commands the native menu
     // VS Code draws no menu for an event the page has already handled.
     const handler = source.slice(source.indexOf("scroller.addEventListener('contextmenu'"));
     expect(handler.slice(0, handler.indexOf('\n});'))).not.toContain('preventDefault');
-    // The changed-files menu is still the page's own.
-    expect(source).toMatch(/key === 'Escape'/);
+    // The page's own menus take the shared keys, Escape included (`menuKeys`, icons.ts).
+    expect(source).toContain('menuKeys(menu, done)');
     expect(source).toMatch(/ArrowDown/);
     expect(source).toMatch(/ArrowUp/);
     expect(source).toContain("setAttribute('role', 'menu')");

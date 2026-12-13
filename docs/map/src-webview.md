@@ -58,7 +58,7 @@ Requirements: REQ-DIF-059, REQ-DIF-112
 
 The Changes view as a webview (REQ-CMT-090…092; REQ-CMT-096: no box, + and − stage, a partly staged file on a band in the modified colour, with a mark).
 
-Requirements: REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-096
+Requirements: REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-096, REQ-CMT-102, REQ-CMT-103, REQ-CMT-104
 
 ## cm-colours.ts
 
@@ -129,6 +129,7 @@ The icons on the diff and merge views' buttons (REQ-DIF-073, REQ-CNF-042: every 
 - `iconButton(name: string, text: string, title: string, run: () => void): HTMLButtonElement` — A button with an icon and its text, the tooltip naming the key when one is bound.
 - `setPressed(button: HTMLElement, pressed: boolean, name: string): void` — A toggle's state: `aria-pressed`.
 - `openMenu(anchor: HTMLElement | { x: number; y: number }, items: readonly (readonly [label: string, run: () => void, key?: string | undefined])[]): void` — A drop-down under `anchor`, or at a point (the merge view's … and Save menus, the diff's copy menu); Escape, a click elsewhere and the rest of REQ-CMD-032 close it, and it stays inside the window (REQ-CMD-033).
+- `menuKeys(menu: HTMLElement, done: () => void): void` — DESIGN §7.4, every drawn menu's keys: `menuStep` over its buttons, the focused one wholly in view, and Escape runs `done`.
 - `presentMenu(element: HTMLElement, at: { x: number; y: number }, dismiss: () => void = () => element.remove(), opener: HTMLElement | null = null): () => void` — Position an open menu wholly inside the page (REQ-CMD-033), and make it dismissible (REQ-CMD-032): `dismiss` runs on a dismissal (by default the menu is removed).
 
 Requirements: REQ-BLM-030, REQ-BRN-025, REQ-CMD-032, REQ-CMD-033, REQ-CMD-034, REQ-CMT-096, REQ-CMT-098, REQ-CNF-042, REQ-DIF-073, REQ-DIF-101, REQ-DIF-106, REQ-DIF-121, REQ-DIF-122, REQ-LOG-134, REQ-RWR-005
@@ -137,7 +138,7 @@ Requirements: REQ-BLM-030, REQ-BRN-025, REQ-CMD-032, REQ-CMD-033, REQ-CMD-034, R
 
 The graph webview (REQ-ARC-010, REQ-ARC-033, REQ-ARC-034, REQ-CMD-012).
 
-Requirements: REQ-A11Y-001, REQ-A11Y-003, REQ-A11Y-004, REQ-A11Y-010, REQ-A11Y-011, REQ-ARC-010, REQ-ARC-031, REQ-ARC-032, REQ-ARC-033, REQ-ARC-034, REQ-BLM-034, REQ-CMD-012, REQ-DIF-042, REQ-GIT-005, REQ-LOG-003, REQ-LOG-008, REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-023, REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-040, REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053, REQ-LOG-060, REQ-LOG-061, REQ-LOG-062, REQ-LOG-063, REQ-LOG-070, REQ-LOG-080, REQ-LOG-082, REQ-LOG-092, REQ-LOG-100, REQ-LOG-105, REQ-LOG-107, REQ-LOG-108, REQ-LOG-109, REQ-LOG-110, REQ-LOG-113, REQ-LOG-114, REQ-LOG-115, REQ-LOG-116, REQ-LOG-117, REQ-LOG-119, REQ-LOG-120, REQ-LOG-122, REQ-LOG-130, REQ-LOG-131, REQ-LOG-132, REQ-LOG-134, REQ-LOG-138, REQ-NTF-013, REQ-PERF-002, REQ-TW-005, REQ-TW-033, REQ-TW-034
+Requirements: REQ-A11Y-001, REQ-A11Y-003, REQ-A11Y-004, REQ-A11Y-010, REQ-A11Y-011, REQ-ARC-010, REQ-ARC-031, REQ-ARC-032, REQ-ARC-033, REQ-ARC-034, REQ-BLM-034, REQ-CMD-012, REQ-CMT-103, REQ-DIF-042, REQ-GIT-005, REQ-LOG-003, REQ-LOG-008, REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-023, REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-040, REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053, REQ-LOG-060, REQ-LOG-061, REQ-LOG-062, REQ-LOG-063, REQ-LOG-070, REQ-LOG-080, REQ-LOG-082, REQ-LOG-092, REQ-LOG-100, REQ-LOG-105, REQ-LOG-107, REQ-LOG-108, REQ-LOG-109, REQ-LOG-110, REQ-LOG-113, REQ-LOG-114, REQ-LOG-115, REQ-LOG-116, REQ-LOG-117, REQ-LOG-119, REQ-LOG-120, REQ-LOG-122, REQ-LOG-130, REQ-LOG-131, REQ-LOG-132, REQ-LOG-134, REQ-LOG-138, REQ-LOG-139, REQ-LOG-140, REQ-NTF-013, REQ-PERF-002, REQ-TW-005, REQ-TW-033, REQ-TW-034
 
 ## mark-shapes.ts
 
@@ -283,7 +284,7 @@ A tree page (Changes, Branches and Worktrees): the host (`src/views/tree-page.ts
 - `themeColour` — A theme colour id as the CSS variable VS Code gives the page.
 - `treePage(tree: HTMLElement, empty: HTMLElement, hooks: TreeHooks<R> = {}): TreeApi`
 
-Requirements: REQ-CMT-097, REQ-TW-033
+Requirements: REQ-CMT-097, REQ-CMT-105, REQ-TW-033
 
 ## waiting.ts
 

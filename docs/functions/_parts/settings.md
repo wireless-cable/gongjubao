@@ -39,7 +39,7 @@ All 68 settings, grouped by area. "Shown in" is the Settings editor group. Defau
 | `gongjubao.repositories.exclude` | array | `["**/node_modules/**"]` | resource | — | Repositories |
 | `gongjubao.repositories.maxDepth` | number | `6` | resource | 0 or more | Repositories (tagged `advanced`: not in the Settings editor) |
 | `gongjubao.repositories.maxDirectories` | number | `200000` | resource | 1 or more | Repositories (tagged `advanced`: not in the Settings editor) |
-| `gongjubao.changes.groupByRepository` | boolean | `false` | window | — | Repositories |
+| `gongjubao.changes.layout` | string | `"sections"` | window | `sections`, `repositories` | Repositories |
 | `gongjubao.scalar.backgroundMaintenance` | boolean | `true` | machine | — | Repositories |
 
 #### Sync, push and commit behaviour

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { colourRepositoryRow } from '../theme/repository-colour';
 import { lstat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { searchList } from '../core/workspace/scope';
@@ -122,6 +123,9 @@ export class WorktreesView implements vscode.TreeDataProvider<Element>, vscode.D
       item.id = `repository:${element.root}`;
       item.tooltip = element.root;
       item.iconPath = new vscode.ThemeIcon('repo');
+      // REQ-CMT-103: with several repositories (the only time this row is shown), its icon and name in its colour.
+      const slot = this.repositories.all.find((each) => each.root === element.root)?.identity.slot;
+      if (slot !== undefined) colourRepositoryRow(item, slot, 'repo');
       // Not `worktree…`: the row actions' menus match on that, and a heading is not a worktree.
       item.contextValue = 'worktreeRepository';
       return item;

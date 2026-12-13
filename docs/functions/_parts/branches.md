@@ -38,7 +38,7 @@ Choosing a row opens a second quick pick titled with the branch name, with these
 | Rename Branch `<b>` | Input box, then `git branch -m` | tag or remote row; protected branch |
 | Update (local branches only) | on the current branch `git pull --ff-only`; on another branch `git fetch <remote> <remote's ref>:<branch>`, which moves it to its upstream **without a checkout** and refuses unless that is a fast-forward. The remote and its ref are git's own (`%(upstream:remotename)`, `%(upstream:remoteref)`), so a non-default fetch refspec is followed; an upstream that is a local branch is said (*&lt;branch&gt; tracks the local branch &lt;upstream&gt;, so Update has nothing to fetch.…*) (c13) | no upstream; checked out in another worktree (read from `git worktree list`, c13) |
 | Delete | The delete flow below | it is the current branch; protected by `gongjubao.protectedBranches` |
-| Push | `Push` with this repository | never |
+| Push… (local branches only) | `Push` of **that** branch in this repository: its review, its upstream, `refs/heads/<b>:refs/heads/<target>` | tag or remote row |
 | New Worktree… | The Create Worktree page with `<b>` as the existing branch | never |
 
 `Show in VCS Log` is part of the specified action set but is not offered by the code.
@@ -151,7 +151,7 @@ Names that share a first segment with another branch fold under a `folder` row; 
 
 **Choosing sets the Log's filter**. The view is a page on the tree page the Changes view uses. A click, Space or Enter on a branch chooses it, alone; on a chosen branch it unchooses it. Ctrl+click and Ctrl+Space add or remove one, Shift extends, the arrow keys move only the focus, and Escape unchooses them all; a section or a folder opens and closes instead, and a right-click acts on its row without changing the choice. A chosen row is shaded, with a bar on its left edge and a bold label, whether the view has focus or not; the keyboard focus is only the focus ring. What is chosen replaces the Log's branch filter with exactly those branches (`gongjubao.filterByBranch`), as full refs like the Log's branch picker: `refs/heads/<name>`, `refs/remotes/origin/<name>`, and a server row by its remote-tracking ref once fetched. A server branch never fetched sets nothing. Unchoosing every branch clears the branch filter.
 
-**Row actions** are the commands the branches popup and the Log's ref chips run, in the row's repository, grouped switch, sync, apply, compare, edit: Checkout, Open Worktree, New Branch From…, Checkout and Rebase onto Current, Pull and Push (the current branch), Update, Fetch, Rebase Current onto Selected, Merge into Current, Compare with Current, Show Diff with Working Tree (on an origin row this is *Diff to local*: origin/X against the working tree), Rename…, Delete, Delete on Remote…. New ones:
+**Row actions** are the commands the branches popup and the Log's ref chips run, in the row's repository, grouped switch, sync, apply, compare, edit: Checkout, Open Worktree, New Branch From…, Checkout and Rebase onto Current, Pull (the current branch), Push (the current branch, or the right-clicked local branch: that branch), Update, Fetch, Rebase Current onto Selected, Merge into Current, Compare with Current, Show Diff with Working Tree (on an origin row this is *Diff to local*: origin/X against the working tree), Rename…, Delete, Delete on Remote…. New ones:
 
 | Action | Access | git |
 |---|---|---|
