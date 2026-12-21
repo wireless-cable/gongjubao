@@ -14,6 +14,11 @@ export const WRITE_TEXT = {
   saving: message('Saving…'),
   staging: message('Staging…'),
   refreshing: message('Refreshing…'),
+  /** The next or previous file of the Changes list takes a while (REQ-DIF-127). */
+  opening: message('Opening the next file…'),
+  openingBefore: message('Opening the file before…'),
+  /** A write pressed while the next file opens is dropped: it would go into that file. */
+  openingWhy: message('Opening: wait for the next file'),
   /** The badge while another command holds the repository; the reason is in the tooltip and read out. */
   waiting: message('Waiting…'),
   /** An off control's tooltip while the view's own write runs, in DESIGN §8.1's shape *<State>: <what to wait for>*. */

@@ -102,12 +102,13 @@ describe('IT-DIF-092 — a staged file\'s comparison follows the file', function
   it('follows the index in HEAD | Staged | Local when the status letters stay as they were', async () => {
     const extension = await api();
     stagedFile();
-    write('f.txt', 'one staged\nlocal\n');
     const blob = (text: string) => { write('.git/blob.tmp', text); return git('hash-object', '-w', '.git/blob.tmp').trim(); };
     const stageText = (text: string) => git('update-index', '--cacheinfo', `100644,${blob(text)},f.txt`);
     await withSideBySideStyle(async () => {
       await vscode.commands.executeCommand('gongjubao.compareStagedWithHead', file());
-      await extension.stagedFollow.settled();
+      await waitFor(() => tabs('gongjubao.sideBySideDiff').length === 1, 'the side-by-side tab');
+      // Changed once the comparison is open: it opens as asked, and only a change after that gives it three columns.
+      write('f.txt', 'one staged\nlocal\n');
       await waitFor(() => tabs('gongjubao.threeWay').length === 1, 'three columns: the file differs from what is staged');
       await waitFor(() => extension.threeWay.texts[1] === 'one staged\n', 'Staged (the control)');
       stageText('one staged\nmore\n');

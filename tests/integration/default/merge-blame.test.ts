@@ -408,7 +408,7 @@ describe('IT-BLM-030 — a side-by-side column at any revision spelling, and a p
       });
     } finally {
       executor.run = run;
-      delete (sideBySide as { receive?: unknown }).receive;
+      sideBySide.receive = receive;
     }
     // The control: 168bf6ab blamed both columns on every redraw, the unchanged revision's included.
     assert.deepEqual(redraw.map((args) => args.includes('--contents') ? 'working' : 'revision'), ['working']);

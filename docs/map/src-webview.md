@@ -58,14 +58,14 @@ Requirements: REQ-DIF-059, REQ-DIF-112
 
 The Changes view as a webview (REQ-CMT-090…092; REQ-CMT-096: no box, + and − stage, a partly staged file on a band in the modified colour, with a mark).
 
-Requirements: REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-096, REQ-CMT-102, REQ-CMT-103, REQ-CMT-104
+Requirements: REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-096, REQ-CMT-102, REQ-CMT-103, REQ-CMT-104, REQ-CMT-106, REQ-CMT-110, REQ-SHV-009, REQ-SHV-011
 
 ## cm-colours.ts
 
 Syntax colours in CodeMirror panes (REQ-DIF-058): one implementation for every page whose panes are CodeMirror views — the side-by-side comparison and the merge view.
 
 - `selectionTheme` — The selection in the theme's colours.
-- `class CodeMirrorColours { extension, attach, retheme, receive }`
+- `class CodeMirrorColours { extension, attach, restart, retheme, receive }`
 
 Requirements: REQ-DIF-058
 
@@ -130,15 +130,23 @@ The icons on the diff and merge views' buttons (REQ-DIF-073, REQ-CNF-042: every 
 - `setPressed(button: HTMLElement, pressed: boolean, name: string): void` — A toggle's state: `aria-pressed`.
 - `openMenu(anchor: HTMLElement | { x: number; y: number }, items: readonly (readonly [label: string, run: () => void, key?: string | undefined])[]): void` — A drop-down under `anchor`, or at a point (the merge view's … and Save menus, the diff's copy menu); Escape, a click elsewhere and the rest of REQ-CMD-032 close it, and it stays inside the window (REQ-CMD-033).
 - `menuKeys(menu: HTMLElement, done: () => void): void` — DESIGN §7.4, every drawn menu's keys: `menuStep` over its buttons, the focused one wholly in view, and Escape runs `done`.
+- `fitMenu(element: HTMLElement, at: { x: number; y: number }, above?: number): void` — Put a menu or popup that is in the page at a point, wholly inside the page (REQ-CMD-033); with `above`, the top of what it belongs to, it goes over that when it does not fit below.
 - `presentMenu(element: HTMLElement, at: { x: number; y: number }, dismiss: () => void = () => element.remove(), opener: HTMLElement | null = null): () => void` — Position an open menu wholly inside the page (REQ-CMD-033), and make it dismissible (REQ-CMD-032): `dismiss` runs on a dismissal (by default the menu is removed).
 
-Requirements: REQ-BLM-030, REQ-BRN-025, REQ-CMD-032, REQ-CMD-033, REQ-CMD-034, REQ-CMT-096, REQ-CMT-098, REQ-CNF-042, REQ-DIF-073, REQ-DIF-101, REQ-DIF-106, REQ-DIF-121, REQ-DIF-122, REQ-LOG-134, REQ-RWR-005
+Requirements: REQ-BLM-030, REQ-BRN-025, REQ-CMD-032, REQ-CMD-033, REQ-CMD-034, REQ-CMT-096, REQ-CMT-098, REQ-CMT-110, REQ-CNF-042, REQ-DIF-073, REQ-DIF-101, REQ-DIF-106, REQ-DIF-121, REQ-DIF-122, REQ-LOG-134, REQ-RWR-005, REQ-SHV-009
+
+## links.ts
+
+Ctrl+click (Cmd+click on macOS) on a web link in a compared file's text opens it, as in VS Code's editor; while the key is held over one, the pointer is a hand.
+
+- `openLinks(surface: HTMLElement, locate: Locate, open: (url: string) => void): void`
+- `openEditorLinks(view: EditorView, open: (url: string) => void): void` — `openLinks` for a CodeMirror column: the line is the document's, as a long one is drawn in part only.
 
 ## main.ts
 
 The graph webview (REQ-ARC-010, REQ-ARC-033, REQ-ARC-034, REQ-CMD-012).
 
-Requirements: REQ-A11Y-001, REQ-A11Y-003, REQ-A11Y-004, REQ-A11Y-010, REQ-A11Y-011, REQ-ARC-010, REQ-ARC-031, REQ-ARC-032, REQ-ARC-033, REQ-ARC-034, REQ-BLM-034, REQ-CMD-012, REQ-CMT-103, REQ-DIF-042, REQ-GIT-005, REQ-LOG-003, REQ-LOG-008, REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-023, REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-040, REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053, REQ-LOG-060, REQ-LOG-061, REQ-LOG-062, REQ-LOG-063, REQ-LOG-070, REQ-LOG-080, REQ-LOG-082, REQ-LOG-092, REQ-LOG-100, REQ-LOG-105, REQ-LOG-107, REQ-LOG-108, REQ-LOG-109, REQ-LOG-110, REQ-LOG-113, REQ-LOG-114, REQ-LOG-115, REQ-LOG-116, REQ-LOG-117, REQ-LOG-119, REQ-LOG-120, REQ-LOG-122, REQ-LOG-130, REQ-LOG-131, REQ-LOG-132, REQ-LOG-134, REQ-LOG-138, REQ-LOG-139, REQ-LOG-140, REQ-NTF-013, REQ-PERF-002, REQ-TW-005, REQ-TW-033, REQ-TW-034
+Requirements: REQ-A11Y-001, REQ-A11Y-003, REQ-A11Y-004, REQ-A11Y-010, REQ-A11Y-011, REQ-ARC-010, REQ-ARC-031, REQ-ARC-032, REQ-ARC-033, REQ-ARC-034, REQ-BLM-034, REQ-CMD-012, REQ-CMT-103, REQ-DIF-042, REQ-GIT-005, REQ-LOG-003, REQ-LOG-004, REQ-LOG-008, REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-023, REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-040, REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053, REQ-LOG-060, REQ-LOG-061, REQ-LOG-062, REQ-LOG-063, REQ-LOG-070, REQ-LOG-080, REQ-LOG-082, REQ-LOG-092, REQ-LOG-100, REQ-LOG-105, REQ-LOG-107, REQ-LOG-108, REQ-LOG-109, REQ-LOG-110, REQ-LOG-113, REQ-LOG-114, REQ-LOG-115, REQ-LOG-116, REQ-LOG-117, REQ-LOG-119, REQ-LOG-120, REQ-LOG-122, REQ-LOG-130, REQ-LOG-131, REQ-LOG-132, REQ-LOG-134, REQ-LOG-138, REQ-LOG-139, REQ-LOG-140, REQ-NTF-013, REQ-PERF-002, REQ-TW-005, REQ-TW-033, REQ-TW-034
 
 ## mark-shapes.ts
 
@@ -194,6 +202,14 @@ REQ-CMT-084: the message view's page (`src/commit/message-view.ts`), its own bun
 
 Requirements: REQ-CMT-084, REQ-RWR-005
 
+## page-focus.ts
+
+Tell the host when this page has the keyboard focus, for the view's keys (REQ-CMD-031); now, and at each change.
+
+- `reportFocus(post: (message: PageFocus) => void): void` — Tell the host when this page has the keyboard focus, for the view's keys (REQ-CMD-031); now, and at each change.
+
+Requirements: REQ-CMD-031
+
 ## review-result.ts
 
 Review mode's page, the dry run and its Apply: drawn from `DryRunView`, text only, through the page's `element` (every string `textContent`, an invisible character's escape in its own span), each path and command word in its own left-to-rig
@@ -209,8 +225,9 @@ Requirements: REQ-CMT-095, REQ-RVW-022, REQ-RVW-023, REQ-RVW-024
 
 ## select-all.ts
 
-Whether a key event is `key` as CodeMirror names it (`Ctrl-Shift-Home`).
+Whether an element is a field that a person types text in.
 
+- `isTextField(element: EventTarget | null): element is HTMLInputElement | HTMLTextAreaElement` — Whether an element is a field that a person types text in.
 - `isKey(event: KeyboardEvent, key: string): boolean` — Whether a key event is `key` as CodeMirror names it (`Ctrl-Shift-Home`).
 - `setSelectAllKeys(keys: readonly string[]): void`
 - `keepSelectAllInFields(column?: () => boolean): void` — Ctrl+A in a page's text field selects the field here and goes no further, so VS Code does not run Select All too.
@@ -247,7 +264,7 @@ Requirements: REQ-DIF-071, REQ-DIF-100, REQ-DIF-105, REQ-DIF-108, REQ-DIF-123
 
 The side-by-side two-column comparison (REQ-DIF-070…075).
 
-Requirements: REQ-BLM-030, REQ-BLM-032, REQ-CMD-012, REQ-DIF-053, REQ-DIF-055, REQ-DIF-058, REQ-DIF-059, REQ-DIF-070, REQ-DIF-073, REQ-DIF-102, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117, REQ-DIF-118, REQ-DIF-119, REQ-DIF-121, REQ-DIF-122, REQ-DIF-123
+Requirements: REQ-BLM-030, REQ-BLM-032, REQ-CMD-012, REQ-DIF-053, REQ-DIF-055, REQ-DIF-058, REQ-DIF-059, REQ-DIF-070, REQ-DIF-073, REQ-DIF-102, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117, REQ-DIF-118, REQ-DIF-119, REQ-DIF-121, REQ-DIF-122, REQ-DIF-123, REQ-DIF-127
 
 ## switch-page.ts
 
@@ -318,6 +335,6 @@ Requirements: REQ-BRN-064, REQ-BRN-069, REQ-RVW-022
 
 REQ-DIF-118, REQ-DIF-119: the write controls of the diff and merge pages, off while the view's own write runs or while another GongJuBao git command runs in its repository.
 
-- `class WriteBusy { attach, off, why, blocked, press, pressFile, host, control, mark, markAll }`
+- `class WriteBusy { attach, off, writing, why, blocked, press, pressFile, host, control, mark, markAll }`
 
 Requirements: REQ-DIF-118, REQ-DIF-119, REQ-LOG-130

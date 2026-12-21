@@ -328,6 +328,8 @@ export interface Worktree {
   branch: string | null;
   head: string;
   locked: boolean;
+  /** Why it is locked, when its lock says so; `initializing` while git has not finished the checkout. */
+  lockReason?: string;
   /** Why git considers it prunable, when it does. */
   prunable: string | null;
 }
@@ -384,7 +386,11 @@ export function parseWorktrees(porcelain: string): Worktree[] {
     if (!current) continue;
     if (line.startsWith('HEAD ')) current.head = line.slice('HEAD '.length);
     else if (line.startsWith('branch refs/heads/')) current.branch = line.slice('branch refs/heads/'.length);
-    else if (line === 'locked' || line.startsWith('locked ')) current.locked = true;
+    else if (line === 'locked') current.locked = true;
+    else if (line.startsWith('locked ')) {
+      current.locked = true;
+      current.lockReason = line.slice('locked '.length).trim();
+    }
     else if (line.startsWith('prunable')) current.prunable = line.slice('prunable'.length).trim() || 'prunable';
   }
   flush();
@@ -542,7 +548,8 @@ export function worktreeRemovalProblem(worktree: Worktree, currentRoot: string):
     return message('This is the worktree this window has open. Close it, or open another'
       + ' folder, and then delete it.');
   }
-  if (worktree.locked) {
+  // Git, or a fill of its submodules, holds one with this reason until it is done. One that stays held was never finished.
+  if (worktree.locked && worktree.lockReason !== 'initializing') {
     return message('{0} is locked. Unlock it first if you are sure it is no longer in use.',
       worktree.path);
   }

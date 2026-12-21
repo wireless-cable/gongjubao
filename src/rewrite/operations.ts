@@ -468,7 +468,7 @@ export class RewriteOperations {
   private async putBackAsides(target: Repository, shas: readonly string[]): Promise<void> {
     const pending = this.setAside;
     for (const sha of shas) {
-      this.setAside = { root: target.root, sha, operation: 'Modify Commit' };
+      this.setAside = { root: target.root, sha, operation: 'Modify Commit', ended: true };
       await this.putBack();
     }
     this.setAside = pending;

@@ -1,8 +1,8 @@
 ## Stash and patches
 
-**Requirements:** REQ-SHV-001, REQ-SHV-002, REQ-SHV-003, REQ-SHV-004, REQ-SHV-005, REQ-SHV-006, REQ-SHV-007, REQ-SHV-020, REQ-SHV-021, REQ-SHV-022, REQ-SHV-023, REQ-CMT-083
+**Requirements:** REQ-SHV-001, REQ-SHV-002, REQ-SHV-003, REQ-SHV-004, REQ-SHV-005, REQ-SHV-006, REQ-SHV-007, REQ-SHV-008, REQ-SHV-009, REQ-SHV-010, REQ-SHV-011, REQ-SHV-020, REQ-SHV-021, REQ-SHV-022, REQ-SHV-023, REQ-CMT-083
 
-**Tests:** IT-SHV-001, IT-SHV-002, IT-SHV-004, IT-SHV-025, IT-SHV-007, IT-SHV-023, IT-SHV-021, UT-SHV-001, UT-SHV-002, UT-SHV-003, UT-SHV-004, UT-SHV-005, UT-SHV-006, UT-SHV-007, UT-SHV-020, UT-SHV-021, UT-SHV-022, UT-SHV-023, IT-SHV-027, IT-SHV-005, UT-CMT-083, IT-CMT-083
+**Tests:** IT-SHV-001, IT-SHV-002, IT-SHV-004, IT-SHV-025, IT-SHV-026, IT-SHV-007, IT-SHV-023, IT-SHV-021, UT-SHV-001, UT-SHV-002, UT-SHV-003, UT-SHV-004, UT-SHV-005, UT-SHV-006, UT-SHV-007, UT-SHV-009, IT-SHV-009, E2E-SHV-009, IT-SHV-010, UT-SHV-011, IT-SHV-011, IT-SHV-012, UT-SHV-020, UT-SHV-021, UT-SHV-022, UT-SHV-023, IT-SHV-027, IT-SHV-005, UT-CMT-083, IT-CMT-083
 
 Stashes are Git's own; the reference implementation's shelf (an IDE-private store) is deliberately not reproduced. The one thing a shelf adds, setting aside a subset of changes, is covered by patch files that `git apply` understands. Everything here is driven from the Command Palette and runs as a chain of quick picks and input boxes, not a single dialog. Commands need a repository; with several open, the one named by the caller is used, otherwise you are asked to pick (never silently the first).
 
@@ -12,7 +12,7 @@ Stashes are Git's own; the reference implementation's shelf (an IDE-private stor
 |---|---|
 | **Stash Changes…** | Asks for a message (placeholder shows the auto message), then a multi-select pick (checkboxes) of two options, **Keep index** and **Include untracked files**, both off to begin with. It runs `git stash push [--keep-index] [--include-untracked] [-m message]`; with both off that is a plain `git stash push`. Escape at either step cancels (confirming the pick with nothing ticked does not). Also in the Explorer right-click Git submenu. |
 | **Stash…** (a Changes row: the inline icon on an unstaged file, folder or section row (REQ-CMT-081), and the context menu of any row but a conflicted one) | REQ-CMT-083: stashes that row's files, one stash per repository: a file row the file, a folder row the changes under it, a section row its files. Asks for a message (*Stash message (leave empty for the default)*; empty takes the auto message, `<branch>: stashed at YYYY-MM-DD HH:MM` in local time, which the placeholder shows; Escape cancels) and runs `git stash push [--include-untracked] -m <message> --:(literal)<path>…`; `--include-untracked` is added when the row holds an untracked file, which git would otherwise refuse, and each path is `:(literal)` because `stash push` runs without literal pathspecs (below), so `star*.txt` is that file only. Says *Stashed README.md as stash@{0}.* or *Stashed 3 files from src as stash@{0}.* |
-| **Stash All…** (the Changes title bar; also the Command Palette) | REQ-CMT-083: stashes every repository with changes. Asks for a message, then **Tracked files only** or **Include untracked files** (`--include-untracked`, named in the pick), and runs `git stash push [--include-untracked] -m <message>` in each (tracked only skips a repository whose changes are all untracked). Says *Stashed the changes of 2 repositories, each as stash@{0}: app, lib.*, with one repository *Stashed the changes of app as stash@{0}.*, or *There are no changes to stash.* |
+| **Stash All…** (the Changes title bar; also the Command Palette) | REQ-CMT-083: stashes every repository with changes. Asks for a message, then **Tracked files only** or **Include untracked files** (`--include-untracked`, named in the pick), and runs `git stash push [--include-untracked] -m <message>` in each (tracked only skips a repository whose changes are all untracked). Says *Stashed the changes of 2 repositories, each as stash@{0}: app, lib.*, with one repository *Stashed the changes of app as stash@{0}.*, or *There are no changes to stash.* While the file filter or Filter by Conflicted File is on, the command has the name **Stash All (Filtered)…** (`gongjubao.stashAllFiltered`), also in its question. It stashes the shown files as a row's **Stash…** does (REQ-CMT-106). |
 | **Stash Silently** | No prompt. Message is generated: `<branch>: stashed at YYYY-MM-DD HH:MM` (UTC), or `Stashed at …` on a detached HEAD. Plain `git stash push -m …`: untracked files stay where they are. |
 
 - Untracked files are stashed only when **Include untracked files** is ticked, as `git stash` itself does; they then leave the working tree and come back on pop. (Until 2026-10-08 every stash included them, and under the literal pathspecs below they were stashed but also left on disk, so the pop failed with "could not restore untracked files from stash".)
@@ -51,7 +51,7 @@ Apply and Pop then ask "Working tree only" or "Reinstate index" (`--index`). Not
 **Safety**
 - Drop is a modal in the words the action is labelled with (the reference implementation says Remove): "Drop Stash <commit>?" (by its commit: the position it was picked at is somebody else's once anything else stashes), the detail `"<subject>". Its changes are kept nowhere else.`, button **Drop Stash**; the same question as Drop Stash on a message that kept an entry. Clear is a modal in the same shape: "Clear All Stashes?", the detail "<count> stashes. This cannot be undone." ("1 stash" for one), button **Clear All Stashes**; declined, nothing is cleared. A failed drop says "Could not drop the stash <commit>: …".
 - Drop, Pop and Branch act on the picked stash's position as it is when they run, found again by its commit, so a stash made after the list was shown is never dropped or popped in its place; if the picked stash is gone, nothing is done and that is said. Clear does nothing, and says so, if the list changed after the count was shown.
-- If an apply or pop conflicts, git leaves the stash in the list; the extension checks it is still there and shows a warning that the stash was kept. If it is gone, the warning is the generic "Could not apply ...".
+- If an apply or pop conflicts, git leaves the stash in the list; the extension checks it is still there and shows a warning that the stash was kept. If git refuses the apply or pop, no conflict is claimed: the warning is "Could not apply the stash <commit>: <git's reason>. The stash was kept.", and for local changes in the way git's reason names the files. If only untracked files of the stash are in the way, the warning is the one Smart Pull gives ("Restored your changes, except the untracked files …"), with **Show Stash** and **Drop Stash**. If the stash is gone, the warning is the generic "Could not apply ...".
 
 **Show Diff** compares the stash with the commit it was taken on (`git diff stash@{n}^ stash@{n}`); **Compare with Local** compares the stash with the working tree (`git diff stash@{n}`). Both go through `stashDiffArgs`. Until (decision 10) one *View* entry did one of the two, chosen by the setting `gongjubao.stash.diffBase`. (Until 2026-10-08 `local` ran `git stash show --patch`, which is the parent diff again.)
 
@@ -64,12 +64,43 @@ flowchart TD
   E -->|"Apply or Pop"| F["Working tree only or Reinstate index"]
   F --> G["git stash apply or pop"]
   G -->|"conflict"| H{"Stash still in list?"}
+  G -->|"refused"| M["Warning: git's reason, stash kept"]
   H -->|"yes"| I["Warning: stash kept"]
   H -->|"no"| J["Warning: could not apply"]
   E -->|"Branch"| K["Name, git stash branch"]
   E -->|"Show Diff or Compare with Local"| L["Diff document"]
   E -->|"Drop or Clear"| M["Modal confirm, then git stash drop or clear"]
 ```
+
+### The Stashes tab
+
+The Changes view has two tabs, **Changes** and **Stashes**, each with its count (REQ-SHV-009). Left, Right, Home and End go from tab to tab, and Down goes to the rows. The title bar icons and the keys follow the open tab: on Stashes, **Stash All** (**Stash All (Filtered)** while a filter is on) and **Refresh**, and no file filter. A command without a row acts on the selection of the open tab only. A conflict from an apply opens the Changes tab.
+
+Each stash shows its message, its branch and its age, the newest first. With more than one repository open, each repository with stashes is a root in its colour. A click or Enter on a stash opens it to its files. The mark *staged* shows a file that the index of the stash had changed, and *unversioned* a file that git did not track. The view runs `git stash list` again only when the stash log changed, and reads the files of a stash only when you open it. When git cannot read them, the row *Could not read the files of the stash* says why. Open the stash again to try again.
+
+| On | Action | Effect |
+|---|---|---|
+| A stash | **Apply Stash**, **Pop Stash**, **Drop Stash…** (icons and menu) | As in **Unstash Changes**. The question about the index shows only when the stash has staged files |
+| A stash | **New Branch from Stash…**, **Show Diff**, **Compare with Local**, **Copy Revision Number**, **Clear All Stashes…** (menu) | As in **Unstash Changes**; Copy Revision Number copies the commit of the stash |
+| A file | Click, Enter, **Compare with Local** | The stashed version, read-only, at the left; the local file, editable, at the right (REQ-SHV-010). A missing side is empty |
+| A file | **Show Diff** (Ctrl+D, Cmd+D on macOS; on a stash, its **Show Diff**) | What the stash did to the file |
+| A file | **Show Stashed Version** | The stashed file, read-only |
+| Selected files | **Apply Selected Files**, **Apply File** for one (the bar, the icon, the menu) | See below |
+
+**Apply Selected Files** (REQ-SHV-011) merges the selected files of one stash into your files and leaves the stash in the list. It works as follows:
+
+1. It makes a temporary stash commit that holds only the selected files. No ref points to it.
+2. It puts the selected files, as they are on disk, in a temporary index.
+3. It runs `git stash apply` with that index and without recorded resolutions (`rerere`). Git merges the files and cannot change a file that the temporary index does not hold.
+4. After a conflict, it copies the conflict entries to your index, so the file is in the Conflicts section. A file that the stash adds is added to your index, as `git stash apply` does. The index entries of other files do not change. A changed file that git was told not to look at (`skip-worktree`, `assume-unchanged`) loses that mark, so the change shows.
+
+**Safety**
+- A local change in a selected file is the *ours* side of the merge. An unversioned local file is too, so it conflicts and is not replaced.
+- When a selected file has staged and unstaged changes, or is staged as deleted and still on disk, a question comes first, because a conflict takes the place of the staged version in the index.
+- The apply does not start, and a message names the path, when a selected file has an unresolved conflict, is a submodule, or has a folder, a file or a link in its way.
+- A file marked **Always Take Incoming** conflicts as any other file: the mark is for an update, pull, merge or rebase only.
+- When git stops or fails after it changed files, the message names these files. When git cannot write your index, the message says so.
+- When a file cannot hold both versions, git writes the stashed version to `<file>~Stashed changes`. An ignored file with that name is overwritten.
 
 ### Create patch
 

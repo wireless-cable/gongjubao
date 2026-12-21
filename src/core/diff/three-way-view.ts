@@ -103,6 +103,17 @@ export function nextStop(stops: readonly number[], line: number, direction: 1 | 
 }
 
 /**
+ * The index of the change a step goes to, or `null` past the last or first: from change `at` when the last step went
+ * there and the caret has not moved since, else from the caret's line. Two presses never stop at one change, also when
+ * its line is past the column's last, where the caret cannot stand.
+ */
+export function nextChange(stops: readonly number[], line: number, at: number | undefined, direction: 1 | -1): number | null {
+  if (at !== undefined) return stops[at + direction] === undefined ? null : at + direction;
+  const stop = nextStop(stops, line, direction);
+  return stop === null ? null : stops.indexOf(stop);
+}
+
+/**
  * Scroll the others to match one pane (REQ-DIF-053): `line` is the pane's sync point (the line
  * at the middle of its view, fractional), and the answer is that point in all three panes.
  * Mapped through the middle pane, as the side-by-side view chains left → middle → right.

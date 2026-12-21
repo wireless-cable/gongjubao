@@ -40,6 +40,7 @@ import type { DiffProvider } from '../diff/content';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { safeWindow } from '../notify/messages';
 import { pageFile } from '../page-files';
+import { onPageMessage } from '../views/page-focus';
 
 /** What the view is currently showing. */
 type Subject =
@@ -485,7 +486,7 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
       localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'out')],
     };
     view.webview.html = this.html(view.webview);
-    view.webview.onDidReceiveMessage((raw: unknown) => {
+    onPageMessage(view, (raw: unknown) => {
       // REQ-ARC-031: a webview restored from an older build can post messages this one never
       // wrote, and this view's actions write to the working tree. Checked against the
       // declared set, never interpolated.
@@ -781,8 +782,8 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
   /**
    * A path this window can show history for, whether or not it exists (REQ-HIS-025).
    *
-   * Handles this extension's own revision URIs as well as files: browsing a repository at a
-   * revision and then asking for a file's history is the same case, and
+   * Handles this extension's own revision URIs as well as files: asking for the history of a file
+   * opened at a revision is the same case, and
    * `RevisionFileSystem.uriFor` puts the repository in the authority and the path after the
    * revision.
    */

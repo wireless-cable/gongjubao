@@ -32,7 +32,7 @@ import { ensureOffscreen } from './offscreen.mjs';
 ensureOffscreen();
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const LABELS = ['default', 'multiRoot', 'nestedRepos', 'parentFolder', 'containing', 'browsedRevision', 'untrusted'];
+const LABELS = ['default', 'multiRoot', 'nestedRepos', 'parentFolder', 'containing', 'untrusted'];
 
 const failed = [];
 for (const label of LABELS) {

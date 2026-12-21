@@ -193,6 +193,17 @@ Stashes A and B; A is picked from Show Stash's list at `stash@{1}`; while the ac
 
 Drop confirmation reads `Drop Stash stash@{0}?` with the detail `"my work". Its changes are kept nowhere else.`; the Drop button is `Drop Stash`; Clear asks `Clear All Stashes?` with the detail `1 stash. This cannot be undone.` or `3 stashes. This cannot be undone.` and the button `Clear All Stashes` (B1 and its nit on 3a70171a: the reference implementation's Remove before, then a sentence prompt with a bare count). All are messages, so a translation reaches the modal.
 
+<a id="it-shv-026"></a>
+## IT-SHV-026 — an apply or a pop that git stops says why, and that the stash was kept
+
+**Where:** `tests/integration/default/stash-fixes.test.ts:528` · **Covers:** REQ-SHV-006
+
+Real VS Code, through **Show Git Stash**, once with Apply and once with Pop. The stash changes f.txt and holds an untracked n.txt. In each case the stash must still be in the list.
+
+- A local change in f.txt: git refuses, the change stays, and the one warning names f.txt and does not say that there is a conflict.
+- A later commit changes f.txt: git leaves it unmerged (the control), and the warning says that the apply conflicted and the stash was kept.
+- An untracked n.txt exists: f.txt is back, n.txt stays as it was, and the warning says that only the untracked files were not restored.
+
 <a id="ut-shv-006"></a>
 ## UT-SHV-006 — a conflicting pop keeps the stash, and says so
 
@@ -206,6 +217,55 @@ The "kept" message contains the word kept and the stash ref. Control: the pop ar
 **Where:** `tools/stash-patch.test.mjs:206` · **Covers:** REQ-SHV-007
 
 No `stash.diffBase` setting is declared (decision 10: red on `main`, where it was). `parent` (Show Diff) builds `git diff stash@{0}^ stash@{0}`; `local` (Compare with Local) builds `git diff stash@{0}`. Since 2026-10-08 the diff uses these two for both bases (`stashShowArgs`, which `local` used to run, is gone), and [IT-SHV-007](#it-shv-007) checks the result against real git.
+
+<a id="ut-shv-009"></a>
+## UT-SHV-009 — the Stashes tab
+
+**Where:** `tools/stash-tab.test.mjs:18` · **Covers:** REQ-SHV-009
+
+The files of a stash from git's output, with status, *staged* and *unversioned*. The age in the largest whole unit. The name of a stash in a title. Only the two tabs are accepted from the page. In the manifest: the title bar icons, the keys and the menus of each tab; Stash All (Filtered) replaces Stash All in the title bar and the palette exactly while a filter is on (REQ-CMT-106).
+
+<a id="it-shv-009"></a>
+## IT-SHV-009 — the Stashes tab
+
+**Where:** `tests/integration/default/stash-tab.test.ts:90` · **Covers:** REQ-SHV-009
+
+The list with branch, age and count; one stash opened, with no other stash read; a stash dropped outside; the empty page, whose link names Stash All as filtered while a filter is on; two selections that stay apart. Apply, Pop and Drop act on the stash of the row. A refresh that changed no stash draws nothing. A stash that git cannot read says why, and is asked again only when it is opened again. Rollback on a row of this tab does nothing. Always Take Incoming marks nothing from this tab, with a stashed file or with no row, and a stashed file has no sign. Show Diff on a stash row. The title of the branch box. A conflict opens the Changes tab, a refusal does not.
+
+<a id="e2e-shv-009"></a>
+## E2E-SHV-009 — the Stashes tab
+
+**Where:** `tests/ui/stash-tab.test.js:61` · **Covers:** REQ-SHV-009, REQ-SHV-010, REQ-SHV-011
+
+In the real window: the tab by keyboard, the icons that follow it, a stash opened, a file compared, two files applied from the bar, the focused row in view when the bar appears, Ctrl+D on a stash, the two menus, Stash All (Filtered) on both tabs and in the palette, and the empty page. It takes screenshots in Dark, Light and High Contrast.
+
+<a id="it-shv-010"></a>
+## IT-SHV-010 — a click on a stashed file compares it with the local file
+
+**Where:** `tests/integration/default/stash-tab.test.ts:301` · **Covers:** REQ-SHV-010
+
+The left side has the stashed text and the right side is the file on disk, which is edited and saved. An unversioned, a deleted, a missing and a renamed file each have the right sides.
+
+<a id="ut-shv-011"></a>
+## UT-SHV-011 — Apply Selected Files
+
+**Where:** `tools/stash-tab.test.mjs:99` · **Covers:** REQ-SHV-011
+
+A renamed file is both its paths. Only the paths asked for are taken from a tree. The index gets the conflicts and the added files, and no merged change; a file that git was told not to look at loses the mark. In high contrast a selected row and the open tab have a line. The menu has Apply File for one file and Apply Selected Files for more.
+
+<a id="it-shv-011"></a>
+## IT-SHV-011 — Apply Selected Files
+
+**Where:** `tests/integration/default/stash-tab.test.ts:349` · **Covers:** REQ-SHV-011
+
+On real repositories: only the selected files change, and the index and the stash are as before; a local change is merged; deleted, renamed and unversioned files; a conflict with its three stages; an unversioned local file that conflicts; the question for a partly staged file and for one staged as deleted; the refusals; files of two stashes; a conflict with a recorded resolution; `skip-worktree` and `assume-unchanged`; a conflict in a file marked Always Take Incoming, which stays a conflict; git stopped or failed after the merge; an index that git did not write; a split index.
+
+<a id="it-shv-012"></a>
+## IT-SHV-012 — the Stashes tab with more than one repository
+
+**Where:** `tests/integration/multi-root/stash-tab.test.ts:20` · **Covers:** REQ-SHV-009
+
+Two of three repositories have a stash: each is a root in its own colour, and the third is not there. A file applied from the second repository changes that repository only.
 
 <a id="ut-shv-020"></a>
 ## UT-SHV-020 — creating a patch
@@ -265,7 +325,6 @@ The plan separates appliable from failing files; the failure report contains the
 | IT-SHV-003 | REQ-SHV-003 | The Show Git Stash view listing message, branch, date and offering the five operations with a diff preview |
 | IT-SHV-005 | REQ-SHV-005 | Drop confirmation naming stash and message |
 | IT-SHV-006 | REQ-SHV-005 | Clear confirmation stating it cannot be undone |
-| IT-SHV-026 | REQ-SHV-006 | Conflicting pop through the command, leaving the entry in `git stash list` and showing the kept notice |
 | IT-SHV-020 (selection) | REQ-SHV-020 | Create Patch from a Changes-view selection through the command (file, clipboard and commit sources exist) |
 
 <a id="ut-cmt-083"></a>

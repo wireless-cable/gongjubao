@@ -45,6 +45,50 @@ describe('IT-LOG-101 — indexing into a storage directory that does not exist',
     assert.equal(existsSync(directory), true,
       'the index build did not create the storage directory it writes into');
   });
+
+  it('discards the index while a build finishes, and the next build writes it again', async () => {
+    const extension = await api();
+    const repository = extension.repositories.all[0]!;
+    await reset();
+    await extension.index.discard(repository);
+    const directory = extension.index.directory.fsPath;
+
+    // The discard starts at the last step of a build: the file is whole, its header not yet remembered as complete.
+    const { headers } = extension.index as unknown as { headers: Map<string, { complete: boolean }> };
+    let discarding: Promise<void> | undefined;
+    headers.set = function (root, header) {
+      if (header.complete && !discarding) discarding = extension.index.discard(repository);
+      return Map.prototype.set.call(this, root, header) as typeof headers;
+    };
+    try {
+      await extension.index.build(repository);
+      await waitFor(() => discarding !== undefined, 'a build to finish');
+    } finally {
+      Reflect.deleteProperty(headers, 'set');
+    }
+    await discarding;
+    rmSync(directory, { recursive: true, force: true });
+
+    await extension.index.build(repository);
+    await waitFor(() => extension.index.isBuilt(repository), 'the index to be written');
+    assert.equal(existsSync(directory), true,
+      'the index build did not create the storage directory it writes into');
+  });
+
+  it('does not count an index whose file is gone as built, and builds it again', async () => {
+    const extension = await api();
+    const repository = extension.repositories.all[0]!;
+    await reset();
+    await extension.index.build(repository);
+    await waitFor(() => extension.index.isBuilt(repository), 'the control: the index is built');
+    const file = join(extension.index.directory.fsPath, `${Buffer.from(repository.root).toString('base64url')}.index`);
+    rmSync(file);
+    assert.equal(await extension.index.isBuilt(repository), false, 'an index with no file counts as built');
+
+    await extension.index.build(repository);
+    await waitFor(() => extension.index.isBuilt(repository), 'the index to be written again');
+    assert.equal(existsSync(file), true, 'the file was not written again');
+  });
 });
 
 /**

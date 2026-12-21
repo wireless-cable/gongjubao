@@ -67,7 +67,7 @@ The ESLint rule behind `npm run check:lint`, run through ESLint's own API on vir
 <a id="ut-arc-023"></a>
 ## UT-ARC-023 — the executor collects output
 
-**Where:** `tools/git-core.test.mjs:1266`, `tools/git-core.test.mjs:1432` · **Covers:** REQ-ARC-023 (the block's `@covers`, with REQ-ARC-023's own Tests line). Until 2026-10-08 the block was titled UT-GIT-021 and shared that ID with the NUL-splitting block, which stays [UT-GIT-021](repositories.md#ut-git-021)
+**Where:** `tools/git-core.test.mjs:1271`, `tools/git-core.test.mjs:1437` · **Covers:** REQ-ARC-023 (the block's `@covers`, with REQ-ARC-023's own Tests line). Until 2026-10-08 the block was titled UT-GIT-021 and shared that ID with the NUL-splitting block, which stays [UT-GIT-021](repositories.md#ut-git-021)
 
 The four collecting helpers of `GitExecutor` (`text`, `records`, `configValue`, `remoteNames`), run against a fake child process that emits given stdout and stderr chunks and then closes with a chosen exit code. `text` joins stdout chunks in order without losing a boundary and returns the empty string when there was none. It deliberately does **not** throw on a non-zero exit (a failed probe is an answer, which every caller now relies on) and it reports stdout even when git also wrote to stderr. `records` rejoins NUL-delimited records split across chunks, keeps a final record that arrived without its terminator, and returns the exit code beside the records, so a command that matched nothing (exit 0) and one that failed (exit 128) are told apart. `configValue` reads a set key, reads an unset key (exit 1, empty output) as `null` rather than the empty string, and asks git for `config --get <key>`, not the whole config. `remoteNames` returns git's own order, `[]` for no remotes, and does not invent a remote from trailing whitespace. A second block: a promise returned from `onStdout` pauses the stream until it settles and resumes it after; a run whose process exits while the last chunk is still being consumed resolves only once that promise has settled; and any other return value — `(chunk) => (out += chunk)` — never pauses. Since then three more cases: a chunk that still arrives while one is pending — Node can emit one already decoded after `pause` — is queued and delivered in order, never concurrently; a consumer whose promise rejects has git killed and the run rejects with its error; and a cancel while paused on a promise that never settles still finishes the run. And with M3: a parkable run leaves the foreground count while it is parked, so a background run waiting behind it starts then and not before.
 
@@ -88,7 +88,7 @@ A spec-level assertion, not an AST rule: it parses `REQUIREMENTS.md` and require
 <a id="ut-arc-025"></a>
 ## UT-ARC-025 — every invocation is observed, and nothing an observer does breaks it
 
-**Where:** `tools/git-core.test.mjs:1551` · **Covers:** REQ-ARC-025 (REQ-ARC-025's Tests line; the block's `@covers` is REQ-TW-010 and REQ-ARC-025). Until 2026-10-08 the block was titled UT-GIT-024, which it shared with the per-repository queue block (now the only [UT-GIT-024](repositories.md#ut-git-024)), and it was listed under no requirement
+**Where:** `tools/git-core.test.mjs:1556` · **Covers:** REQ-ARC-025 (REQ-ARC-025's Tests line; the block's `@covers` is REQ-TW-010 and REQ-ARC-025). Until 2026-10-08 the block was titled UT-GIT-024, which it shared with the per-repository queue block (now the only [UT-GIT-024](repositories.md#ut-git-024)), and it was listed under no requirement
 
 The observer surface of the executor, which is the Git console's hook, and the failure modes of the process it watches. Every run is reported to each registered observer with its working directory, redacted argv (the secret in a push URL appears as `***`) and exit code. A disposed observer stops receiving events while the others keep receiving them, and an observer that throws neither breaks the command nor stops the other observers. When git cannot be spawned at all, `run` rejects, both when `spawn` throws synchronously and when the child emits `error`. Cancelling through an `AbortSignal` signals the whole process group (a negative pid, so a helper such as `git-remote-https` that holds the stdout pipe is stopped too) and does not also kill the child; on Windows, which has no process group, it kills the child instead, and the test asserts whichever branch the platform takes. When the group cannot be signalled, it falls back to killing the child.
 
@@ -198,7 +198,7 @@ The third and fourth blocks (X3 from the requirements review) cover two more che
 <a id="ut-tst-001"></a>
 ## UT-TST-001 — the tier-1 rules reject what they exist to reject
 
-**Where:** `tools/runners.test.mjs:286` · **Covers:** REQ-TST-001
+**Where:** `tools/runners.test.mjs:284` · **Covers:** REQ-TST-001
 
 Fixture test files are placed in a temp directory and run through the tier rules of `tools/tiers.mjs`. The rules reject a test that imports `vscode` (however spelled), one that spawns git (under either module name), and one that writes to the filesystem without a temp directory; they allow a write rooted in one. A test file belonging to no tier is reported, and the tier-1 rules still apply to it. Finally the real suite must produce no complaint: `npm run check:tiers` (`tools/check-tiers.mjs`) runs these rules over every test file and fails on any, before `npm test` in `npm run check`, and this test asserts that wiring rather than parsing the suite again under vitest's timeout.
 
@@ -264,7 +264,7 @@ The orphan block's third case pins the two holes the parser-based scan closed: a
 
 ## UT-TST-014 — the vscode-mock gate can fail
 
-**Where:** `tools/runners.test.mjs:515` · **Covers:** REQ-TST-014
+**Where:** `tools/runners.test.mjs:513` · **Covers:** REQ-TST-014
 
 The gate that forbids a `vscode` mock finds one in each of three spellings and nested anywhere in the tree, leaves an unrelated `__mocks__` directory and a file merely named `vscode.ts` alone, and passes this repository (the positive control).
 
@@ -273,35 +273,35 @@ The gate that forbids a `vscode` mock finds one in each of three spellings and n
 
 **Where:** `tools/runners.test.mjs:57`, `:337`, `:476` (three blocks with this ID) · **Covers:** REQ-TST-020 (REQUIREMENTS.md also names `CI-TST-020` on REQ-TST-020 and REQ-PKG-003; no block carries that ID)
 
-Three things. The runner declares every labelled configuration (`:39`): `.vscode-test.mjs` is imported, with every workspace builder of `tools/test-workspaces.mjs` replaced by a spy that must not be called (the import used to rebuild `tests/workspaces/scratch` under a running tier 2), and must declare twenty-two configurations (the six the specification names plus sixteen the work needed; relspeed added `sha256Reftable1/2`, `insiders1/2` and `minimum1/2`, the latest `default1` and `default2`, the two halves of `default`), every label the specification names, a separate user-data directory for `untrusted`, the two halves of `default` holding each of its files exactly once (their union is the `default` suite's file list, they share none, every `SECOND_HALF` name has a file) with their own workspace folders, user-data and extensions directories; every `SPLIT_LABELS` label (`default`, `insiders`, `minimum`, `sha256Reftable`) having `<label>1` and `<label>2` with the whole label's VS Code version and git defaults (`GIT_DEFAULT_HASH` sha256 for `sha256Reftable`'s) and `default`'s two file lists, no two halves of any label sharing a workspace folder, user-data or extensions directory, and `halfLabels` refusing a label that has none (relspeed); workspace fixtures for the multi-root and nested configurations, and the right VS Code version per label. Every configuration sets `failZero` (`:476`), so an empty suite fails in all sixteen, not only the one usually run. And the empty-suite check itself can fail (`:337`).
+Three things. The runner declares every labelled configuration (`:39`): `.vscode-test.mjs` is imported, with every workspace builder of `tools/test-workspaces.mjs` replaced by a spy that must not be called (the import used to rebuild `tests/workspaces/scratch` under a running tier 2), and must declare twenty-one configurations (the six the specification names plus fifteen the work needed; relspeed added `sha256Reftable1/2`, `insiders1/2` and `minimum1/2`, the latest `default1` and `default2`, the two halves of `default`), every label the specification names, a separate user-data directory for `untrusted`, the two halves of `default` holding each of its files exactly once (their union is the `default` suite's file list, they share none, every `SECOND_HALF` name has a file) with their own workspace folders, user-data and extensions directories; every `SPLIT_LABELS` label (`default`, `insiders`, `minimum`, `sha256Reftable`) having `<label>1` and `<label>2` with the whole label's VS Code version and git defaults (`GIT_DEFAULT_HASH` sha256 for `sha256Reftable`'s) and `default`'s two file lists, no two halves of any label sharing a workspace folder, user-data or extensions directory, and `halfLabels` refusing a label that has none (relspeed); workspace fixtures for the multi-root and nested configurations, and the right VS Code version per label. Every configuration sets `failZero` (`:476`), so an empty suite fails in all sixteen, not only the one usually run. And the empty-suite check itself can fail (`:337`).
 
 That check passes a configuration whose every suite has sources, and rejects: a suite with no sources (the exact failure it was written for), a label naming no suite of its own, a literal glob it cannot verify, a tree with no tier-2 sources, and a missing runner configuration. It passes this repository (the positive control).
 
 <a id="ut-tst-021"></a>
 ## UT-TST-021 — `--disable-extensions` and an isolated git everywhere
 
-**Where:** `tools/runners.test.mjs:160` · **Covers:** REQ-TST-021
+**Where:** `tools/runners.test.mjs:158` · **Covers:** REQ-TST-021
 
 Every imported configuration passes `--disable-extensions` and `--force-disable-user-env` (without it VS Code laid the developer's login-shell environment over the runner's: IT-TST-021 failed on the developer's `SSH_AUTH_SOCK`), and none requires a third-party extension because the extension is self-contained. Every configuration also gives the extension's git its own copy of `tests/fixtures/gitconfig` as `GIT_CONFIG_GLOBAL` (`.vscode-test/gitenv/<label>/gitconfig`, equal to the fixture), `GIT_CONFIG_NOSYSTEM=1`, `XDG_CONFIG_HOME` under the same folder, every maintenance scheduler answered by `true` and an empty `SSH_AUTH_SOCK`, empty `SSH_ASKPASS` and `GIT_ASKPASS` with `SSH_ASKPASS_REQUIRE=never` (isoconf, testiso, `tools/test-env.mjs`), takes no editor from the caller's shell, and the fixture sets nothing in `[pull]`, `[rebase]` or `[merge]`. `isolatedEnv` rewrites a copy a run changed back to the fixture. The behaviour it stands for: IT-SYN-011 without its old per-test `pull.rebase` / `rebase.autoStash` overrides failed 5 of 5 on a developer machine with no isolation and passes 5 of 5 with it.
 
 <a id="ut-tst-022"></a>
 ## UT-TST-022 — assert against git, not against ourselves (documentation half only)
 
-**Where:** `tools/runners.test.mjs:397` · **Covers:** REQ-TST-022 (its Tests line also names the mutation-testing check `CI-TST-022`, which no block carries)
+**Where:** `tools/runners.test.mjs:395` · **Covers:** REQ-TST-022 (its Tests line also names the mutation-testing check `CI-TST-022`, which no block carries)
 
 Only the documentation half exists: `DEVELOPING.md` states the rule with the reason (a test must verify the outcome by invoking git, and the example failure is code that "never ran git at all") and names the commands a tier-2 test should verify with (`rev-parse`, `status --porcelain=v2 -z`, `cat-file`, `for-each-ref`). The block's comment says it deliberately claims no coverage. The specification's acceptance (a deliberately broken implementation that updates its model without running git fails the suite, via mutation testing) is not what this checks.
 
 <a id="ut-tst-023"></a>
 ## UT-TST-023 — deterministic waiting
 
-**Where:** `tools/runners.test.mjs:238` · **Covers:** REQ-TST-023
+**Where:** `tools/runners.test.mjs:236` · **Covers:** REQ-TST-023
 
 The no-sleep rule rejects a fixed `setTimeout` sleep and a polling interval, allows yielding to the event loop, and the contributing guide documents the rule as forbidden. That the real suite is clean is the gate's job: `npm run check:tiers` runs the rule over every tier with no timeout and exits 1 on a sleep, before `npm test` in `npm run check`; the test asserts that wiring. Parsing the suite inside the test was CPU work whose wall time followed the machine's load, and it timed out three times.
 
 <a id="ut-tst-024"></a>
 ## UT-TST-024 — the known runner limitation is documented
 
-**Where:** `tools/runners.test.mjs:380` · **Covers:** REQ-TST-024
+**Where:** `tools/runners.test.mjs:378` · **Covers:** REQ-TST-024
 
 `DEVELOPING.md` must say CLI tests cannot run alongside another instance of the same VS Code channel, and must prescribe the workaround.
 
@@ -332,7 +332,7 @@ Tests `tools/coverage.mjs` against invented summaries. It splits the domain laye
 <a id="ut-tst-027"></a>
 ## UT-TST-027 — the tier-3 runner still forces workspace trust
 
-**Where:** `tools/runners.test.mjs:732` · **Covers:** REQ-TST-027
+**Where:** `tools/runners.test.mjs:730` · **Covers:** REQ-TST-027
 
 A canary. It reads the file where `vscode-extension-tester` builds its launch arguments, and asserts the file is the right one, that it still hardcodes `--disable-workspace-trust`, and that no caller option reaches that argument list. The day the runner stops forcing trust these fail, which is the signal to write the real REQ-ARC-041 test. It does not claim coverage of REQ-ARC-041. The driver lives in `tools/dev-env` (`npm run install:dev`), so on a checkout without it the block skips itself with that reason instead of failing; CI's tier-3 job runs this file after installing the driver, which UT-CI-008 asserts.
 
@@ -346,14 +346,14 @@ The tier-2 canary. It asserts the host is trusted anyway (`@vscode/test-electron
 <a id="ut-git-053"></a>
 ## UT-GIT-053 — no tier-2 assertion takes an object name to be SHA-1 only
 
-**Where:** `tools/runners.test.mjs:857` · **Covers:** REQ-GIT-053
+**Where:** `tools/runners.test.mjs:855` · **Covers:** REQ-GIT-053
 
 Reads every file of the tier-2 suite (`tests/integration/`) and fails on a line with the 40-digit pattern `[0-9a-f]{40}` that does not also take the 64-digit length (`{64}`, or `{24}` as an extension of 40). Added after `sha256Reftable` failed the 0.11.6 release on three such controls (an IT-SYN-022 case, IT-CNF-052's two kept-entry checks), whose stash entries had 64-digit names.
 
 <a id="ut-tst-030"></a>
 ## UT-TST-030 — the tier-3 gate can fail
 
-**Where:** `tools/runners.test.mjs:590`, `tools/runners.test.mjs:675` (the second block asserts the real flow table and baseline) · **Covers:** REQ-TST-030 (by `@covers`; REQ-TST-030's Tests line names `E2E-TST-030` and `UT-TST-030`)
+**Where:** `tools/runners.test.mjs:588`, `tools/runners.test.mjs:673` (the second block asserts the real flow table and baseline) · **Covers:** REQ-TST-030 (by `@covers`; REQ-TST-030's Tests line names `E2E-TST-030` and `UT-TST-030`)
 
 Two tests cover the runner's options: `uiCodeVersion` takes `--vscode <version>` (or `--vscode=<version>`) over the floor, and refuses a bare `--vscode`; `uiSuites` keeps every suite without `--suite`, picks the named ones by path from the root, file name or absolute path, returns the names that match nothing, refuses a bare `--suite`, and the runner calls it on `process.argv`. `uiWindowSteps` gives a window `setup-and-run` (this tree packaged) without `--vsix`, and with `--vsix <file>` `get-vscode`, `get-chromedriver`, `install-vsix` of that file and `run-tests` with the same suites and settings, `-c` in each; the runner reads `--vsix`, refuses a file that does not exist and prints the build's version from its `extension/package.json`. Before `--vsix` these three cases failed (no `uiWindowSteps`). A block added for tests `runWindows`: after a window that fails, the next ones still run, each gets a line, and only the failed one is named; a window ended by a signal or one that could not start counts as failed, with its reason. The rest tests `checkUiFlows`. A done surface whose suite was never written fails the build; a done surface with its suite passes; a surface not built yet is not asked for a suite; a baselined flow passes; a baseline entry whose suite now exists fails (the list only shrinks); a baseline entry naming an unlisted flow fails; a flow table naming a package the delivery record lacks fails. The second block checks the real table: all seven required flows are listed, each maps to a real package, at least one suite exists, and the real baseline has nothing to complain about. `uiWindowSteps` installs extra extensions (`extras`) after this one and before the suites, with or without `--vsix`, and the runner passes it the fixture grammar it packages from `tests/ui/fixtures/grammar-extension` (E2E-DIF-106).
 
@@ -371,7 +371,7 @@ The first tier-3 suite, driving the real rendered chrome through `vscode-extensi
 
 Parses `ci.yml` as YAML and asserts the tier-3 job's run steps contain `xvfb-run -a`, and so do the tier-2 job's, so the VS Code windows have a display on a headless Linux runner.
 
-The second block (relscreen): `offscreenPlan` wraps a Linux shell in `tools/offscreen.sh` unless it is already inside one (`GONGJUBAO_OFFSCREEN=1`) or on CI, so a desktop shell (`DISPLAY=:0`, `WAYLAND_DISPLAY`) is wrapped, and macOS runs as it is. And `runStep`, the release's step runner, stops a command that printed *Found existing install* and then nothing for the stall time (1 s in the test), while the same silence before VS Code started is not a stall (the control).
+The second block (relscreen): `offscreenPlan` wraps a Linux shell in `tools/offscreen.sh` unless it is already inside one (`GONGJUBAO_OFFSCREEN=1`) or on CI, so a desktop shell (`DISPLAY=:0`, `WAYLAND_DISPLAY`) is wrapped, and macOS runs as it is. And `runStep`, the release's step runner, stops a command that printed *Found existing install* and then nothing for the stall time (1 s in the test), while the same silence before VS Code started is not a stall (the control). A process that the step started in a process group of its own, as ChromeDriver starts VS Code, is stopped too and is gone when `runStep` returns. Red on the step runner that signalled only the step's group: the process was still running. A process that ignores SIGTERM, holds the step's output and prints after the first stop (so the stall guard stops the step two times) is killed after 10 s, and the step ends. Red on the runner that waited in `close`: the step did not end; red with the list of stopped processes made again at each stop: the same. `signalStarted` signals a PID only while its start time (`/proc/<pid>/stat` field 22) is the one recorded. Red without that check.
 
 <a id="ut-tst-040"></a>
 ## UT-TST-040 — fixtures are built, not committed
@@ -553,7 +553,7 @@ The manifest declares no `"*"` activation event, the `gates` job packages throug
 <a id="ut-pkg-003"></a>
 ## UT-PKG-003 — the engines floor is a version that is actually tested
 
-**Where:** `tools/runners.test.mjs:221` · **Covers:** REQ-PKG-003
+**Where:** `tools/runners.test.mjs:219` · **Covers:** REQ-PKG-003
 
 The `minimum` runner label's version equals the minimum implied by `engines.vscode`. And the type packages describe that floor: `@types/vscode` is `~` the engine's major.minor, and `@types/node`'s major is `engines.node`'s, so an API newer than the floor does not typecheck (with `@types/node` 26, `URLPattern`, a Node 24 global, typechecked against a Node 22 floor).
 
@@ -744,7 +744,7 @@ File history asks git for a bounded first page (500, plus one to tell "exactly 5
 <a id="ut-perf-014"></a>
 ## UT-PERF-014 — a background invocation waits for the foreground to finish
 
-**Where:** `tools/git-core.test.mjs:1750` · **Covers:** REQ-PERF-014
+**Where:** `tools/git-core.test.mjs:1755` · **Covers:** REQ-PERF-014
 
 Reported from the field: log indexing (eight full-history walks at once) starved foreground work such as Annotate. The executor now holds a `background` git invocation until no foreground invocation is running. The test uses a fake child process, because the question is the order of spawns, which a real git would turn into a stopwatch. Three cases: a background command does not start while a foreground one runs (checked across two event-loop turns, so a one-tick delay would be caught) and starts when it closes; with nothing in the foreground it starts at once; and a second foreground command is not queued behind the waiting background one.
 

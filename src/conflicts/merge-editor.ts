@@ -13,6 +13,7 @@ import { mergeTitle, MERGE_PANES, incomingSideOf, sideAt, sideActions, EXIT_WITH
 import { localise } from '../l10n';
 import { blameTextElement } from '../blame/toggle-text';
 import { findHistoryElement, receiveFindHistory } from '../diff/find-history';
+import { receiveOpenLink } from '../diff/open-link';
 import { message } from '../core/l10n/message';
 import { containedPath } from '../core/git/containment';
 import { containedOnDisk } from '../git/working-tree';
@@ -407,7 +408,7 @@ ${inlineScript(nonce, file('merge.js'))}`);
   private async handle(raw: unknown): Promise<void> {
     // REQ-ARC-031: a message is data from a page, not a call from a colleague.
     if (!isTypedMessage(raw)) return;
-    if (receiveFindHistory(raw)) return;
+    if (receiveFindHistory(raw) || receiveOpenLink(raw)) return;
     // REQ-BLM-031: a click on an annotation; only an object id runs anything.
     if (raw.type === 'showCommit') return showCommitFromPage((raw as { commit?: unknown }).commit);
     if (!this.repository) return;

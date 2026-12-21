@@ -333,7 +333,7 @@ Pure checks. The branch page and the create-pull-request page on each of the six
 
 **Where:** `tests/integration/multi-root/branch-on-remote.test.ts:20` · **Covers:** REQ-EDT-058
 
-Multi-root. `docs` gets a second remote `gh` at `git@github.com:o/r.git` (never contacted), a branch `topic214` tracking `gh/topic214`, that ref, and `refs/remotes/gh/HEAD` pointing at `gh/main`; `vscode.env.openExternal` and information messages are recorded. The `docs` row's context has no `:linkable` on `main` (its upstream is a path on disk) and has it once `topic214` is checked out. From that row Open Branch on Remote opens `https://github.com/o/r/tree/topic214` and Open or Create Pull Request `https://github.com/o/r/compare/main...topic214?expand=1`. A remote branch chip `gh/topic214` opens its branch. A branch with no upstream opens nothing and says it has none. On main (measured) all four fail: no `:linkable`, and the command does not exist.
+Multi-root. `docs` gets a second remote `gh` at `git@github.com:o/r.git` (never contacted), a branch `topic214` tracking `gh/topic214`, that ref, and `refs/remotes/gh/HEAD` pointing at `gh/main`; `vscode.open` and information messages are recorded. The `docs` row's context has no `:linkable` on `main` (its upstream is a path on disk) and has it once `topic214` is checked out. From that row Open Branch on Remote opens `https://github.com/o/r/tree/topic214` and Open or Create Pull Request `https://github.com/o/r/compare/main...topic214?expand=1`. A remote branch chip `gh/topic214` opens its branch. A branch with no upstream opens nothing and says it has none. On main (measured) all four fail: no `:linkable`, and the command does not exist.
 
 <a id="ut-edt-051"></a>
 ## UT-EDT-051 — only a web link may be opened externally

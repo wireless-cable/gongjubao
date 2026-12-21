@@ -14,7 +14,7 @@ The context keys menu visibility is driven by (REQ-CMD-003).
 - `DEFAULT_CONTEXT: ContextKeyValues`
 - `changedKeys(previous: ContextKeyValues, next: ContextKeyValues): Array<{ key: ContextKey; value: ContextKeyValues[ContextKey] }>` — Reduce a desired state to the keys that actually changed.
 
-Requirements: REQ-ARC-020, REQ-BLM-020, REQ-BLM-024, REQ-CMD-003, REQ-CMT-082, REQ-DIF-045, REQ-DIF-106, REQ-DIF-114, REQ-DIF-121, REQ-EDT-031, REQ-EDT-051, REQ-EDT-058, REQ-GIT-060, REQ-RWR-005
+Requirements: REQ-ARC-020, REQ-BLM-020, REQ-BLM-024, REQ-CMD-003, REQ-CMD-031, REQ-CMT-082, REQ-CMT-106, REQ-CNF-005, REQ-DIF-045, REQ-DIF-106, REQ-DIF-114, REQ-DIF-121, REQ-EDT-031, REQ-EDT-051, REQ-EDT-058, REQ-GIT-060, REQ-RWR-005, REQ-SHV-009
 
 ## git-owned-settings.ts
 
@@ -29,6 +29,16 @@ Requirements: REQ-SET-012
 A Markdown code span that survives its own content.
 
 - `codeSpan(given: string): string` — A Markdown code span that survives its own content.
+
+## page-focus.ts
+
+Which of the extension's view pages has the keyboard focus (REQ-CMD-031).
+
+- `interface PageFocus` — Which of the extension's view pages has the keyboard focus (REQ-CMD-031).
+- `isPageFocus(raw: unknown): raw is PageFocus` — Whether a message from a page is the one above, exactly.
+- `focusedAfter(current: string, view: string, focused: boolean, shown: boolean): string` — The view whose page has the focus after `view` said `focused`, '' for none.
+
+Requirements: REQ-CMD-031
 
 ## renamed-settings.ts
 

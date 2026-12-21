@@ -1,8 +1,9 @@
 import * as vscode from 'vscode';
+import { existsSync } from 'node:fs';
 import { readFile, readdir, readlink, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { stashMessage, findStash } from '../core/sync/update';
-import { stashListArgs, parseStashList, stashDropArgs, dropConfirmation, dropDetail, DROP_BUTTON, trackedStatusArgs, keptInTheWay, rebaseDirt, REBASE_STATUS_ARGS, SUBMODULE_RECURSE_ARGS } from '../core/stash/stash';
+import { stashListArgs, parseStashList, stashDropArgs, dropConfirmation, dropDetail, DROP_BUTTON, trackedStatusArgs, keptInTheWay, unmerged, rebaseDirt, REBASE_STATUS_ARGS, SUBMODULE_RECURSE_ARGS } from '../core/stash/stash';
 import { pushedProbeArgs, isProtected, type PublishedCheck } from '../core/commit/amend';
 import { read, folderScope } from '../settings';
 import { branchListArgs, parseBranchRefs, type BranchRef } from '../core/branches/popup';
@@ -11,12 +12,16 @@ import type { GitExecutor, ReviewOption, RunResult } from './executor';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { shellQuote, type ConflictSource } from '../core/conflicts/framing';
 import { conflictedEntries } from '../core/repository/status';
+import type { OperationKind } from '../core/repository/operation';
 import { safeWindow } from '../notify/messages';
 import { localise } from '../l10n';
 import { COMMENT_QUERY, commentMarkerFor } from '../core/commit/message';
 import { parseVersion } from '../core/git/pathspec';
 import { isWithin } from '../core/workspace/paths';
 import { onHeadArgs } from '../core/rewrite/guard';
+import { RECORD_ARGS, strandedAutostash } from '../core/sync/rebase-run';
+import { incomingMarksOf, markedInTheWay, sayTaken, takeIncoming } from './incoming';
+import type { Taken } from '../core/changes/incoming';
 
 /**
  * Git operations more than one surface needs, each of which was written more than once
@@ -175,10 +180,12 @@ export type KeptBecause = 'staging' | 'untracked' | 'both' | 'nothing';
 
 export interface PopResult extends RunResult {
   readonly kept?: KeptBecause;
+  /** REQ-SYN-043: the marked files that took the incoming version; the caller says them (`sayTaken`). */
+  readonly taken?: readonly Taken[];
 }
 
 /** git's words when an untracked file of the entry already exists (it has restored the tracked changes). */
-const UNTRACKED_IN_THE_WAY = /could not restore untracked files from stash/i;
+export const UNTRACKED_IN_THE_WAY = /could not restore untracked files from stash/i;
 
 /**
  * Pop the entry `stashAll` made, by its commit: its position is found in the list just
@@ -190,8 +197,11 @@ const UNTRACKED_IN_THE_WAY = /could not restore untracked files from stash/i;
  * (*"conflicts in index. Try without --index."*, the entry kept), the entry is applied
  * without `--index` and **kept**, because a pop would drop the only record of what was staged; the
  * caller says so (`offerKeptStash`).
+ *
+ * `marks` (`incomingMarksOf`): the marked files that git could not combine then take the incoming version
+ * (`takeIncoming`), in the same queued job. Not passed by a checkout, which brings nothing in.
  */
-export async function popStash(git: GitExecutor, repository: Repository, sha: string | null): Promise<PopResult> {
+export async function popStash(git: GitExecutor, repository: Repository, sha: string | null, marks: readonly string[] = []): Promise<PopResult> {
   if (sha === null) return { exitCode: 0, commandLine: '', stderr: '', cancelled: false, durationMs: 0 };
   // What is tracked before the pop and after it (or after the fallback's apply), all read in its one queued job,
   // so that an untracked file in the way can tell whether git put the tracked changes back (2.44 and later) or
@@ -205,18 +215,79 @@ export async function popStash(git: GitExecutor, repository: Repository, sha: st
       ? { args: ['stash', 'pop', '--index', '--end-of-options', ref] }
       : { exitCode: 1, commandLine: 'git stash pop', stderr: `the stash ${sha} is no longer in the stash list`, cancelled: false, durationMs: 0 };
   }, async (withIndex, read, mutate): Promise<PopResult> => {
-    const inTheWay = async (result: RunResult, restored: 'untracked' | 'both'): Promise<PopResult> => {
-      const kept = keptInTheWay(before, await read(trackedStatusArgs()), restored);
-      return kept ? { ...result, kept } : result;
+    let indexBack = false;
+    const settle = async (): Promise<PopResult> => {
+      const inTheWay = async (result: RunResult, restored: 'untracked' | 'both'): Promise<PopResult> => {
+        const kept = keptInTheWay(before, await read(trackedStatusArgs()), restored);
+        return kept ? { ...result, kept } : result;
+      };
+      if (withIndex.exitCode === 0) return withIndex;
+      if (UNTRACKED_IN_THE_WAY.test(withIndex.stderr)) {
+        indexBack = true;
+        return inTheWay(withIndex, 'untracked');
+      }
+      if (!/Try without --index/i.test(withIndex.stderr)) return withIndex;
+      // By its commit: `apply` needs no position, and nothing is dropped.
+      const applied = await mutate(['stash', 'apply', '--end-of-options', sha]);
+      if (applied.exitCode === 0) return { ...applied, kept: 'staging' };
+      return UNTRACKED_IN_THE_WAY.test(applied.stderr) ? inTheWay(applied, 'both') : applied;
     };
-    if (withIndex.exitCode === 0) return withIndex;
-    if (UNTRACKED_IN_THE_WAY.test(withIndex.stderr)) return inTheWay(withIndex, 'untracked');
-    if (!/Try without --index/i.test(withIndex.stderr)) return withIndex;
-    // By its commit: `apply` needs no position, and nothing is dropped.
-    const applied = await mutate(['stash', 'apply', '--end-of-options', sha]);
-    if (applied.exitCode === 0) return { ...applied, kept: 'staging' };
-    return UNTRACKED_IN_THE_WAY.test(applied.stderr) ? inTheWay(applied, 'both') : applied;
+    const settled = await settle();
+    // An entry that was unmerged before the pop is not the pop's.
+    if (settled.exitCode === 0 || before === null || unmerged(before)) return settled;
+    return (await takeIncoming(read, mutate, repository, sha, marks, settled, indexBack)) ?? settled;
   });
+}
+
+/**
+ * REQ-SYN-043: git's own autostash, when it could not put it back: the marked files take the incoming version, as
+ * after `popStash`. `before` is the stash list (`RECORD_ARGS.stashes`) read before the command. True when that entry is
+ * dealt with: dropped, or kept and said here.
+ */
+export async function takeStranded(git: GitExecutor, repository: Repository, before: string | null): Promise<boolean> {
+  const marks = incomingMarksOf(repository);
+  if (marks.length === 0 || before === null) return false;
+  const sha = strandedAutostash(before, (await git.textOrNull(RECORD_ARGS.stashes, { cwd: repository.root })) ?? before);
+  if (sha === null) return false;
+  const failed: PopResult = { exitCode: 1, commandLine: '', stderr: '', cancelled: false, durationMs: 0 };
+  const done: PopResult = await git.runPlanned(repository.root, 'stash drop', async (read, mutate) =>
+    (await takeIncoming(read, mutate, repository, sha, marks, failed, false)) ?? failed);
+  if (done.taken?.length) void sayTaken(repository, done.taken);
+  if (done.kept) void offerKeptStash(git, repository, sha, done.kept);
+  return done.exitCode === 0 || done.kept !== undefined;
+}
+
+/** The stash list for `takeStranded`, read only where there is a mark. */
+export async function stashesBefore(git: GitExecutor, repository: Repository): Promise<string | null> {
+  return incomingMarksOf(repository).length === 0 ? null : git.textOrNull(RECORD_ARGS.stashes, { cwd: repository.root });
+}
+
+/**
+ * REQ-SYN-043: `run`, a merge, pull or rebase, and when git refuses it only because of marked files, again with the
+ * changes set aside, without a question; they are put back after it (`restoreAside`). Any other refusal is the caller's.
+ */
+export async function runTaking(repositories: RepositoryManager, repository: Repository, operation: string, run: () => PromiseLike<RunResult>): Promise<RunResult> {
+  const git = repositories.git;
+  const before = await stashesBefore(git, repository);
+  const first = await run();
+  await takeStranded(git, repository, before);
+  if (first.exitCode === 0 || first.cancelled || !(await markedInTheWay(git, repository, first.stderr))) return first;
+  // The changes can be the resolution of an open operation: never stashed from under it.
+  if (await openOperation(repositories, repository.root)) return first;
+  const { pushed, ref } = await stashAll(git, repository);
+  const aside = ref === null ? null : { root: repository.root, sha: ref, operation, incoming: true as const };
+  if (aside === null || pushed.exitCode !== 0) {
+    if (pushed.exitCode !== 0) void stashPushFailed(repository, vscode.l10n.t('Could not stash your changes: {0}.', gitReason(pushed)), ref);
+    return first;
+  }
+  let ended = false;
+  try {
+    const again = await run();
+    ended = again.exitCode === 0;
+    return again;
+  } finally {
+    if (!(await keptWhileStopped(repositories, aside, ended))) void (await restoreAside(repositories, aside)).said;
+  }
 }
 
 /**
@@ -272,22 +343,39 @@ export async function offerKeptStash(git: GitExecutor, repository: Repository, s
 
 /**
  * An entry Stash and Continue made goes back once the action
- * is over, by its commit. An action that stopped part-way (a rebase stopped for a conflict or an edit) or a pop
- * that could not finish keeps it, and says where it is: never a stash left unsaid. Rewrite actions and the Rebase
- * dialog.
+ * is over, by its commit. A rebase that stopped part-way (a conflict or an edit) keeps it for the Continue or the
+ * Abort that ends that rebase (`waitingAsides`); a pop that could not finish keeps it, and says where it is: never a stash left
+ * unsaid. Rewrite actions and the Rebase dialog.
  */
 export async function putBackAside(repositories: RepositoryManager, aside: SetAside): Promise<void> {
+  await (await restoreAside(repositories, aside)).said;
+}
+
+/**
+ * Where an entry waits while its rebase is stopped, for the Continue or the Abort that ends it. Set by `ConflictOperations`, which
+ * holds the store; false when the operation in progress is no rebase, so nothing waits for its end.
+ */
+export const waitingAsides: { remember: (target: Repository, aside: SetAside) => boolean } = { remember: () => false };
+
+/** The command that restores a whole entry, staging included: by its commit, and no drop (a bare drop takes `stash@{0}`). */
+export function restoreAsideCommand(root: string, sha: string): string {
+  return `git -C ${shellQuote(root)} stash apply --index ${sha}`;
+}
+
+/** `putBackAside`, done once the entry is back or kept; `said` ends with the message about it, which may stay open. */
+export async function restoreAside(repositories: RepositoryManager, aside: SetAside): Promise<{ said?: Promise<void> }> {
   await repositories.rescan();
   const target = repositories.atRoot(aside.root);
-  if (!target) return;
+  if (!target) return {};
   const git = repositories.git;
   const short = aside.sha.slice(0, 12);
   const kept = vscode.l10n.t('Your changes were set aside before {0} and could not be put back: they are in the stash {1}.', aside.operation, short);
   if (target.state.operation !== 'none') {
-    // Nothing of it is applied yet, so restoring it by hand is the whole entry, staging included. By
-    // its commit, and no drop: a bare drop takes stash@{0}, which may be somebody else's by then.
-    await offerKeptStash(git, target, aside.sha, { text: kept, copy: `git -C ${shellQuote(target.root)} stash apply --index ${aside.sha}`, drop: false });
-    return;
+    // Nothing of it is applied yet, so restoring it by hand is the whole entry, staging included.
+    const text = aside.ended !== true && waitingAsides.remember(target, aside)
+      ? vscode.l10n.t('Your changes were set aside before {0}, which stopped before its end: they are in the stash {1}. They are put back when Continue finishes the rebase or Abort undoes it; if it ends another way, Copy Restore Command gives the command that restores them.', aside.operation, short)
+      : kept;
+    return { said: offerKeptStash(git, target, aside.sha, { text, copy: restoreAsideCommand(target.root, aside.sha), drop: false }) };
   }
   // A rewrite that stopped with HEAD still detached ("could not check <branch> out again")
   // gets no pop: the changes would land on the detached commit, not on the branch they were taken from.
@@ -301,26 +389,77 @@ export async function putBackAside(repositories: RepositoryManager, aside: SetAs
       : gone
         ? vscode.l10n.t('{0} stopped {1}, and the branch {2} it started on no longer exists (renamed or deleted), so your changes set aside before it were not put back: they are in the stash {3}. Check out the branch they belong on, then restore them from that stash.', aside.operation, now, aside.branch, short)
         : vscode.l10n.t('{0} stopped {1}, so your changes set aside before it were not put back: they are in the stash {2}. Check {3} out again, then restore them from that stash.', aside.operation, now, short, aside.branch);
-    await offerKeptStash(git, target, aside.sha, { text, copy: `git -C ${shellQuote(target.root)} stash apply --index ${aside.sha}`, drop: false });
-    return;
+    return { said: offerKeptStash(git, target, aside.sha, { text, copy: restoreAsideCommand(target.root, aside.sha), drop: false }) };
   }
-  const files = await asideFiles(git, target.root, aside.sha);
-  const popped = await popStash(git, target, aside.sha);
+  const held = await asideFiles(git, target.root, aside.sha);
+  const popped = await popStash(git, target, aside.sha, aside.incoming ? incomingMarksOf(target) : []);
   await repositories.rescan();
+  if (popped.taken?.length) void sayTaken(target, popped.taken);
   if (popped.kept) {
-    await offerKeptStash(git, target, aside.sha, popped.kept);
+    return { said: offerKeptStash(git, target, aside.sha, popped.kept) };
   } else if (popped.exitCode === 0) {
+    const files = held.filter((path) => !popped.taken?.some((each) => each.path === path));
+    if (files.length === 0 && held.length > 0) return {};
     // ponytail: the first five names; a long list is the stash's own to show.
     const named = files.length > 5 ? vscode.l10n.t('{0} and {1} more', files.slice(0, 5).join(', '), files.length - 5) : files.join(', ');
     void safeWindow.showInformationMessage(vscode.l10n.t('Restored your changes to {0}.', named));
   } else {
     // Partly applied (a conflict), so no restore command: running it would apply it twice.
-    await offerKeptStash(git, target, aside.sha, { text: kept, drop: false });
+    return { said: offerKeptStash(git, target, aside.sha, { text: kept, drop: false }) };
   }
+  return {};
 }
 
-/** A Stash and Continue entry, by its commit; `branch`, when given, is where HEAD was when it was made. */
-export interface SetAside { root: string; sha: string; operation: string; branch?: string | null }
+/** A rebase's state directory is there, half made or not (an `am` has one too, which `state.operation` does not say). */
+export const rebasing = (gitDir: string): boolean => existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'));
+
+/**
+ * The operation the repository at `root` has open, its state read now, or null. Asked before changes are set aside for
+ * a pull: they can be the resolution of that operation, whose Continue would then drop the commit.
+ */
+export async function openOperation(repositories: RepositoryManager, root: string): Promise<Exclude<OperationKind, 'none'> | null> {
+  await repositories.refresh(root);
+  const target = repositories.atRoot(root);
+  if (!target) return null;
+  if (target.state.operation !== 'none') return target.state.operation;
+  return rebasing(target.gitDir) ? 'rebase' : null;
+}
+
+/**
+ * After a pull: true when it stopped part-way (an operation in progress, or a conflict a squash left) or, as
+ * `--no-commit` asks, `ended` with its merge open, with the entry kept and said. A pop there fails, or mixes the changes into that operation. Only for an entry made
+ * with no operation open (`openOperation`), so the one open now is the pull's. A rebase's Continue or Abort puts the
+ * entry back (`restoreAside`); nothing does after a merge, so the message says when to.
+ */
+export async function keptWhileStopped(repositories: RepositoryManager, aside: SetAside, ended: boolean): Promise<boolean> {
+  await repositories.rescan();
+  const state = repositories.atRoot(aside.root)?.state;
+  if (!state || (state.operation === 'none' && conflictedEntries(state.status).length === 0)) return false;
+  if (state.operation !== 'none' && state.operation !== 'merge') {
+    void (await restoreAside(repositories, { ...aside, incoming: true })).said;
+    return true;
+  }
+  const short = aside.sha.slice(0, 12);
+  const target = repositories.atRoot(aside.root) as Repository;
+  void offerKeptStash(repositories.git, target, aside.sha, {
+    text: state.operation === 'merge' && ended
+      ? vscode.l10n.t('Your changes were set aside before {0}, which left its merge uncommitted: they are in the stash {1}. Commit or abort the merge first; then Copy Restore Command gives the command that restores them.', aside.operation, short)
+      : state.operation === 'merge'
+      ? vscode.l10n.t('Your changes were set aside before {0}, which stopped before its end: they are in the stash {1}. Commit or abort the merge first; then Copy Restore Command gives the command that restores them.', aside.operation, short)
+      : vscode.l10n.t('Your changes were set aside before {0}, which stopped before its end: they are in the stash {1}. Commit or discard the squashed changes first; then Copy Restore Command gives the command that restores them.', aside.operation, short),
+    copy: restoreAsideCommand(target.root, aside.sha),
+    drop: false,
+  });
+  return true;
+}
+
+/**
+ * A Stash and Continue entry, by its commit; `branch`, when given, is where HEAD was when it was made. `ended`: the
+ * rebase it was made for is over, so one in progress is another, whose end it does not wait for. `incoming`: the
+ * operation brings changes in (a pull, update, merge or rebase, not a rewrite of the user's own commits), so the
+ * put-back takes the marked files (REQ-SYN-043), also after a wait.
+ */
+export interface SetAside { root: string; sha: string; operation: string; branch?: string | null; ended?: true; incoming?: true }
 
 /**
  * The files a stash entry holds: its tracked changes (worktree and index against its base) and its untracked commit's

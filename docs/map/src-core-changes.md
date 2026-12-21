@@ -13,6 +13,16 @@ File-status badges and colours (REQ-CMT-011).
 
 Requirements: REQ-CMT-011, REQ-EDT-021, REQ-EDT-022
 
+## expected.ts
+
+The rows the Changes view shows while git still works (REQ-CMT-096).
+
+- `interface ExpectedChange` — What an action does to files, by their repository paths.
+- `expectedStatus(status: WorkingTreeStatus, change: ExpectedChange): WorkingTreeStatus` — `status` as git is expected to report it after `change`; `status` itself when nothing differs.
+- `class ExpectedChanges { show, inTurn, statusOf, settled, inOrder }` — What the actions still under way will have done, for the Changes view's rows (REQ-CMT-096).
+
+Requirements: REQ-CMT-096
+
 ## from-status.ts
 
 Turning the working-tree status into changes-tree entries (REQ-CMT-010, REQ-CMT-011).
@@ -64,6 +74,40 @@ What goes into the commit (REQ-CMT-012, REQ-CMT-020).
 
 Requirements: REQ-CMT-012, REQ-CMT-020, REQ-CMT-021, REQ-CMT-023, REQ-CMT-024
 
+## incoming.ts
+
+Always Take Incoming (REQ-CMT-110, REQ-SYN-043, REQ-SYN-044): the marks of a repository, and which paths they cover.
+
+- `INCOMING_FILE`
+- `pathMark(path: string): string | null` — The mark of a path (a folder's ends in `/`); null for a name with a line break, which no line can hold.
+- `patternMarks(text: string): string[] | null` — The marks of a typed text, its patterns separated by commas as in the file filter; null with a line break.
+- `parseMarks(text: string): string[]`
+- `incomingTest(marks: readonly string[]): (path: string) => boolean` — Whether a path is covered by one of `marks`, each compiled once here.
+- `marksCovering(path: string, marks: readonly string[]): string[]`
+- `withMark(text: string, mark: string): string`
+- `withoutMark(text: string, mark: string): string`
+- `suggestedPattern(path: string): string` — The pattern offered for a path: the files of its kind, or its name at any depth.
+- `interface Taken` — A file whose incoming version was taken, and the revisions that hold the local ones: none when it was deleted here.
+- `takenMessages(taken: readonly Taken[], repository: string, named: (path: string) => string): { replaced?: Message; restored?: Message }` — The messages at the end of an update: the files with a copy, and those that had no local content to copy.
+- `wideMarksRemoved(marks: readonly string[]): Message` — The marks taken off a file or folder that also covered others.
+
+Requirements: REQ-CMT-110, REQ-SYN-043, REQ-SYN-044
+
+## path-filter.ts
+
+The Changes view's file filter (REQ-CMT-106): which paths a typed pattern shows, what the view says of it, and which files an action on "all" takes while it is on.
+
+- `MAX_FILTER` — The longest pattern taken from the page.
+- `type PathTest`
+- `globOf(pattern: string): PathTest` — One pattern, compiled: the filter's rules as they are spelled, without its plain words and commas.
+- `segmentsOf(path: string): string[][]` — A path as a `PathTest` takes it.
+- `pathFilter(text: string | null): ((path: string) => boolean) | null` — Whether a repository path is shown under the typed text: any of its patterns, separated by commas, upper and lower case alike.
+- `filterCounts(all: readonly ChangeEntry[], shown: readonly ChangeEntry[]): Message[]` — The view's words: the shown files against all, and the staged files Commit takes though they are not shown.
+- `stageAllLeft(count: number): Message` — Stage All with the file filter or Filter by Conflicted File on leaves the files that it hides.
+- `shownToStage(shown: readonly ChangeEntry[], tracked: boolean): string[]` — What Stage All stages while the filter is on: the shown files with something not staged; `tracked`: no unversioned one.
+
+Requirements: REQ-CMT-106
+
 ## roots.ts
 
 A repository's root row in the Changes view (REQ-CMT-102, REQ-CMT-104, REQ-CMT-105): its branch in words, its *↓ ↑* counts, what a screen reader hears, and which rows its colour bar and its pinned copy cover.
@@ -91,9 +135,12 @@ The Changes view as rows for its webview (REQ-CMT-085).
 - `operationIcon(rewrite: 'modify' | 'drop' | undefined): string` — The operation header's glyph by what is in progress, a codicon name the page draws too.
 - `inlineActionsFor(viewItem: string, incomingSide: 'left' | 'right' = 'right'): { command: string; icon: string }[]` — The row's actions in order.
 - `interface PageRow` — One Changes row as the page draws it: a tree page's row with the Changes view's own parts.
+- `interface PageTexts` — The words that the page's own script draws, from the host.
+- `type ChangesTab` — REQ-SHV-009: the tabs of the Changes view.
+- `interface ToTabs` — The tabs as the page draws them, with their counts; `open` is null while no repository is open, and no tab shows.
 - `drawnAsAsked(row: Pick<PageRow, 'mark' | 'staged'>): boolean` — REQ-CMT-097: whether `row` was drawn as the user asked of it: its box ticked in Unstaged or cleared in Staged, which `ChangesView.asAsked` draws before git runs (+, −, Space, the box, the menu).
 - `interface EmptyState` — What the page shows when there are no rows: the tree's welcome text and its links.
-- `emptyState(scanning: boolean, hasRepository: boolean, hiddenByFilter = 0): EmptyState` — The tree's three `viewsWelcome` contents, which a webview view does not show (REQ-CMT-090, REQ-GIT-001): looking while a scan runs with no repository yet, Initialize and Clone once it ended without one, else no changes.
+- `emptyState(scanning: boolean, hasRepository: boolean, hiddenByFilter = 0, byPath = false): EmptyState` — The tree's three `viewsWelcome` contents, which a webview view does not show (REQ-CMT-090, REQ-GIT-001): looking while a scan runs with no repository yet, Initialize and Clone once it ended without one, else no changes.
 - `type PageIcon` — REQ-CMT-093: a theme icon as the page draws it, an image as a data URI or a character of a theme font.
 - `interface ToPage`
 - `interface IconsUpdate` — What the page is sent of `ToPage`'s icons: those it has not had, the fonts when they changed.
@@ -102,7 +149,7 @@ The Changes view as rows for its webview (REQ-CMT-085).
 - `isFromPage(value: unknown): value is FromPage` — The page's messages, checked at the boundary (REQ-ARC-031): anything else is dropped.
 - `dividers(rows: readonly { level: number; staged: boolean }[]): boolean[]` — REQ-CMT-091: which rows get the line above them: the first row after a Staged section at that section's level (the top level in B; in A, in each repository).
 
-Requirements: REQ-ARC-031, REQ-CMT-081, REQ-CMT-085, REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-096, REQ-CMT-097, REQ-CMT-098, REQ-CMT-099, REQ-CMT-102, REQ-CMT-103, REQ-CMT-105, REQ-CNF-002, REQ-CNF-034, REQ-CNF-035, REQ-GIT-001, REQ-TW-033
+Requirements: REQ-ARC-031, REQ-CMT-081, REQ-CMT-085, REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-096, REQ-CMT-097, REQ-CMT-098, REQ-CMT-099, REQ-CMT-102, REQ-CMT-103, REQ-CMT-105, REQ-CMT-106, REQ-CMT-110, REQ-CNF-002, REQ-CNF-034, REQ-CNF-035, REQ-GIT-001, REQ-SHV-009, REQ-TW-033
 
 ## staging.ts
 
@@ -134,7 +181,19 @@ The changes tree (REQ-CMT-010, REQ-CMT-013, REQ-CMT-014, REQ-CMT-101, REQ-CMT-10
 - `SECTION_ORDER: readonly SectionId[]` — Display order: what must be resolved first (REQ-CNF-034), then what will be committed, then what will not.
 - `buildTree(entries: readonly ChangeEntry[], options: TreeOptions = {}): TreeNode[]` — Build the tree.
 - `comparedTree(entries: readonly ChangeEntry[], flatten = false): TreeNode[]` — REQ-DIF-042: the files of a multi-file comparison, as the same directory tree (or flat list) the working-tree sections use.
+- `fileId` — The id of a file's row in `section`; `path` is the workspace path.
 - `filesIn(node: TreeNode): TreeNode[]` — Every file node under a subtree, in display order.
 - `allNodes(nodes: readonly TreeNode[]): TreeNode[]` — Every node, flattened, for lookups by id.
 
 Requirements: REQ-CMT-010, REQ-CMT-013, REQ-CMT-014, REQ-CMT-021, REQ-CMT-080, REQ-CMT-092, REQ-CMT-100, REQ-CMT-101, REQ-CMT-102, REQ-CNF-001, REQ-CNF-002, REQ-CNF-032, REQ-CNF-033, REQ-CNF-034, REQ-CNF-035, REQ-DIF-042, REQ-GIT-030, REQ-GIT-032, REQ-GIT-034, REQ-RWR-005
+
+## walk.ts
+
+The files of the Changes view as one list (REQ-DIF-127): which file Next or Previous Change opens past the last or first change of a file.
+
+- `interface WalkFile`
+- `filesToWalk(rows: readonly TreeNode[]): WalkFile[]` — The files of these file rows, in their order.
+- `keepOrder(kept: readonly WalkFile[], now: readonly WalkFile[]): WalkFile[]` — The order kept, with each file that came to the list since put after the file above it.
+- `filesFrom(order: readonly WalkFile[], now: readonly WalkFile[], from: Pick<WalkFile, 'repository' | 'path'>, direction: 1 | -1): WalkFile[]` — The files after (`1`) or before (`-1`) `from` in `order` that are still in the list, nearest first, as their rows are now.
+
+Requirements: REQ-DIF-127

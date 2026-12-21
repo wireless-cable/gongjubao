@@ -25,7 +25,7 @@ export class TokenColours {
   private readonly sheet = new CSSStyleSheet();
   private map: unknown[] = [];
 
-  constructor(private readonly root: HTMLElement, private readonly generation: number, private readonly panes: number) {
+  constructor(private readonly root: HTMLElement, /** The comparison shown; an answer for another one is dropped. */ public generation: number, private readonly panes: number) {
     // Rules through CSSOM, not `<style>` text; the colours themselves are custom properties.
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, this.sheet];
     // The highlight backgrounds are the theme's, and VS Code rewrites them on <html>'s style.

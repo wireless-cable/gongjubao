@@ -66,9 +66,39 @@
     "git": false
   },
   {
+    "action": "Always Take Incoming",
+    "command": "gongjubao.takeIncoming",
+    "access": "right-click a file or folder in Changes (not in the Command Palette)",
+    "git": false
+  },
+  {
+    "action": "Stop Always Taking Incoming",
+    "command": "gongjubao.stopTakingIncoming",
+    "access": "right-click a marked file or folder in Changes (not in the Command Palette)",
+    "git": false
+  },
+  {
+    "action": "Always Take Incoming by Pattern…",
+    "command": "gongjubao.takeIncomingPattern",
+    "access": "Command Palette, right-click a file or folder in Changes",
+    "git": false
+  },
+  {
     "action": "Delete… (an unversioned file)",
     "command": "gongjubao.deleteUntracked",
     "access": "an Unversioned Files row's inline trash icon on hover, or right-click it, in Changes (not in the Command Palette)",
+    "git": false
+  },
+  {
+    "action": "Filter Files… (Changes view)",
+    "command": "gongjubao.filterChanges",
+    "access": "Changes view title button · Ctrl+F (Cmd+F) in the Changes view · Command Palette",
+    "git": false
+  },
+  {
+    "action": "Clear File Filter",
+    "command": "gongjubao.clearChangesFilter",
+    "access": "Escape in the Changes view · Clear Filter on its empty page · Command Palette",
     "git": false
   },
   {
@@ -188,7 +218,7 @@
   {
     "action": "Commit",
     "command": "gongjubao.commit",
-    "access": "Command Palette · Ctrl+K while the Changes view is focused · Changes view title button",
+    "access": "Command Palette · Changes view title button",
     "git": true
   },
   {

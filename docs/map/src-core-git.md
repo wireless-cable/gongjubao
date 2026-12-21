@@ -40,6 +40,7 @@ Incremental NUL-delimited output parsing (REQ-GIT-021, REQ-ARC-023).
 - `UNIT_SEPARATOR`
 - `groupRecords(stdout: string): { head: string[]; fields: string[] }[]` — A `log -z` stream of records, as groups (file history and the commit index each walked it with the same loop).
 - `progressLines(report: (line: string) => void): (chunk: string) => void` — git's stderr for a progress notification: every finished line, in order.
+- `printable(path: string): string` — A path for a message or the log: control characters and bidi controls escaped, so a name stays on its line.
 
 Requirements: REQ-ARC-023, REQ-GIT-021, REQ-GIT-025
 

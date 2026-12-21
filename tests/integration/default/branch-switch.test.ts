@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { api, reset, write, git, root, subcommandOf } from '../support/harness';
@@ -137,7 +137,7 @@ describe('IT-BRN-024 — Don\'t Checkout leaves everything alone', function () {
     const { asked, spawned } = await checkoutOther(() => undefined);
     assert.equal(asked.length, 1, 'one dialog, no error');
     assert.deepEqual(changesBranch(spawned), ['switch --no-overwrite-ignore --end-of-options other'], JSON.stringify(spawned));
-    assert.ok(!spawned.some((line) => line.startsWith('stash ')), `nothing was stashed: ${JSON.stringify(spawned)}`);
+    assert.ok(!spawned.some((line) => /^stash (?!list )/.test(line)), `nothing was stashed: ${JSON.stringify(spawned)}`);
     assert.equal(git('branch', '--show-current').trim(), 'main');
     assert.equal(local(), lines('1', 'MINE'));
     assert.equal(git('stash', 'list'), stashesBefore, 'nothing was stashed');
@@ -261,5 +261,126 @@ describe('IT-BRN-021 — Checkout Tag or Revision refuses a name that is only a 
     assert.equal(git('branch', '--show-current').trim(), '', 'HEAD is detached');
     assert.equal(git('rev-parse', 'HEAD').trim(), git('rev-parse', 'v1^{commit}').trim());
     assert.equal(local(), lines('1', 'MINE'));
+  });
+});
+
+/** @covers REQ-BRN-021 */
+describe('IT-BRN-021 — a checkout takes no resolution out of an operation the user has open', function () {
+  this.timeout(30_000);
+  const gitPath = (name: string) => join(root(), '.git', name);
+
+  /** The tag `v1` and the branches `other` and `side` each change f.txt's first line; so does `main`. */
+  beforeEach(async () => {
+    await reset();
+    write('f.txt', lines('1', '8'));
+    git('add', 'f.txt');
+    git('commit', '-q', '--no-gpg-sign', '-m', 'f');
+    for (const name of ['other', 'side']) {
+      git('checkout', '-q', '-b', name, 'main');
+      write('f.txt', lines(name, '8'));
+      git('commit', '-q', '--no-gpg-sign', '-am', name);
+    }
+    git('tag', 'v1', 'other');
+    git('checkout', '-q', 'main');
+    write('f.txt', lines('main', '8'));
+    git('commit', '-q', '--no-gpg-sign', '-am', 'main');
+  });
+  afterEach(() => {
+    git('stash', 'clear');
+    git('reset', '-q', '--hard');
+    if (existsSync(gitPath('rebase-merge'))) git('rebase', '--abort');
+    if (existsSync(gitPath('BISECT_LOG'))) git('bisect', 'reset');
+    git('checkout', '-q', '--force', 'main');
+    git('branch', '-D', 'other', 'side');
+    git('tag', '-d', 'v1');
+  });
+
+  /** Check out `ref`, its questions answered with the first of `buttons` each offers; the page's files all on Smart. `during` runs as the last is answered. */
+  async function checkOut(ref: { name: string; kind: string }, buttons: string[], during = () => {}): Promise<string[]> {
+    const { repositories, switchPage } = await api();
+    await repositories.rescan();
+    const window = vscode.window as unknown as Window;
+    const saved = { showWarningMessage: window.showWarningMessage, showInformationMessage: window.showInformationMessage, showErrorMessage: window.showErrorMessage };
+    const realOpen = switchPage.open;
+    const said: string[] = [];
+    const record = async (text: string, ...rest: unknown[]) => {
+      said.push(text);
+      const picked = rest.find((item) => typeof item === 'string' && buttons.some((button) => item.startsWith(button)));
+      if (picked === 'Smart Checkout' || picked === 'Discard and Check Out') during();
+      return picked;
+    };
+    switchPage.open = async (input) => {
+      during();
+      return { choices: input.files.map(() => 'smart' as const) };
+    };
+    Object.assign(window, { showWarningMessage: record, showInformationMessage: record, showErrorMessage: record });
+    try {
+      await vscode.commands.executeCommand('gongjubao.checkoutBranch', ref);
+    } finally {
+      switchPage.open = realOpen;
+      Object.assign(window, saved);
+    }
+    return said;
+  }
+  const tag = { name: 'v1', kind: 'tag' };
+  const answers: Record<string, string[]> = {
+    'Smart Checkout': ['Check Out Detached', 'Checkout', 'Smart Checkout'],
+    'Force Checkout': ['Check Out Detached', 'Force Checkout', 'Discard and Check Out'],
+    'the page': ['Check Out Detached', 'Show Files'],
+  };
+
+  /** Stopped on its conflict, with the resolution staged; what HEAD and the index are then. */
+  function openWithResolution(operation: 'rebase' | 'merge'): string[] {
+    assert.throws(() => git(operation, 'side'), 'the control: it stops on a conflict');
+    write('f.txt', lines('RESOLVED', '8'));
+    git('add', 'f.txt');
+    return [git('rev-parse', 'HEAD'), git('ls-files', '--stage')];
+  }
+
+  for (const [name, buttons] of Object.entries(answers)) {
+    it(`${name} of a tag is refused when a merge is opened while its question is answered`, async () => {
+      write('f.txt', lines('MINE', '8'));
+      let before: string[] = [];
+      const said = await checkOut(tag, buttons, () => {
+        git('checkout', '-q', '--', 'f.txt');
+        before = openWithResolution('merge');
+      });
+      assert.deepEqual([git('rev-parse', 'HEAD'), git('ls-files', '--stage')], before, JSON.stringify(said));
+      assert.equal(git('stash', 'list'), '', JSON.stringify(said));
+      assert.ok(said.some((text) => text.startsWith('Could not check out v1: a merge is in progress')), JSON.stringify(said));
+    });
+  }
+
+  for (const operation of ['rebase', 'merge'] as const) {
+    for (const [name, buttons] of Object.entries(answers)) {
+      it(`${name} of a tag is refused while a ${operation} is open, and its staged resolution stays`, async () => {
+        const before = openWithResolution(operation);
+        const said = await checkOut(tag, buttons);
+        assert.deepEqual([git('rev-parse', 'HEAD'), git('ls-files', '--stage')], before, JSON.stringify(said));
+        assert.equal(git('stash', 'list'), '', JSON.stringify(said));
+        assert.ok(existsSync(gitPath(operation === 'rebase' ? 'rebase-merge' : 'MERGE_HEAD')), `the ${operation} is still open`);
+        assert.ok(said.some((text) => text.startsWith(`Could not check out v1: a ${operation} is in progress, and local changes are in the way.`)), JSON.stringify(said));
+      });
+    }
+
+    it(`git itself refuses to switch to a branch while a ${operation} is open`, async () => {
+      const [, index] = openWithResolution(operation);
+      const said = await checkOut({ name: 'other', kind: 'localBranch' }, answers['Smart Checkout'] as string[]);
+      assert.equal(git('ls-files', '--stage'), index, JSON.stringify(said));
+      assert.equal(git('stash', 'list'), '', JSON.stringify(said));
+      assert.ok(said.some((text) => text.startsWith('Could not check out other: ')), JSON.stringify(said));
+    });
+  }
+
+  it('Smart Checkout of a tag works during a bisect, and the local change comes along', async () => {
+    git('bisect', 'start');
+    // `other` changes the first line and this the last, on a HEAD whose first line is the tag's parent's.
+    git('checkout', '-q', '--detach', 'main~1');
+    write('f.txt', lines('1', 'MINE'));
+    const said = await checkOut(tag, answers['Smart Checkout'] as string[]);
+    assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'v1^{commit}'), JSON.stringify(said));
+    assert.equal(local(), lines('other', 'MINE'), JSON.stringify(said));
+    assert.equal(git('stash', 'list'), '');
+    assert.ok(existsSync(gitPath('BISECT_LOG')), 'the bisect is still open');
   });
 });

@@ -61,6 +61,8 @@ export type FromWebview =
   | { readonly type: 'ready' }
   /** REQ-DIF-102: the find widget's history, kept per workspace by the host. */
   | { readonly type: 'findHistory'; readonly history: { readonly find: readonly string[]; readonly replace: readonly string[] } }
+  /** Ctrl+click on a link in a column's text; the host checks the address. */
+  | { readonly type: 'openLink'; readonly url: string }
   | { readonly type: 'requestTokens'; readonly pane: number; readonly from: number; readonly to: number; readonly generation: number }
   /** The merged text as it stands, and whether the user typed in it. */
   | { readonly type: 'edit'; readonly path: string; readonly text: string; readonly edited: boolean }

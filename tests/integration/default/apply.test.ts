@@ -281,6 +281,8 @@ describe('IT-APL-041 — the Rebase dialog stashes a dirty tree itself and keeps
   const saved = { pick: window.showQuickPick, warn: window.showWarningMessage, info: window.showInformationMessage };
   let start = '';
   let said: string[];
+  /** Runs as a warning is answered. */
+  let during = (): void => {};
   const quietly = (...args: string[]): void => {
     try { git(...args); } catch { /* nothing to undo */ }
   };
@@ -298,6 +300,7 @@ describe('IT-APL-041 — the Rebase dialog stashes a dirty tree itself and keeps
     start = git('rev-parse', 'HEAD').trim();
     git('config', 'rebase.autoStash', 'true');
     said = [];
+    during = () => {};
     // No option picked: the ordinary rebase.
     window.showQuickPick = async () => [];
     window.showInformationMessage = async (text: string) => { said.push(text); return undefined; };
@@ -338,10 +341,20 @@ describe('IT-APL-041 — the Rebase dialog stashes a dirty tree itself and keeps
     window.showWarningMessage = async (text: string, ...rest: unknown[]) => {
       said.push(text);
       buttons[text] = rest.filter((item) => typeof item === 'string');
-      return rest.includes(answer) ? answer : undefined;
+      if (!rest.includes(answer)) return undefined;
+      during();
+      return answer;
     };
     await (await api()).repositories.rescan();
     await vscode.commands.executeCommand('gongjubao.rebase', 'up');
+  };
+  /** Show Operation Actions, its confirmation answered with `<action> Rebase`. */
+  const rebaseActions = async (action: string): Promise<void> => {
+    window.showWarningMessage = async (text: string, ...rest: unknown[]) => {
+      said.push(text);
+      return rest.find((item) => typeof item === 'string' && item.startsWith(action));
+    };
+    await vscode.commands.executeCommand('gongjubao.showOperationActions');
   };
   const offered = (): void => assert.ok(said.includes('Rebase needs a clean working tree.'), `Stash and Continue was not offered: ${JSON.stringify(said)}`);
 
@@ -367,6 +380,39 @@ describe('IT-APL-041 — the Rebase dialog stashes a dirty tree itself and keeps
     assert.equal(git('stash', 'list').trim(), '');
   });
 
+  /** The user's own merge or rebase of `up`, stopped on x.txt, with the resolution staged; HEAD and the index then. */
+  const openWithResolution = (operation: string): string[] => {
+    git('reset', '-q', '--hard');
+    assert.throws(() => git(operation, 'up'), 'the control: it stops on a conflict');
+    write('x.txt', 'x RESOLVED\n');
+    git('add', 'x.txt');
+    return [git('rev-parse', 'HEAD'), git('ls-files', '--stage')];
+  };
+  const untouched = (before: string[], operation: string): void => {
+    assert.deepEqual([git('rev-parse', 'HEAD'), git('ls-files', '--stage')], before, JSON.stringify(said));
+    assert.equal(git('stash', 'list'), '', JSON.stringify(said));
+    assert.ok(existsSync(join(root(), '.git', operation === 'merge' ? 'MERGE_HEAD' : 'rebase-merge')), `the ${operation} is still open`);
+    assert.ok(said.includes(`Cannot Rebase during ${operation}`), JSON.stringify(said));
+  };
+
+  for (const operation of ['merge', 'rebase']) {
+    it(`is refused while a ${operation} is open, and its staged resolution stays`, async () => {
+      branches('x up\n', 'x work\n');
+      const before = openWithResolution(operation);
+      await rebase('Stash and Continue');
+      untouched(before, operation);
+    });
+  }
+
+  it('is refused when a merge is opened while its question is answered', async () => {
+    branches('x up\n', 'x work\n');
+    let before: string[] = [];
+    during = () => { before = openWithResolution('merge'); };
+    await rebase('Stash and Continue');
+    offered();
+    untouched(before, 'merge');
+  });
+
   it('keeps the entry and names it when the rebase stops on a conflict; after an abort it restores the split', async () => {
     branches('x up\n', 'x work\n');
     const head = git('rev-parse', 'HEAD').trim();
@@ -376,7 +422,7 @@ describe('IT-APL-041 — the Rebase dialog stashes a dirty tree itself and keeps
     assert.equal(git('rev-parse', '--verify', '--quiet', 'REBASE_HEAD').trim() !== '', true, `the control: the rebase stopped: ${JSON.stringify(said)}`);
     assert.deepEqual(asideEntries(), ['On work: GongJuBao: set aside before Rebase'], git('stash', 'list'));
     const sha = git('rev-parse', 'refs/stash').trim();
-    assert.ok(said.some((text) => text.startsWith(`Your changes were set aside before Rebase and could not be put back: they are in the stash ${sha.slice(0, 12)}`)), JSON.stringify(said));
+    assert.ok(said.includes(stopped(sha)), JSON.stringify(said));
     git('rebase', '--abort');
     assert.equal(git('rev-parse', 'HEAD').trim(), head);
     git('stash', 'apply', '--index', sha);
@@ -519,6 +565,267 @@ describe('IT-APL-041 — the Rebase dialog stashes a dirty tree itself and keeps
       rmSync(join(root(), git('rev-parse', '--git-path', 'modules').trim()), { recursive: true, force: true });
       quietly('config', '--remove-section', 'submodule.sub');
       rmSync(source, { recursive: true, force: true });
+    }
+  });
+
+  /** Resolve `path` of the rebase in progress, stage it and continue with the extension's Continue. */
+  const resolveAndContinue = async (path: string, content: string): Promise<void> => {
+    write(path, content);
+    git('add', '--', path);
+    await (await api()).repositories.rescan();
+    await vscode.commands.executeCommand('gongjubao.continueOperation');
+  };
+  const rebasing = (): boolean => existsSync(join(root(), '.git', 'rebase-merge'));
+  const stopped = (sha: string): string => `Your changes were set aside before Rebase, which stopped before its end: they are in the stash ${sha.slice(0, 12)}. `
+    + 'They are put back when Continue finishes the rebase or Abort undoes it; if it ends another way, Copy Restore Command gives the command that restores them.';
+
+  it('puts the changes back with the split when Continue ends a rebase that stopped twice, also after a window reload, and not at a stop', async () => {
+    branches('x up\n', 'x work\n');
+    write('other.txt', 'other\n');
+    git('stash', 'push', '-q', '--include-untracked', '-m', 'somebody else', '--', 'other.txt');
+    const other = git('rev-parse', 'refs/stash').trim();
+    git('stash', 'drop', '-q');
+    // A second commit on x.txt: it conflicts again, so the rebase stops twice.
+    git('stash', 'push', '-q', '--include-untracked');
+    commit('x.txt', 'x work 2\n', 'x again');
+    git('stash', 'pop', '-q', '--index');
+    assert.equal(mixed(), MIXED, 'the control: the split before the rebase');
+    await rebase('Stash and Continue');
+    offered();
+    assert.ok(rebasing(), 'the control: the first stop');
+    const sha = git('rev-parse', 'refs/stash').trim();
+    const atStop = said;
+    // Somebody else's entry on top: the put-back goes by the commit, not by the position.
+    git('stash', 'store', '-m', 'somebody else', other);
+    await resolveAndContinue('x.txt', 'x first\n');
+    assert.ok(rebasing(), `the control: the second stop: ${JSON.stringify(said)}`);
+    assert.equal(asideEntries().length, 1, 'nothing is put back at a stop');
+    const reload = (await api()).reloadConflictMemory;
+    assert.ok(reload, 'the control: the test host has the hook');
+    reload();
+    said = [];
+    await resolveAndContinue('x.txt', 'x second\n');
+    const list = git('stash', 'list', '--format=%H').trim();
+    git('stash', 'drop', '-q');
+    assert.equal(rebasing(), false, `the rebase did not finish: ${JSON.stringify(said)}`);
+    assert.equal(git('symbolic-ref', '--short', 'HEAD').trim(), 'work');
+    assert.equal(mixed(), MIXED, `the changes were not put back: ${JSON.stringify(said)}`);
+    assert.equal(git('show', ':a.txt'), 'a1\nSTAGED\n');
+    assert.equal(list, other, 'only the other entry is left');
+    assert.ok(said.includes('Restored your changes to a.txt, c.txt, u.txt.'), JSON.stringify(said));
+    assert.ok(atStop.includes(stopped(sha)), JSON.stringify(atStop));
+  });
+
+  it('puts back both the changes set aside before the rebase and those set aside at its stop', async () => {
+    branches('x up\n', 'x work\n');
+    write('d.txt', 'd1\n');
+    git('add', '--', 'd.txt');
+    git('commit', '-q', '--no-gpg-sign', '-m', 'D', '--', 'd.txt');
+    assert.equal(mixed(), MIXED, 'the control: the split before the rebase');
+    await rebase('Stash and Continue');
+    assert.ok(rebasing(), 'the control: the stop');
+    write('up.txt', 'up\nmine\n');
+    await resolveAndContinue('x.txt', 'x resolved\n');
+    assert.ok(said.some((text) => /^Continue Rebase was not started/.test(text)), `the control: set aside at the stop: ${JSON.stringify(said)}`);
+    assert.equal(rebasing(), false, JSON.stringify(said));
+    assert.equal(mixed(), MIXED, JSON.stringify(said));
+    assert.equal(git('diff', '--name-only').trim(), 'c.txt\nup.txt');
+    assert.equal(git('stash', 'list').trim(), '', JSON.stringify(said));
+  });
+
+  it('keeps the entry and says so when the put-back after Continue conflicts', async () => {
+    branches('x up\n', 'x work\n');
+    write('x.txt', 'x mine\n');
+    await rebase('Stash and Continue');
+    const sha = git('rev-parse', 'refs/stash').trim();
+    said = [];
+    await resolveAndContinue('x.txt', 'x resolved\n');
+    assert.equal(rebasing(), false, `the control: the rebase finished: ${JSON.stringify(said)}`);
+    assert.equal(git('show', 'HEAD:x.txt'), 'x resolved\n');
+    assert.deepEqual(git('stash', 'list', '--format=%H').trim(), sha, 'the entry is kept');
+    assert.ok(said.includes(`Your changes were set aside before Rebase and could not be put back: they are in the stash ${sha.slice(0, 12)}.`), JSON.stringify(said));
+    assert.equal(said.some((each) => each.startsWith('Restored')), false, JSON.stringify(said));
+  });
+
+  it('a Continue in a terminal puts nothing back, and the next rebase does not take the entry for its own', async () => {
+    branches('x up\n', 'x work\n');
+    await rebase('Stash and Continue');
+    const sha = git('rev-parse', 'refs/stash').trim();
+    write('x.txt', 'x resolved\n');
+    git('add', '--', 'x.txt');
+    gitWithEnv({ GIT_EDITOR: ':' }, 'rebase', '--continue');
+    await (await api()).repositories.rescan();
+    assert.equal(rebasing(), false, 'the control: the rebase finished in the terminal');
+    assert.equal(git('rev-parse', 'refs/stash').trim(), sha);
+    assert.equal(mixed(), '');
+    // The same entry is not taken for the next rebase's.
+    git('reset', '-q', '--hard', 'ORIG_HEAD');
+    try { git('rebase', 'up'); } catch { /* stops on x.txt */ }
+    assert.ok(rebasing(), 'the control: the second rebase stopped');
+    await resolveAndContinue('x.txt', 'x resolved\n');
+    assert.equal(rebasing(), false);
+    assert.equal(git('rev-parse', 'refs/stash').trim(), sha, JSON.stringify(said));
+    assert.equal(mixed(), '');
+  });
+
+  it('a Skip that ends the rebase puts nothing back and names the entry', async () => {
+    branches('x up\n', 'x work\n');
+    await rebase('Stash and Continue');
+    const second = git('rev-parse', 'refs/stash').trim();
+    window.showQuickPick = async (items: readonly { action?: string }[]) => (await items).find((item) => item.action === 'skip');
+    await rebaseActions('Skip');
+    assert.equal(rebasing(), false, `the control: the Skip ended the rebase: ${JSON.stringify(said)}`);
+    assert.equal(git('rev-parse', 'refs/stash').trim(), second);
+    assert.ok(said.includes(`The rebase in workspace ended after a Skip, so your changes set aside before it were not put back: they are still in the stash ${second.slice(0, 12)}. Copy Restore Command gives the command that restores them.`), JSON.stringify(said));
+  });
+
+  it('names both entries, and puts neither back, when the rebase ends while a bisect is in progress', async () => {
+    branches('x up\n', 'x work\n');
+    git('bisect', 'start');
+    try {
+      await rebase('Stash and Continue');
+      assert.ok(rebasing(), 'the control: the stop');
+      const before = git('rev-parse', 'refs/stash').trim();
+      said = [];
+      write('up.txt', 'up\nmine\n');
+      await resolveAndContinue('x.txt', 'x resolved\n');
+      assert.equal(rebasing(), false, `the control: the rebase ended: ${JSON.stringify(said)}`);
+      const atStop = git('rev-parse', 'refs/stash').trim();
+      assert.notEqual(atStop, before, 'the control: an entry was made at the stop too');
+      assert.deepEqual(git('stash', 'list', '--format=%H').trim().split('\n'), [atStop, before], 'both are kept');
+      assert.equal(git('status', '--porcelain'), '');
+      assert.ok(said.includes(`Your changes were set aside before Rebase and could not be put back: they are in the stash ${before.slice(0, 12)}.`), JSON.stringify(said));
+      assert.ok(said.includes(`Continued the rebase in workspace, but another operation is in progress, so your changes were not restored: they are still in the stash ${atStop.slice(0, 12)}. Once that operation has ended, Copy Restore Command gives the command that restores only them.`), JSON.stringify(said));
+    } finally {
+      git('bisect', 'reset');
+      git('stash', 'clear');
+    }
+  });
+
+  it('does not hand the entry to another rebase that started when its own ended', async () => {
+    branches('x up\n', 'x work\n');
+    git('branch', 'side');
+    await rebase('Stash and Continue');
+    const sha = git('rev-parse', 'refs/stash').trim();
+    const { repositories } = await api();
+    const rescan = repositories.rescan;
+    let started = false;
+    said = [];
+    write('x.txt', 'x resolved\n');
+    git('add', '--', 'x.txt');
+    await repositories.rescan();
+    try {
+      // The other rebase starts between the end of the first and the read of the state after it.
+      repositories.rescan = (...args: Parameters<typeof rescan>) => {
+        if (!started && !rebasing()) {
+          started = true;
+          quietly('rebase', '--no-autostash', 'up', 'side');
+        }
+        return rescan.apply(repositories, args);
+      };
+      await vscode.commands.executeCommand('gongjubao.continueOperation');
+    } finally {
+      repositories.rescan = rescan;
+    }
+    try {
+      assert.ok(started && rebasing(), `the control: the other rebase stopped: ${JSON.stringify(said)}`);
+      assert.ok(said.includes(`Your changes were set aside before Rebase and could not be put back: they are in the stash ${sha.slice(0, 12)}.`), JSON.stringify(said));
+      await resolveAndContinue('x.txt', 'x side\n');
+      assert.equal(rebasing(), false, 'the control: the other rebase ended');
+      assert.equal(git('rev-parse', 'refs/stash').trim(), sha, 'the entry is kept');
+      assert.equal(mixed(), '');
+    } finally {
+      quietly('rebase', '--abort');
+      quietly('checkout', '-q', '--force', 'main');
+      quietly('branch', '-D', 'side');
+    }
+  });
+
+  /** The extension's Abort, its confirmation accepted. */
+  const abort = async (): Promise<void> => {
+    window.showQuickPick = async (items: readonly { action?: string }[]) => (await items).find((item) => item.action === 'abort');
+    await rebaseActions('Abort');
+    assert.equal(rebasing(), false, `the control: aborted: ${JSON.stringify(said)}`);
+  };
+
+  it('an Abort puts the changes back with the split and drops the entry; one made at a stop stays and is named', async () => {
+    branches('x up\n', 'x work\n');
+    // A second conflict, so that the entry made at the first stop waits at the second.
+    git('stash', 'push', '-q', '--include-untracked');
+    commit('x.txt', 'x work 2\n', 'x again');
+    git('stash', 'pop', '-q', '--index');
+    const head = git('rev-parse', 'HEAD').trim();
+    await rebase('Stash and Continue');
+    const before = git('rev-parse', 'refs/stash').trim();
+    write('up.txt', 'up\nmine\n');
+    await resolveAndContinue('x.txt', 'x first\n');
+    const atStop = git('rev-parse', 'refs/stash').trim();
+    assert.ok(rebasing() && atStop !== before, `the control: the second stop, with an entry of the first: ${JSON.stringify(said)}`);
+    said = [];
+    await abort();
+    assert.equal(git('rev-parse', 'HEAD').trim(), head);
+    assert.equal(mixed(), MIXED, JSON.stringify(said));
+    assert.equal(git('show', ':a.txt'), 'a1\nSTAGED\n');
+    assert.equal(git('stash', 'list', '--format=%H').trim(), atStop, 'only the entry of the stop is left');
+    assert.ok(said.includes('Restored your changes to a.txt, c.txt, u.txt.'), JSON.stringify(said));
+    assert.ok(said.some((text) => text.startsWith(`Aborted the rebase in workspace, so your changes were not restored: they are still in the stash ${atStop.slice(0, 12)}.`)), JSON.stringify(said));
+    const asked = said.find((text) => text.startsWith('Abort Rebase will')) ?? '';
+    assert.ok(asked.includes(atStop.slice(0, 12)) && !asked.includes(before.slice(0, 12)), `the confirmation names only what stays: ${asked}`);
+  });
+
+  it('an Abort keeps and names the entry when an untracked file is in the way of it', async () => {
+    branches('x up\n', 'x work\n');
+    await rebase('Stash and Continue');
+    const sha = git('rev-parse', 'refs/stash').trim();
+    write('u.txt', 'made since\n');
+    said = [];
+    await abort();
+    assert.equal(git('rev-parse', 'refs/stash').trim(), sha, 'the entry is kept');
+    assert.equal(git('show', 'refs/stash^3:u.txt'), 'untracked\n');
+    assert.ok(said.some((text) => text.includes(`stash ${sha.slice(0, 12)}`)), JSON.stringify(said));
+  });
+
+  it('an Abort that does not bring HEAD back to where the entry was made keeps and names it', async () => {
+    branches('x up\n', 'x work\n');
+    // The Switch branch option rebases another branch, and the Abort stays on that one.
+    git('branch', 'side', 'HEAD~1');
+    git('stash', 'push', '-q', '--include-untracked');
+    git('checkout', '-q', 'side');
+    commit('x.txt', 'x side\n', 'x on side');
+    git('checkout', '-q', 'work');
+    git('stash', 'pop', '-q', '--index');
+    window.showQuickPick = async (items: readonly { id?: string; label: string }[], options?: { canPickMany?: boolean }) =>
+      options?.canPickMany ? (await items).filter((item) => item.id === 'switchBranch') : (await items).find((item) => item.label === 'side');
+    try {
+      await rebase('Stash and Continue');
+      assert.ok(rebasing(), `the control: the stop: ${JSON.stringify(said)}`);
+      const sha = git('rev-parse', 'refs/stash').trim();
+      said = [];
+      await abort();
+      assert.equal(git('symbolic-ref', '--short', 'HEAD').trim(), 'side', 'the control: HEAD is elsewhere');
+      assert.equal(git('rev-parse', 'refs/stash').trim(), sha);
+      assert.equal(mixed(), '');
+      assert.ok(said.includes(`Aborted the rebase in workspace, but HEAD is not at the commit your changes were set aside on, so they were not put back: they are still in the stash ${sha.slice(0, 12)}. Copy Restore Command gives the command that restores them.`), JSON.stringify(said));
+    } finally {
+      quietly('rebase', '--abort');
+      quietly('checkout', '-q', '--force', 'main');
+      quietly('branch', '-D', 'side');
+    }
+  });
+
+  it('an Abort while a bisect is in progress keeps and names the entry', async () => {
+    branches('x up\n', 'x work\n');
+    git('bisect', 'start');
+    try {
+      await rebase('Stash and Continue');
+      const sha = git('rev-parse', 'refs/stash').trim();
+      said = [];
+      await abort();
+      assert.equal(git('rev-parse', 'refs/stash').trim(), sha);
+      assert.equal(mixed(), '');
+      assert.ok(said.includes(`Your changes were set aside before Rebase and could not be put back: they are in the stash ${sha.slice(0, 12)}.`), JSON.stringify(said));
+    } finally {
+      git('bisect', 'reset');
     }
   });
 

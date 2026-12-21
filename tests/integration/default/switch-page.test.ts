@@ -202,7 +202,7 @@ describe('IT-BRN-037 — the switch page\'s Cancel changes nothing', function ()
   it('leaves the branch, the files and the stash list as they were', async () => {
     const seen = await viaPage(async () => 'cancel', undefined);
     assert.ok(seen.input, 'the page was not opened');
-    assert.deepEqual(seen.spawned.filter((line) => /^(stash|switch|checkout|reset) /.test(line)), ['switch --no-overwrite-ignore --end-of-options other'], 'only the refused switch ran');
+    assert.deepEqual(seen.spawned.filter((line) => /^(stash (?!list )|(switch|checkout|reset) )/.test(line)), ['switch --no-overwrite-ignore --end-of-options other'], 'only the refused switch ran');
     assert.equal(git('branch', '--show-current').trim(), 'main');
     for (const path of ['a.txt', 'b.txt', 'c.txt']) assert.equal(read(path), lines('1', `MINE ${path}`), path);
     assert.equal(git('stash', 'list'), stashesBefore, 'nothing was stashed');

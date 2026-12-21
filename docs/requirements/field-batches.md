@@ -130,8 +130,8 @@ cause is already known is a requirement whose fix can be checked.
 > commit's tree, so the repository can be browsed in the Explorer as it was then
 > ([REQ-HIS-020](../../REQUIREMENTS.md#93-browsing-a-repository-at-a-revision)). The question is itself the finding:
 > the folder appears with no explanation and no way back.
-> **Requirement:** Browsing a repository at a revision SHOULD announce what it did, and MUST
-> offer a command that removes the folder again. The folder's name MUST name the revision.
+> **Requirement:** The folder of a commit opened in its own window MUST name the commit, and the
+> Worktrees view MUST be able to delete it.
 > **Tests:** `IT-HIS-029`
 
 #### 29.1.3 The log's details pane
@@ -3145,6 +3145,10 @@ Ctrl+Enter continues.
 > whatever `rebase.autoStash` says, and the hint names it. With uncommitted changes the dialog offers *Stash and
 > Continue*, as Interactive Rebase and Drop Commits do (REQ-RWR-062), and puts the changes back with what was staged
 > still staged; git's own autostash brings them back all unstaged (measured, git 2.56).
+> When the rebase stops, the entry MUST be remembered by its commit for that repository and that rebase. The Continue
+> that ends the rebase MUST put it back with what was staged still staged, and drop it. When it does not fit, the entry
+> stays and the message names it. The message at the stop MUST say that the changes come back. An Abort MUST put the
+> entry back in the same way. A Skip that ends the rebase restores nothing and names the entry.
 > **Tests:** `UT-APL-041`, `IT-APL-041`
 
 > **REQ-RVW-020 (MUST)** — Continue answers at once
@@ -3379,7 +3383,8 @@ Ctrl+Enter continues.
 > Shift-click go, in this diff only (the three-pane compare and diffs opened elsewhere keep today's arrows); 3A
 > staged on focus loss and on close, with a dot on each changed box and the line "Staged when you leave this
 > window" until then; 4A line mode stays until the diff closes, the block's box shows ✓, empty or – from its
-> lines; 5 Space toggles the caret line's box (turning on line mode), Ctrl+Space the caret's block.
+> lines; 5 Space toggles the caret's block and goes on to the next change not staged (REQ-DIF-127), Ctrl+Space the
+> caret line's box (turning on line mode).
 > the working tree column stays editable as in every side-by-side
 > diff (typing, undo, Ctrl+S); Space and Ctrl+Space toggle boxes only while the caret is in HEAD's column, which is
 > read-only and takes a caret; in the working tree column Space types. Only saved text is staged: while a checked
@@ -3422,7 +3427,7 @@ Ctrl+Enter continues.
 > **Acceptance:** with a 5-line block, checking the block and leaving the window stages all five lines and HEAD's
 > text is unchanged; hovering line 38 and clicking its box shows five line boxes with only 38 checked, and leaving
 > the window stages line 38 alone; reopening shows the block partly checked with line 38 checked; Space in HEAD's
-> column toggles a box, in the working tree column it types, and Ctrl+S saves; an unsaved edit in a checked block
+> column toggles the block's box, Ctrl+Space the line's, in the working tree column Space types, and Ctrl+S saves; an unsaved edit in a checked block
 > is not staged on leaving, and is once saved. Every box of a block is in one column, 4 px from the band's right
 > edge, each line's box on its line's row and the block's box on the row above; a block on the file's first line
 > keeps its box whole and apart from that line's box.
@@ -3727,7 +3732,7 @@ Ctrl+Enter continues.
 >    restore it with the same all-or-nothing restore and say so; changes that do not fit stay in the entry, named.
 >    An entry no longer in the stash list (dropped or popped since) is passed over without a message. An Abort
 >    restores nothing (it goes back to where the operation started) and names the kept entry; an operation ended
->    any other way (a terminal, Skip) restores nothing, and a window reload forgets the entry (it stays in the stash).
+>    any other way (a terminal, Skip) restores nothing, and a window reload keeps the entry.
 > 3. An unreadable workspace folder MUST NOT be the reported cause when git's reason is something else.
 > **Acceptance:** with a rebase whose last conflict is staged and no other change, the rebase continues without
 > a click; with one unstaged unrelated file, nothing is run, the message names the file and offers the three
@@ -4498,7 +4503,9 @@ Ctrl+Enter continues.
 > completely staged files have a different background color (like yellow), hover says (partly staged)"*; on the
 > first build: *"the tint now, is green for staged, so the same kinda tint, just different color (and the hover and a
 > small icon next to it for the color blinds)"*, and *"I am talking about changes window, not diff window"*.
-> **Approved**, with those answers.
+> **Approved**, with those answers. The rows while git still works: **approved** 2026-12-20, *"All
+> default"*: a file staged and changed again waits for the status, and the boxes of a comparison get only the direct
+> read of their repository.
 > **Requirement:** In the Changes view (the Commit container's Changes page; not the diff, whose blocks keep their
 > boxes), no row MUST draw a checkbox (this amends REQ-CMT-090 and REQ-CMT-092; in
 > [REQUIREMENTS.md](../../REQUIREMENTS.md#73-the-staging-area), REQ-CMT-023 and REQ-CMT-024). A row's inline **+**
@@ -4514,11 +4521,22 @@ Ctrl+Enter continues.
 > its status letter, at 3:1 on the band (WCAG 1.4.11), so the colour is not the only sign. Its hover MUST say *(partly
 > staged)* after its status (`Modified (partly staged)`), the mark's hover being the row's, and its screen-reader name
 > *partly staged*. A folder or section is never drawn so.
+> Stage, Unstage, Stage All, Stash, Rollback and Delete… MUST show their result in the rows of the Changes view at
+> once, while git still works; for an action that asks a question, after the answer. These rows are for display
+> only: Commit, Stash, Rollback and Delete… MUST wait until the action under way is done, and then work on what git
+> reports. A status that started before the command MUST NOT bring the old rows back; the first status that started
+> after it MUST replace the expected rows. When git refuses, or the user cancels, the rows MUST go back at once,
+> with the usual message. A file whose result the last status does not tell (staged and changed again, a conflict, a
+> submodule, a rename or a possible rename) MUST stay as git last reported it. After such an action, and after a
+> stage from a comparison or the editor, only the repository concerned MUST be read again.
 > **Acceptance:** a file staged and changed again: no row of the Changes view has a box; that row's band is not
 > Staged's, it has the mark and its hover says *Modified (partly staged)*; a fully staged or an unstaged file has
 > neither; in Default Dark Modern, Default Light Modern, Default High Contrast and Default High Contrast Light its texts
 > keep 4.5:1 and the mark 3:1; its + stages the rest and band and mark go; a folder's + and − stage and unstage every
 > file under it, drawn as asked while a slow git works.
+> With `git add` held, + moves the row to Staged while `git status` still reports ` M`; a status that lands
+> meanwhile does not move it back; a refused `git add` puts it back; Commit pressed meanwhile commits the file. With
+> `git stash push` or `git restore` held, the row is gone after the question is answered.
 > **Tests:** `UT-CMT-096`, `IT-CMT-096`, `E2E-CMT-096`, `E2E-CMT-012`
 
 ### 29.25 Staging keeps the place in the list
@@ -4561,8 +4579,8 @@ Ctrl+Enter continues.
 > **Requirement:** By default the Log MUST NOT walk the refs that match `refs/agents/*` or
 > `refs/sessions/*/checkpoints/*` (git's `--exclude` patterns, where `*` also matches `/`): a commit that only they
 > reach MUST NOT be a row, MUST NOT be found by a filter, and MUST NOT be in the commit index (REQ-LOG-101). A commit
-> that any other ref also reaches MUST stay, and every other ref, `refs/stash` and other refs under `refs/sessions/`
-> included, MUST be walked as before. History's *All Branches* scope (REQ-HIS-003) is not changed. The setting
+> that any other ref also reaches MUST stay, and every other ref, other refs under `refs/sessions/` included, MUST be
+> walked as before (`refs/stash`: REQ-LOG-141). History's *All Branches* scope (REQ-HIS-003) is not changed. The setting
 > `gongjubao.log.showAgentCheckpoints` (boolean, default `false`) MUST walk them again, and a change of it MUST
 > reload a visible Log without a refresh. The walk MUST cost no extra git process (REQ-PERF-001).
 > **Acceptance:** a repository with a baseline, a *turn 1 start* and a *turn 1* commit under `refs/agents/`, one agent
@@ -4869,6 +4887,7 @@ end yet is written, redacted as one line, after 1 s without output (a prompt), a
 > a later commit, changed files, an untracked file going back would overwrite) MUST be left as it is and named with the
 > reason. A repository in an operation of its own, or whose uncommitted changes cannot be recorded, MUST NOT be pulled,
 > and the run MUST NOT continue or abort a rebase it did not start. Going back MUST NOT reset a submodule's work.
+> Before Cancel aborts a stopped rebase, it MUST keep a copy of each regular file that was edited after the stop, and the message at the end MUST name the repositories where edits were discarded. When a copy cannot be kept, Cancel MUST leave that repository stopped and name it with the reason.
 > **Acceptance:** Three repositories with uncommitted work (staged, unstaged, untracked), one rebasing cleanly and two
 > on a conflict: the pulls run at least two at once; one message names both conflicts; Continue runs nothing while
 > either is left, and continues both once both are resolved. Cancel gives every repository its branch, commit, index,
@@ -5157,3 +5176,68 @@ end yet is written, redacted as one line, after 1 s without output (a prompt), a
 > is half a row above the top and `docs` shows from row 120; in B the same with the root under Unstaged. A click on the
 > pinned root focuses the real one.
 > **Tests:** `E2E-CMT-105`
+
+### 29.40 Links in the text of a comparison
+
+> **Observed:** a link in a comparison is underlined, and Ctrl+click on it did not open it.
+
+> **REQ-DIF-126 (SHOULD)** — Links in the text of a comparison open
+> **Requirement:** In the side-by-side, three-pane and merge views, Ctrl+click (Cmd+click on macOS) on an http or
+> https link in the text SHOULD open the whole link in the browser, with the same question as VS Code asks for a link
+> in its own editor. While the key is held over a link, the pointer is a hand. A click without the key, and Ctrl+click
+> on other text, keep their behaviour. The extension MUST check the address again and MUST open no scheme other than
+> http and https.
+> **Acceptance:** in each of the three views, Ctrl+click on `https://` text raises VS Code's question with the whole
+> address, and no cursor is added; a click without the key, and Ctrl+click on other text, raise no question. A page
+> message with `command:`, `file:`, `vscode:`, `javascript:`, `data:`, `mailto:`, `ftp:` or `ssh:` opens nothing.
+> **Tests:** `UT-DIF-126`, `IT-DIF-126`, `E2E-DIF-126`
+
+### 29.41 A file filter in the Changes view
+
+> **REQ-CMT-106 (MUST)** — The Changes view has a file filter
+> **Requirement:** The Changes view MUST have a file filter, opened by an icon in its title bar and by Ctrl+F (Cmd+F on macOS) while the focus is in the view. A pattern without a slash MUST match a file or folder name at any depth. A pattern with a slash MUST match the path from the repository root. Text without `*`, `?` or `[` MUST match as a part of the path. A comma separates patterns. Case does not count.
+>
+> The filter MUST apply to each section and keep the folders. The view MUST show the number of shown files against all files, and the number of hidden staged files.
+>
+> An action on a row, Stage All and Stash All MUST take only the shown files. While a filter is on, the name of Stash All MUST be **Stash All (Filtered)**, in its menu, on its title button and in its question, on the Changes tab and on the Stashes tab. Without a filter it MUST be **Stash All**. Commit MUST take all that is staged. Resolve Conflicts MUST use all conflicted files.
+>
+> Escape MUST clear the filter, close the field and give the focus to the list. The filter MUST stay on over a refresh and MUST NOT be kept over a window reload.
+> **Acceptance:** with two staged, two changed and two unversioned files, a `.lst` and a `.java` of each, `*.lst`
+> shows three files and *Filtered: 3 of 6 files, 1 staged file hidden*; Stage All stages only the `.lst` files and
+> says that 2 files were left; Commit commits both staged files. A renamed file shows for its old name too.
+> **Tests:** `UT-CMT-106`, `IT-CMT-106`, `E2E-CMT-106`
+
+### 29.42 Always Take Incoming
+
+> **REQ-CMT-110 (MUST)** — A file, a folder or a pattern can be marked Always Take Incoming
+> **Requirement:** The user MUST be able to mark a file, a folder or a pattern in the Changes view with **Always Take Incoming**. The mark MUST be kept for this repository on this computer only, and never in a commit. A marked file MUST have a sign in the list, and the same menu MUST remove the mark.
+> **Acceptance:** after **Always Take Incoming** on a file row, the row has the sign and the screen reader hears *always
+> takes incoming*, `git status` is as before, and the mark is one line in `<git common dir>/info/gongjubao-take-incoming`.
+> The row's menu then has **Stop Always Taking Incoming** in the same place, which takes the line out. A marked folder
+> and a pattern `*.lock` give the sign to each file that they cover.
+> **Tests:** `UT-CMT-110`, `IT-CMT-110`, `E2E-CMT-110`
+
+> **REQ-SYN-043 (MUST)** — A marked file takes the incoming version when git cannot combine the changes
+> **Requirement:** When an update, pull, merge or rebase, also one that the user starts, brings a change to a marked file, and changes of the user that are not committed conflict with it, the extension MUST take the incoming version of that file without a question. When git can combine both changes, the extension MUST keep both. A conflict between commits MUST stay a normal conflict.
+> **Acceptance:** with an upstream change to the same line, Update Project in each method, Pull, Merge and Rebase leave a
+> marked file with the upstream version, nothing unmerged, and no stash entry. With changes to different lines the file
+> has both, and no copy is made. A file without the mark in the same update stays a conflict, and the stash entry stays.
+> A rewrite of the user's own commits and Smart Checkout take nothing.
+> A rebase that stops on two commits stops as before, also in a marked file; after Abort the local change is back.
+> **Tests:** `IT-SYN-046`
+
+> **REQ-SYN-044 (MUST)** — A copy of each local version that gives way
+> **Requirement:** Before it drops a local version, the extension MUST keep a copy of it. The message at the end MUST name each such file and MUST offer the copy.
+> **Acceptance:** after the take, one ref under `refs/gongjubao/backup/` gives back the local version, the staged one and
+> an untracked one too. The message names each file, and **Show Your Version** opens the local version beside the new one.
+> When the ref cannot be made, no file changes: the conflict and the stash entry stay.
+> **Tests:** `IT-SYN-046`, `UT-CMT-110`
+
+### 29.43 The stash entries are not in the Log
+
+> **REQ-LOG-141 (MUST)** — The Log does not show the stash entries
+> **Requirement:** When the Stashes tab (REQ-SHV-009) is available, the Log MUST NOT show the stash entries.
+> **Acceptance:** with a stash that has an index commit and an unversioned files commit, the Log shows the rows it showed
+> before the stash, and a text filter for the stash's message finds nothing. A stash commit that a branch or tag also
+> reaches is a row. History's *All Branches* scope (REQ-HIS-003) is not changed. The walk costs no extra git process.
+> **Tests:** `UT-LOG-141`, `IT-LOG-141`

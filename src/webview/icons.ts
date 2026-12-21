@@ -45,6 +45,8 @@ const PATHS = {
   circle: 'M8 3a5 5 0 110 10 5 5 0 010-10z',
   // REQ-CMT-096: partly staged, a circle half filled (its left half hatched, as strokes can).
   partial: 'M8 3a5 5 0 110 10 5 5 0 010-10zM8 3v10M5.5 4v8M3.8 6v4',
+  // REQ-CMT-110: Always Take Incoming, an arrow down onto a line.
+  incoming: 'M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13.5h10',
   sync: 'M13 8a5 5 0 01-9 3M3 8a5 5 0 019-3M12 2v3H9M4 14v-3h3',
   stop: 'M8 2a6 6 0 110 12A6 6 0 018 2zM5.5 5.5l5 5M10.5 5.5l-5 5',
   skip: 'M3 8h8M8 5l3 3-3 3M13 4v8',
@@ -65,6 +67,9 @@ const PATHS = {
   chevron: 'M6 4l4 4-4 4',
   revert: 'M3 7h7a3 3 0 010 6H6M5.5 4.5L3 7l2.5 2.5',
   archive: 'M2 3h12v3H2zM3 6v7h10V6M6.5 9h3',
+  // REQ-SHV-009: a stash out of its tray (it stays), and out and gone; codicons `git-stash-apply` and `git-stash-pop`.
+  'stash-apply': 'M8 2v7.5M5 6.5l3 3 3-3M2.5 10v3.5h11V10',
+  'stash-pop': 'M8 10V2.5M5 5.5l3-3 3 3M2.5 10v3.5h11V10',
   add: 'M8 3v10M3 8h10',
   remove: 'M3 8h10',
   trash: 'M3 4h10M6 4V2.5h4V4M4.5 4l.7 9.5h5.6l.7-9.5',
@@ -219,6 +224,26 @@ let openedFrom: HTMLElement | null = null;
 let openedRelease: (() => void) | null = null;
 
 /**
+ * Put a menu or popup that is in the page at a point, wholly inside the page (REQ-CMD-033); with `above`, the top of
+ * what it belongs to, it goes over that when it does not fit below.
+ */
+export function fitMenu(element: HTMLElement, at: { x: number; y: number }, above?: number): void {
+  const viewport = { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
+  const fit = () => placeMenu(at, { width: element.offsetWidth, height: element.offsetHeight }, viewport, above);
+  Object.assign(element.style, { width: '', maxHeight: '', overflowY: '' });
+  let placement = fit();
+  // Narrower than the menu: the view's width, the labels wrap, and the height is measured again.
+  if (placement.width !== undefined) {
+    element.style.width = `${placement.width}px`;
+    placement = { ...fit(), width: placement.width };
+  }
+  // Shorter than the menu: the view's height, and the rows scroll inside it.
+  if (placement.height !== undefined) Object.assign(element.style, { maxHeight: `${placement.height}px`, overflowY: 'auto' });
+  element.style.left = `${placement.left}px`;
+  element.style.top = `${placement.top}px`;
+}
+
+/**
  * Position an open menu wholly inside the page (REQ-CMD-033), and make it dismissible
  * (REQ-CMD-032): `dismiss` runs on a dismissal (by default the menu is removed). Returns `release`, which
  * stops listening; a caller that closes the menu itself (Escape, an item) calls it.
@@ -239,21 +264,8 @@ export function presentMenu(
   opener: HTMLElement | null = null,
 ): () => void {
   const before = document.activeElement;
-  const viewport = { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
   // A drop-down that does not fit below its button opens above it (DESIGN §7.4).
-  const above = opener?.getBoundingClientRect().top;
-  const fit = () => placeMenu(at, { width: element.offsetWidth, height: element.offsetHeight }, viewport, above);
-  Object.assign(element.style, { width: '', maxHeight: '', overflowY: '' });
-  let placement = fit();
-  // Narrower than the menu: the view's width, the labels wrap, and the height is measured again.
-  if (placement.width !== undefined) {
-    element.style.width = `${placement.width}px`;
-    placement = { ...fit(), width: placement.width };
-  }
-  // Shorter than the menu: the view's height, and the rows scroll inside it.
-  if (placement.height !== undefined) Object.assign(element.style, { maxHeight: `${placement.height}px`, overflowY: 'auto' });
-  element.style.left = `${placement.left}px`;
-  element.style.top = `${placement.top}px`;
+  fitMenu(element, at, opener?.getBoundingClientRect().top);
 
   const within = (node: Node | null): boolean => node !== null && (element.contains(node) || (opener?.contains(node) ?? false));
   const release = (): void => {

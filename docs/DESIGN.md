@@ -115,7 +115,7 @@ A row a decision settled names it (**D***n*); a codicon marked *(new)* is decide
 
 | Action | Word | Codicon | Key | Places |
 |---|---|---|---|---|
-| Commit | Commit | `check` | Ctrl+K (Changes focused) | Changes title bar, palette |
+| Commit | Commit | `check` | none | Changes title bar, palette |
 | Commit and push | Commit and Push | — | — | the message view's Commit split button menu (proposed), palette |
 | Commit and force push | Commit and Force Push (with Lease)… (proposed; the word is an open question) | — | — | the message view's Commit split button menu, palette |
 | Write the commit message with a language model | Generate Commit Message (proposed) | `sparkle` *(new)* | — | the message field's top right corner, palette |
@@ -128,6 +128,7 @@ A row a decision settled names it (**D***n*); a codicon marked *(new)* is decide
 | Stage a file or folder | Stage | `add` | — | Changes row, Explorer Git menu |
 | Unstage | Unstage | `remove` | — | Changes row |
 | Stage one change in the editor | Stage This Change | `add` | Ctrl+Alt+A | gutter menu, diff title, CodeLens (lens text **Stage**) |
+| Let the incoming version of a file win over uncommitted changes | Always Take Incoming; Stop Always Taking Incoming on a marked row; Always Take Incoming by Pattern… | the page's `incoming` glyph, as the sign of a marked row | — | Changes row; the last one also in the palette |
 | Undo local changes to a file | Rollback (D2 A) | `discard` | Ctrl+Alt+Z | Changes row, Git menus |
 | Undo one change in the editor | Rollback This Change (D2 A) | `discard` | Ctrl+Alt+Z | gutter menu, diff title, CodeLens (lens text **Rollback** since a850ba46) |
 | Undo a commit's change to a file | Revert This File's Changes, Revert Selected Lines, Revert This Hunk | `discard` | — | Log details file menu, File History row menu, commit diff title |
@@ -166,7 +167,7 @@ A row a decision settled names it (**D***n*); a codicon marked *(new)* is decide
 | Rollback (working-tree changes) | Discard, Revert | The reference implementation's word; the command ids already say rollback (D2 A). The boundary: *Rollback* names the action; *discard* may still describe what a different, forced action loses, in its confirmation (`Discard your local changes and check out?`, **Discard and Pull**), and names throwing away unsaved editor edits or a plan's edits (**Discard Edits**, the rebase plan's **Discard**) |
 | Revert (undo a commit's change) | Rollback | git's word for `git revert` |
 | Apply This File's Changes, Apply Selected Lines (a commit's change to one file, written into the working tree) | Cherry-Pick This Change, Cherry-Pick Selected Lines | The reference implementation's word for this act is *Apply Selected Changes* (`Vcs.RepositoryChangesBrowserMenu`, REQ-LOG-061); *Cherry-Pick* is git's and the Log's word for making a new commit from a whole commit (`gongjubao.cherryPick`), which this does not do. The pair reads as the opposite of *Revert This File's Changes* beside it |
-| Yours / Theirs (conflict sides, wherever a side is chosen by meaning) | Current / Incoming, local / incoming, ours, *Your version*, *Changes from server* | D1 A; Left / Right only for the position-bound commands and keys (Accept Left, Alt+Left). Yours and Theirs keep git's meaning (*ours* and *theirs*) in every operation (D14 A): during a rebase Yours is the branch being rebased onto, and during a pull with uncommitted changes Theirs is your own work; the operation's framing title next to the name says which |
+| Yours / Theirs (conflict sides, wherever a side is chosen by meaning) | Current / Incoming, local / incoming, ours, *Your version*, *Changes from server* | D1 A; exception: *Always Take Incoming* and *the incoming version* name what an update, pull, merge or rebase brings in, whichever side git gives it, because Theirs is the user's own work there; Left / Right only for the position-bound commands and keys (Accept Left, Alt+Left). Yours and Theirs keep git's meaning (*ours* and *theirs*) in every operation (D14 A): during a rebase Yours is the branch being rebased onto, and during a pull with uncommitted changes Theirs is your own work; the operation's framing title next to the name says which |
 | Stage / Unstage | Add / Remove, git add | VS Code's and the reference implementation's word |
 | Switch Branch (the picker) | Checkout Branch (as a palette title) | D9 B |
 | Staged, Local (the index and the working tree, as columns and in titles) | Index, Working Tree | the commands and the three-pane view already say Staged and Local |
@@ -716,6 +717,24 @@ Where views differ on purpose:
   three-pane compare's two strips share the 30 % (at most 15 % each); *Not Committed Yet* narrows to
   *Not Committed*, never further; the names take no focus: in the two-column diff the caret line's cell
   is outlined while its editor has focus, and a key shows its commit and reads it out once (REQ-BLM-032/033; mockup blame-sides).
+- **Changes file filter** (REQ-CMT-106): the funnel icon (`filter`) in the view title and Ctrl+F open a field above the
+  rows, 22 px high in the input colours with its ✕ at the right; the tinted strip under it has the counts first
+  (`Filtered: 3 of 12 files, 2 staged files hidden`), because a narrow side bar cuts the end off. Escape clears and
+  closes it, and the focus goes to the list. An action on a row or on all files takes the files that show; Commit
+  takes all that is staged.
+- **Changes and Stashes tabs** (REQ-SHV-009, REQ-SHV-011; mockup stashes-tab): the page
+  draws the tabs, 28 px high, as VS Code draws panel titles: the open one in the foreground colour with a 2 px
+  `panelTitle.activeBorder`, the count in the badge colours, no badge for 0. They are an ARIA tab list with one tab stop.
+  The title bar icons and keys follow the open tab (`gongjubao.changesTab`). While a filter is on, Stash All
+  (Filtered) is in the place of Stash All, with the codicon `git-stash`, as E10 allows one command for each codicon. A stash row has the archive glyph, the
+  message, the branch and the age at the right; a file has the mark *staged* or *unversioned* beside its status letter,
+  a bordered text in the status colour. While files are selected, a bar below the rows has their number and the primary
+  button **Apply Selected Files**. No check box on a file: Changes has none either. In high contrast the open tab has a
+  3 px line above the rule, and each selected row a 1 px `contrastBorder` line (a shadow: the outline is the focus ring's).
+- **Always Take Incoming** (REQ-CMT-110): a marked row has the `incoming` glyph (an arrow down onto a line, 14 px) before
+  the status letter, a folder's in the same column, in the colour of the row's text, so each theme and the selection keep it readable. The tooltip says
+  what the mark does, and the row's name says *always takes incoming*. The menu has one entry in one place, which is
+  *Always Take Incoming* or *Stop Always Taking Incoming*, as *Show Ignored Files* and *Hide Ignored Files* do.
 - **Native-tree action rows** (the Changes view's *Resolve Conflicts — n files* and *Continue …* rows,
   `src/views/changes-action.ts`; the Changes page draws them with the same look): a native tree draws no button, so the row reads as an action through a
   coloured codicon, a label drawn with VS Code's filter-match highlight (`TreeItemLabel.highlights` over the
@@ -1289,14 +1308,33 @@ are marked *(changed)* below. Re-checked in Default Dark Modern and High Contras
 - **Whole names.** A strip over the cells beside the chips, in the chips' own colours. Its background is the
   editor background with the row's state tint. It is `aria-hidden`, because the row's label has every name. It
   shows:
-  - while the pointer is on a chip: that chip.
-  - while the pointer is on `+N`: every chip (3A). It stays so while the pointer moves inside the strip.
+  - while the pointer is on a chip: that chip. `+N` opens the popup below instead.
   - never on keyboard focus *(changed, 2B)*. The row's label names every ref, also those behind `+N`.
 
   It starts at the chip and stops at the row's end *(changed, 1B: it no longer moves left over the subject)*. It
   never covers the graph. A name wider than what is left continues on a second line, then ends in *…*. No chip
   and no `+N` has a `title`: not a tooltip. **Ceiling:** a chip near the row's end has little room, so a long
-  name there is cut to two short lines; on `+N`, two long names on one row are each cut to two lines.
+  name there is cut to two short lines. A strip that covers `+N` does not block it: the pointer that gets to the
+  place of `+N` opens the popup.
+- **Popup of `+N`.** The pointer on `+N` opens a popup with every ref of the commit, the first one included. Each
+  ref has its own line, in the order, the colours and with the glyph of the chips. The text has the normal size. A
+  long name wraps and is never cut. The surface is the menus' (`.ij-menu`, section 7.4), with 6 px of padding and
+  3 px between the names.
+  - **Place.** Below `+N`, or above it when there is no room below, and always inside the page. It is at most 480 px
+    wide and 320 px high. More names scroll inside. With no room on either side it covers `+N` and is as high as the page.
+  - **Opens.** After the pointer was on `+N` for 150 ms. A pointer that only crosses `+N` opens nothing.
+  - **Closes.** 500 ms after the pointer left both `+N` and the popup. It closes at once on a click outside, on
+    Escape, on a scroll of the Log, and when the commit moves or its refs change. That Escape does not clear the
+    selection. The pointer that comes back within the 500 ms keeps it open.
+  - **Names.** A name can be selected and copied, without its glyph. The right-click menu and the click are those of
+    the chip. The popup stays open below that menu.
+  - The keyboard does not open it (2B).
+  - Shots at 426 px, dark and light: 2 refs (dark,
+    light), 12 refs
+    (dark,
+    light), a long name
+    (dark,
+    light).
 - **Touch and keyboard.** No hover on touch, and no strip on the keyboard (2B). The details pane does not list
   the commit's own refs today. *Contained → Show* lists every ref that contains the commit. A *Refs* row in the
   details pane is a follow-up. It would serve touch and sighted keyboard users.
@@ -1825,6 +1863,7 @@ so they show the theme's own values. `_base.css` holds the shared components, th
 | modify-commit.html | Drop Commit and Modify Commit (decided; section 11.8): the Rewrite group today and with *Modify Commit…*, a refused item's reason; the commit's changes staged with only Amend or Abort (Changes, the message view, the Log); Amend with unstaged changes left; a pushed commit, the warning and the force push after it; replaying and the notification; a later commit conflicting during the replay of a Modify and of a Drop; the refusals from the one guard. Rendered with headless Chrome 152 and `themes.css`'s values; the same remembered defaults, and `charts.blue` | dark, light, hc |
 | 226/changes-roots.html | repository roots with their branch in the Changes view (decided; section 11.12): (B) sections first, the default, and (A) repositories first, each with two repositories, one repository, the states (operation header, hover, collapsed, detached HEAD, a rebase, no commits yet, keyboard focus, the tooltip), scrolled with the pinned root (in B with its section), the `…` menu's switch and 220 px; D2, the colour bar. Open with `#<theme>/<b or a>`. Rendered with headless Chrome 152 and `themes.css`'s values; `charts.*` read from VS Code 1.149 (2026 themes, Dark High Contrast); highlight, untracked, selection and menu colours are registered defaults as remembered, not read | B dark, light, hc; A dark, light, hc |
 | design/225 | grouping lanes in the compact graph past 5 columns, and hiding the Repository column (section *Grouping lanes in the compact graph*, decided: A; B and C kept as the options not chosen): (A) a grey bundle, stacked arrowheads, a menu of the other ends, the column menu; (B) 5 each side of the node, a coloured cable, opened in place, the view's `…` menu; (C) a ribbon with a count badge, the node on it, all lanes on a click, *Colour Only*. Each page: 24 branches off one tag today and grouped, 6 columns, hover and click, the Repository column. Rows computed by the real `layout()` and `CompactGraph`; rendered with headless Chrome 152 and `themes.css` | A dark, light, hc; B dark, light, hc; C dark, light, hc |
+| stashes-tab.html | Changes and Stashes as tabs of the Changes view (decided): (1) the tabs, a stash opened to its files, the row actions, the comparison; (2) Apply Stash, Apply Selected Files, the question about the index; (3) no stashes, several repositories, a conflict, a refusal; (4) Apply Stash in the Log (not built: the Log does not show stash entries). Open with `#<theme>/<1 to 4>`. Rendered with headless Chrome and `themes.css`'s values | 1 dark, light; 2 dark, light; 3 dark, light; 4 dark, light; as built: a filter and the sign of Always Take Incoming dark, light, hc, Stash All (Filtered) in the Command Palette dark and over the Stashes tab dark; the tab dark, light, hc, selected files dark, light, hc, no stashes dark, light, hc; the Changes tab with a count dark |
 
 index.html lists every mockup with its renders, grouped by area; it works opened from disk.
 

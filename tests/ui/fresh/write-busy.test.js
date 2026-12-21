@@ -3,7 +3,7 @@
  *
  * @covers REQ-DIF-118
  *
- * A clean filter on the file holds `git hash-object -w -- <file>` (the copy every Save keeps first) while a hold
+ * A clean filter on the file holds `git hash-object -w --stdin-paths` (the copy every Save keeps first) while a hold
  * file exists, so the write stays running while the page is read. Ctrl+S, with real keys: the page is busy at once,
  * the write controls are `aria-disabled` with *Saving: wait for the save to finish* as their tooltip and description,
  * and no toolbar control moves; the indicator shows the label, its ring from 300 ms; a second Ctrl+S is refused

@@ -101,8 +101,7 @@ describe('IT-HIS-002 — following renames, and tracing a range', function () {
   it('reads a file and a tree at a revision', async () => {
     const head = git('rev-parse', 'HEAD').trim();
     assert.ok(git(...showFileAtRevisionArgs(head, 'third.txt')).includes('TWO'));
-    // The tree through the file system Show Repository at Revision mounts, not through an
-    // argument list nothing in production used.
+    // The tree through the file system that Show File at Revision opens its editors on.
     const listed = await vscode.workspace.fs.readDirectory(RevisionFileSystem.uriFor(root(), head));
     assert.ok(listed.some(([name, type]) => name === 'third.txt' && type === vscode.FileType.File), JSON.stringify(listed));
   });

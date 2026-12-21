@@ -192,7 +192,7 @@ export const getVersionConfirmation = (path: string, revision: string): Message 
   message('Overwrite {0} in the working tree with its content at {1}? Local changes to this file'
     + ' will be lost.', path, revision);
 
-/** REQ-HIS-020: the read-only tree at a revision. */
+/** REQ-HIS-004: one file's content at a revision. */
 export function showFileAtRevisionArgs(revision: string, path: string): string[] {
   return ['show', '--end-of-options', `${revision}:${path}`];
 }
@@ -284,29 +284,4 @@ export function repositoryForCommand(
 ): string | null {
   if (preferred && roots.includes(preferred)) return preferred;
   return roots.length === 1 ? roots[0]! : null;
-}
-
-/**
- * The name of the workspace folder that browses a repository at a revision (REQ-HIS-029).
- *
- * *"The folder's name MUST name the revision"* — so that a user looking at a list of folders
- * can tell which one is a point in the past, and which point.
- */
-export function browsedFolderName(label: string, revision: string): string {
-  return `${label} @ ${revision.slice(0, 8)}`;
-}
-
-/**
- * What to say when that folder appears (REQ-HIS-029).
- *
- * The requirement came out of the reporter asking *"what does 'show repository at revision'
- * do?"*, which is itself the finding: a read-only folder appearing in the Explorer with no
- * explanation reads as a bug. This says what it is and implies the way out; the command that
- * removes it is offered alongside.
- */
-export function browsedFolderAnnouncement(name: string): Message {
-  return {
-    message: '{0} is a read-only view of the repository at that commit. Close it when you are done.',
-    args: [name],
-  };
 }

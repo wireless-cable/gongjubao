@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import * as vscode from 'vscode';
 import { api, quiesce, waitFor } from '../support/harness';
@@ -233,6 +233,66 @@ describe('IT-APL-012 — aborting a part-done multi-repository rebase offers to 
       git(root, 'reset', '-q', '--hard', start[index] as string);
     }
     await cleanUp(all, ['base']);
+  });
+
+  it('Abort and Rollback puts the changes set aside in the stopped repository back, and keeps those of the others', async () => {
+    git(all[2] as string, 'rebase', '--abort');
+    for (const [index, root] of all.entries()) {
+      git(root, 'reset', '-q', '--hard', before[index] as string);
+      writeFileSync(join(root, 'mine.txt'), 'mine\n');
+      git(root, 'add', '--', 'mine.txt');
+    }
+    await (await api()).repositories.rescan();
+    const last = all[2] as string;
+    try {
+      await popup('base', 'rebaseCurrentOnto', (_text, buttons) => buttons.find((button) => button === 'Stash and Continue'));
+      await waitFor(() => midRebase(last), 'the third root to stop mid-rebase');
+      await (await api()).repositories.rescan();
+      assert.equal(existsSync(join(last, 'mine.txt')), false, 'the control: the third waits');
+      await abort(/^Abort and Rollback$/);
+      assert.deepEqual(all.map(headOf), before, 'every root is where it was before the rebase');
+      assert.equal(git(last, 'status', '--porcelain').trim(), 'A  mine.txt', 'back, still staged');
+      assert.deepEqual(all.map((root) => existsSync(join(root, 'mine.txt'))), [true, true, true]);
+      assert.deepEqual(all.map((root) => git(root, 'stash', 'list').trim()), ['', '', '']);
+    } finally {
+      for (const root of all) {
+        git(root, 'rm', '-q', '--cached', '--ignore-unmatch', '--', 'mine.txt');
+        rmSync(join(root, 'mine.txt'), { force: true });
+        git(root, 'stash', 'clear');
+      }
+    }
+  });
+
+  it('puts the changes set aside in each repository back when its own rebase ends, the stopped one after Continue', async () => {
+    git(all[2] as string, 'rebase', '--abort');
+    for (const [index, root] of all.entries()) {
+      git(root, 'reset', '-q', '--hard', before[index] as string);
+      writeFileSync(join(root, 'mine.txt'), 'mine\n');
+      git(root, 'add', '--', 'mine.txt');
+    }
+    await (await api()).repositories.rescan();
+    const mine = (): boolean[] => all.map((root) => existsSync(join(root, 'mine.txt')));
+    const last = all[2] as string;
+    try {
+      await popup('base', 'rebaseCurrentOnto', (_text, buttons) => buttons.find((button) => button === 'Stash and Continue'));
+      await waitFor(() => midRebase(last), 'the third root to stop mid-rebase');
+      await waitFor(() => mine()[1] === true, 'the second root to have its changes back');
+      assert.deepEqual(mine(), [true, true, false], 'the control: the third waits');
+      const file = git(last, 'diff', '--name-only', '--diff-filter=U').trim();
+      writeFileSync(join(last, file), 'resolved\n');
+      git(last, 'add', '--', file);
+      await (await api()).repositories.rescan();
+      await vscode.commands.executeCommand('gongjubao.continueOperation', (await api()).repositories.all.find((each) => basename(each.root) === basename(last))?.root);
+      assert.equal(midRebase(last), false, 'the control: the rebase ended');
+      assert.deepEqual(mine(), [true, true, true]);
+      assert.deepEqual(all.map((root) => git(root, 'stash', 'list').trim()), ['', '', '']);
+    } finally {
+      for (const root of all) {
+        git(root, 'rm', '-q', '--cached', '--ignore-unmatch', '--', 'mine.txt');
+        rmSync(join(root, 'mine.txt'), { force: true });
+        git(root, 'stash', 'clear');
+      }
+    }
   });
 
   async function abort(choice: RegExp): Promise<string[]> {

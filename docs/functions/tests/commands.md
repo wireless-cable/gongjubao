@@ -62,7 +62,7 @@ flowchart LR
 <a id="ut-cmd-012"></a>
 ## UT-CMD-012 — the webview menu runs the same commands the native menus do
 
-**Where:** `tools/log-view.test.mjs:636`, `tools/log-view.test.mjs:696` · **Covers:** REQ-CMD-012
+**Where:** `tools/log-view.test.mjs:748`, `tools/log-view.test.mjs:808` · **Covers:** REQ-CMD-012
 
 Two blocks. First, source scans of the webview: every `gongjubao.*` id it names is declared in the manifest (two were once wrong and failed silently on click), the menu has `role="menu"`/`menuitem` with ArrowUp/ArrowDown and Escape, and actions are posted as `invoke` and executed with `vscode.commands.executeCommand` rather than reimplemented. Second, the extension's refusals: `isMenuCommand` allows exactly the commit-menu and tag-action ids and refuses foreign, workbench and look-alike ids; `isWritableSetting` allows only view toggles (not `preferCommitDate`, where the list held it) and `sameKind` only a value of the setting's own kind; `commitHashes` and `isTextFilter` read a malformed message (a string for `hashes`, a number for `text`) as nothing rather than throwing; `isCommitHash` accepts hashes and rejects revision expressions and paths; and the webview holds no command list of its own.
 
@@ -76,23 +76,30 @@ flowchart LR
 <a id="ut-cmd-020"></a>
 ## UT-CMD-020 — the popup lists what makes sense right now
 
-**Where:** `tools/keymap.test.mjs:62` · **Covers:** REQ-CMD-020
+**Where:** `tools/keymap.test.mjs:92` · **Covers:** REQ-CMD-020
 
 Drives the pure `operationsPopup` function. Clean tree: no Commit…, Rollback or Stash Changes…; dirty tree: they appear (the control). Paused rebase: Continue Rebase then Skip or Abort Rebase come first, above Commit…. Cherry-pick and merge name their own operation; bisect gets no operation group. Resolve Conflicts… only while conflicted; file actions need a file; Push… needs an upstream; an empty repo with no remote gets an empty list; every entry's command is declared in the manifest, and the title is "VCS Operations".
 
 <a id="ut-cmd-030"></a>
 ## UT-CMD-030 — the keymap profile is gone
 
-**Where:** `tools/keymap.test.mjs:51` · **Covers:** REQ-CMD-030
+**Where:** `tools/keymap.test.mjs:81` · **Covers:** REQ-CMD-030
 
 REQ-CMD-030 is withdrawn. The manifest has no `keymap.*` setting, no command and no walkthrough step whose id names a keymap, and no `keymap.…Profile` setting name anywhere.
 
 <a id="ut-cmd-031"></a>
 ## UT-CMD-031 — no binding shadows a VS Code default outside this extension's views
 
-**Where:** `tools/keymap.test.mjs:24` · **Covers:** REQ-CMD-031
+**Where:** `tools/keymap.test.mjs:25` · **Covers:** REQ-CMD-031
 
-Parses `contributes.keybindings`: every entry's `when` must scope it to one of this extension's views (`focusedView == gongjubao.*` or `activeWebviewPanelId == gongjubao.*`), the only way to be allowed a key now that the profile is gone. The control: the scope test rejects a clause naming nothing, an editor, or the menu-only `view ==`, and accepts `focusedView == gongjubao.graph`. No binding names an `gongjubao.` command the manifest does not declare.
+Parses `contributes.keybindings`: every entry's `when` must scope it to one of this extension's views (`focusedView == gongjubao.*` or `activeWebviewPanelId == gongjubao.*`), the only way to be allowed a key now that the profile is gone. The control: the scope test rejects a clause naming nothing, an editor, or the menu-only `view ==`, and accepts `focusedView == gongjubao.graph`. No binding names an `gongjubao.` command the manifest does not declare. Each binding for one of the webview views also names `gongjubao.focusedPage` for that view, because VS Code does not set `focusedView` while the focus is inside the page. The page's focus message is accepted only in its exact form, a late blur of one page does not clear the focus of the next, and a late focus of a hidden or closed page is ignored.
+
+<a id="e2e-cmd-031"></a>
+## E2E-CMD-031 — the keys of the webview views, the focus inside the page
+
+**Where:** `tests/ui/view-keys.test.js:60` · **Covers:** REQ-CMD-031
+
+In Changes and in the Log: a click in the page, the proof that the page has the focus, then the keys. The control is a key without `when`. Ctrl+D opens the diff of the Changes row, Ctrl+L goes to the Log's filter field, and the view's keys do not run while that field has the focus. They run again on a row. In Branches, Select All selects no text of the page.
 
 <a id="ut-cmd-032"></a>
 ## UT-CMD-032 — a menu closes when the user looks away
@@ -146,7 +153,7 @@ In the merge view of E2E-A11Y-004's fixture, in Default Dark Modern, Default Lig
 <a id="e2e-cmd-033"></a>
 ## E2E-CMD-033 — the merge view's menus wholly inside the window, closed by a click elsewhere
 
-**Where:** `tests/ui/merge-view.test.js:930` · **Covers:** REQ-CMD-033, REQ-CMD-032
+**Where:** `tests/ui/merge-view.test.js:940` · **Covers:** REQ-CMD-033, REQ-CMD-032
 
 the merge view's *More save options* caret is the toolbar's last button, and its menu (the only plain *Save*) was placed at the caret's left edge with no clamping, so it ran off the window's right edge. For the caret and for *More Actions* (…), each in a fresh merge view (E2E-CNF-040's fixture): the opened menu's box lies inside the page's viewport, a `pointerdown` on the columns closes it, and Escape in the reopened menu closes the menu but not the merge view (the menu's Escape reached the page's own, which closed the view). `openMenu` (`src/webview/icons.ts`) now goes through the Log's `presentMenu` (`placeMenu` and `dismissesMenu`), so the diff's copy menu is placed the same way. Red before the fix: the caret's menu at left 1060 to right 1119.6 in a viewport 1092 wide, and *More Actions* still open after the click elsewhere. The first version of the fix made every item do nothing: removing the focused item fired its `focusout` inside that removal, `presentMenu` removed the menu again there, and the outer removal threw `NotFoundError` before the item's action ran (probed in the page); `presentMenu` now removes it a microtask later. for each of the two, a real click on the opener, the control that the webview has the focus, a real click on the activity bar (the merge view fills the editor area), the control that the page lost it (`document.hasFocus` false), and the menu is gone within 5 s. A second real click on the opener closes its menu (red on 8d0c77a9: `openMenu` removed it and opened a new one); `presentMenu` takes the opener, whose pointer down and focus are not outside the menu, and `openMenu` toggles. Since menu173 (DESIGN §7.4), the menu's keys are the Log's too. For each of the two buttons, Escape gives the focus back to the button that opened the menu. In *More Actions*, the menu opens on its first item; ArrowDown, End, ArrowDown (wrapping), ArrowUp (wrapping) and Home then land on items 1, last, 0, last and 0. `openMenu` uses `menuStep` and `scrollIntoView({ block: 'nearest' })`. A menu opened at a point (Copy up/down, Add Selection to Chat) has no opener and leaves the focus as it was. REQ-CMD-033's acceptance, in the side bar: the side bar narrowed to about 200 px by dragging its sash (`dragSideBar`, `tests/ui/support/chrome.js`, as E2E-BRN-025 narrows the editor; the window itself cannot be resized in the harness, WebDriver's `setRect` is not supported), the Commit view's caret menu, whose *Commit and Force Push (with Lease)…* is wider than the view (the control: its own width, 290 px, against a view 184 px wide), lies wholly inside the view; each item, scrolled to inside the menu, is inside the menu and the view and not covered (`elementFromPoint`), at least 24 px tall; the long label wraps onto a second line; when the menu is taller than its box its rows scroll (`overflow-y: auto`); and Down reaches the long item. Red with `placeMenu`'s fit disabled (the menu's own width and height): the menu from 4 to 293.6 px in a view 184 wide.
 

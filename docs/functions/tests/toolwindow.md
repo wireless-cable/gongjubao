@@ -322,7 +322,7 @@ With the panel closed, no visible editor is the "GongJuBao Git Console" output (
 <a id="ut-tw-013"></a>
 ## UT-TW-013 — the repository and worktree lists are searchable
 
-**Where:** `tools/log-details.test.mjs:595` · **Covers:** REQ-TW-013
+**Where:** `tools/log-details.test.mjs:597` · **Covers:** REQ-TW-013
 
 Unit test of `searchList`: a case-insensitive substring match (`sdk` finds both `app-vendor-sdk` and `SDK`), an empty or blank query is no filter rather than no matches, no fuzzy matching (`avs` finds nothing), and no match returns an empty list without throwing.
 

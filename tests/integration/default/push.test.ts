@@ -260,7 +260,7 @@ describe('IT-SYN-030 — Push on a branch that is not checked out pushes that br
       assert.equal(atRemote('fresh'), git('rev-parse', 'fresh').trim(), `fresh was not pushed: ${JSON.stringify(said)}`);
       assert.equal(git('rev-parse', '--symbolic-full-name', 'fresh@{upstream}').trim(), 'refs/remotes/origin/fresh');
     } finally {
-      for (const args of [['branch', '-D', 'fresh'], ['--git-dir', remote(), 'branch', '-D', 'fresh']]) {
+      for (const args of [['branch', '-D', 'fresh'], ['--git-dir', remote(), 'branch', '-D', 'fresh'], ['update-ref', '-d', 'refs/remotes/origin/fresh']]) {
         try { git(...args); } catch { /* already gone */ }
       }
     }

@@ -85,6 +85,10 @@ describe('UT-SYN-022 — the stash an update makes is findable', () => {
     expect(row.ok).toBe(false);
     expect(render(row.summary)).toContain('stash@{0}');
     expect(render(row.summary)).toMatch(/not restored/);
+    // With git's error too, where the update itself failed.
+    const failedToo = updateRow({ label: 'app', root: 'app', changed: [], error: 'git said no', strandedStash: 'a'.repeat(40) });
+    expect(failedToo.ok).toBe(false);
+    expect(render(failedToo.summary)).toBe('git said no — your changes are in aaaaaaaaaaaa and were not restored');
   });
 });
 

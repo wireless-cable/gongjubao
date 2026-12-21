@@ -25,7 +25,7 @@ const OURS = [
   { key: 'alt+up', command: 'gongjubao.diffView.previousChange', when: 'activeWebviewPanelId == \'gongjubao.sideBySide\'' },
   { key: 'alt+down', command: 'gongjubao.diffView.nextChange', when: 'activeWebviewPanelId == \'gongjubao.sideBySide\'' },
   // Ours, but only in the Changes view: it cannot be active in a diff or merge tab, so it takes nothing from them.
-  { key: 'ctrl+d', command: 'gongjubao.showDiff', when: 'focusedView == gongjubao.changes' },
+  { key: 'ctrl+d', command: 'gongjubao.showDiff', when: 'focusedView == gongjubao.changes || gongjubao.focusedPage == gongjubao.changes' },
 ];
 
 describe('UT-DIF-113 — the user\'s editor keys in the diff and merge columns', () => {

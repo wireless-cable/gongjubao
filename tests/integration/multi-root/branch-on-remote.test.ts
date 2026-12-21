@@ -12,7 +12,7 @@ import { api, waitFor } from '../support/harness';
  * @covers REQ-EDT-058, REQ-CMT-100
  *
  * `docs` gets a second remote `gh` at `git@github.com:o/r.git` (never contacted) and a branch whose upstream
- * is on `gh`; `vscode.env.openExternal` is replaced by a recorder. The Repositories row's context says
+ * is on `gh`; `vscode.open` is replaced by a recorder. The Repositories row's context says
  * `:linkable` only while its branch's upstream is on that host; Open Branch on Remote and Open or Create Pull Request
  * open GitHub's branch and compare pages; a branch with no upstream opens nothing. The count is read from the badge
  * of the view VS Code shows on the activity bar's icon.
@@ -30,7 +30,7 @@ describe('IT-EDT-058 — a branch on its remote, and its pull request', function
   const tryGit = (...args: string[]): void => { try { git(...args); } catch { /* not there */ } };
   let opened: string[] = [];
   let infos: string[] = [];
-  let realOpen: typeof vscode.env.openExternal;
+  let realExecute: typeof vscode.commands.executeCommand;
   let realInfo: typeof vscode.window.showInformationMessage;
 
   const repository = async () => {
@@ -55,13 +55,16 @@ describe('IT-EDT-058 — a branch on its remote, and its pull request', function
     git('symbolic-ref', 'refs/remotes/gh/HEAD', 'refs/remotes/gh/main');
     opened = [];
     infos = [];
-    realOpen = vscode.env.openExternal;
+    realExecute = vscode.commands.executeCommand;
     realInfo = vscode.window.showInformationMessage;
-    (vscode.env as unknown as Record<string, unknown>).openExternal = async (uri: vscode.Uri) => { opened.push(uri.toString(true)); return true; };
+    (vscode.commands as unknown as Record<string, unknown>).executeCommand = async (command: string, ...rest: unknown[]) => {
+      if (command === 'vscode.open') { opened.push(String(rest[0])); return undefined; }
+      return realExecute(command, ...rest);
+    };
     (vscode.window as unknown as Record<string, unknown>).showInformationMessage = async (text: string) => { infos.push(text); return undefined; };
   });
   afterEach(async () => {
-    (vscode.env as unknown as Record<string, unknown>).openExternal = realOpen;
+    (vscode.commands as unknown as Record<string, unknown>).executeCommand = realExecute;
     (vscode.window as unknown as Record<string, unknown>).showInformationMessage = realInfo;
     git('checkout', '-q', 'main');
     tryGit('branch', '-q', '-D', 'topic214');

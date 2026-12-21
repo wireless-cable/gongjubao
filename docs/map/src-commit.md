@@ -35,14 +35,13 @@ Requirements: REQ-CMT-048
 
 ## hidden.ts
 
-REQ-CMT-082: the hidden list of a repository, in its common git directory's `info/` (where git keeps `info/exclude` too, so a linked worktree shares its main repository's list).
+REQ-CMT-082: the hidden list of a repository (`src/git/repository-list.ts` says where it is kept).
 
-- `hiddenFileOf(repository: Repository): string` — REQ-CMT-082: the hidden list of a repository, in its common git directory's `info/` (where git keeps `info/exclude` too, so a linked worktree shares its main repository's list).
-- `hiddenOf(repository: Repository): string[]`
+- `hiddenOf(repository: Repository): string[]` — REQ-CMT-082: the hidden list of a repository (`src/git/repository-list.ts` says where it is kept).
 - `hiddenChangesOf(repository: Repository): string[]` — The repository's changes (not ignored) that the list hides, by repository path.
 - `class HiddenChanges { hide, unhide, show, dispose }` — Hide from Changes and the Hidden Changes pick.
 
-Requirements: REQ-ARC-041, REQ-CMT-082
+Requirements: REQ-CMT-082
 
 ## message-editor.ts
 

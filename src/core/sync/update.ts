@@ -75,6 +75,8 @@ export interface UpdateResult {
   error?: string;
   /** Set when the tree was stashed and the entry could not be restored. */
   strandedStash?: string;
+  /** With `strandedStash`: the update ended with its merge open, as `--no-commit` asks. */
+  uncommitted?: true;
   /** Cancelled (the progress's Cancel, or Cancel on the review page): not a failure, and not reported as one. */
   cancelled?: boolean;
   /** Pull All Repositories left it alone, and why (REQ-SYN-012): not a failure either. */
@@ -106,16 +108,22 @@ export function updateRow(result: UpdateResult): RepositoryOutcome {
   if (result.skipped !== undefined) return { repository: result.label, ok: true, summary: result.skipped };
   // Only Pull All Repositories lists them (REQ-SYN-012); Update Project leaves them out.
   if (result.cancelled) return { repository: result.label, ok: true, summary: message('not pulled: cancelled') };
-  if (result.error !== undefined) return failedRow(result.label, result.error);
-  // Four sentences rather than one built from a stem and an optional tail. The stranded
+  // By its commit, short as in the message about it.
+  const stash = result.strandedStash?.slice(0, 12);
+  if (result.error !== undefined) {
+    const row = failedRow(result.label, result.error);
+    return stash === undefined ? row
+      : { ...row, summary: message('{0} — your changes are in {1} and were not restored', row.summary, stash) };
+  }
+  // Five sentences rather than one built from a stem and an optional tail. The stranded
   // stash is the half that matters most and it read as an afterthought spliced on the end;
   // written out, each one is a sentence a translator can move the clauses of.
   const count = result.changed.length;
-  const stash = result.strandedStash;
   const summary = stash === undefined
     ? (count === 0
         ? message('already up to date')
         : message('{0} {0,choice,1#file|2#files}', count))
+    : result.uncommitted ? message('the merge is not committed — your changes are in {0} and were not restored', stash)
     : (count === 0
         ? message('already up to date — your changes are in {0} and were not restored', stash)
         : message('{0} {0,choice,1#file|2#files} — your changes are in {1} and were not restored',

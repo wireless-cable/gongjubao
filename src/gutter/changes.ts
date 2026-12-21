@@ -146,7 +146,7 @@ export class ChangeActions {
       void safeWindow.showErrorMessage(vscode.l10n.t('Could not roll back: {0}.', gitReason(result)));
       return;
     }
-    await this.repositories.rescan();
+    await this.repositories.refresh(found.target.root);
   }
 
   /**

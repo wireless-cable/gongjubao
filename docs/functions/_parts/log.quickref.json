@@ -176,7 +176,7 @@
   {
     "action": "Ref chip menu",
     "command": null,
-    "access": "Right-click a branch, tag or HEAD chip in the Log",
+    "access": "Right-click a branch, tag or HEAD chip in the Log, or a name in the popup of `+N`",
     "git": true
   },
   {

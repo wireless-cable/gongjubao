@@ -286,7 +286,7 @@ export function putBackStep(cwd: string, operation: 'pull' | 'checkout'): PlanSt
     network: false,
     displayOnly: true,
     note: operation === 'pull'
-      ? message('Runs after step 2, on the stash step 1 makes. If your changes conflict with the pulled ones, the stash is kept and you are told.')
+      ? message('Runs after step 2, on the stash step 1 makes. If your changes conflict with the pulled ones, the stash is kept and you are told. A file marked Always Take Incoming takes the pulled version then, and a copy of yours is kept.')
       : message('Runs after step 2, on the stash step 1 makes. If your changes conflict with the checked-out ones, the stash is kept and you are told.'),
   };
 }

@@ -12,8 +12,9 @@ Requirements: REQ-EDT-057, REQ-EDT-058
 
 ## remote.ts
 
-Open, or copy a link to, a file on its remote host (REQ-EDT-050, REQ-EDT-051).
+The scheme check, for the clipboard as for the browser; true when refused, with the reason shown.
 
+- `openUrl(url: string): Promise<void>` — Open a web page in the browser, http or https only.
 - `class RemoteLinks { openCommit, copyCommitLink, open, copyLink }` — Open, or copy a link to, a file on its remote host (REQ-EDT-050, REQ-EDT-051).
 
 Settings read: `openOnRemote.commitTemplate`, `openOnRemote.template`
@@ -22,11 +23,11 @@ Requirements: REQ-EDT-050, REQ-EDT-051, REQ-EDT-056
 
 ## revision-fs.ts
 
-A repository's tree at a revision, browsable and read-only (REQ-HIS-020).
+A repository's files at a revision, read-only: what Show File at Revision opens (REQ-HIS-004).
 
-- `class RevisionFileSystem { uriFor, watch, stat, readDirectory, readFile, writeFile, delete, rename, createDirectory }` — A repository's tree at a revision, browsable and read-only (REQ-HIS-020).
+- `class RevisionFileSystem { uriFor, watch, stat, readDirectory, readFile, writeFile, delete, rename, createDirectory }` — A repository's files at a revision, read-only: what Show File at Revision opens (REQ-HIS-004).
 
-Requirements: REQ-HIS-020
+Requirements: REQ-HIS-004
 
 ## view.ts
 

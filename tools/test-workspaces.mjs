@@ -51,8 +51,6 @@ export function halfLabels(label) {
   if (!SPLIT_LABELS.includes(label)) throw new Error(`${label} has no halves; these do: ${SPLIT_LABELS.join(', ')}`);
   return [`${label}1`, `${label}2`];
 }
-/** REQ-HIS-029's own workspace file, generated because its test rewrites it. */
-export const BROWSED = join(WORKSPACES, 'browsed.code-workspace');
 /** A bare repository for `scratch` to fetch from and push to — never the network. */
 export const SCRATCH_REMOTE = join(WORKSPACES, 'scratch-remote.git');
 export const UNTRUSTED = join(WORKSPACES, 'untrusted');
@@ -188,31 +186,6 @@ function repository(path, files = SEED) {
   for (const [name, content] of Object.entries(files)) fixture.write(name, content);
   fixture.commit('seed');
   return fixture;
-}
-
-/**
- * A workspace file for `browsedRevision`, generated rather than committed (REQ-HIS-029).
- *
- * That label's test adds and removes a workspace folder, and `updateWorkspaceFolders`
- * **rewrites the `.code-workspace` file on disk** — measured: a run left the committed
- * `multi-root.code-workspace` reformatted, and a run that failed part-way would leave a
- * browsed folder written into a tracked fixture. This one is generated on every invocation
- * and ignored by git, so the test can corrupt it and the next run repairs it.
- */
-export function createBrowsedWorkspace() {
-  // The repositories are `createMultiRootWorkspace`'s; only the workspace *file* is this
-  // one's, so it is not rebuilt here — `createAllWorkspaces` has already made them, and
-  // rebuilding would wipe a fixture the previous line just created.
-  const path = BROWSED;
-  writeFileSync(path, `${JSON.stringify({
-    folders: [
-      { path: 'multi-root/app' },
-      { path: 'multi-root/sdk' },
-      { path: 'multi-root/docs' },
-    ],
-    settings: {},
-  }, null, 2)}\n`);
-  return path;
 }
 
 export function createScratchWorkspace() {
@@ -420,7 +393,6 @@ export function createAllWorkspaces() {
   createParentWorkspace();
   createContainingWorkspace();
   createMultiRootWorkspace();
-  createBrowsedWorkspace();
   createNestedWorkspace();
   createPerfWorkspace();
 }

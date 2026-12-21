@@ -68,6 +68,7 @@ import type { DiffProvider } from '../diff/content';
 import { safeWindow } from '../notify/messages';
 import { EXEMPT } from '../core/review/scope';
 import { pageFile } from '../page-files';
+import { onPageMessage } from '../views/page-focus';
 
 /** The page's messages whose answer depends on the loaded rows (see `receive`). */
 const STATE_READERS: ReadonlySet<string> = new Set([
@@ -304,7 +305,7 @@ export class GraphView implements vscode.WebviewViewProvider, LogMenuOwner {
     this.restoreFilters();
     view.webview.html = this.html(view.webview);
 
-    view.webview.onDidReceiveMessage((raw: unknown) => {
+    onPageMessage(view, (raw: unknown) => {
       const message = parseMessage(raw, FROM_WEBVIEW_KINDS);
       if (!message) {
         console.warn('gongjubao: discarded an unrecognised webview message');
@@ -1996,9 +1997,8 @@ ${inlineScript(nonce, asset('webview.js'))}`);
   /**
    * Every ref tip the walk starts from, in scope, as one string to compare.
    *
-   * Every ref, as `--all` walks them, not only branches and tags. A Rebase with Stash and Continue drew
-   * its rows while `refs/stash` held the set-aside entry, whose parent is the branch before the rebase; the pop after
-   * it moved only `refs/stash`, so the Log kept the old commits and the entry until a manual refresh.
+   * Every ref, as `--all` walks them, not only branches and tags, less the refs the walk leaves out: the two must agree,
+   * or a move of a ref that is drawn goes unseen.
    */
   private async refTips(repositories: readonly Repository[]): Promise<string> {
     const show = read<boolean>('log.showAgentCheckpoints') === true;

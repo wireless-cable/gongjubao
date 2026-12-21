@@ -7,6 +7,7 @@
  */
 
 import { message, type Message } from '../l10n/message';
+import { STASH_REF } from './refs';
 
 export interface LogFilters {
   /** Refs whose history to show. Empty means every ref. */
@@ -221,22 +222,25 @@ export const HIDDEN_REFS = ['refs/agents/*', 'refs/sessions/*/checkpoints/*'] as
  * A Pull All Repositories run holds each repository's uncommitted changes, a `git stash create` snapshot,
  * by `refs/gongjubao/run/<ms>-<n>` while it runs or stays stopped. The snapshot is no history of the user's, so it is
  * never a tip of the Log, whatever `log.showAgentCheckpoints` says.
+ *
+ * Nor is `refs/stash` (REQ-LOG-141): the Stashes tab lists the stashes. Without it git does not reach the entry's own
+ * commits either, "index on …" and "untracked files on …". A commit that another ref reaches stays.
  */
-export const RUN_REFS = ['refs/gongjubao/run/*'] as const;
+export const NEVER_WALKED_REFS = ['refs/gongjubao/run/*', STASH_REF] as const;
 
-/** REQ-LOG-136: what goes before `--all` so that the agent checkpoint refs, and always the run refs, are no tips. */
+/** REQ-LOG-136: what goes before `--all` so that the agent checkpoint refs, and always the run refs and the stash, are no tips. */
 export function hiddenRefArgs(showAgentCheckpoints: boolean): string[] {
-  return [...RUN_REFS, ...(showAgentCheckpoints ? [] : HIDDEN_REFS)].map((glob) => `--exclude=${glob}`);
+  return [...NEVER_WALKED_REFS, ...(showAgentCheckpoints ? [] : HIDDEN_REFS)].map((glob) => `--exclude=${glob}`);
 }
 
 /** A glob as git's `--exclude` reads it: `*` is any run of characters, `/` included. */
 const patternOf = (glob: string) => new RegExp(`^${glob.split('*').map((part) => part.replace(/[.^$+?()[\]{}|\\]/g, '\\$&')).join('.*')}$`);
 const HIDDEN_PATTERNS = HIDDEN_REFS.map(patternOf);
-const RUN_PATTERNS = RUN_REFS.map(patternOf);
+const NEVER_WALKED_PATTERNS = NEVER_WALKED_REFS.map(patternOf);
 
 /** REQ-LOG-136: whether `hiddenRefArgs` leaves this ref out of the walk; the commit index's tips and the Log's use it. */
 export function isHiddenRef(refName: string, showAgentCheckpoints = false): boolean {
-  return RUN_PATTERNS.some((pattern) => pattern.test(refName))
+  return NEVER_WALKED_PATTERNS.some((pattern) => pattern.test(refName))
     || (!showAgentCheckpoints && HIDDEN_PATTERNS.some((pattern) => pattern.test(refName)));
 }
 

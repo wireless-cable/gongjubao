@@ -355,6 +355,8 @@ Second block: Checkout Tag or Revision with `f.txt` typed, while `f.txt` has a l
 
 Third block (hostcov) B: Pull's local-changes dialog. `origin/main` is one commit ahead and changes `f.txt`, which has a local change. The modal offers *Smart Pull*, *Force Pull* and *Show Files (1)…* and is answered with Show Files. The list (a `createQuickPick`, replaced by a stand-in that accepts `f.txt`'s row and then Back) is titled *… origin/main against your files* and holds Back and `f.txt` (no folder). Accepting `f.txt` opens its diff (a tab named for it), Back asks the same question again, and dismissing that pulls nothing: HEAD, the index and the local change stay. Red with the diff call removed (no tab within 10 s) and with the modal not asked again after Back.
 
+A checkout while the user has an operation open: `main`, `side` and the tag `v1` change the same line, and a rebase or a merge of `side` stops on it with the resolution staged. git checks out a tag at that time, and only says that f.txt is in the way. Smart Checkout, Force Checkout and the switch page are refused: HEAD and the index stay the same, the stash list is empty, the operation is still open, and the message names it. The three are refused also when the merge is opened while the question is answered. git itself refuses a branch. During a bisect, Smart Checkout of the tag works as before.
+
 <a id="it-brn-028"></a>
 ## IT-BRN-028 — Smart Checkout shows its commands, switches with git switch and keeps the changes
 
@@ -418,7 +420,7 @@ Pure unit test of the remote-branch delete helpers. The argv is `push --delete -
 <a id="ut-brn-040"></a>
 ## UT-BRN-040 — creating a tag, reading the tag list (and the tag and worktree parsers on awkward input)
 
-**Where:** `tools/branch-manage.test.mjs:32`, `tools/branch-manage.test.mjs:173`, `tools/branch-manage.test.mjs:533` · **Covers:** REQ-BRN-040; the block at line 157 has `@covers` REQ-BRN-033, which does not match what it tests
+**Where:** `tools/branch-manage.test.mjs:32`, `tools/branch-manage.test.mjs:173`, `tools/branch-manage.test.mjs:536` · **Covers:** REQ-BRN-040; the block at line 157 has `@covers` REQ-BRN-033, which does not match what it tests
 
 Three describe blocks of pure unit tests. Tag creation: no message is a lightweight tag (`tag --end-of-options v1`, no `--annotate`); a message adds `--annotate` and the text; whitespace-only counts as no message; a commit argument is the last argument; `--force` appears only when asked; options are terminated before a name that looks like a flag. Reading the tag list: the `for-each-ref` list asks only for `refs/tags` with the object type and subject fields; `tag` object type is annotated and `commit` is lightweight; a lightweight tag's message is empty, not the commit subject. Parsers on awkward input: empty input; the trailing empty record; tag names with spaces and non-ASCII; multi-word annotations kept while a lightweight tag's commit subject is dropped; empty worktree list; preamble lines before any `worktree` header ignored; bare `prunable` gets a reason of `prunable`; paths with spaces and non-ASCII kept; locked with and without a reason; `worktree prune` really prunes by default and only lists with the dry-run option; `worktree remove` adds `--force` only when asked; options are terminated before a path that looks like one.
 
@@ -524,7 +526,7 @@ Pure unit test of `createPlan`, `sparseSetArgs`, `branchSource`, `nestedAddArgs`
 <a id="ut-brn-070"></a>
 ## UT-BRN-070 — acting on every root
 
-**Where:** `tools/branch-manage.test.mjs:478` · **Covers:** REQ-BRN-070
+**Where:** `tools/branch-manage.test.mjs:481` · **Covers:** REQ-BRN-070
 
 Pure unit test of the divergence helpers. Roots all on `main` are not diverged; one root elsewhere is; a detached root counts as diverged. The warning contains `Branches have diverged` and lists each root as `<label>: <branch>` (`app: detached` for a detached one). The setting description reads `…in all 3 roots with a single action` and mentions the behavior of the push dialog. These are helpers only: the reference notes that no command calls them yet, so the divergence modal is not reachable and not tested end to end.
 

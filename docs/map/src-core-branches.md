@@ -221,6 +221,19 @@ Change Sparse Folders… on a worktree (REQ-BRN-069): the commands Apply runs, a
 
 Requirements: REQ-BRN-064, REQ-BRN-069
 
+## submodules.ts
+
+Reading which submodules a repository has initialised, and the command that fills one in another worktree of it.
+
+- `submoduleConfigArgs` — What `initialisedSubmodules` and `isPartialClone` read, from a repository's own config file.
+- `submodulePathArgs` — The paths in `.gitmodules`, of the commit or of the file in the folder: git itself reads the file.
+- `initialisedSubmodules(config: string): Map<string, string>` — The submodules that the repository's user has initialised, as name and URL: git's own sign of it, a URL in the configuration.
+- `submoduleNames(gitmodules: string): Map<string, string>` — The name of the submodule at each path.
+- `isPartialClone` — Whether objects of the repository can be missing, so that a clone must not count on them.
+- `gitlinks(stdout: string): { path: string; commit: string }[]` — The submodules of a checkout with the commit that each stands at; not those that a sparse checkout leaves out.
+- `fillSubmoduleArgs(path: string, reference?: string, again = false): string[]` — Fills one submodule at the commit its parent records.
+- `isWorktreeRecord(commonDir: string, gitDir: string): boolean` — Whether `gitDir` is the record of a linked worktree of the repository at `commonDir`: the only place that a fill may delete a repository in.
+
 ## switch-page.ts
 
 Local changes in the way of a branch switch, as a page (REQ-BRN-025).

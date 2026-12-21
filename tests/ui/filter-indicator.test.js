@@ -79,11 +79,12 @@ describe('E2E-TW-033 — a filtered view says so', function () {
     await sendChips([]);
   });
 
+  const hidden = resolve('tests/workspaces/scratch/tw033-hidden.txt');
+  afterEach(() => rmSync(hidden, { force: true }));
+
   it('shows Filter by Conflicted File on the Changes page as a tinted strip, in words, and drops it after', async () => {
     // A changed file the filter hides: the empty page says so, not "no changes", and its link clears the filter.
-    const hidden = resolve('tests/workspaces/scratch/tw033-hidden.txt');
     writeFileSync(hidden, 'changed\n');
-    after(() => rmSync(hidden, { force: true }));
     await (await new ActivityBar().getViewControl('Commit')).openView();
     await driver().wait(async () => (await inPage(`return document.querySelectorAll('${PAGE} .row').length;`)) > 0, TIMEOUT, 'the change is not listed');
     const strip = () => inPage(`

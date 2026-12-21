@@ -36,16 +36,10 @@
     "git": true
   },
   {
-    "action": "Show Repository at Revision",
+    "action": "Open This Commit in New Window",
     "command": "gongjubao.showRepositoryAtRevision",
     "access": "Command Palette (uses the Log's selected commit) · right-click a commit in the Log, Browse group",
     "git": true
-  },
-  {
-    "action": "Close Repository at Revision",
-    "command": "gongjubao.closeBrowsedRevision",
-    "access": "Command Palette · Close It button on the notification shown after Show Repository at Revision",
-    "git": false
   },
   {
     "action": "Show File at Revision",

@@ -171,7 +171,7 @@ export class PartialStaging {
       const hunk = fallbackRange(file, ranges[0]?.start ?? 0);
       if (hunk) void safeWindow.showInformationMessage(localise(fallbackNotice(hunk)));
     }
-    await this.repositories.rescan();
+    await this.repositories.refresh(target.root);
   }
 
   /**
@@ -269,6 +269,6 @@ export class PartialStaging {
       void safeWindow.showErrorMessage(vscode.l10n.t('Could not unstage the selection: {0}.', gitReason(result)));
       return;
     }
-    await this.repositories.rescan();
+    await this.repositories.refresh(target.root);
   }
 }

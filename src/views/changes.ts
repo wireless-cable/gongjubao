@@ -8,6 +8,9 @@ import { Inclusion } from '../core/changes/inclusion';
 import { groupMark, isPartlyStaged, type Mark } from '../core/changes/rows';
 import { hiddenOf, hiddenChangesOf } from '../commit/hidden';
 import { isHidden, hiddenExcludes } from '../core/changes/hidden';
+import { incomingMarksOf } from '../git/incoming';
+import { incomingTest } from '../core/changes/incoming';
+import { filterCounts, pathFilter, shownToStage, stageAllLeft } from '../core/changes/path-filter';
 import { stageArgs, unstageArgs, unstageArgsUnborn, stageAllArgs, stageAllTrackedArgs } from '../core/changes/staging';
 import { PATHSPEC_MAGIC_ENV } from '../core/git/invocation';
 import { fanOut } from '../core/workspace/fanout';
@@ -46,6 +49,9 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
   private readonly changed = new vscode.EventEmitter<TreeNode | undefined>();
   readonly onDidChangeTreeData = this.changed.event;
   private readonly subscriptions: vscode.Disposable[] = [];
+  /** Every change in scope, at the last refresh. */
+  private gathered: ChangeEntry[] = [];
+  /** Those the view's filters show: what the tree is built from, so a row's files are the files the user sees. */
   private entries: ChangeEntry[] = [];
   /** Refreshes so far, so a checkbox click knows whether git's publish already redrew. */
   private refreshes = 0;
@@ -57,14 +63,39 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
   private readonly versions = new Map<string, ReturnType<typeof parseVersion>>();
 
   constructor(private readonly repositories: RepositoryManager) {
-    this.subscriptions.push(repositories.onDidChange(() => this.refresh()));
+    this.subscriptions.push(repositories.onDidChange(() => this.refresh()), repositories.onDidChangeExpected(() => this.refresh()));
     this.refresh();
   }
 
   /** REQ-CNF-005: show only conflicted files, so a big merge is navigable. */
   private conflictsOnly = false;
-  /** REQ-TW-033: how many changes Filter by Conflicted File hides. */
+  /** REQ-TW-033: how many changes Filter by Conflicted File and the file filter hide. */
   hiddenByFilter = 0;
+
+  /** REQ-CMT-106: the file filter's text; '' while its field is open and empty, null while it is closed. Not kept over a reload. */
+  private filterText: string | null = null;
+  private shows: ((path: string) => boolean) | null = null;
+
+  get pathFilterText(): string | null {
+    return this.filterText;
+  }
+
+  /** Whether the file filter hides what it does not match. */
+  get filtersPaths(): boolean {
+    return this.shows !== null;
+  }
+
+  /** REQ-CMT-106, REQ-CNF-005: whether the view shows a part of the files, so an action on all takes that part. */
+  get narrowed(): boolean {
+    return this.filtersPaths || this.conflictsOnly;
+  }
+
+  setPathFilter(text: string | null): void {
+    if (text === this.filterText) return;
+    this.filterText = text;
+    this.shows = pathFilter(text);
+    this.narrow();
+  }
 
   toggleConflictsOnly(): boolean {
     this.conflictsOnly = !this.conflictsOnly;
@@ -72,16 +103,33 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     return this.conflictsOnly;
   }
 
+  /** The repository in scope, by name, while others are open; else null. */
+  get scopedTo(): string | null {
+    const root = this.scope?.root ?? null;
+    return root !== null && this.repositories.all.length > 1
+      ? this.repositories.all.find((repository) => repository.workspacePath === root)?.identity.label ?? root : null;
+  }
+
+  /** The repositories in scope. */
+  get shownRepositories(): readonly Repository[] {
+    const root = this.scope?.root ?? null;
+    return root === null ? this.repositories.all : this.repositories.all.filter((repository) => repository.workspacePath === root);
+  }
+
+  /** The changed files in scope, whatever the view's filters hide; for the count on the Changes tab. */
+  get count(): number {
+    return this.gathered.filter((entry) => entry.status !== 'ignored').length;
+  }
+
   /** REQ-TW-033: the filter in words: the repository in scope while others are open, Filter by Conflicted File. */
   filtered(): string | null {
-    const root = this.scope?.root ?? null;
-    const scoped = root !== null && this.repositories.all.length > 1
-      ? this.repositories.all.find((repository) => repository.workspacePath === root)?.identity.label ?? root : '';
-    const parts = [scoped, this.conflictsOnly ? vscode.l10n.t('conflicted files only') : ''].filter(Boolean);
+    // The counts first: a narrow strip cuts the end off, and the hidden staged files must be seen.
+    const counts = this.shows === null ? [] : filterCounts(this.gathered.filter(this.countable), this.entries.filter(this.countable)).map(localise);
+    const parts = [...counts, this.scopedTo ?? '', this.conflictsOnly ? vscode.l10n.t('conflicted files only') : ''].filter(Boolean);
     return parts.length === 0 ? null : vscode.l10n.t('Filtered: {0}', parts.join(', '));
   }
 
-  /** Rebuild from the single `git status` each repository's state already holds. */
+  /** Rebuild from the single `git status` each repository's state already holds, with what the actions under way will have done. */
   refresh(): void {
     this.refreshes++;
     const resolver = this.repositories.resolver;
@@ -90,40 +138,46 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     // are gathered, applied *before* the tree is built so the tree's shape is the shape it
     // would have had with only those repositories open — never a combined tree with rows
     // hidden, which would leave empty directories standing.
-    const scoped = this.scope?.root ?? null;
-    const included = scoped === null
-      ? this.repositories.all
-      : this.repositories.all.filter((repository) => repository.workspacePath === scoped);
+    const included = this.shownRepositories;
 
+    this.incoming = new Map(included.map((repository) => [repository.workspacePath, incomingTest(incomingMarksOf(repository))]));
     // REQ-CMT-082: hidden paths are not in the tree or its counts; the view's description says how many.
     this.hiddenCount = 0;
-    this.entries = included.flatMap((repository) => {
+    const gathered = included.flatMap((repository) => {
       const hidden = hiddenOf(repository);
-      const status = hidden.length === 0 ? repository.state.status
-        : { ...repository.state.status, entries: repository.state.status.entries.filter((entry) => !isHidden(entry.path, hidden)) };
+      const shown = this.repositories.expected.statusOf(repository.root, repository.state.status);
+      const status = hidden.length === 0 ? shown : { ...shown, entries: shown.entries.filter((entry) => !isHidden(entry.path, hidden)) };
       this.hiddenCount += hiddenChangesOf(repository).length;
       return entriesFor(repository.workspacePath, status, resolver, repository.offset);
     });
     // REQ-CMT-092: a file staged and changed again is one row, under Staged.
-    this.entries = partlyStagedOnce(this.entries);
+    this.gathered = partlyStagedOnce(gathered);
 
+    // REQ-CMT-020: the index is the model, so the checkbox state is read from it.
+    this.inclusion = Inclusion.fromIndex(this.gathered);
+
+    this.included = included;
+    this.narrow();
+    void this.readHeaders(included);
+  }
+
+  /** Whether the strip counts an entry: an ignored file only while the tree shows it. */
+  private readonly countable = (entry: ChangeEntry): boolean => this.showIgnored || entry.status !== 'ignored';
+
+  /** The tree again from what the last refresh read, under the view's filters. */
+  private narrow(): void {
     // REQ-CNF-005: `Filter by conflicted file`, the specification's verified label. Applied here,
     // beside the scope filter and for the same reason — the tree is built from what survives
     // rather than built whole and then hidden, so no empty directories are left standing.
     const changed = (entries: readonly { status: string }[]) => entries.filter((entry) => entry.status !== 'ignored').length;
-    const before = changed(this.entries);
-    if (this.conflictsOnly) {
-      this.entries = this.entries.filter((entry) => entry.status === 'conflicted');
-    }
+    const { shows } = this;
+    this.entries = this.gathered.filter((entry) => (!this.conflictsOnly || entry.status === 'conflicted')
+      && (shows === null || shows(repositoryPathOf(entry))
+        // A renamed file by its old name too.
+        || (entry.originalPath !== undefined && shows(repositoryPathOf({ ...entry, path: entry.originalPath })))));
     // REQ-TW-033: the changed files the filter hides, for the empty page's words; an ignored one is no change.
-    this.hiddenByFilter = before - changed(this.entries);
-
-    // REQ-CMT-020: the index is the model, so the checkbox state is read from it.
-    this.inclusion = Inclusion.fromIndex(this.entries);
-
-    this.included = included;
+    this.hiddenByFilter = changed(this.gathered) - changed(this.entries);
     this.rebuild();
-    void this.readHeaders(included);
   }
 
   /** REQ-CNF-035: the operation headers, by repository root, as last read. */
@@ -157,16 +211,30 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     return read<string>('changes.layout') === 'repositories' ? 'repositories' : 'sections';
   }
 
-  private rebuild(): void {
-    const layout = this.layout;
-    this.roots = buildTree(this.entries, {
+  private build(entries: readonly ChangeEntry[]): TreeNode[] {
+    return buildTree(entries, {
       showIgnored: this.showIgnored,
       flatten: this.flattened,
-      layout,
+      layout: this.layout,
       // REQ-CMT-102: the roots in the Repositories view's order.
       repositories: orderByLabel(this.included, (repository) => repository.identity.label)
         .map((repository) => ({ path: repository.workspacePath, label: repository.identity.label })),
     });
+  }
+
+  /**
+   * The rows the walk over an operation's conflicts reads (REQ-CNF-032, REQ-CNF-033): every conflicted file, also one
+   * the file filter hides, or Resolve Conflicts would say that none can be merged.
+   */
+  private conflicts: readonly TreeNode[] = [];
+  get conflictRows(): readonly TreeNode[] {
+    return this.conflicts;
+  }
+
+  private rebuild(): void {
+    const { layout } = this;
+    this.roots = this.build(this.entries);
+    this.conflicts = this.shows === null ? this.roots : this.build(this.gathered.filter((entry) => entry.status === 'conflicted'));
     // REQ-CNF-032, REQ-CNF-033: Resolve Conflicts or Continue, first and above every section; REQ-CNF-035: the
     // operation header above that. Repositories first (A): the first rows under the repository's root, when it has one.
     const top = [...operationRows(this.included, this.headers), ...actionRows(this.included, this.modifyWaiting)];
@@ -233,7 +301,7 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
       : node.kind === 'repository' && node.section === undefined ? 'repository.all'
         : `${node.kind}.${node.section}${node.section === 'staged' && filesIn(node).some(isPartlyStaged) ? '.partial' : ''}`;
 
-    if (node.kind === 'action') return actionItem(node, item, this.repositories.all, this.roots);
+    if (node.kind === 'action') return actionItem(node, item, this.repositories.all, this.conflicts);
     if (node.kind === 'operation') return operationItem(node, item, this.repositories.all);
     if (node.kind === 'repository') this.rootItem(node, item);
 
@@ -318,6 +386,16 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     return groupMark(node, (file) => (file.entry?.partial !== undefined ? 'mixed' : this.inclusion.isIncluded(file) ? 'checked' : 'unchecked'));
   }
 
+  /** REQ-CMT-110: what each repository's Always Take Incoming marks cover, by workspace path, at the last refresh. */
+  private incoming = new Map<string, (path: string) => boolean>();
+
+  /** Whether a file or folder row is marked Always Take Incoming; null for a row that cannot be (a submodule, a section). */
+  takesIncoming(node: TreeNode): boolean | null {
+    const entry = node.entry ?? filesIn(node)[0]?.entry;
+    if ((node.kind !== 'file' && node.kind !== 'directory') || !entry || node.entry?.submodule) return null;
+    return this.incoming.get(entry.repository)?.(node.kind === 'file' ? repositoryPathOf(entry) : `${repositoryPathOf({ ...entry, path: node.path })}/`) ?? false;
+  }
+
   /**
    * A submodule's pointer (REQ-GIT-032); the repository is its root row's (REQ-CMT-102). The status letter is not
    * repeated here: it is the file decoration's, once, at the right end (REQ-CMT-081).
@@ -369,13 +447,13 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
   ): Promise<void> {
     const stage: string[] = [];
     const unstage: string[] = [];
+    const asked: [TreeNode, boolean][] = [];
     for (const [node, state] of items) {
       const checked = state === vscode.TreeItemCheckboxState.Checked;
       const files = filesIn(node);
       // What the rows showed before this click; it differs from the section only while a click is in flight.
       const shown = this.inclusion;
-      // Every file under a clicked folder is drawn as asked at once, not only the folder.
-      this.inclusion = this.inclusion.assuming(files, checked);
+      asked.push([node, checked]);
       for (const file of files) {
         // REQ-CMT-023: what a checkbox does is decided by the section its row sits in,
         // not by the new state alone. A file can be in both sections at once, and then
@@ -390,25 +468,28 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
         else if (!checked && (file.section === 'staged' || pending)) unstage.push(file.path);
       }
     }
-    await this.asAsked(items.map(([node]) => node), async () => {
-      if (stage.length) await this.stage(stage);
-      if (unstage.length) await this.unstage(unstage);
-    });
+    await this.asAsked(asked, { stage, unstage });
   }
 
   /**
-   * What a click on a row does around git, its + and − (REQ-CMT-096): the
-   * rows already drawn as asked (`inclusion.assuming`), the view's progress bar while git works, and the index read
-   * again after. `checked`: the rows' files are assumed staged; omitted, the caller assumed them already.
+   * What a click on a row does around git, its + and − (REQ-CMT-096): the rows in the section they go to as soon as
+   * nothing is asked, a row whose result is not known drawn as asked where it is (`inclusion.assuming`), the view's
+   * progress bar while git works, and the index read again after. `asked`: each clicked row, and whether its files are to be staged.
    */
-  async asAsked(nodes: readonly TreeNode[], work: () => Promise<void>, checked?: boolean): Promise<void> {
-    if (checked !== undefined) for (const node of nodes) this.inclusion = this.inclusion.assuming(filesIn(node), checked);
-    // The clicked rows and what is under them, not the root.
-    for (const node of nodes) this.changed.fire(node);
+  async asAsked(asked: readonly (readonly [TreeNode, boolean])[], paths: { stage?: readonly string[]; unstage?: readonly string[] }): Promise<void> {
+    const { stage = [], unstage = [] } = paths;
+    const before = this.refreshes;
+    const work = (async () => {
+      if (stage.length > 0) await this.stage(stage);
+      if (unstage.length > 0) await this.unstage(unstage);
+    })();
+    for (const [node, checked] of asked) this.inclusion = this.inclusion.assuming(filesIn(node), checked);
+    // The clicked rows and what is under them, not the root; nothing when the rows are drawn again for their move.
+    if (this.refreshes === before) for (const [node] of asked) this.changed.fire(node);
     const refreshes = this.refreshes;
     try {
       // The view's own progress bar while git works: rows drawn as asked are not yet a finished stage.
-      await safeWindow.withProgress({ location: { viewId: 'gongjubao.changes' } }, work);
+      await safeWindow.withProgress({ location: { viewId: 'gongjubao.changes' } }, () => work);
     } finally {
       // The assumption ends here, whatever git did: a refusal or a cancelled review changes no
       // state, so no publish comes to replace it, and the rows must not keep showing the asked
@@ -438,19 +519,24 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     return out;
   }
 
+  /** The repositories that hold `paths`, each with its own paths as git names them. */
+  private fan(paths: readonly string[]): ReturnType<typeof fanOut> {
+    // A submodule pointer row is staged in its host, not in the submodule its path names.
+    const pointers = new Map(this.gathered.filter((entry) => entry.submodule !== undefined).map((entry) => [entry.path, entry.repository]));
+    return fanOut(this.repositories.resolver, paths, pointers);
+  }
+
   /** REQ-CMT-021, fanned out to whichever repositories the paths live in (REQ-GIT-034). */
   async stage(paths: readonly string[]): Promise<void> {
-    if (!(await this.markersAccepted(paths))) return;
+    const marked = this.markersLeft(paths);
+    if (marked.length > 0 && !(await this.markersAccepted(marked))) return;
     await this.apply(paths, (repositoryPaths, version) => stageArgs(repositoryPaths, version), 'stage');
   }
 
-  /**
-   * REQ-CNF-036: a conflicted file whose text still has conflict blocks is staged only after
-   * *Stage Anyway*; *Open in Merge View* opens the first in the merge view, and then, as on Cancel, nothing is staged.
-   */
-  private async markersAccepted(paths: readonly string[]): Promise<boolean> {
+  /** The conflicted files of `paths` whose text still has conflict blocks. */
+  private markersLeft(paths: readonly string[]): { entry: ChangeEntry; path: string; count: number }[] {
     const wanted = new Set(paths);
-    const read = [...new Map(this.entries.filter((entry) => entry.status === 'conflicted' && wanted.has(entry.path))
+    const read = [...new Map(this.gathered.filter((entry) => entry.status === 'conflicted' && wanted.has(entry.path))
       .map((entry) => [entry.path, entry])).values()]
       .map((entry) => {
         let text = '';
@@ -462,9 +548,15 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
         return { entry, text };
       });
     // At the widths written in the file; the attribute does not say which one git wrote.
-    const marked = read.map(({ entry, text }) => ({ entry, path: entry.path, count: conflictBlocksIn(text) }))
+    return read.map(({ entry, text }) => ({ entry, path: entry.path, count: conflictBlocksIn(text) }))
       .filter((file) => file.count > 0);
-    if (marked.length === 0) return true;
+  }
+
+  /**
+   * REQ-CNF-036: a conflicted file whose text still has conflict blocks is staged only after
+   * *Stage Anyway*; *Open in Merge View* opens the first in the merge view, and then, as on Cancel, nothing is staged.
+   */
+  private async markersAccepted(marked: ReturnType<ChangesView['markersLeft']>): Promise<boolean> {
     const anyway = vscode.l10n.t('Stage Anyway');
     const merge = vscode.l10n.t('Open in Merge View');
     const picked = await safeWindow.showWarningMessage(localise(markersLeftQuestion(marked)), { modal: true }, anyway, merge);
@@ -479,7 +571,21 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
   }
 
   async stageAll(tracked: boolean): Promise<void> {
-    for (const repository of this.repositories.all) {
+    // REQ-CMT-106: with a filter on, the files the view shows, and the others are said.
+    if (this.narrowed) {
+      const shown = shownToStage(this.entries, tracked);
+      const left = shownToStage(this.gathered, tracked).length - shown.length;
+      if (shown.length > 0) await this.stage(shown);
+      if (left > 0) void safeWindow.showInformationMessage(localise(stageAllLeft(left)));
+      return;
+    }
+    const all = this.repositories.all.map((repository) => {
+      const hidden = hiddenOf(repository);
+      const paths = repository.state.status.entries
+        .filter((entry) => !(tracked && entry.unstaged === 'untracked') && !isHidden(entry.path, hidden)).map((entry) => entry.path);
+      return { repository, root: repository.root, changes: [{ kind: 'stage' as const, paths }] };
+    });
+    await this.repositories.expected.inTurn(all, async ({ repository }, _index, approved) => {
       // REQ-GIT-032: a nested repository is not its host's content, and a bare
       // `git add --all` would stage it as a gitlink.
       const nested = this.repositories.resolver
@@ -491,16 +597,18 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
       // The one place pathspec magic is wanted: `:(exclude)<nested>` is how a nested
       // repository is kept out of `git add --all` (REQ-GIT-032). Everything else runs
       // with literal pathspecs; see `buildEnvironment`.
-      // A cancelled page stops the other repositories' pages too.
-      if (await this.run(
+      const failed = await this.run(
         repository.root,
         // REQ-CMT-082: and hidden paths are not staged by it.
         [...(tracked ? stageAllTrackedArgs(nested) : stageAllArgs(nested)), ...hiddenExcludes(hiddenOf(repository))],
         undefined,
         PATHSPEC_MAGIC_ENV,
-      ) === false) break;
-    }
-    await this.repositories.rescan();
+        false,
+        approved,
+      );
+      // A cancelled page stops the other repositories' pages too.
+      return failed === null ? 'done' : failed === false ? 'stop' : 'failed';
+    }, this.repositories.git.asks(['add', '--all']));
   }
 
   private async apply(
@@ -508,9 +616,7 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     build: (repositoryPaths: string[], version: ReturnType<typeof parseVersion>, unborn: boolean) => { batches: string[][]; pathspecFile?: readonly string[] },
     verb: 'stage' | 'unstage',
   ): Promise<void> {
-    // A submodule pointer row is staged in its host, not in the submodule its path names.
-    const pointers = new Map(this.entries.filter((entry) => entry.submodule !== undefined).map((entry) => [entry.path, entry.repository]));
-    const fan = fanOut(this.repositories.resolver, paths, pointers);
+    const fan = this.fan(paths);
     // fanOut's contract: a path no repository owns is reported, never dropped in silence.
     if (fan.unresolved.length > 0) {
       void safeWindow.showWarningMessage(verb === 'stage'
@@ -519,38 +625,65 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     }
     const total = fan.batches.reduce((sum, batch) => sum + batch.repositoryPaths.length, 0);
     let done = 0;
-    for (const batch of fan.batches) {
-      const root = this.repositories.absoluteRoot(batch.repository.root);
-      if (!root) continue;
-      const repository = this.repositories.all.find((candidate) => candidate.root === root);
-      const plan = build(batch.repositoryPaths, await this.gitVersion(root), !repository?.state.hasCommits);
-      for (const args of plan.batches) {
-        // Older git: the first batch git refused stops the rest, here and in every other repository,
-        // and says how far it got: the batches before it are applied.
-        const these = plan.pathspecFile ?? args.slice(args.indexOf('--') + 1);
-        const failed = await this.run(root, args, plan.pathspecFile?.join('\0'), undefined, true);
-        // Cancel on a batch's review page stops the rest too, and is not an error. The
-        // batches before it stay applied, so a part done is said, as information.
-        if (failed === false) {
-          if (done > 0) {
-            void safeWindow.showInformationMessage(verb === 'stage'
-              ? vscode.l10n.t('Staged {0} of {1} files; the rest was cancelled.', done, total)
-              : vscode.l10n.t('Unstaged {0} of {1} files; the rest was cancelled.', done, total));
-          }
-          await this.repositories.rescan();
-          return;
-        }
-        if (failed !== null) {
-          void safeWindow.showErrorMessage(verb === 'stage'
-            ? vscode.l10n.t('Staged {0} of {1} files; stopped at {2}: {3}', done, total, these[0] ?? '', failed)
-            : vscode.l10n.t('Unstaged {0} of {1} files; stopped at {2}: {3}', done, total, these[0] ?? '', failed));
-          await this.repositories.rescan();
-          return;
-        }
-        done += these.length;
+    // The rows show the result from here on; when a review page comes first, those of a command from its Continue on.
+    const { expected, git } = this.repositories;
+    const ends: { root: string; end: () => void }[] = [];
+    const show = (root: string, shown: readonly string[]) => { ends.push({ root, end: expected.show(root, { kind: verb, paths: shown }) }); };
+    const end = (root: string) => { for (const each of ends) if (each.root === root) each.end(); };
+    const asks = git.asks(verb === 'stage' ? ['add', '--'] : ['restore', '--staged', '--']);
+    if (!asks) {
+      for (const batch of fan.batches) {
+        const root = this.repositories.absoluteRoot(batch.repository.root);
+        if (root) show(root, batch.repositoryPaths);
       }
     }
-    await this.repositories.rescan();
+    const roots = fan.batches.flatMap((batch) => this.repositories.absoluteRoot(batch.repository.root) ?? []);
+    // Each repository is read again as soon as its own commands are done; its rows are git's from then on.
+    const reads: Promise<void>[] = [];
+    const read = (root: string) => reads.push(this.repositories.refresh(root).finally(() => end(root)));
+    /** Stopped at `root`: its rows and those of the repositories after it are git's again before git is asked. */
+    const stopped = async (root: string): Promise<void> => {
+      for (const each of roots.slice(roots.indexOf(root))) end(each);
+      read(root);
+      await Promise.all(reads);
+    };
+    try {
+      for (const batch of fan.batches) {
+        const root = this.repositories.absoluteRoot(batch.repository.root);
+        if (!root) continue;
+        const repository = this.repositories.all.find((candidate) => candidate.root === root);
+        const plan = build(batch.repositoryPaths, await this.gitVersion(root), !repository?.state.hasCommits);
+        for (const args of plan.batches) {
+          // Older git: the first batch git refused stops the rest, here and in every other repository,
+          // and says how far it got: the batches before it are applied.
+          const these = plan.pathspecFile ?? args.slice(args.indexOf('--') + 1);
+          const failed = await this.run(root, args, plan.pathspecFile?.join('\0'), undefined, true, asks ? () => show(root, these) : undefined);
+          // Cancel on a batch's review page stops the rest too, and is not an error. The
+          // batches before it stay applied, so a part done is said, as information.
+          if (failed === false) {
+            if (done > 0) {
+              void safeWindow.showInformationMessage(verb === 'stage'
+                ? vscode.l10n.t('Staged {0} of {1} files; the rest was cancelled.', done, total)
+                : vscode.l10n.t('Unstaged {0} of {1} files; the rest was cancelled.', done, total));
+            }
+            await stopped(root);
+            return;
+          }
+          if (failed !== null) {
+            void safeWindow.showErrorMessage(verb === 'stage'
+              ? vscode.l10n.t('Staged {0} of {1} files; stopped at {2}: {3}', done, total, these[0] ?? '', failed)
+              : vscode.l10n.t('Unstaged {0} of {1} files; stopped at {2}: {3}', done, total, these[0] ?? '', failed));
+            await stopped(root);
+            return;
+          }
+          done += these.length;
+        }
+        read(root);
+      }
+      await Promise.all(reads);
+    } finally {
+      for (const each of ends) each.end();
+    }
   }
 
   private async gitVersion(root: string): Promise<ReturnType<typeof parseVersion>> {
@@ -569,12 +702,14 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     stdin?: string,
     env?: Readonly<Record<string, string>>,
     quiet = false,
+    onApproved?: () => void,
   ): Promise<string | null | false> {
     const result = await this.repositories.git.run(args, {
       cwd,
       intent: 'mutate',
       ...(stdin !== undefined ? { stdin } : {}),
       ...(env !== undefined ? { env } : {}),
+      ...(onApproved ? { onApproved } : {}),
     });
     // `false`: cancelled (Cancel on its review page), which is said by nobody here.
     if (result.cancelled) return false;

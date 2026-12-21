@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { blameTextElement } from '../blame/toggle-text';
 import { findHistoryElement, receiveFindHistory } from './find-history';
+import { receiveOpenLink } from './open-link';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createNonce, webviewDocument, scriptPayload, inlineScript } from '../core/log/csp';
@@ -260,7 +261,7 @@ export class ThreeWayView implements WrapTab {
    * is this drawing's, and the range is clamped by the tokeniser.
    */
   async receive(raw: unknown): Promise<{ pane: number; answer: TokenAnswer } | void> {
-    if (typeof raw !== 'object' || raw === null || receiveFindHistory(raw)) return;
+    if (typeof raw !== 'object' || raw === null || receiveFindHistory(raw) || receiveOpenLink(raw)) return;
     const { type, pane, generation, from, to } = raw as Record<string, unknown>;
     if (type === 'ready') {
       void this.wordWrap?.send(this);

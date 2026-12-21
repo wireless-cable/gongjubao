@@ -1,5 +1,10 @@
 const TEXT = new Set(['text', 'search', 'url', 'email', 'password', 'tel']);
 
+/** Whether an element is a field that a person types text in. */
+export function isTextField(element: EventTarget | null): element is HTMLInputElement | HTMLTextAreaElement {
+  return element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && TEXT.has(element.type));
+}
+
 /** Whether a key event is `key` as CodeMirror names it (`Ctrl-Shift-Home`). */
 export function isKey(event: KeyboardEvent, key: string): boolean {
   const parts = key.split('-');
@@ -37,7 +42,7 @@ export function keepSelectAllInFields(column?: () => boolean): void {
   document.addEventListener('keydown', (event) => {
     if (!isSelectAll(event)) return;
     const field = event.target;
-    if (field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && TEXT.has(field.type))) field.select();
+    if (isTextField(field)) field.select();
     else if (!column?.()) return;
     event.preventDefault();
     event.stopPropagation();

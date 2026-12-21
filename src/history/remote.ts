@@ -8,6 +8,23 @@ import { localise } from '../l10n';
 import type { RepositoryManager } from '../repository/manager';
 import { safeWindow } from '../notify/messages';
 
+/** The scheme check, for the clipboard as for the browser; true when refused, with the reason shown. */
+function refused(url: string): boolean {
+  const refusal = linkRefusal(url);
+  if (refusal) void safeWindow.showWarningMessage(localise(refusal));
+  return refusal !== null;
+}
+
+/**
+ * Open a web page in the browser, http or https only. VS Code asks the user first, but not for a domain that the
+ * user trusts. As a string, which `vscode.open` takes for a web address: `vscode.Uri` decodes the escapes, so
+ * `?q=a%26b` would open as `?q=a&b`.
+ */
+export async function openUrl(url: string): Promise<void> {
+  if (refused(url)) return;
+  await vscode.commands.executeCommand('vscode.open', new URL(url).href);
+}
+
 /**
  * Open, or copy a link to, a file on its remote host (REQ-EDT-050, REQ-EDT-051).
  *
@@ -99,37 +116,24 @@ export class RemoteLinks {
 
   async openCommit(root: string, sha: string): Promise<void> {
     const url = await this.commitLink(root, sha, vscode.l10n.t('Open Anyway'));
-    if (url) await this.openUrl(url);
+    if (url) await openUrl(url);
   }
 
   async copyCommitLink(root: string, sha: string): Promise<void> {
     const url = await this.commitLink(root, sha, vscode.l10n.t('Copy Anyway'));
-    if (!url || this.refused(url)) return;
+    if (!url || refused(url)) return;
     await vscode.env.clipboard.writeText(url);
     void vscode.window.setStatusBarMessage(vscode.l10n.t('Link copied'), 3000);
   }
 
   async open(uri: vscode.Uri, ranges?: readonly vscode.Range[]): Promise<void> {
     const url = await this.build(uri, ranges);
-    if (url) await this.openUrl(url);
+    if (url) await openUrl(url);
   }
-
-  private async openUrl(url: string): Promise<void> {
-    if (this.refused(url)) return;
-    await vscode.env.openExternal(vscode.Uri.parse(url));
-  }
-
-  /** The scheme check, for the clipboard as for the browser; true when refused, with the reason shown. */
-  private refused(url: string): boolean {
-    const refusal = linkRefusal(url);
-    if (refusal) void safeWindow.showWarningMessage(localise(refusal));
-    return refusal !== null;
-  }
-
 
   async copyLink(uri: vscode.Uri, ranges?: readonly vscode.Range[]): Promise<void> {
     const url = await this.build(uri, ranges);
-    if (!url || this.refused(url)) return;
+    if (!url || refused(url)) return;
     await vscode.env.clipboard.writeText(url);
     void vscode.window.setStatusBarMessage(vscode.l10n.t('Link copied'), 3000);
   }

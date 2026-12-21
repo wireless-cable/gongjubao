@@ -8,7 +8,7 @@ The comparison command set (REQ-DIF-010, REQ-DIF-011).
 
 - `registerComparisons(context: Context): vscode.Disposable[]`
 
-Requirements: REQ-DIF-010, REQ-DIF-011, REQ-DIF-040, REQ-DIF-041, REQ-DIF-042, REQ-DIF-045, REQ-DIF-103, REQ-DIF-114, REQ-DIF-124, REQ-DIF-125, REQ-LOG-133, REQ-NTF-002
+Requirements: REQ-DIF-010, REQ-DIF-011, REQ-DIF-040, REQ-DIF-041, REQ-DIF-042, REQ-DIF-045, REQ-DIF-103, REQ-DIF-114, REQ-DIF-124, REQ-DIF-125, REQ-DIF-127, REQ-LOG-133, REQ-NTF-002
 
 ## content.ts
 
@@ -19,7 +19,7 @@ Virtual documents for file content at a revision (REQ-DIF-001…004, REQ-DIF-012
 
 Settings read: `diff.viewer`, `diffEditor`
 
-Requirements: REQ-DIF-001, REQ-DIF-003, REQ-DIF-005, REQ-DIF-012, REQ-DIF-044, REQ-DIF-070, REQ-DIF-090, REQ-DIF-103, REQ-DIF-124, REQ-DIF-125, REQ-RVW-024
+Requirements: REQ-DIF-001, REQ-DIF-003, REQ-DIF-005, REQ-DIF-012, REQ-DIF-044, REQ-DIF-070, REQ-DIF-090, REQ-DIF-103, REQ-DIF-124, REQ-DIF-125, REQ-DIF-127, REQ-RVW-024, REQ-SHV-010
 
 ## editor-keys.ts
 
@@ -86,6 +86,12 @@ A file's size on disk, or `null` when it cannot be read (absent is not large).
 
 Requirements: REQ-ARC-041, REQ-CNF-054, REQ-DIF-120
 
+## open-link.ts
+
+VS Code's question and its trusted domains read the address with `Uri`: it must name the server that opens.
+
+- `receiveOpenLink(raw: unknown): boolean` — A diff or merge page's `{ kind|type: 'openLink', url }`: opened when it is an http or https address as `linkAt` gives one, whole, and dropped otherwise.
+
 ## side-by-side-blame.ts
 
 REQ-BLM-030: what a comparison's column blames, in which repository, at which path.
@@ -108,7 +114,7 @@ What the page sends: edits are its own until saved; the index changes at once, t
 
 Settings read: `diffEditor`
 
-Requirements: REQ-ARC-031, REQ-ARC-041, REQ-BLM-010, REQ-BLM-030, REQ-BLM-031, REQ-BLM-034, REQ-DIF-055, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-090, REQ-DIF-092, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119, REQ-DIF-120, REQ-DIF-121, REQ-DIF-122, REQ-DIF-124, REQ-HIS-022
+Requirements: REQ-ARC-031, REQ-ARC-041, REQ-BLM-010, REQ-BLM-030, REQ-BLM-031, REQ-BLM-034, REQ-DIF-055, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-090, REQ-DIF-092, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119, REQ-DIF-120, REQ-DIF-121, REQ-DIF-122, REQ-DIF-124, REQ-DIF-127, REQ-HIS-022
 
 ## staged-follow.ts
 

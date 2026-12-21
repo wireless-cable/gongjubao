@@ -8,6 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { STASH_REF } from '../src/core/log/refs.ts';
 import { invocationFor, menuStep, commitContext, refContext, isLogMenuContext, logMenuArguments, pageInvocation, runFromLogMenu } from '../src/core/log/menu.ts';
 import {
   COMMIT_MENU, MENU_GROUPS, resolveCommitMenu, menuOperation,
@@ -88,7 +89,7 @@ describe('UT-LOG-090 — the full commit menu, in the specification\'s groups', 
     for (const expected of [
       'Copy Revision Number', 'Copy Diff', 'Save Patch…', 'Compare Versions', 'Compare with Local',
       'Cherry-Pick',
-      'Checkout Revision', 'Show Repository at Revision',
+      'Checkout Revision', 'Open This Commit in New Window',
       'Reset Current Branch to Here…', 'Revert Commit', 'Undo Commit…',
       'Edit Commit Message…', 'Modify Commit…', 'Fixup…', 'Squash Into…', 'Drop Commits',
       'Squash Commits…', 'Interactively Rebase from Here…',
@@ -236,6 +237,12 @@ describe('UT-LOG-092 — a ref chip offers the ref actions, not the commit menu'
       expect(ids).not.toContain('gongjubao.dropCommits');
       expect(ids).not.toContain('gongjubao.interactiveRebase');
     }
+  });
+
+  it('gives the refs/stash chip its row\'s menu, not a branch\'s', () => {
+    const page = readFileSync(join(ROOT, 'src/webview/main.ts'), 'utf8');
+    expect(page).toMatch(/chip\.dataset\.name === STASH_REF\) return false/);
+    expect(STASH_REF).toBe('refs/stash');
   });
 });
 

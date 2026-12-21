@@ -137,13 +137,23 @@ describe('E2E-CNF-040 — the merge view: the current branch left, the merged te
    */
   const laidOut = (seen) => seen.columns[1]?.label === 'Base version' || ['Deny Yours', 'Deny Theirs'].every((title) =>
     seen.arrows.filter((arrow) => arrow.title === title).length === seen.boxes.length);
-  /** Wait until the page reads as `test` says, laid out, and return that reading. */
+  /**
+   * Wait until the page reads as `test` says, laid out, and return that reading.
+   *
+   * The view loads its page again when VS Code saves the file under merge, in a new frame. ChromeDriver stays in the
+   * old one, where each script answers null and no error (measured: null until the timeout). So a null reading looks
+   * up the frame that holds the view now.
+   */
   const until = async (test, what) => {
     let last = null;
     return driver().wait(async () => {
       last = await read();
+      if (last === null) {
+        await switchToWebviewWith('.mg-grid .side-by-side-column[role=region]');
+        last = await read();
+      }
       return last && laidOut(last) && test(last) ? last : false;
-    }, 15_000).catch(() => assert.fail(`${what}: the view read ${JSON.stringify(last)}`));
+    }, 15_000).catch((error) => assert.fail(`${what}: the view read ${JSON.stringify(last)} (${error.message})`));
   };
   const click = async (title) => assert.ok(await driver().executeScript(CLICK(title)), `no button titled "${title}…"`);
 

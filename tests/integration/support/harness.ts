@@ -387,6 +387,8 @@ export interface GongJuBaoApi {
     readonly stageIndex: string | undefined;
     /** Read both sides again and redraw. */
     refresh(): Promise<void>;
+    /** The write guard's state now, as the page's controls follow it. */
+    readonly guard: { readonly state: { label: string | null; reason: string | null } };
     /** Each busy state posted to the page, in order. */
     readonly busyPosts: readonly { label: string | null; reason: string | null; tree?: boolean; refused?: true }[];
     /** Where the next tab opens, without taking the focus (`SideBySideDiff.placement`). */
@@ -513,6 +515,8 @@ export interface GongJuBaoApi {
         hasCommits: boolean;
         detached: boolean;
         shallow: boolean;
+        /** What git reported last, which the rows of Changes can be ahead of. */
+        status: { entries: readonly { path: string; staged: string; unstaged: string }[] };
       };
     }>;
     rescan(): Promise<void>;
@@ -542,12 +546,14 @@ export interface GongJuBaoApi {
     markOf(node: ChangeRow): 'checked' | 'mixed' | 'unchecked' | null;
     /** The tree's own change event: a test reads the rows at every redraw, not on a timer. */
     readonly onDidChangeTreeData: vscode.Event<unknown>;
+    /** REQ-CMT-106: the file filter's text; null closes it. */
+    setPathFilter(text: string | null): void;
   };
   /** REQ-CMT-090: the Changes view's webview page over `changes`; tier 2 drives it by its messages. */
   changesPage: {
     receive(message: { type: string; [key: string]: unknown }): Promise<void>;
     readonly posted: readonly PageMessage[];
-    rowsOf(node?: unknown, selected?: unknown): ChangeRow[];
+    rowsOf(node?: unknown, selected?: unknown, byPath?: boolean): ChangeRow[];
     readonly selection: readonly ChangeRow[];
   };
 }
@@ -621,7 +627,22 @@ export async function api(): Promise<GongJuBaoApi> {
   // every test would race the discovery it depends on, and the failure would read as "the
   // repository is not there" rather than "it is not there *yet*".
   await exported.ready;
+  stampGeneration(exported.sideBySide);
   return exported;
+}
+
+/**
+ * The side-by-side host takes a write or a step only with the generation of the comparison it shows, as the page sends
+ * it. A test that plays the page sends the one shown, unless it names one (also `undefined`, to test the refusal).
+ */
+const stamps = new WeakSet<object>();
+function stampGeneration(view: GongJuBaoApi['sideBySide']): void {
+  // Again after a test that put its own `receive` in place and deleted it afterwards.
+  if (stamps.has(view.receive)) return;
+  const real = view.receive.bind(view);
+  const stamp: typeof view.receive = (message) => real('generation' in message ? message : { ...message, generation: view.shownGeneration });
+  stamps.add(stamp);
+  view.receive = stamp;
 }
 
 /**
@@ -677,8 +698,8 @@ export async function shownAsOnDisk(uri: vscode.Uri): Promise<vscode.TextEditor>
  * The titles a menu shows now among `commands` (DESIGN.md D12 A: a toggle is two commands, one title
  * per state): the manifest's items in `menu` for `view` whose `when` holds over the context keys the
  * extension published and the settings. The host hands the manifest over with package.nls.json
- * applied, so titles are the shown words. Only `&&` of `view == …`, `key`, `!key` and `config.…` is
- * read; anything else in those items' clauses throws rather than guesses.
+ * applied, so titles are the shown words. Only `&&` of `name == …`, `name != …`, `key` and `!key`
+ * is read, with `view` and `config.…` as names; anything else in those items' clauses throws rather than guesses.
  */
 export async function shownTitles(menu: string, view: string | undefined, commands: readonly string[]): Promise<string[]> {
   const extension = vscode.extensions.getExtension(EXTENSION_ID);
@@ -692,8 +713,8 @@ export async function shownTitles(menu: string, view: string | undefined, comman
     ? vscode.workspace.getConfiguration().get(name.slice('config.'.length))
     : keys[name]);
   const holds = (when: string): boolean => when.split('&&').map((term) => term.trim()).filter(Boolean).every((term) => {
-    const viewIs = /^view\s*==\s*([\w.-]+)$/.exec(term);
-    if (viewIs) return viewIs[1] === view;
+    const compared = /^([\w.]+)\s*([!=])=\s*([\w.-]+)$/.exec(term);
+    if (compared) return ((compared[1] === 'view' ? view : String(value(compared[1] as string))) === compared[3]) === (compared[2] === '=');
     const key = /^(!?)([\w.]+)$/.exec(term);
     if (!key) throw new Error(`shownTitles cannot read "${term}" in "${when}"`);
     return Boolean(value(key[2] as string)) !== (key[1] === '!');

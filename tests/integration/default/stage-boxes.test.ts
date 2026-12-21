@@ -92,7 +92,7 @@ describe('IT-DIF-103 — staging by checkbox, the host\'s half', function () {
     }
     assert.equal(said.length, 1, `one error: ${JSON.stringify(said)}`);
     // git's cause, its fatal line naming the lock, not the advice after it (failureReason).
-    assert.match(said[0] ?? '', /^Could not stage the block: Unable to create '.*index\.lock': File exists\.$/);
+    assert.match(said[0] ?? '', /^Could not stage s\.txt: Unable to create '.*index\.lock': File exists\.$/);
     assert.equal(indexOf('s.txt'), 'one\ntwo\nthree\n', 'nothing staged');
   });
 
@@ -382,7 +382,7 @@ describe('IT-DIF-103 — staging by checkbox, the host\'s half', function () {
         await send({ kind: 'stageNow' });
       }));
     } finally {
-      delete (sideBySide as { receive?: unknown }).receive;
+      sideBySide.receive = real;
     }
     return { calls, landed, drawnFrom };
   }

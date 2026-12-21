@@ -46,6 +46,11 @@ export class WriteBusy {
     return this.own !== null || this.reason !== null;
   }
 
+  /** The view's own write runs. */
+  get writing(): boolean {
+    return this.own !== null;
+  }
+
   /** Why the controls are off, as their tooltip says it: *Saving: wait for the save to finish*, or the lock's reason. */
   get why(): string {
     if (this.own === null) return this.reason ?? '';

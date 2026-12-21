@@ -55,13 +55,11 @@ const byLabel = new Map(configs.map((entry) => [entry.label, entry]));
 
 /** @covers REQ-TST-020 */
 describe('UT-TST-020 — the runner declares every labelled configuration', () => {
-  it('declares the twenty-two configurations, the six named plus sixteen the work has needed', () => {
+  it('declares the twenty-one configurations, the six named plus fifteen the work has needed', () => {
     // Each addition is recorded where it was made: `sha256Reftable` for REQ-GIT-053's
     // run of the default suite on sha256 + reftable repositories, `parentFolder` for the middle of
     // `RepositoryManager.locate`'s three shapes, `perf` and `large` for budgets stated against
-    // repositories of a stated size, `browsedRevision` because REQ-HIS-029's test **adds a
-    // workspace folder** — which restarts the extension host in a single-folder workspace and
-    // races every other suite in a shared multi-root one — and `stress` for REQ-TST-055's
+    // repositories of a stated size, `stress` for REQ-TST-055's
     // 97 333-directory workspace, which stresses the opposite of what `large` does, and
     // `containing` for a folder four levels below its repository's root. Each was
     // measured; see the comment on that configuration. `companion` loads the
@@ -71,7 +69,7 @@ describe('UT-TST-020 — the runner declares every labelled configuration', () =
     expect(labels).toEqual([
       'default', 'default1', 'default2', 'companion', 'sha256Reftable', 'sha256Reftable1', 'sha256Reftable2',
       'insiders', 'insiders1', 'insiders2', 'minimum', 'minimum1', 'minimum2', 'untrusted', 'parentFolder', 'containing', 'multiRoot', 'nestedRepos',
-      'browsedRevision', 'perf', 'large', 'stress',
+      'perf', 'large', 'stress',
     ]);
   });
 
@@ -564,11 +562,11 @@ describe('UT-TST-014 — the vscode-mock gate can fail', () => {
  * than the file's text, so a label that stops inheriting `shared` is caught too.
  */
 describe('UT-TST-020 — an empty suite is a failure in every configuration', () => {
-  it('sets failZero on all twenty-two, not only the one that is usually run', () => {
+  it('sets failZero on all twenty-one, not only the one that is usually run', () => {
     for (const entry of configs) {
       expect(entry.mocha?.failZero, entry.label).toBe(true);
     }
-    expect(configs).toHaveLength(22);
+    expect(configs).toHaveLength(21);
   });
 });
 

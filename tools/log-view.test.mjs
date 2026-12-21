@@ -6,7 +6,7 @@
  * file. The rendering half (Lit chrome, canvas painting, keyboard menus) is tier 3.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -20,6 +20,7 @@ import {
 } from '../src/core/log/refs.ts';
 import { graphArgs, streamGraphArgs, hashPageArgs, linearRuns, GRAPH_FORMAT, GRAPH_FIELDS } from '../src/core/log/order.ts';
 import { LogStream } from '../src/log/stream.ts';
+import { RefsHover, RefsOpening } from '../src/core/log/refs-hover.ts';
 import { isMenuCommand, isWritableSetting, isCommitHash, commitHashes, sameKind, isTextFilter } from '../src/core/log/menu.ts';
 import { COMMIT_MENU, TAG_ACTIONS } from '../src/core/log/commit-menu.ts';
 import { layout } from '../src/core/log/layout.ts';
@@ -281,6 +282,117 @@ describe('UT-LOG-004 — the chip toggles', () => {
     expect(withTagsHidden(refs, true)).toEqual(refs);
   });
 
+  describe('the popup of +N opens', () => {
+    let opened;
+    let opening;
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      opened = [];
+      opening = new RefsOpening((chip) => { opened.push(chip); });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('after the pointer was on it for 150 ms, one time', () => {
+      opening.over('a');
+      vi.advanceTimersByTime(100);
+      opening.over('a');
+      vi.advanceTimersByTime(49);
+      expect(opened).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(opened).toEqual(['a']);
+      vi.advanceTimersByTime(60_000);
+      expect(opened).toEqual(['a']);
+    });
+
+    it('not for a pointer that only crosses it, and each +N has its own 150 ms', () => {
+      opening.over('a');
+      vi.advanceTimersByTime(149);
+      opening.over(null);
+      vi.advanceTimersByTime(60_000);
+      expect(opened).toEqual([]);
+      opening.over('a');
+      vi.advanceTimersByTime(149);
+      opening.over('b');
+      vi.advanceTimersByTime(149);
+      expect(opened).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(opened).toEqual(['b']);
+    });
+  });
+
+  describe('the popup of +N stays open', () => {
+    let closed;
+    let hover;
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      closed = 0;
+      hover = new RefsHover(() => { closed += 1; });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('while the pointer is on +N or in it, and closes 500 ms after the pointer left both', () => {
+      hover.over(true);
+      vi.advanceTimersByTime(60_000);
+      expect(closed).toBe(0);
+      hover.over(false);
+      vi.advanceTimersByTime(499);
+      expect(closed).toBe(0);
+      vi.advanceTimersByTime(1);
+      expect(closed).toBe(1);
+    });
+
+    it('when the pointer comes back within the 500 ms, and the next leave has its whole time', () => {
+      hover.over(false);
+      vi.advanceTimersByTime(499);
+      hover.over(true);
+      vi.advanceTimersByTime(60_000);
+      expect(closed).toBe(0);
+      hover.leftPage();
+      vi.advanceTimersByTime(499);
+      expect(closed).toBe(0);
+      vi.advanceTimersByTime(1);
+      expect(closed).toBe(1);
+    });
+
+    it('no longer for a pointer that moves about outside it', () => {
+      hover.over(false);
+      vi.advanceTimersByTime(300);
+      hover.over(false);
+      vi.advanceTimersByTime(200);
+      expect(closed).toBe(1);
+    });
+
+    it('below the menu of a name, until the page has the keyboard back', () => {
+      hover.menuOpened();
+      hover.over(true);
+      hover.focused(false);
+      hover.leftPage();
+      vi.advanceTimersByTime(60_000);
+      expect(closed).toBe(0);
+      hover.focused(true);
+      vi.advanceTimersByTime(500);
+      expect(closed).toBe(1);
+    });
+
+    it('below the menu of a name, until the page has the pointer back', () => {
+      hover.menuOpened();
+      hover.leftPage();
+      vi.advanceTimersByTime(60_000);
+      hover.over(true);
+      vi.advanceTimersByTime(60_000);
+      expect(closed).toBe(0);
+      hover.over(false);
+      vi.advanceTimersByTime(500);
+      expect(closed).toBe(1);
+    });
+
+    it('and one that is gone already is not closed again', () => {
+      hover.over(false);
+      hover.stop();
+      vi.advanceTimersByTime(60_000);
+      expect(closed).toBe(0);
+    });
+  });
 });
 
 /** @covers REQ-LOG-009 */

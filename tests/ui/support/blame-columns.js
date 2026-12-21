@@ -65,13 +65,13 @@ const THEMES = [['dark', 'Default Dark Modern'], ['light', 'Default Light Modern
 
 /**
  * Screenshots of the window in each theme, saved as `.vscode-test/screenshots/<name>-<theme>.png`
- * (not committed). The theme is set in the window's user settings file, which VS Code applies
+ * (not committed), or in the folder that `E2E_SHOTS_DIR` names. The theme is set in the window's user settings file, which VS Code applies
  * without a reload, and the file is put back as it was afterwards. Returns the paths.
  */
 async function themedScreenshots(driver, name) {
   const settings = join(process.env.TEST_RESOURCES || join(tmpdir(), 'test-resources'), 'settings', 'User', 'settings.json');
   const original = readFileSync(settings, 'utf8');
-  const out = resolve('.vscode-test', 'screenshots');
+  const out = resolve(process.env.E2E_SHOTS_DIR || join('.vscode-test', 'screenshots'));
   mkdirSync(out, { recursive: true });
   const saved = [];
   try {

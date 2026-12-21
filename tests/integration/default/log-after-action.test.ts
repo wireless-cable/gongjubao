@@ -7,19 +7,18 @@ import { api, git, reset, root, waitFor, withGatedGit, write } from '../support/
 /**
  * IT-GIT-011 — after a git action, the Log shows the state the action left.
  *
- * @covers REQ-GIT-011
+ * @covers REQ-GIT-011, REQ-LOG-141
  *
  * Reported: a rebase onto a remote branch from the Branches view left the Log on an in-between
  * state of the rebase until a manual refresh. Found: with uncommitted changes, Stash and Continue
- * sets them aside in `refs/stash`, whose parent is the branch before the rebase. The Log drew the
- * rebased rows while that entry was there (the old commits and the entry beside the new ones), and
- * the pop after the rebase moved only `refs/stash`, which the Log did not compare. The pop is held
- * by a gated git until the Log has drawn that state, so the order is the same on every run.
+ * sets them aside in `refs/stash`, whose parent is the branch before the rebase. The Log drew the old commits and the
+ * entry beside the new ones, and the pop after it moved only that ref. The Log leaves the ref out now. The pop is held
+ * by a gated git until the Log has drawn the rebase, so the order is the same on every run.
  *
  * The second case holds the rebase in a `post-checkout` hook (git runs it once, as the rebase
  * starts, HEAD detached at the new base), so the Log draws the in-between state before the rebase
  * goes on; the third stops the rebase on a conflict. Every hold ends by removing a file, never on a
- * timer. The oracle is `git log --all` after the action; the control is that it differs from the
+ * timer. The oracle is `git log --all` without the stash after the action; the control is that it differs from the
  * rows drawn before.
  */
 describe('IT-GIT-011 — after a git action, the Log shows the state the action left', function () {
@@ -63,7 +62,7 @@ describe('IT-GIT-011 — after a git action, the Log shows the state the action 
       .filter((message) => message.kind === 'graph' || message.kind === 'appendGraph')
       .flatMap((message) => (message.rows as { hash: string }[]).map((row) => row.hash));
   };
-  const oracle = () => git('log', '--all', '--date-order', '--format=%H').split('\n').filter(Boolean);
+  const oracle = () => git('log', '--exclude=refs/stash', '--all', '--date-order', '--format=%H').split('\n').filter(Boolean);
 
   /** Open the Branches popup, pick `refName`, then `action`; the options list is answered with none. */
   async function branchAction(refName: string, action: string): Promise<void> {
@@ -150,9 +149,10 @@ describe('IT-GIT-011 — after a git action, the Log shows the state the action 
         gate.hold('pop');
         const rebased = branchAction('origin/feature/base', 'rebaseCurrentOnto');
         await waitFor(() => gate.reached('pop'), 'the rebase to finish and the pop to start');
-        // The state the report saw: the rebased branch, and the entry that keeps the old commits.
-        const withEntry = oracle();
-        await waitFor(() => isDeepEqual(rowsOf(stub.posted), withEntry), () => `the Log to draw the rebase with its stash entry: ${rowsOf(stub.posted).join(' ')}`);
+        // While the entry keeps the old commits, the Log shows neither.
+        const rebasedRows = oracle();
+        assert.ok(!rebasedRows.includes(git('rev-parse', 'refs/stash').trim()) && !rebasedRows.includes(before[0]!), 'the control: the entry and the old tip are not in the oracle');
+        await waitFor(() => isDeepEqual(rowsOf(stub.posted), rebasedRows), () => `the Log to draw the rebase without its stash entry: ${rowsOf(stub.posted).join(' ')}`);
         gate.release('pop');
         await rebased;
       });

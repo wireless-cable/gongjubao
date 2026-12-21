@@ -187,8 +187,8 @@ Log filters (REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-036).
 - `onlyClears(before: LogFilters, after: LogFilters): boolean` — REQ-LOG-138: whether `after` lists every commit `before` listed, because every condition of `after` was already a condition of `before`: a bound or the text removed, an excluded ref taken out, or a union widened (`git log --author=a --autho
 - `textFilterError(text: string, regex: boolean): string | null` — Validate the text filter (REQ-LOG-031).
 - `HIDDEN_REFS` — REQ-LOG-136: VS Code's agent host (1.133 and later) keeps a checkpoint of every chat turn as `refs/agents/<session>/checkpoints/turn/<n>`, or `refs/agents/chats/<key>/checkpoints/turn/<n>` for a peer chat: `git commit-tree` commits, from a 
-- `RUN_REFS` — A Pull All Repositories run holds each repository's uncommitted changes, a `git stash create` snapshot, by `refs/gongjubao/run/<ms>-<n>` while it runs or stays stopped.
-- `hiddenRefArgs(showAgentCheckpoints: boolean): string[]` — REQ-LOG-136: what goes before `--all` so that the agent checkpoint refs, and always the run refs, are no tips.
+- `NEVER_WALKED_REFS` — A Pull All Repositories run holds each repository's uncommitted changes, a `git stash create` snapshot, by `refs/gongjubao/run/<ms>-<n>` while it runs or stays stopped.
+- `hiddenRefArgs(showAgentCheckpoints: boolean): string[]` — REQ-LOG-136: what goes before `--all` so that the agent checkpoint refs, and always the run refs and the stash, are no tips.
 - `isHiddenRef(refName: string, showAgentCheckpoints = false): boolean` — REQ-LOG-136: whether `hiddenRefArgs` leaves this ref out of the walk; the commit index's tips and the Log's use it.
 - `filterArgs(filters: LogFilters, showAgentCheckpoints = false): string[]` — Build the `git log` arguments for a filter set (REQ-LOG-030).
 - `RESET_FILTERS_ACTION`
@@ -196,7 +196,7 @@ Log filters (REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-036).
 - `authorsFrom(records: readonly string[]): LogAuthor[]`
 - `dateBound(typed: string | undefined): string | null` — A date bound as the user typed it, or `null` (REQ-LOG-118).
 
-Requirements: REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-033, REQ-LOG-034, REQ-LOG-036, REQ-LOG-115, REQ-LOG-118, REQ-LOG-136, REQ-LOG-138, REQ-TW-033
+Requirements: REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-033, REQ-LOG-034, REQ-LOG-036, REQ-LOG-115, REQ-LOG-118, REQ-LOG-136, REQ-LOG-138, REQ-LOG-141, REQ-TW-033
 
 ## host-verification.ts
 
@@ -367,11 +367,23 @@ The one message type the extension and the webview share (REQ-ARC-031).
 
 Requirements: REQ-A11Y-020, REQ-ARC-031, REQ-BLM-034, REQ-DIF-042, REQ-GIT-005, REQ-LOG-003, REQ-LOG-004, REQ-LOG-008, REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-040, REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053, REQ-LOG-060, REQ-LOG-062, REQ-LOG-063, REQ-LOG-070, REQ-LOG-115, REQ-LOG-116, REQ-LOG-119, REQ-LOG-121, REQ-LOG-122, REQ-LOG-131, REQ-LOG-134, REQ-LOG-138, REQ-LOG-139, REQ-NTF-013, REQ-TW-005
 
+## refs-hover.ts
+
+When the popup of a commit's refs opens, and how long it stays open (REQ-LOG-004).
+
+- `REFS_OPEN_MS` — When the popup of a commit's refs opens, and how long it stays open (REQ-LOG-004).
+- `REFS_CLOSE_MS`
+- `class RefsOpening { over }` — Opens the popup of the `+N` that the pointer stays on.
+- `class RefsHover { over, leftPage, menuOpened, focused, stop }`
+
+Requirements: REQ-LOG-004
+
 ## refs.ts
 
 Ref chips (REQ-LOG-003, REQ-LOG-004, REQ-LOG-005, REQ-LOG-006).
 
 - `REF_CUE: Readonly<Record<RefKind, { readonly glyph: string; readonly label: string }>>` — The non-colour cue REQ-LOG-003 requires.
+- `STASH_REF` — The ref that names the newest stash, and its name on a chip.
 - `parseDecoration(decoration: string): Ref[]` — Parse one commit's decoration.
 - `withTagsHidden(refs: readonly Ref[], showTagNames: boolean): Ref[]` — REQ-LOG-006: the tag chips are hidden entirely when the toggle is off.
 - `compactRefs(refs: readonly Ref[], compact: boolean): CompactRefs` — REQ-LOG-004: collapse to the first chip plus an affordance revealing the rest.

@@ -15,7 +15,7 @@ import {
   DRIVER_QUERY, parseDriverKeys, driverOverrides, untrustedArgs, untrustedAllows, UNTRUSTED_DRIVERS_UNKNOWN, UNTRUSTED_READ_REFUSAL,
 } from '../src/core/git/invocation.ts';
 import {
-  NulSplitter, nulPaths,
+  NulSplitter, nulPaths, printable,
 } from '../src/core/git/delimited.ts';
 import { readFileSync as readSource, mkdtempSync, writeFileSync as writeTemp, readFileSync as readTemp, rmSync as removeTemp } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -171,6 +171,11 @@ describe('UT-GIT-021 — path listings are read with -z', () => {
     expect(nulPaths(' lead.txt\0quo"te.txt\0line\nbreak.txt\0trail.txt \0')).toEqual(
       [' lead.txt', 'quo"te.txt', 'line\nbreak.txt', 'trail.txt ']);
     expect(nulPaths('')).toEqual([]);
+  });
+
+  it('a path for a message stays on its line: control characters are escaped, the rest is as it is', () => {
+    expect(printable('a\nb\r\tc\u001b\u202e.txt')).toBe('a\\nb\\r\\tc\\u001b\\u202e.txt');
+    expect(printable('src/é 中 "q".txt')).toBe('src/é 中 "q".txt');
   });
 
   const source = (path) => readSource(new URL(`../${path}`, import.meta.url), 'utf8');

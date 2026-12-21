@@ -118,7 +118,7 @@ Pure checks: pin up to the cap of three; a fourth replaces the least recently us
 <a id="ut-his-024"></a>
 ## UT-HIS-024 — history is reachable from where the file is
 
-**Where:** `tools/log-details.test.mjs:624` · **Covers:** REQ-HIS-024
+**Where:** `tools/log-details.test.mjs:626` · **Covers:** REQ-HIS-024
 
 A static scan of `package.json`. Show History must be in the Explorer's Git submenu with no folder-only restriction, so it appears for files and folders. The editor's Git submenu must carry Show History and Show History for Selection, the latter only when `editorHasSelection`. The submenu's first group must be `1_history`.
 
@@ -206,20 +206,37 @@ flowchart LR
   E --> F["History view shows that commit"]
 ```
 
-<a id="it-his-029"></a>
-## IT-HIS-029 — leaving a browsed revision
+<a id="it-his-020"></a>
+## IT-HIS-020 — Open This Commit in New Window
 
-**Where:** `tests/integration/browsed/browsed-revision.test.ts:32` · **Covers:** REQ-HIS-029
+**Where:** `tests/integration/default/commit-worktree.test.ts:108` · **Covers:** REQ-HIS-020
 
-Runs in its own multi-root workspace label because adding a workspace folder disturbs other suites. It clears any leftover browsed folder, runs Show Repository at Revision on the `app` repository's HEAD, waits for a new `gongjubao-rev` folder whose name contains the first eight characters of the hash, then runs Close Repository at Revision and waits for the folder count to return to what it was.
+Runs the command on a repository of its own in a folder of the scratch workspace. `vscode.openFolder` is recorded and never run, so no window opens. The cases: a detached worktree beside the repository, named for the commit, that can be edited; the same worktree opened again with its edits; a worktree whose HEAD moved, left alone while the next name is made; a plain folder and a clone under the name, left alone; a linked worktree as the current repository; a submodule, and a git directory kept elsewhere under the name `.git`, where the folder stands beside the checkout; a `commondir` file with backslashes, which git and the extension read differently; a worktree that git still checks out; an empty folder, which stays empty; a parent folder that cannot be written, with git's reason and nothing left behind; values that are not a commit hash, which run nothing. A second group has submodules, one of them with a nested one. Its cases: the initialised ones are filled at the state of the commit, share no objects with the repository and change no configuration; one whose source is gone is named with the reason, and the folder opens; an update command in the configuration does not run, and an address in the commit is not used; Delete Worktree deletes the folder after its question and leaves the repository's own submodules whole; a change or a commit in a submodule stops the delete, and its ignored files are in the question; a `.gitmodules` that gives one name two paths clones nothing; a submodule whose commit its source does not have leaves nothing behind; a checkout that fails half way runs once more; Cancel during a checkout removes the folder and its record and changes no configuration; git holds the folder as `initializing` during the fill, and a failed unlock is said with the command; Delete Worktree deletes one whose fill was interrupted, after its question, and refuses one with an edited or added file in a submodule; a repository deleted while discovery reads it gives no warning of a wrong configuration, and one that is really wrong still does; a relative URL is accepted; a folder deleted during the fill costs no repository around it. Each case also checks that the folders of this window stay as they are.
 
 ```mermaid
 flowchart LR
-  A["Clear any leftover browsed folder"] --> B["Show Repository at Revision HEAD"]
-  B --> C["Folder added, name contains the hash"]
-  C --> D["Close Repository at Revision"]
-  D --> E["Folder count back to before"]
+  A["Run the command on the first commit"] --> B{"Name free, or a worktree at the commit?"}
+  B -->|"free"| C["Detached worktree made"]
+  B -->|"at the commit"| D["Same folder, edits kept"]
+  B -->|"something else"| E["Left alone, next name made"]
+  C --> F["openFolder asked for a new window"]
+  D --> F
+  E --> F
 ```
+
+<a id="it-his-029"></a>
+## IT-HIS-029 — leaving a commit opened in its own window
+
+**Where:** `tests/integration/default/commit-worktree.test.ts:246` · **Covers:** REQ-HIS-029
+
+Opens a commit in a window of its own, checks that the folder's name ends in the first eight characters of the commit, then runs Delete Worktree on it. The folder and git's record of it must both be gone.
+
+<a id="ut-his-029"></a>
+## UT-HIS-029 — the submodules that the user has initialised
+
+**Where:** `tools/submodules.test.mjs:11` · **Covers:** REQ-HIS-020
+
+Reads git's `config -z` and `ls-files` output. A submodule counts as initialised when the configuration has a URL for it; one that is switched off, or whose name leads out of `modules/`, does not count. Gitlinks outside a sparse checkout are left out. The command that fills one has `--checkout`, has no `--init`, and copies the objects of the repository that it refers to. A repository is deleted only inside the record of a linked worktree. A symbolic link on the way and a folder that is not empty are refused.
 
 <a id="it-his-030"></a>
 ## IT-HIS-030 — a file chosen in a commit opens its history
@@ -359,8 +376,6 @@ These IDs appear in the requirements' traceability but no test block with that I
 | IT-HIS-012 | REQ-HIS-012 | Range history on a large file streams within 1 s, shows progress and can be cancelled |
 | IT-PERF-012 | REQ-HIS-012 | Performance of the bounded first screen in a large repository |
 | IT-HIS-013 | REQ-HIS-013 | Withdrawn requirement (superseded by REQ-HIS-023); no test is expected |
-| IT-HIS-020 | REQ-HIS-020 | Show Repository at Revision opens a read-only browsable tree for an old commit |
-| IT-HIS-021 | REQ-HIS-020 | Every file in the browsed tree is read-only |
 | IT-HIS-023 | REQ-HIS-023 | Following tab and pinned tab cap through the real view (only the pure tab logic, UT-HIS-023, exists) |
 | E2E-HIS-024 | REQ-HIS-024 | Right-clicking a file, a folder and a selection offers the history commands in a rendered window |
 | E2E-HIS-030 | REQ-HIS-030 | Selecting a file under a commit reveals the Commit container with that file's history, in a rendered window |

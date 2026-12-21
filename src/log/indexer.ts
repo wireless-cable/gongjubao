@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { safeWindow } from '../notify/messages';
-import { mkdir, open, readFile, truncate } from 'node:fs/promises';
+import { access, mkdir, open, readFile, truncate } from 'node:fs/promises';
 import { readHeaderLine, replaceHeadWith, resumePointOf, batchWriter } from './index-file';
 import { dirname } from 'node:path';
 import {
@@ -154,13 +154,19 @@ export class CommitIndexer implements vscode.Disposable {
    * 32 s — which, as a walk appends to its file, would interleave two walks' records.
    */
   build(repository: Repository, options: { progress?: boolean } = {}): Promise<void> {
-    const generation = (this.generations.get(repository.root) ?? 0) + 1;
-    this.generations.set(repository.root, generation);
-    this.indexing?.cancel();
+    const generation = this.supersede(repository);
     const run = this.queue.then(() =>
       (this.generations.get(repository.root) === generation ? this.buildNow(repository, options.progress === true) : undefined));
     this.queue = run.then(() => undefined, () => undefined);
     return run;
+  }
+
+  /** Cancel the running build and make the queued ones of this repository stand down; the new generation. */
+  private supersede(repository: Repository): number {
+    const generation = (this.generations.get(repository.root) ?? 0) + 1;
+    this.generations.set(repository.root, generation);
+    this.indexing?.cancel();
+    return generation;
   }
 
   private async buildNow(repository: Repository, showProgress: boolean): Promise<void> {
@@ -168,7 +174,7 @@ export class CommitIndexer implements vscode.Disposable {
     // change, and `disabledReason` spawns `git rev-list --count --all` — about a second on a
     // 250 000-commit repository. Asking that before asking whether there is anything to do
     // put a git command on every change event and hung a tier-2 run that takes 30 s.
-    const remembered = this.headers.get(repository.root);
+    const remembered = await this.rememberedHeader(repository);
     if (remembered?.complete
       && !indexIsStale(remembered.tips, await this.refTips(repository))) return;
 
@@ -362,18 +368,26 @@ export class CommitIndexer implements vscode.Disposable {
    * is remembered in memory precisely so the 45 MB file is not re-read on every change
    * event, so the memory has to go with it.
    *
+   * It ends the running build and takes its turn after it, in the same queue as the builds. A build that
+   * finished while the file was being deleted remembered its header as complete after this had forgotten it,
+   * and the next build then found nothing to do for an index with no file.
+   *
    * It is deliberately not wired to a command. A user whose index is wrong is served by
    * `resumeIndexing`, which rebuilds a stale one; a button that discards 45 MB of work has
    * no requirement behind it.
    */
-  async discard(repository: Repository): Promise<void> {
-    this.headers.delete(repository.root);
-    this.records = [];
-    try {
-      await vscode.workspace.fs.delete(this.fileFor(repository));
-    } catch {
-      // Already absent is the state this asks for.
-    }
+  discard(repository: Repository): Promise<void> {
+    this.supersede(repository);
+    this.queue = this.queue.then(async () => {
+      this.headers.delete(repository.root);
+      this.records = [];
+      try {
+        await vscode.workspace.fs.delete(this.fileFor(repository));
+      } catch {
+        // Already absent is the state this asks for.
+      }
+    });
+    return this.queue;
   }
 
   /** The tips the index walks: the Log's own (REQ-LOG-136), so a filter it answers finds no checkpoint the walk hides. */
@@ -453,6 +467,23 @@ export class CommitIndexer implements vscode.Disposable {
     }
   }
 
+  /**
+   * The remembered header, forgotten when the index file is gone (the storage folder was deleted): without
+   * this, an index with no file counts as built and is not written again until a ref moves.
+   */
+  private async rememberedHeader(repository: Repository): Promise<IndexHeader | undefined> {
+    const header = this.headers.get(repository.root);
+    if (!header) return undefined;
+    try {
+      await access(this.fileFor(repository).fsPath);
+      return header;
+    } catch {
+      // Only the header that was checked: a build may have remembered a newer one meanwhile.
+      if (this.headers.get(repository.root) === header) this.headers.delete(repository.root);
+      return undefined;
+    }
+  }
+
   /** The saved index's header, read from its first line only. */
   private async readHeader(repository: Repository): Promise<IndexHeader | null> {
     const line = await readHeaderLine(this.fileFor(repository).fsPath);
@@ -476,7 +507,7 @@ export class CommitIndexer implements vscode.Disposable {
    * race it. Reads the header only, never the records.
    */
   async isBuilt(repository: Repository): Promise<boolean> {
-    const known = this.headers.get(repository.root);
+    const known = await this.rememberedHeader(repository);
     if (known) return known.complete;
     const header = await this.readHeader(repository);
     if (header) this.headers.set(repository.root, header);

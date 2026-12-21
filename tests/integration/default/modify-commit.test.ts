@@ -406,6 +406,56 @@ describe('IT-RWR-005 — Modify Commit stops with the commit staged, Amend repla
     assert.equal(rebasing(), false);
   });
 
+  it('Abort of a Modify puts its set-aside changes back one time', async () => {
+    commit('a.txt', 'a1\n', 'A');
+    const b = commit('b.txt', 'b1\n', 'B');
+    commit('c.txt', 'c1\n', 'C');
+    write('a.txt', 'a1\nmine\n');
+    await (await api()).repositories.rescan();
+    answer = (_text, items) => items.find((item) => item === 'Stash and Continue' || item.startsWith('Abort'));
+    await modify(b);
+    assert.ok(rebasing() && git('stash', 'list') !== '', `the control: the Modify waits with an entry: ${asked.join(' | ')}`);
+    await vscode.commands.executeCommand('gongjubao.abortOperation', (await api()).repositories.all[0]?.root);
+    await waitFor(() => !rebasing() && told.some((text) => text === 'Restored your changes to a.txt.'), `the put-back: ${asked.join(' | ')}`);
+    assert.equal(file('a.txt'), 'a1\nmine\n');
+    assert.equal(git('stash', 'list'), '');
+    assert.equal(told.filter((text) => text.startsWith('Restored')).length, 1, told.join(' | '));
+    assert.equal(asked.some((text) => text.includes('set aside before')), false, asked.join(' | '));
+  });
+
+  it('a Modify aborted in a terminal keeps its set-aside changes when another rebase is in progress, and that rebase does not put them back', async () => {
+    git('checkout', '-q', '-b', 'up');
+    commit('x.txt', 'x up\n', 'x on up');
+    git('checkout', '-q', 'work');
+    commit('a.txt', 'a1\n', 'A');
+    const b = commit('b.txt', 'b1\n', 'B');
+    commit('x.txt', 'x work\n', 'x on work');
+    write('a.txt', 'a1\nmine\n');
+    await (await api()).repositories.rescan();
+    answer = (_text, items) => items.find((item) => item === 'Stash and Continue');
+    try {
+      await modify(b);
+      assert.ok(rebasing(), `the control: the Modify waits: ${asked.join(' | ')}`);
+      const sha = git('rev-parse', 'refs/stash').trim();
+      asked = [];
+      // No await in between: the extension first looks when the other rebase has stopped.
+      git('rebase', '--abort');
+      assert.throws(() => git('rebase', '--no-autostash', 'up'), 'the control: the other rebase stops');
+      await (await api()).repositories.rescan();
+      await waitFor(() => asked.some((text) => text.startsWith('Your changes were set aside before Modify Commit')), 'the entry to be named');
+      write('x.txt', 'x resolved\n');
+      git('add', '--', 'x.txt');
+      await (await api()).repositories.rescan();
+      await vscode.commands.executeCommand('gongjubao.continueOperation');
+      assert.equal(rebasing(), false, `the control: the other rebase ended: ${asked.join(' | ')}`);
+      assert.equal(git('stash', 'list', '--format=%H').trim(), sha, 'the entry is kept');
+      assert.equal(file('a.txt'), 'a1\n');
+      assert.ok(asked.includes(`Your changes were set aside before Modify Commit and could not be put back: they are in the stash ${sha.slice(0, 12)}.`), asked.join(' | '));
+    } finally {
+      git('branch', '-D', 'up');
+    }
+  });
+
   it('a rebase aborted outside the extension still puts the set-aside changes back, though a view read its mark first', async () => {
     commit('a.txt', 'a1\n', 'A');
     const b = commit('b.txt', 'b1\n', 'B');

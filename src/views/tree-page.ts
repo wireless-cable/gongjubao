@@ -2,8 +2,9 @@ import * as vscode from 'vscode';
 import {
   visibleRows, rowContext, rowIdOf, isFromTreePage, type EmptyText, type RowAction, type FromTreePage, type PickMode, type ToTreePage, type TreeRow,
 } from '../core/tree-page';
-import { createNonce, inlineScript, webviewDocument } from '../core/log/csp';
+import { createNonce, inlineScript, scriptPayload, webviewDocument } from '../core/log/csp';
 import { pageFile } from '../page-files';
+import { onPageMessage } from './page-focus';
 import { repositoryNames } from '../theme/repository-colour';
 
 const NO_CANCEL = new vscode.CancellationTokenSource().token;
@@ -28,6 +29,8 @@ export interface TreePageOptions {
   mode: PickMode;
   /** The row actions' titles by command, with their keys when they have one. */
   actionTitle?: (command: string) => string;
+  /** The words that the page's own script draws, localised, by the names it reads them under. */
+  texts?: Readonly<Record<string, string>>;
 }
 
 /** Codicons the pages draw (`src/webview/icons.ts`), by the name a tree item's `ThemeIcon` gives. */
@@ -52,6 +55,8 @@ export class TreePage<T, R extends TreeRow = TreeRow> implements vscode.WebviewV
   protected readonly opened = new Map<string, boolean>();
   protected selectedIds: string[] = [];
   protected byId = new Map<string, T>();
+  /** Whether the view shows this page's rows: the tabs of the Changes view are two pages on one view. */
+  private showing = true;
   /** The rows last drawn, so a command from the page finds what it was offered. */
   protected drawn: R[] = [];
   /** The last draw's row actions by `viewItem`. */
@@ -112,14 +117,15 @@ export class TreePage<T, R extends TreeRow = TreeRow> implements vscode.WebviewV
     view.description = this.descriptionText;
     view.webview.options = { enableScripts: true, localResourceRoots: [] };
     const nonce = createNonce();
-    const { page, script, title, mode } = this.options;
+    const { page, script, title, mode, texts } = this.options;
     view.webview.html = webviewDocument(
       { cspSource: view.webview.cspSource, nonce, title, style: pageFile(this.extensionUri, `${script}.css`) },
       `<div id="${page}" class="tree" role="tree" tabindex="0" aria-multiselectable="${mode !== 'single'}"></div>
-<div id="empty" hidden></div>
+<div id="empty" hidden></div>${texts ? `
+<script type="application/json" id="page-text">${scriptPayload(texts)}</script>` : ''}
 ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
     );
-    view.webview.onDidReceiveMessage((raw: unknown) => {
+    onPageMessage(view, (raw: unknown) => {
       if (!this.accepts(raw)) {
         console.warn(`gongjubao: discarded an unrecognised ${title} page message`);
         return;
@@ -222,28 +228,43 @@ ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
 
   /**
    * The rows a command acts on, from what it was handed: the row context of this page's menu or row action, which
-   * acts on the selection when the row is in it; else a tree node and the selection as a tree handed them.
+   * acts on the selection when the row is in it; else a tree node and the selection as a tree handed them. Without any,
+   * the selection, unless another tab's rows show in its place: nothing acts on a selection that the user cannot see.
    */
-  rowsOf(node?: unknown, selected?: unknown): T[] {
+  rowsOf(node?: unknown, selected?: unknown, byPath = false): T[] {
     this.fresh();
     const id = rowIdOf(node);
     if (id !== null) {
-      const row = this.byId.get(id);
+      const row = this.nodeOf(id, byPath);
       if (row === undefined) return [];
       return this.selectedIds.includes(id) ? [...this.selection] : [row];
     }
     if (Array.isArray(selected) && selected.length > 0) return selected as T[];
     if (node !== undefined && node !== null && typeof node === 'object') return [node as T];
-    return [...this.selection];
+    return this.showing ? [...this.selection] : [];
+  }
+
+  /**
+   * The row that a menu or a row action of the page names, from its id. `byPath`: the command acts on the row's
+   * paths, not on its place in the tree, so a page that moves a row between places may give it in its new place.
+   */
+  protected nodeOf(id: string, _byPath = false): T | undefined {
+    return this.byId.get(id);
+  }
+
+  /** The rows of these ids that there are now. */
+  rowsNamed(ids: readonly string[]): T[] {
+    this.fresh();
+    return ids.flatMap((id) => this.byId.get(id) ?? []);
   }
 
   /** One row from a command's argument: the clicked row, else the node itself, else the first selected. */
-  rowOf(node?: unknown): T | undefined {
+  rowOf(node?: unknown, byPath = false): T | undefined {
     this.fresh();
     const id = rowIdOf(node);
-    if (id !== null) return this.byId.get(id);
+    if (id !== null) return this.nodeOf(id, byPath);
     if (node !== undefined && node !== null && typeof node === 'object') return node as T;
-    return this.selection[0];
+    return this.showing ? this.selection[0] : undefined;
   }
 
   /** The tree item's id, which every row of these trees has; the label path when one has none. */
@@ -260,7 +281,7 @@ ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
    * closed, another view on top): one draw when it shows, or when a command reads the rows.
    */
   protected publish(): void {
-    if (!this.view?.visible) {
+    if (!this.view?.visible || !this.showing) {
       this.stale = true;
       return;
     }
@@ -270,6 +291,14 @@ ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
       this.scheduled = false;
       this.draw();
     });
+  }
+
+  /** The view shows this page's rows, with the selection they had; or the rows of the page it shares the view with. */
+  setShowing(on: boolean): void {
+    this.showing = on;
+    if (!on) return;
+    this.pushSelection = { focus: this.selectedIds[0] ?? null };
+    this.draw();
   }
 
   /** Draws what a change left undrawn while no page showed. */
@@ -397,7 +426,7 @@ ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
     };
     this.pushSelection = null;
     this.last = message;
-    void this.view?.webview.postMessage(this.wire(message));
+    if (this.showing) void this.view?.webview.postMessage(this.wire(message));
     // A row gone from the tree leaves the selection, as a tree's selection does.
     if (this.selectedIds.length !== before) this.selectionChanged.fire({ selection: this.selection });
   }

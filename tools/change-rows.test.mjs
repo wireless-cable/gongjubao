@@ -18,7 +18,7 @@ const items = manifest.contributes.menus['webview/context'];
 const icons = Object.fromEntries(manifest.contributes.commands.map((command) => [command.command, command.icon]));
 
 /** Whether `when` holds for a row of the Changes view with context value `viewItem` (the clause forms the manifest uses). */
-function holds(when, viewItem) {
+function holds(when, viewItem, incoming = 'off') {
   return when.split('&&').map((clause) => clause.trim()).every((clause) => {
     let m;
     if ((m = clause.match(/^webviewId == '(\S+)'$/))) return m[1] === 'gongjubao.changes';
@@ -27,6 +27,11 @@ function holds(when, viewItem) {
     if ((m = clause.match(/^viewItem =~ \/(.+)\/$/))) return new RegExp(m[1]).test(viewItem);
     if ((m = clause.match(/^viewItem == (\S+)$/))) return viewItem === m[1];
     if ((m = clause.match(/^viewItem != (\S+)$/))) return viewItem !== m[1];
+    // A row without the mark of Always Take Incoming, unless the test says one (REQ-CMT-110).
+    if ((m = clause.match(/^incoming(?: == (\S+))?$/))) return (m[1] ?? incoming) === incoming;
+    // The Changes tab is open, and one row is selected.
+    if (clause === 'gongjubao.changesTab != stashes' || clause === '!listMultiSelection') return true;
+    if (clause === 'listMultiSelection') return false;
     throw new Error(`a clause this test cannot read: ${clause}`);
   });
 }
@@ -66,6 +71,22 @@ describe('UT-CMT-081 — a change row\'s inline actions, each an icon', () => {
     }
     const menu = items.filter((item) => holds(item.when, 'file.conflicted.deletion')).map((item) => item.command.replace('gongjubao.', ''));
     expect(menu).toEqual(expect.arrayContaining(['keepModified', 'keepDeleted']));
+  });
+
+  it('offers one of Always Take Incoming and its counterpart, in one place, on file and folder rows only (REQ-CMT-110)', () => {
+    const offered = (row, mark) => items.filter((item) => /akeIncoming$|TakingIncoming$/.test(item.command) && holds(item.when, row, mark)).map((item) => [item.command.replace('gongjubao.', ''), item.group]);
+    for (const row of ['file.modified', 'file.conflicted', 'directory.staged.partial']) {
+      expect([row, offered(row, 'off'), offered(row, 'on')]).toEqual([row, [['takeIncoming', '6_incoming@1']], [['stopTakingIncoming', '6_incoming@1']]]);
+    }
+    expect(offered('section.staged', 'off')).toEqual([]);
+  });
+
+  it('offers no entry of Always Take Incoming on a row of the Stashes tab (REQ-CMT-110)', () => {
+    const entries = items.filter((item) => /akeIncoming|TakingIncoming/.test(item.command));
+    expect(entries).toHaveLength(3);
+    const offered = (row, mark) => entries.filter((item) => holds(item.when, row, mark)).length;
+    expect([offered('file.modified', 'on'), offered('file.modified', 'off')]).toEqual([2, 2]);
+    for (const row of ['stash', 'stashRoot', 'stashFile', 'stashFile.deleted', 'stashUnread']) expect([row, offered(row, 'on'), offered(row, 'off')]).toEqual([row, 0, 0]);
   });
 
   it('draws each with its icon, the codicon of its command', () => {

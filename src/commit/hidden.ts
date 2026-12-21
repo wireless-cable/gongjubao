@@ -1,29 +1,14 @@
 import * as vscode from 'vscode';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { localise } from '../l10n';
 import { safeWindow } from '../notify/messages';
-import { refuseWhenUntrusted } from '../git/operations';
-import { followsLink } from '../git/working-tree';
+import { editList, ListWatch, listFileOf, readList } from '../git/repository-list';
 import { message } from '../core/l10n/message';
 import { HIDDEN_FILE, parseHidden, isHidden, withHidden, withoutHidden } from '../core/changes/hidden';
 import type { Repository, RepositoryManager } from '../repository/manager';
 
-/**
- * REQ-CMT-082: the hidden list of a repository, in its common git directory's `info/` (where git
- * keeps `info/exclude` too, so a linked worktree shares its main repository's list). Read on
- * every use: the file is a few lines, and the user may edit it by hand.
- */
-export function hiddenFileOf(repository: Repository): string {
-  return `${repository.commonDir}/${HIDDEN_FILE}`;
-}
-
+/** REQ-CMT-082: the hidden list of a repository (`src/git/repository-list.ts` says where it is kept). */
 export function hiddenOf(repository: Repository): string[] {
-  try {
-    return parseHidden(readFileSync(hiddenFileOf(repository), 'utf8'));
-  } catch {
-    // No list yet is the ordinary case.
-    return [];
-  }
+  return parseHidden(readList(repository, HIDDEN_FILE));
 }
 
 /** The repository's changes (not ignored) that the list hides, by repository path. */
@@ -36,62 +21,28 @@ export function hiddenChangesOf(repository: Repository): string[] {
 }
 
 /** False, with the reason shown, when the list is not written. */
-function edit(repository: Repository, change: (text: string) => string): boolean {
-  const file = hiddenFileOf(repository);
-  // never through a link out of the git directory.
-  if (followsLink(repository.commonDir, file)) {
-    void safeWindow.showWarningMessage(vscode.l10n.t('The hidden list was not changed: {0} is a symbolic link or lies behind one, and the list would be written into the file it points at.', file));
-    return false;
-  }
-  let text = '';
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch {
-    mkdirSync(`${repository.commonDir}/info`, { recursive: true });
-  }
-  writeFileSync(file, change(text));
-  return true;
+function edit(repository: Repository, action: string, change: (text: string) => string): boolean {
+  return editList(repository, HIDDEN_FILE, action, change, (path) =>
+    vscode.l10n.t('The hidden list was not changed: {0} is a symbolic link or lies behind one, and the list would be written into the file it points at.', path));
 }
 
 /** Hide from Changes and the Hidden Changes pick. */
 export class HiddenChanges {
-  private readonly changed = new vscode.EventEmitter<void>();
-  readonly onDidChange = this.changed.event;
-  /** The list file of each repository's common git directory, watched (an edit outside VS Code too). */
-  private readonly watchers = new Map<string, vscode.FileSystemWatcher>();
-  private readonly listening: vscode.Disposable;
+  private readonly list: ListWatch;
+  readonly onDidChange: vscode.Event<void>;
 
   constructor(private readonly repositories: RepositoryManager) {
-    this.watch();
-    this.listening = repositories.onDidChange(() => this.watch());
-  }
-
-  private watch(): void {
-    const dirs = new Set(this.repositories.all.map((repository) => repository.commonDir));
-    for (const [dir, watcher] of this.watchers) {
-      if (!dirs.has(dir)) { watcher.dispose(); this.watchers.delete(dir); }
-    }
-    for (const dir of dirs) {
-      if (this.watchers.has(dir)) continue;
-      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), HIDDEN_FILE));
-      const fire = () => this.changed.fire();
-      watcher.onDidCreate(fire);
-      watcher.onDidChange(fire);
-      watcher.onDidDelete(fire);
-      this.watchers.set(dir, watcher);
-    }
+    this.list = new ListWatch(repositories, HIDDEN_FILE);
+    this.onDidChange = this.list.onDidChange;
   }
 
   /** `paths` are repository paths, a folder's ending in `/`. */
   hide(repository: Repository, paths: readonly string[]): void {
-    // Writes under .git/ without git (REQ-ARC-041).
-    if (refuseWhenUntrusted('Hide from Changes')) return;
-    if (edit(repository, (text) => paths.reduce(withHidden, text))) this.changed.fire();
+    if (edit(repository, 'Hide from Changes', (text) => paths.reduce(withHidden, text))) this.list.fire();
   }
 
   unhide(repository: Repository, path: string): void {
-    if (refuseWhenUntrusted('Unhide')) return;
-    if (edit(repository, (text) => withoutHidden(text, path))) this.changed.fire();
+    if (edit(repository, 'Unhide', (text) => withoutHidden(text, path))) this.list.fire();
   }
 
   /** The quick pick: each path with how many changes it hides now, Unhide on each. */
@@ -137,7 +88,7 @@ export class HiddenChanges {
     });
     pick.onDidTriggerButton(() => {
       pick.hide();
-      void vscode.window.showTextDocument(vscode.Uri.file(hiddenFileOf(target)));
+      void vscode.window.showTextDocument(vscode.Uri.file(listFileOf(target, HIDDEN_FILE)));
     });
     pick.show();
     await done;
@@ -145,8 +96,6 @@ export class HiddenChanges {
   }
 
   dispose(): void {
-    this.listening.dispose();
-    for (const watcher of this.watchers.values()) watcher.dispose();
-    this.changed.dispose();
+    this.list.dispose();
   }
 }

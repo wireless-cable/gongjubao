@@ -11,13 +11,13 @@ import { markerSizeArgs } from '../core/conflicts/markers';
 import { markerSizeAt } from './marker-size';
 import { conflictedEntries } from '../core/repository/status';
 import { describeOperation, continueArgs, CONTINUE_ENV, rowsNeedingEditor } from '../core/repository/operation';
-import { gitReason } from '../core/git/delimited';
+import { gitReason, printable } from '../core/git/delimited';
 import { fanOut } from '../core/workspace/fanout';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import type { GitExecutor, RunResult } from '../git/executor';
 import { keptRef, keptToDrop, listKeptArgs, dropStdin, DROP_ARGS } from '../core/repository/kept-refs';
 import { safeWindow } from '../notify/messages';
-import { stashAll, dropStashEntry, offerKeptStash, stashPushFailed } from '../git/operations';
+import { stashAll, dropStashEntry, offerKeptStash, stashPushFailed, restoreAside, restoreAsideCommand, stashesBefore, takeStranded, waitingAsides, type SetAside } from '../git/operations';
 import { EXEMPT } from '../core/review/scope';
 import { stashListArgs, parseStashList } from '../core/stash/stash';
 import { modifyWaits } from '../core/rewrite/modify';
@@ -42,34 +42,58 @@ export type Continued = false | 'finished' | 'reported';
 let copies = 0;
 
 /**
- * Save the file at `path` into git's object store before it is replaced
- * or discarded, and point `refs/gongjubao/backup/<ms>-<n>` at the blob, so no gc prunes it
- * (`log --all` skips a ref to a blob). The id and the ref go to the log. Null when either fails;
- * the caller then does nothing. Called only once the user has said go ahead (a copy
+ * Save the files at `paths` into git's object store before they are replaced or discarded, and hold
+ * each by a ref (`keepBlobs`), in two git runs whatever their number. Null when all are held, or the
+ * path at which it failed; the caller then does nothing. Called only once the user has said go ahead (a copy
  * made before the question would be left behind by a Cancel), and let go after 30 days (`sweepKeptRefs`).
  */
+export async function keepCopies(
+  git: GitExecutor, cwd: string, paths: readonly string[], before: string, output: vscode.LogOutputChannel,
+): Promise<string | null> {
+  if (paths.length === 0) return null;
+  // One path per line, in git's C-style quotes: a name can hold a newline, end in CR or start with a quote.
+  const quoted = (path: string) => `"${path.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r')}"\n`;
+  let listed = '';
+  const result = await git.run(['hash-object', '-w', '--stdin-paths'],
+    { cwd, intent: 'mutate', stdin: paths.map(quoted).join(''), onStdout: (chunk) => (listed += chunk), review: EXEMPT.backupRefs });
+  const ids = listed.split('\n').filter(Boolean);
+  // git stops at the first path it cannot read, after the ids of those before it.
+  if (result.exitCode !== 0 || ids.length !== paths.length) return paths[ids.length] ?? paths[0] ?? '';
+  const held = await keepBlobs(git, cwd, paths.map((path, index) => ({ blob: ids[index] ?? '', what: `${before}: ${path} saved as blob` })), output);
+  return held ? null : paths[0] ?? '';
+}
+
+/** `keepCopies` for one file. False when it could not be kept. */
 export async function keepCopy(
   git: GitExecutor, cwd: string, path: string, before: string, output: vscode.LogOutputChannel,
-): Promise<string | null> {
-  const saved = (await git.textOrNull(['hash-object', '-w', '--', path], { cwd, intent: 'mutate', review: EXEMPT.backupRefs }))?.trim();
-  if (!saved) return null;
-  return keepBlob(git, cwd, saved, `${before}: ${path} saved as blob`, output);
+): Promise<boolean> {
+  return (await keepCopies(git, cwd, [path], before, output)) === null;
 }
 
 /**
- * Hold a blob already in the object store (an index entry about to be replaced, or a copy
- * `keepCopy` just wrote) by `refs/gongjubao/backup/<ms>-<n>`, logged with the restore command.
- * Null when the id is not one or the ref cannot be written.
+ * Hold blobs already in the object store (index entries about to be replaced, or the copies
+ * `keepCopies` just wrote) by `refs/gongjubao/backup/<ms>-<n>`, all or none, each logged with the
+ * restore command. False when an id is not one or the refs cannot be written.
  */
+export async function keepBlobs(
+  git: GitExecutor, cwd: string, blobs: ReadonlyArray<{ blob: string; what: string }>, output: vscode.LogOutputChannel,
+): Promise<boolean> {
+  if (blobs.length === 0) return true;
+  if (blobs.some(({ blob }) => !/^[0-9a-f]{40,64}$/.test(blob))) return false;
+  const now = Date.now();
+  const kept = blobs.map((each) => ({ ...each, ref: keptRef('backup', now, String(copies += 1)) }));
+  if ((await git.textOrNull([...DROP_ARGS], { cwd, intent: 'mutate', stdin: kept.map(({ ref, blob }) => `create ${ref} ${blob}\n`).join(''), review: EXEMPT.backupRefs })) === null) return false;
+  for (const { ref, blob, what } of kept) {
+    output.warn(`${printable(what)} ${blob}, held by ${ref} (git cat-file -p ${ref} > <file> restores it; git update-ref -d ${ref} lets it go).`);
+  }
+  return true;
+}
+
+/** `keepBlobs` for one blob. */
 export async function keepBlob(
   git: GitExecutor, cwd: string, blob: string, what: string, output: vscode.LogOutputChannel,
-): Promise<string | null> {
-  if (!/^[0-9a-f]{40,64}$/.test(blob)) return null;
-  copies += 1;
-  const ref = keptRef('backup', Date.now(), String(copies));
-  if ((await git.textOrNull(['update-ref', ref, blob], { cwd, intent: 'mutate', review: EXEMPT.backupRefs })) === null) return null;
-  output.warn(`${what} ${blob}, held by ${ref} (git cat-file -p ${ref} > <file> restores it; git update-ref -d ${ref} lets it go).`);
-  return blob;
+): Promise<boolean> {
+  return keepBlobs(git, cwd, [{ blob, what }], output);
 }
 
 /**
@@ -99,8 +123,11 @@ export async function sweepKeptRefs(git: GitExecutor, cwd: string, output: vscod
  * refs that name "Yours" and "Theirs" are in files under `.git`, and reading them is how
  * REQ-CNF-004's rebase inversion is got right rather than guessed.
  */
-/** A Stash and Continue entry: the rebase it belongs to (`rebaseId`), its commit and the files it set aside. */
-type Kept = { id: string; ref: string; paths: readonly string[] };
+/**
+ * A Stash and Continue entry: the rebase it belongs to (`rebaseId`), its commit and the files it set aside at a stop.
+ * `before`: made before the rebase started instead, so all of it goes back, staging included (`restoreAside`).
+ */
+type Kept = { id: string; ref: string; paths: readonly string[]; before?: SetAside };
 
 /**
  * The entries per repository root, in `workspaceState`, so the Continue that ends the rebase
@@ -132,6 +159,16 @@ export class ConflictOperations {
     private readonly state: vscode.Memento,
   ) {
     this.stashed = new KeptStore(state);
+    waitingAsides.remember = (target, aside) => {
+      const id = rebaseId(target);
+      if (id !== '') this.remember(target, { id, ref: aside.sha, paths: [], before: aside });
+      return id !== '';
+    };
+  }
+
+  /** Keep `entry` for the Continue that ends its rebase. Entries of another rebase belong to one that is gone: forgotten. */
+  private remember(target: Repository, entry: Kept): void {
+    this.stashed.set(target.root, [...(this.stashed.get(target.root) ?? []).filter((each) => each.id === entry.id), entry]);
   }
 
   /**
@@ -513,11 +550,14 @@ export class ConflictOperations {
     let ended: PromiseLike<unknown> | void = undefined;
     let told = false;
     let result: RunResult;
+    const before = await stashesBefore(this.repositories.git, target);
     try {
       result = await this.repositories.git.run(args, {
         cwd: target.root, intent: 'mutate', env: { ...(planned?.env ?? CONTINUE_ENV) }, onStdout: (chunk) => (stdout += chunk),
         onSpawn: () => { if (!told) { told = true; ended = progress?.(running); } },
       });
+      // The Continue that ends a rebase is where git puts its own autostash back.
+      await takeStranded(this.repositories.git, target, before);
       await this.repositories.rescan();
     } finally {
       ran();
@@ -525,9 +565,10 @@ export class ConflictOperations {
     await ended;
     // Declined on its review page: nothing ran, and that is no failure.
     if (result.cancelled) return false;
-    // Read after the rescan: a rebase can exit 0 at an `edit` stop.
+    // Read after the rescan: a rebase can exit 0 at an `edit` stop. Asked of this rebase: an operation that began
+    // before it (a bisect) or since is still in progress when it has ended, and its entries are handled all the same.
     if (result.exitCode === 0) {
-      if (this.now(target).state.operation !== 'none') return false;
+      if (id === '' ? this.now(target).state.operation !== 'none' : rebaseId(target) === id) return false;
       return (await this.restoreRemembered(target, id, noun)) ? 'reported' : 'finished';
     }
     // The next commit's conflict is where a sequence stops,
@@ -590,9 +631,7 @@ export class ConflictOperations {
     if (ref === null) return this.continueOperation(target, progress);
     const short = ref.slice(0, 12);
     // Remembered, so the Continue that ends this rebase, now or after a later stop, restores it.
-    // Entries of another rebase belong to one that is gone (ended in a terminal, or before a reload): forgotten.
-    const id = rebaseId(target);
-    this.stashed.set(target.root, [...(this.stashed.get(target.root) ?? []).filter((each) => each.id === id), { id, ref, paths }]);
+    this.remember(target, { id: rebaseId(target), ref, paths });
     // The entry one click away, as every other message that keeps one.
     const kept = (): void => void offerKeptStash(this.repositories.git, target, ref, {
       text: localise(message('Your changes are in the stash {0}: {1} stopped before its end. They are restored when {1} finishes with Continue; if it ends another way, Copy Restore Command gives the command that restores only them.', short, noun)),
@@ -617,7 +656,8 @@ export class ConflictOperations {
 
   /**
    * After a Continue that ended the rebase `id`, the entries remembered for it put
-   * back, oldest first, each all or nothing (`restoreStashed`); entries of another operation are
+   * back, oldest first, each all or nothing (`restoreStashed`), the one made before the rebase
+   * as a whole with its staging (`restoreAside`, which says so itself); entries of another operation are
    * forgotten, and an entry no longer in the stash list (dropped or popped since) is passed over in
    * silence: its commit can still be read, and restoring it would bring back what the user threw away.
    * True when anything was said.
@@ -626,7 +666,10 @@ export class ConflictOperations {
     const held = await this.listedFor(target, id);
     // One message for every entry restored; one that could not be says so on its own.
     const restored: string[] = [];
-    for (const { ref, paths } of held) if (await this.restoreStashed(target, ref, paths, noun)) restored.push(...paths);
+    for (const { ref, paths, before } of held) {
+      if (before) await this.restoreBefore(before);
+      else if (await this.restoreStashed(target, ref, paths, noun)) restored.push(...paths);
+    }
     if (restored.length > 0) {
       void safeWindow.showInformationMessage(localise(message('Continued {0} in {1} and restored your changes to {2}.', noun, target.identity.label, namedFiles([...new Set(restored)].sort()))));
     }
@@ -634,11 +677,20 @@ export class ConflictOperations {
   }
 
   /**
+   * The entry made before a rebase that has ended, back as a whole, or kept and named. `ended`: a rebase in progress
+   * by now is another one, which the entry does not wait for. The message may stay open, so it is not waited for.
+   */
+  private async restoreBefore(before: SetAside): Promise<void> {
+    const { said } = await restoreAside(this.repositories, { ...before, ended: true });
+    said?.catch((error: unknown) => this.output.error(`The message about the stash ${before.sha} failed: ${String(error)}`));
+  }
+
+  /**
    * The entries remembered for the rebase `id` that are still in the stash list. With `forget`,
    * every entry of `target` is forgotten once the list was read; a list git could not give keeps
    * them and answers none.
    */
-  private async listedFor(target: Repository, id: string, forget = true): Promise<{ ref: string; paths: readonly string[] }[]> {
+  private async listedFor(target: Repository, id: string, forget = true): Promise<Kept[]> {
     const held = (this.stashed.get(target.root) ?? []).filter((each) => each.id === id);
     const list = held.length === 0 ? '' : await this.repositories.git.textOrNull(stashListArgs(), { cwd: target.root });
     if (list === null) return [];
@@ -650,24 +702,42 @@ export class ConflictOperations {
     return still;
   }
 
-  /** The entries remembered for the rebase in progress that an Abort leaves in the stash, by short commit. */
+  /** The entries made at the stops of the rebase in progress, which an Abort leaves in the stash, by short commit. */
   async keptByAbort(target: Repository): Promise<string[]> {
-    return (await this.listedFor(target, rebaseId(target), false)).map((each) => each.ref.slice(0, 12));
+    return (await this.listedFor(target, rebaseId(target), false)).filter((each) => !each.before).map((each) => each.ref.slice(0, 12));
   }
 
   /**
    * Before an Abort, or a Skip: what to say once it has run. The rebase it
    * aborts went back to where it started, so the changes set aside at its stops are not put back
    * over that, and a Skip that ends it is not the Continue they wait for; each entry still in the
-   * stash is named, with the restore to copy. Nothing when the rebase is still on.
+   * stash is named, with the restore to copy. The entry made before the rebase goes back after an
+   * Abort, when HEAD is at the commit it was made on. Nothing when the rebase is still on.
    */
   aborting(target: Repository, action: 'abort' | 'skip' = 'abort'): () => Promise<void> {
     const id = rebaseId(target);
     const noun = operationNoun(target.state.operation);
     return async () => {
-      if (rebaseId(target) !== '') return;
-      for (const { ref } of await this.listedFor(target, id)) {
+      if (id !== '' && rebaseId(target) === id) return;
+      for (const { ref, before } of await this.listedFor(target, id)) {
         const short = ref.slice(0, 12);
+        if (before && action === 'abort') {
+          const [head, base] = [await this.text(target, ['rev-parse', '--verify', '--end-of-options', 'HEAD']), await this.text(target, ['rev-parse', '--verify', '--end-of-options', `${ref}^1`])];
+          if (head !== null && head === base) {
+            await this.restoreBefore(before);
+            continue;
+          }
+        }
+        if (before) {
+          void offerKeptStash(this.repositories.git, target, ref, {
+            text: localise(action === 'abort'
+              ? message('Aborted {1} in {2}, but HEAD is not at the commit your changes were set aside on, so they were not put back: they are still in the stash {0}. Copy Restore Command gives the command that restores them.', short, noun, target.identity.label)
+              : message('The rebase in {1} ended after a Skip, so your changes set aside before it were not put back: they are still in the stash {0}. Copy Restore Command gives the command that restores them.', short, target.identity.label)),
+            copy: restoreAsideCommand(target.root, ref),
+            drop: false,
+          });
+          continue;
+        }
         void offerKeptStash(this.repositories.git, target, ref, {
           text: localise(action === 'abort'
             ? message('Aborted {1} in {2}, so your changes were not restored: they are still in the stash {0}. Copy Restore Command gives the command that restores only them.', short, noun, target.identity.label)
@@ -682,11 +752,18 @@ export class ConflictOperations {
 
   /**
    * The named files' unstaged changes back from the entry `ref`, then the entry dropped; `true`
-   * when both were done. Never a pop of the entry: its worktree
+   * when both were done; kept and named while another operation is in progress. Never a pop of the entry: its worktree
    * tree is built on the whole index, and a pop replayed the staged resolutions over the new commits.
    */
   private async restoreStashed(target: Repository, ref: string, paths: readonly string[], noun: Message): Promise<boolean> {
     const short = ref.slice(0, 12);
+    if (this.now(target).state.operation !== 'none') {
+      void offerKeptStash(this.repositories.git, target, ref, {
+        text: localise(message('Continued {1} in {2}, but another operation is in progress, so your changes were not restored: they are still in the stash {0}. Once that operation has ended, Copy Restore Command gives the command that restores only them.', short, noun, target.identity.label)),
+        copy: restoreCommand(short, target.root),
+      });
+      return false;
+    }
     const patch: Buffer[] = [];
     const read = await this.repositories.git.run(restoreDiffArgs(ref, paths), { cwd: target.root, onStdoutBytes: (chunk) => patch.push(chunk) });
     const bytes = Buffer.concat(patch);

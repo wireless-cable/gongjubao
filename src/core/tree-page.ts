@@ -81,6 +81,8 @@ export interface TreeRow {
   choosable: boolean;
   /** Whether the row has a click command of its own (a Changes file; a failed remote's Retry). */
   opens: boolean;
+  /** What the row adds to its menu context (`rowContext`), for the menus' `when` clauses. */
+  context?: Readonly<Record<string, string>>;
   /** The row stays at the top of the list while its rows scroll under it (the Changes view's roots, REQ-CMT-105). */
   pin?: boolean;
   /** A file's status letter at the right end in its theme colour, its name in that colour; `struck` for a deletion. */
@@ -92,7 +94,7 @@ export interface TreeRow {
 export interface RowAction { command: string; icon: string; title: string; text?: string }
 
 /** What the page shows when there are no rows, its words localised by the host. */
-export interface EmptyText { text: string; links: { label: string; command: string }[] }
+export interface EmptyText { text: string; detail?: string; links: { label: string; command: string }[] }
 
 export interface ToTreePage<R extends TreeRow = TreeRow> {
   type: 'rows';

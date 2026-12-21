@@ -24,19 +24,21 @@ let unhold: () => void = () => undefined;
 /** Every queue hold of the running case, let go after it even when it timed out, so the queue is not left held. */
 const holds: (() => void)[] = [];
 
-/** Hold every rescan until `release`; `reached` counts the rescans waiting. */
+/** Hold every rescan and refresh until `release`; `reached` counts those waiting. */
 async function holdRescan(): Promise<{ reached: () => number; release: () => void; restore: () => void }> {
-  const repositories = (await api()).repositories as unknown as { rescan: () => Promise<void> };
-  const real = repositories.rescan;
+  const repositories = (await api()).repositories as unknown as Record<'rescan' | 'refresh', (root?: string) => Promise<void>>;
+  const real = { rescan: repositories.rescan, refresh: repositories.refresh };
   let open: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => { open = resolve; });
   let waiting = 0;
-  repositories.rescan = async function (this: unknown) {
-    waiting += 1;
-    await gate;
-    return real.call(repositories);
-  };
-  const restore = () => { open(); repositories.rescan = real; unhold = () => undefined; };
+  for (const name of ['rescan', 'refresh'] as const) {
+    repositories[name] = async (root) => {
+      waiting += 1;
+      await gate;
+      return real[name].call(repositories, root);
+    };
+  }
+  const restore = () => { open(); Object.assign(repositories, real); unhold = () => undefined; };
   unhold = restore;
   return { reached: () => waiting, release: () => open(), restore };
 }

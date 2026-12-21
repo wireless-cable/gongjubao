@@ -15,6 +15,7 @@ import {
   WORKING,
 } from '../core/diff/revision';
 import type { RepositoryManager } from '../repository/manager';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { overLimit, textProblem } from '../core/diff/two-way';
 import { sizeOnDisk } from './local-files';
@@ -38,7 +39,7 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
    * REQ-DIF-070: the side-by-side view, set at activation (it reads versions through this
    * provider, so it cannot be built before it). Unset, every comparison is VS Code's own.
    */
-  sideBySide: { show(comparison: { repositoryRoot: string; path: string; leftPath: string; left: Revision; right: Revision; stage?: boolean }): Promise<boolean>; showDocuments(left: vscode.Uri, right: vscode.Uri, title: string, workingRoot?: string): Promise<boolean>; placement: vscode.ViewColumn | undefined; focusWhenReady: boolean } | undefined;
+  sideBySide: { show(comparison: { repositoryRoot: string; path: string; leftPath: string; left: Revision; right: Revision; stage?: boolean; list?: boolean }): Promise<boolean>; showDocuments(left: vscode.Uri, right: vscode.Uri, title: string, workingRoot?: string): Promise<boolean>; placement: vscode.ViewColumn | undefined; focusWhenReady: boolean } | undefined;
 
   /**
    * REQ-DIF-090: the native diffs this extension opened itself — `diff.viewer: native`, a
@@ -130,6 +131,8 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
      * stages by checkbox; VS Code's own diff (`diff.viewer: native`) keeps `left` as given.
      */
     stage?: boolean;
+    /** REQ-DIF-127: opened from a row of the Changes view, so Next Change goes on to its next file. */
+    list?: boolean;
     /** The working-tree line (0-based) the side-by-side view opens at, the change under the caret. */
     line?: number;
     /** Where it opens; the active group when not given (REQ-RVW-024: beside the review page). */
@@ -149,7 +152,7 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
       if (input.viewColumn !== undefined) this.sideBySide.placement = input.viewColumn;
       this.sideBySide.focusWhenReady = input.focus === true;
       const shown = await this.sideBySide.show(input.stage
-        ? { repositoryRoot: input.repositoryRoot, path: input.path, leftPath: input.path, left: HEAD, right: WORKING, stage: true, ...(input.line === undefined ? {} : { line: input.line }) }
+        ? { repositoryRoot: input.repositoryRoot, path: input.path, leftPath: input.path, left: HEAD, right: WORKING, stage: true, list: input.list === true, ...(input.line === undefined ? {} : { line: input.line }) }
         : { repositoryRoot: input.repositoryRoot, path: input.path, leftPath, left: input.left, right: input.right });
       // A one-shot placement the view did not take (it declined) must not move the next comparison.
       if (input.viewColumn !== undefined) this.sideBySide.placement = undefined;
@@ -171,7 +174,9 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
      * Nothing on screen is touched when it happens, because the user asked to *open* a
      * comparison and losing what they were reading is a worse answer than not opening one.
      */
-    await this.openNative(left, right, title, { preview: input.preview ?? true, ...(input.viewColumn !== undefined ? { viewColumn: input.viewColumn } : {}) });
+    // VS Code's editor shows an error for a file that is not there: an empty document instead (REQ-SHV-010).
+    const local = input.right.kind === 'working' && !existsSync(right.fsPath) ? this.emptySide(input.repositoryRoot, input.path) : right;
+    await this.openNative(left, local, title, { preview: input.preview ?? true, ...(input.viewColumn !== undefined ? { viewColumn: input.viewColumn } : {}) });
   }
 
   /**
@@ -180,11 +185,7 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
    */
   async openFiles(input: { left: string | null; leftRoot: string; root: string; path: string; right: boolean; title: string }): Promise<void> {
     // REQ-DIF-125: a side with no file (only in one worktree) is an empty read-only document, as a deleted file's is.
-    const empty = (root: string) => {
-      const uri = DiffProvider.uriFor({ repositoryRoot: root, path: input.path, revision: WORKING }).with({ fragment: 'empty' });
-      this.held.set(uri.toString(), '');
-      return uri;
-    };
+    const empty = (root: string) => this.emptySide(root, input.path);
     const right = input.right ? vscode.Uri.file(join(input.root, input.path)) : empty(input.root);
     if (this.sideBySide && read<string>('diff.viewer') !== 'native'
       && await this.sideBySide.showDocuments(input.left === null ? empty(input.leftRoot) : vscode.Uri.file(input.left), right, input.title, input.root)) return;
@@ -207,6 +208,13 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
     this.held.set(left.toString(), text);
     this.changed.fire(left);
     await this.openNative(left, right, input.title, { preview: true });
+  }
+
+  /** An empty read-only document for a side that has no file. */
+  private emptySide(root: string, path: string): vscode.Uri {
+    const uri = DiffProvider.uriFor({ repositoryRoot: root, path, revision: WORKING }).with({ fragment: 'empty' });
+    this.held.set(uri.toString(), '');
+    return uri;
   }
 
   /** VS Code's diff editor, marked as ours so REQ-DIF-090 leaves it; a refusal becomes a message (REQ-DIF-044). */

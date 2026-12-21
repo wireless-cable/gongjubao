@@ -15,7 +15,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { dirname, join, relative, resolve } from 'node:path';
+import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { UI_FLOWS, UI_BASELINE_PATH, checkUiFlows, uiCodeVersion, uiSuites, runWindows, optionValue, uiWindowSteps } from './tiers.mjs';
 import { PUBLIC_TREE } from './spec.mjs';
 import { createScratchWorkspace, createLargeWorkspace, SCRATCH, LARGE } from './test-workspaces.mjs';
@@ -53,6 +53,9 @@ if (!existsSync(EXTEST)) {
     process.exit(1);
   }
 }
+// What a window asked the desktop to open: on Linux, VS Code starts `xdg-open` by name and finds the stand-in, so no
+// browser opens. A web address in the file fails the window.
+const OPENED = resolve(process.env.TEST_RESOURCES || join(ROOT, '.vscode-test'), 'opened.txt');
 // A function, called per window, so each window starts from the fixture again.
 const devEnv = () => ({
   ...process.env,
@@ -60,6 +63,7 @@ const devEnv = () => ({
   // never the developer's ~/.gitconfig, and schedules nothing (tools/test-env.mjs, REQ-TST-021).
   // Measured before: `git config --show-origin user.name` in a suite answered file:~/.gitconfig.
   ...isolatedEnv(join(process.env.TEST_RESOURCES || join(ROOT, '.vscode-test'), 'gitenv')),
+  ...(process.platform === 'linux' ? { PATH: [join(SUITE, 'support', 'bin'), process.env.PATH].filter(Boolean).join(delimiter), GONGJUBAO_OPENED: OPENED } : {}),
   NODE_PATH: [DEV_ENV, process.env.NODE_PATH].filter(Boolean).join(process.platform === 'win32' ? ';' : ':'),
 });
 
@@ -236,12 +240,16 @@ const extest = ({ name: window, settings, suites: files, resources, env }) => {
   writeFileSync(mochaConfig, `${JSON.stringify({ reporter: join(ROOT, 'tools', 'mocha-results.cjs'),
     reporterOptions: { output: join(results, `tier3-${name}.json`), label: name } }, null, 2)}\n`);
   const stepEnv = { ...env, ...coverageEnv(name) };
+  mkdirSync(dirname(OPENED), { recursive: true });
+  writeFileSync(OPENED, '');
   for (const step of uiWindowSteps({ vsix: VSIX, codeVersion: CODE_VERSION, extras: EXTRAS, extensionsDir: EXTENSIONS_DIR, settings, suites: files, resources, mochaConfig })) {
     const { status, error } = spawnSync(process.execPath, [EXTEST, ...step], { cwd: ROOT, stdio: 'inherit', env: stepEnv });
     if (error) throw error;
     if (status !== 0) return status;
   }
-  return 0;
+  const opened = readFileSync(OPENED, 'utf8').split('\n').filter((line) => /^https?:/i.test(line));
+  if (opened.length > 0) console.error(`tier 3 ${name}: a suite opened a web page: ${opened.join(', ')}`);
+  return opened.length > 0 ? 1 : 0;
 };
 
 const order = new Map(UI_FLOWS.map((flow, index) => [flow.suite, index]));

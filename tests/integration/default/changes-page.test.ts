@@ -87,6 +87,34 @@ describe('IT-CMT-090 — the Changes page', function () {
     assert.deepEqual(changesPage.rowsOf(rowContext(b.id, b.viewItem)).map((row) => row.path), ['page-b.txt']);
   });
 
+  it('runs a command by path on a file that went to another section after the page drew its row, and Rollback refuses it', async () => {
+    const { changesPage, changes, repositories } = await api();
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const saved = { warning: window.showWarningMessage, information: window.showInformationMessage };
+    const told: string[] = [];
+    let questions = 0;
+    window.showWarningMessage = async () => { questions += 1; return 'Rollback'; };
+    window.showInformationMessage = async (text: string) => { told.push(text); return undefined; };
+    try {
+      const page = await drawn();
+      const a = rowOf(page, 'page-a.txt')!;
+      const c = rowOf(page, 'page-c.txt')!;
+      // The menu is open on the drawn rows; then a refresh puts page-a.txt under Staged and page-c.txt under Unstaged.
+      git('add', '--', 'page-a.txt');
+      git('reset', '-q', '--', 'page-c.txt');
+      await repositories.rescan();
+      await waitFor(() => rowsFor(changes, 'page-a.txt').some((row) => row.id !== a.id) && rowsFor(changes, 'page-c.txt').some((row) => row.id !== c.id), 'both rows moved');
+      assert.deepEqual(changesPage.rowsOf(rowContext(a.id, a.viewItem), undefined, true).map((row) => row.path), ['page-a.txt'], 'by path');
+      // Rollback on the Staged row resets the index only; on the moved row it would discard page-c.txt's change.
+      await vscode.commands.executeCommand('gongjubao.rollback', rowContext(c.id, c.viewItem));
+      assert.equal(questions, 0, 'Rollback asked nothing');
+      assert.equal(statusOf('page-c.txt'), ' M', 'the change in the working tree is kept');
+      assert.deepEqual(told, ['page-c.txt moved to Unstaged; nothing was done.']);
+    } finally {
+      Object.assign(window, { showWarningMessage: saved.warning, showInformationMessage: saved.information });
+    }
+  });
+
   it('stages a row ticked on the page, and runs only the actions a row was offered', async () => {
     const { changesPage } = await api();
     const page = await drawn();

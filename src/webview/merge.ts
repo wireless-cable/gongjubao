@@ -24,6 +24,7 @@ import { editorGeometry, ownScroll, leads, lead, placeLine, placeColumns, trackL
 import { splitLines, bandBetween } from '../core/diff/three-way-view';
 import { lineClass, mergeKind } from '../core/diff/kinds';
 import { CodeMirrorColours, selectionTheme } from './cm-colours';
+import { openEditorLinks } from './links';
 import { guardSelection } from './selection';
 import { iconButton, openMenu, setPressed } from './icons';
 import { editorChangeMap, type ChangeMap } from './change-map';
@@ -150,6 +151,7 @@ function column(title: string, readOnly: boolean, extra: Extension[], text: stri
     }),
     parent: element,
   });
+  openEditorLinks(view, (url) => send({ type: 'openLink', url }));
   trackLeader(view.scrollDOM);
   view.scrollDOM.addEventListener('scroll', () => syncFrom(view));
   return { view, element };

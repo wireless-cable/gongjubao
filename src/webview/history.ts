@@ -18,18 +18,21 @@
 import { toggleExpansion, type Expansion } from '../core/history/accordion';
 import { historyContext, type FromHistory, type HistoryRow, type ToHistory } from '../core/history/protocol';
 import { WaitingIndicator } from './waiting';
+import { reportFocus } from './page-focus';
+import type { PageFocus } from '../core/page-focus';
 import { guardSelection } from './selection';
 
 // The selected text's colour, when the theme's own would not read.
 guardSelection();
 
 interface VsCodeApi {
-  postMessage(message: FromHistory): void;
+  postMessage(message: FromHistory | PageFocus): void;
 }
 
 declare function acquireVsCodeApi(): VsCodeApi;
 
 const vscode = acquireVsCodeApi();
+reportFocus((message) => vscode.postMessage(message));
 /** REQ-BLM-034: the mark on a revision the ignore-revs file lists (the page's words are English, as its others). */
 const IGNORED_BY_BLAME = 'ignored by blame';
 const list = document.getElementById('rows') as HTMLDivElement;

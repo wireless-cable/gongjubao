@@ -121,6 +121,8 @@ describe('E2E-DIF-071 — two columns, as the side-by-side view draws them', fun
     });
 
     it('takes a block into the index through its arrow (REQ-DIF-073)', async () => {
+      // A press while the save of the case before still runs is dropped (REQ-DIF-118).
+      await driver().wait(async () => (await evaluate(`return document.body.dataset.writeBusy;`)) !== 'own', TIMEOUT, 'the save to end');
       const clicked = await evaluate(`
         const arrow = document.querySelector('#side-by-side .side-by-side-from-b');
         if (!arrow) return false;

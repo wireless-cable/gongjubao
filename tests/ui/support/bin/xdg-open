@@ -1,0 +1,3 @@
+#!/bin/sh
+# In place of the desktop's xdg-open in tier 3, which VS Code starts by name: writes down what would have opened.
+printf '%s\n' "$1" >> "${GONGJUBAO_OPENED:?}"

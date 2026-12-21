@@ -426,15 +426,15 @@ describe('E2E-LOG-003 — a long ref chip keeps to its column, two lines at most
         const now = await evaluate(`const row = ${ROW_OF(SIGNED)};
           if (row !== document.activeElement || !row.matches(':focus-visible')) return null;
           return { strip: getComputedStyle(row.querySelector('.refs-full')).visibility, label: row.getAttribute('aria-label'),
-            hidden: row.querySelectorAll('.chip[data-name]').length, names: [...row.querySelectorAll('.refs-full .chip-full')].map((chip) => chip.dataset.name) };`);
+            hidden: row.querySelectorAll('.chip[data-name]').length, behind: row.querySelector('.chip.overflow')?.textContent ?? '', popup: document.querySelector('.refs-popup') !== null };`);
         return now;
       }, 5_000, 'the signed row never had the keyboard\'s focus');
       console.log(`E2E-LOG-003 keyboard: ${JSON.stringify(seen)}`);
       assert.equal(seen.strip, 'hidden', `the keyboard opened the strip: ${JSON.stringify(seen)}`);
-      // Compact references: one chip drawn, the rest behind +N; the control that the label case can fail.
-      assert.ok(seen.hidden < seen.names.length, `no name is behind +N, so the case did not run: ${JSON.stringify(seen)}`);
+      assert.equal(seen.popup, false, `the keyboard opened the popup of +N: ${JSON.stringify(seen)}`);
+      // Compact references: one chip drawn, the other behind +N; the control that the label case can fail.
+      assert.ok(seen.hidden === 1 && seen.behind === '+1', `no name is behind +N, so the case did not run: ${JSON.stringify(seen)}`);
       for (const name of [LONG_BRANCH, LONG_TAG]) {
-        assert.ok(seen.names.includes(name), `the fixture's ${name} is not a ref of the row: ${JSON.stringify(seen)}`);
         assert.ok(seen.label.includes(name), `the row's label lacks ${name}: ${seen.label}`);
       }
     } finally {
@@ -444,20 +444,15 @@ describe('E2E-LOG-003 — a long ref chip keeps to its column, two lines at most
     }
   });
 
-  it('shows every name while the pointer is on +N, also once it is over the strip', async () => {
+  it('shows no strip while the pointer is on +N, whose names are in the popup (E2E-LOG-004)', async () => {
     await setWidth(null);
-    await driver().sleep(300);
-    const more = await evaluate(`return ${ROW_OF(SIGNED)}?.querySelector('.chip.overflow') ?? null;`);
-    assert.ok(more, 'the signed row has a +N chip (compact references on)');
-    await driver().actions().move({ origin: more }).perform();
-    // A nudge: the strip now lies under the pointer, and the next move reaches whatever of it is there.
-    await driver().actions().move({ origin: more, x: 1, y: 0 }).perform();
-    await driver().sleep(400);
-    const seen = await evaluate(`const row = ${ROW_OF(SIGNED)};
-      return [...row.querySelectorAll('.refs-full .chip-full')].map((chip) => ({ name: chip.dataset.name,
-        shown: getComputedStyle(chip).display !== 'none' && getComputedStyle(chip.parentElement).visibility === 'visible' }));`);
-    console.log(`E2E-LOG-003 +N: ${JSON.stringify(seen)}`);
-    assert.ok(seen.length >= 2 && seen.every((chip) => chip.shown), `not every name shows on +N: ${JSON.stringify(seen)}`);
+    const strip = `return getComputedStyle(${ROW_OF(SIGNED)}.querySelector('.refs-full')).visibility;`;
+    // The control: the same strip shows for the chip beside it.
+    await driver().actions().move({ origin: await evaluate(FIRST_CHIP) }).perform();
+    await driver().wait(async () => (await evaluate(strip)) === 'visible', 5_000, 'no strip on the chip');
+    await driver().actions().move({ origin: await evaluate(`return ${ROW_OF(SIGNED)}.querySelector('.chip.overflow');`) }).perform();
+    await driver().wait(async () => (await evaluate(strip)) === 'hidden', 5_000, 'the strip shows on +N');
+    await driver().actions().sendKeys(Key.ESCAPE).perform();
     await driver().actions().move({ origin: await driver().findElement({ css: '#columns' }) }).perform();
   });
 

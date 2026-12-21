@@ -33,7 +33,7 @@ import { previousRelease } from './previous-release.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** The integration labels `.github/workflows/ci.yml` runs; perf, large and stress are not CI. */
-export const CI_LABELS = ['default', 'insiders', 'minimum', 'untrusted', 'parentFolder', 'containing', 'multiRoot', 'nestedRepos', 'browsedRevision', 'companion', 'sha256Reftable'];
+export const CI_LABELS = ['default', 'insiders', 'minimum', 'untrusted', 'parentFolder', 'containing', 'multiRoot', 'nestedRepos', 'companion', 'sha256Reftable'];
 
 /**
  * What a run must have done to each `.vsix` before it records a green run: every GitHub
@@ -179,13 +179,39 @@ export function changelogSection(changelog, version) {
 const warnings = [];
 
 /**
- * The VS Code instances the test runners start, matched by path. Left running after a step is
- * killed, they hold the next run's window open — and on a desktop session, the user's screen.
+ * Every process under `pids` now, found through the parent column of `ps`. ChromeDriver starts VS Code in a process
+ * group of its own, so a signal to the step's group does not reach it; read before the stop, while the parents live.
  */
-const TEST_HOSTS = ['^/tmp/test-resources/VSCode-linux-x64/', `^${ROOT}/\\.vscode-test/vscode-`];
+export function descendants(...pids) {
+  const children = new Map();
+  for (const line of spawnSync('ps', ['-eo', 'pid=,ppid='], { encoding: 'utf8' }).stdout.trim().split('\n')) {
+    const [each, parent] = line.trim().split(/\s+/).map(Number);
+    children.set(parent, [...(children.get(parent) ?? []), each]);
+  }
+  const found = [];
+  for (const queue = [...pids]; queue.length > 0;) for (const each of children.get(queue.shift()) ?? []) found.push(each), queue.push(each);
+  return found;
+}
 
-function stopTestHosts() {
-  for (const pattern of TEST_HOSTS) spawnSync('pkill', ['-f', pattern]);
+/** A process's start time, field 22 of `/proc/<pid>/stat`; null when there is no such process or it is a zombie. */
+export function startTime(pid) {
+  try {
+    const fields = readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\) /s, '').split(' ');
+    return fields[0] === 'Z' ? null : fields[19];
+  } catch {
+    return null;
+  }
+}
+
+/** `signal` to `pid` only while it is the process that started at `started`, not a new one with its PID. */
+export function signalStarted(pid, started, signal) {
+  if (started === null || startTime(pid) !== started) return false;
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -209,7 +235,32 @@ export function runStep(command, args, { minutes = 20, stall, cwd = ROOT, env, o
     let timedOut = false;
     let stalled = false;
     let quiet;
-    const stop = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ } };
+    // The step's group and every process under it: a VS Code left running keeps its profile, and the next VS Code
+    // on that profile hands over to it and exits ("Chrome instance exited"). Each process with its start time, kept
+    // over every stop, so a PID that a new process took is left alone.
+    const stopped = new Map();
+    const take = (pids) => {
+      for (const pid of pids) if (!stopped.has(pid)) stopped.set(pid, startTime(pid));
+    };
+    const living = () => [...stopped].filter(([pid, started]) => started !== null && startTime(pid) === started).map(([pid]) => pid);
+    let ending = null;
+    const stop = () => {
+      take(descendants(child.pid));
+      try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ }
+      for (const [pid, started] of stopped) signalStarted(pid, started, 'SIGTERM');
+      // On a timer, not on `close`: a process that ignores SIGTERM and holds the output pipe keeps `close` away.
+      // A VS Code that is ending starts its GPU and network processes again: those are stopped too. SIGKILL for
+      // what is still there after 10 s.
+      ending ??= (async () => {
+        for (const end = Date.now() + 10_000; living().length > 0 && Date.now() < end;) {
+          const more = descendants(...living()).filter((pid) => !stopped.has(pid));
+          take(more);
+          for (const pid of more) signalStarted(pid, stopped.get(pid), 'SIGTERM');
+          await new Promise((wake) => setTimeout(wake, 100));
+        }
+        for (const pid of living()) signalStarted(pid, stopped.get(pid), 'SIGKILL');
+      })();
+    };
     const listen = () => {
       if (!started || stall === undefined) return;
       clearTimeout(quiet);
@@ -226,9 +277,11 @@ export function runStep(command, args, { minutes = 20, stall, cwd = ROOT, env, o
     child.stderr.on('data', pass(err));
     const limit = setTimeout(() => { timedOut = true; stop(); }, minutes * 60_000);
     child.on('error', () => resolve({ status: 127, timedOut, stalled, output }));
-    child.on('close', (code, signal) => {
+    child.on('close', async (code, signal) => {
       clearTimeout(limit);
       clearTimeout(quiet);
+      // The next step starts only when the stopped processes are gone.
+      await ending;
       resolve({ status: code ?? (signal ? 128 : 1), timedOut, stalled, output });
     });
   });
@@ -254,7 +307,6 @@ async function step(name, command, args, { gate = true, minutes = 20, cwd = ROOT
   // hang is a failure that says nothing until someone looks.
   const result = await runStep(command, args, { minutes, cwd, env, stall });
   if (result.timedOut || result.stalled) {
-    stopTestHosts();
     result.status = 124;
     console.error(result.stalled
       ? `\n✗ ${name} printed nothing for ${stall} s after VS Code started, and was stopped: a VS Code that hangs at its start (a desktop display it cannot draw on?).`
@@ -325,8 +377,9 @@ async function main(argv) {
   // coverage only when asked (`npm run test:ui -- --coverage`, on an unminified build); the release gates the
   // minified one, and `coverage-tier3/` was emptied above, so a manual run's files do not count here.
   await step('coverage, tiers 1 and 2', 'node', ['tools/coverage-merge.mjs', '--floor'], { minutes: 2 });
-  // 40 minutes: the whole of tier 3 has taken 1855 s, past 30 minutes.
-  await step('tier 3', 'npm', ['run', 'test:ui'], { minutes: 40, stall: STALL_SECONDS });
+  // 60 minutes, a hang guard: the whole of tier 3 took 42 minutes (main window 29, fresh 10, large 2, and the
+  // starts). A hang inside it is stopped earlier by the stall guard.
+  await step('tier 3', 'npm', ['run', 'test:ui'], { minutes: 60, stall: STALL_SECONDS });
 
   mkdirSync(join(ROOT, 'dist'), { recursive: true });
   const vsix = join('dist', `gongjubao-${version}.vsix`);

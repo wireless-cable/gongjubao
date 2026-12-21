@@ -133,6 +133,7 @@ Discarding local changes (REQ-CMT-060, REQ-CMT-061).
 - `planRollback(targets: readonly RollbackTarget[]): RollbackPlan` — Split a selection by what rolling it back actually does.
 - `confirmationMessage(plan: RollbackPlan, deleteUntracked: boolean): Message` — The confirmation (REQ-CMT-061).
 - `affectedPaths(plan: RollbackPlan, deleteUntracked: boolean): string[]` — The files a confirmation should list, so the user sees what they are losing.
+- `rollbackChanges(plan: RollbackPlan, deleteUntracked: boolean): ExpectedChange[]` — What `rollbackSteps` leaves of the files, for their rows while git works.
 - `rollbackSteps(plan: RollbackPlan, deleteUntracked: boolean): string[][]` — The git invocations, in order.
 
 Requirements: REQ-CMT-023, REQ-CMT-060, REQ-CMT-061

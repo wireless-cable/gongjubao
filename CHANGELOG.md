@@ -6,6 +6,40 @@ All notable changes to this extension are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
+- The Changes view reacts at once: Stage, Unstage, Stage All, Stash, Rollback and Delete move the rows as soon as you
+  answer, while git still works. When git refuses, or you cancel, the rows go back. Commit, Stash, Rollback and Delete
+  wait until git is done, and show a progress with Cancel when that takes a moment. After such an action only the
+  repository concerned is read again, not the whole workspace.
+- One list of all changes: in a comparison opened from the Changes view, Alt+Down at the last change opens the next file
+  of the list at its first change, and Alt+Up at the first change opens the file before. Space in the read-only column
+  stages the whole change and goes on to the next change that is not staged, also in the next file; on a staged change
+  it unstages it. Ctrl+Space stages one line (before, Space did). The order and the filter are those of the Changes
+  view, and the selected row follows the file that is shown. Conflicts, binary files and submodules are skipped and
+  named; at the end of the list the view says so.
+- The Changes view has two tabs, **Changes** and **Stashes**. A stash opens to its files, and a click compares the
+  stashed file with your local one. **Apply Selected Files** merges only the selected files of a stash; conflicts show
+  as usual, and the stash stays. The Log no longer shows stash entries.
+- The Changes view has a file filter: the funnel icon in its title bar, or Ctrl+F (Cmd+F on macOS) in the view. Type a
+  pattern such as `*.groovy` or `src/**`, or a part of the path. Stage All, the actions of a section or folder and
+  Stash All, then named **Stash All (Filtered)**, take the files that show; Commit takes all that is staged, and the
+  view says how many staged files are hidden.
+- **Always Take Incoming** in the menu of a file or folder in the Changes view, and **by Pattern…**. When an update, pull,
+  merge or rebase conflicts with your uncommitted changes to such a file, the incoming version is taken without a
+  question. A copy of yours is kept for 30 days, and the message at the end opens it. The mark stays on this computer.
+- **Open This Commit in New Window** makes a worktree of the commit beside your repository and opens it in a new
+  window, with the submodules you use at the state of that commit. **Delete Worktree** removes it again.
+- Ctrl+click opens a web link in the text of the diff and merge views.
+- The pointer on **+N** in the Log shows every branch and tag of the commit, one whole name on each line.
+- The keys of the Changes, Log, History and Branches views also work while the focus is inside the view.
+- Ctrl+K (Cmd+K on macOS) no longer commits in the Changes view. The key begins the chords of VS Code. The Commit button
+  and the command stay.
+- Pull, update and checkout no longer put stashed changes into a merge or rebase that you have open; they keep them in
+  their stash and say where. A refused or failed stash apply says why, and claims a conflict only when there is one.
+- Fixed: the search index of the Log could count as built after its storage folder was deleted.
+- Ships together with **GongJuBao Companion 1.2.2**, unchanged.
+
 ## [1.0.5] - 2026-12-13
 
 - Documentation only, no change to the extension. The README and the extension's description name review mode

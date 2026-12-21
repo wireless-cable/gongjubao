@@ -50,6 +50,10 @@ describe('UT-DIF-055 — the key a tooltip names, and who else takes it', () => 
     expect(contextOf(`${SIDE_BY_SIDE} && gongjubao.hasRepository`)).toEqual({
       activeWebviewPanelId: 'gongjubao.sideBySide', 'gongjubao.hasRepository': true,
     });
+    // A view by VS Code's key and by its page's: both, so a binding on either is seen.
+    expect(contextOf('focusedView == v && n == 1 || gongjubao.focusedPage == v && n == 1')).toEqual({
+      focusedView: 'v', 'gongjubao.focusedPage': 'v', n: '1',
+    });
     // A binding with no clause is active everywhere: it sets nothing.
     expect(contextOf(undefined)).toEqual({});
   });

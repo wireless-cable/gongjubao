@@ -7,7 +7,7 @@
  * writes it through git and sends the new versions back.
  */
 
-import { EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, drawSelection, highlightActiveLine } from '@codemirror/view';
 import { history, selectAll } from '@codemirror/commands';
 import { applyEditorKeys, baseKeymap, initialEditorKeys } from './editor-keys';
@@ -17,9 +17,11 @@ import { SIDE_BY_SIDE_TEXT_CONTEXT } from '../core/diff/chat';
 import { middleLine } from '../core/diff/scroll-sync';
 import { applyWrap, wrapping } from './word-wrap';
 import { editorGeometry, ownScroll, leads, lead, placeColumns, trackLeader } from './column-geometry';
-import { splitLines, bandBetween, nextStop } from '../core/diff/three-way-view';
+import { splitLines, bandBetween, nextChange } from '../core/diff/three-way-view';
+import { TREE_PROGRESS_AFTER_MS } from '../core/notify/after-clock';
 import { applyBlock, arrowTitle, canApply, joinLines, type BlockAction, type TwoWayData } from '../core/diff/two-way';
 import { CodeMirrorColours, selectionTheme } from './cm-colours';
+import { openEditorLinks } from './links';
 import { guardSelection } from './selection';
 import { iconButton, openMenu, setPressed } from './icons';
 import { editorChangeMap } from './change-map';
@@ -53,7 +55,9 @@ interface VsCodeApi {
   postMessage(message: unknown): void;
 }
 declare function acquireVsCodeApi(): VsCodeApi;
-const host = acquireVsCodeApi();
+const vscode = acquireVsCodeApi();
+/** Each message names the comparison it is about: the host drops one about a file that is no longer shown. */
+const host = { postMessage: (message: object) => vscode.postMessage({ generation, ...message }) };
 
 const LINK_WIDTH = 56;
 const SVG = 'http://www.w3.org/2000/svg';
@@ -65,7 +69,7 @@ const root = document.getElementById('side-by-side') as HTMLElement;
 // --- Syntax colours (REQ-DIF-058) -------------------------------------------------------
 
 /** The comparison these columns show; an answer for another one is dropped. */
-const generation = Number(root.dataset.generation ?? 0);
+let generation = Number(root.dataset.generation ?? 0);
 const colours = new CodeMirrorColours(root, generation, 2, (pane, from, to, asked) => {
   if (!data.tooLarge) host.postMessage({ kind: 'requestTokens', pane, from, to, generation: asked });
 });
@@ -101,6 +105,12 @@ band.className = 'side-by-side-band';
 let blamePanes: readonly (BlameColumn | undefined)[] | null = null;
 
 let dirty = false;
+/** The undo history, emptied when another file comes into the page; and each column's name for a screen reader. */
+const past = new Compartment();
+const named = new Compartment();
+const nameOf = (index: 0 | 1): Extension =>
+  // REQ-DIF-116: focusable now, so a screen reader hears that the text cannot be changed.
+  EditorView.contentAttributes.of({ 'aria-label': data.panes[index].title, 'aria-readonly': String(data.panes[index].role !== 'working') });
 /** Set while the host's text is put in, which is not an edit of the user's. */
 let fromHost = false;
 
@@ -124,11 +134,23 @@ function realign(): void {
   changeMap.setBlocks(chunkBlocks(chunks, 'b'), views[1]?.state.doc.lines ?? 0);
   leftMap.setBlocks(chunkBlocks(chunks, 'a'), views[0]?.state.doc.lines ?? 0);
   readStage();
-  status.textContent = chunks.length === 0 ? 'No changes' : `${chunks.length} change${chunks.length === 1 ? '' : 's'}`;
+  showStatus();
   // Not forced: typing realigns on every edit, and the 5 s limit keeps that from being read each time.
-  announce(status.textContent);
+  announce(status.textContent ?? '');
   drawLinks();
   showFirstChange();
+}
+
+/** What the last step along the list says (a file it skipped, the end of the list), until the next one or an edit. */
+let note = '';
+function showStatus(): void {
+  const count = chunks.length === 0 ? 'No changes' : `${chunks.length} change${chunks.length === 1 ? '' : 's'}`;
+  status.textContent = [data.tooLarge ? '' : count, note].filter(Boolean).join(' · ');
+  status.title = note;
+}
+function say(text: string): void {
+  note = text;
+  showStatus();
 }
 
 /** Whether the view has been placed at its first change, or the user moved before it could be. */
@@ -147,11 +169,12 @@ function showFirstChange(): void {
   // Show Diff for This Change opens at the change under the caret (its line when none is under it).
   const line = data.line;
   if (line !== undefined) {
-    const under = chunks.find((chunk) => chunk.b[0] <= line && (line < chunk.b[1] || (chunk.b[0] === chunk.b[1] && line === chunk.b[0])));
-    moveTo(view, under ? under.b[0] : line, false);
+    const under = chunks.findIndex((chunk) => chunk.b[0] <= line && (line < chunk.b[1] || (chunk.b[0] === chunk.b[1] && line === chunk.b[0])));
+    if (under >= 0) goTo(view, under, false);
+    else moveTo(view, line, false);
     return;
   }
-  moveTo(view, first.b[0], false);
+  goTo(view, 0, false);
 }
 
 /**
@@ -169,21 +192,29 @@ function moveTo(view: EditorView, line: number, focus: boolean): void {
   if (focus) view.focus();
 }
 
-/** REQ-DIF-073: the action, applied where its target is — the page's editor, or git's index. */
-function act(chunk: Chunk, from: 'a' | 'b', action: BlockAction): void {
-  if (!canApply(data, action, from)) return;
+/** REQ-DIF-073: the action, applied where its target is — the page's editor, or git's index. False when it was not. */
+/** A write pressed while the next file opens: dropped, and the status says why. */
+function opensFile(): boolean {
+  if (moving) say(WRITE.openingWhy);
+  return moving;
+}
+
+function act(chunk: Chunk, from: 'a' | 'b', action: BlockAction): boolean {
+  if (opensFile() || !canApply(data, action, from)) return false;
   const target: 'a' | 'b' = action === 'delete' ? from : from === 'a' ? 'b' : 'a';
   const index = target === 'a' ? 0 : 1;
   const pane = data.panes[index];
   const view = views[index];
-  if (!view) return;
+  if (!view) return false;
   const next = applyBlock({ a: linesOf(views[0]), b: linesOf(views[1]) }, chunk, from, action);
   const text = joinLines(next, view.state.doc.toString());
   if (pane.role === 'index') {
-    if (busy.press(WRITE.staging)) host.postMessage({ kind: 'setIndex', text });
-    return;
+    if (!busy.press(WRITE.staging)) return false;
+    host.postMessage({ kind: 'setIndex', text });
+    return true;
   }
   setText(view, text);
+  return true;
 }
 
 // --- REQ-DIF-103: staging by checkbox (HEAD ↔ working tree, from the Commit view) ---------
@@ -257,7 +288,7 @@ function sendPending(): void {
 function choose(at: number, choice: boolean[]): void {
   const chunk = chunks[at];
   // A box drawn from the index a running write replaces is not turned.
-  if (!chunk || busy.blocked()) return;
+  if (!chunk || moving || busy.blocked()) return;
   const first = pending.size === 0;
   pending.set(blockKey(chunk), choice);
   const read = stageRead[at];
@@ -273,13 +304,17 @@ function choose(at: number, choice: boolean[]): void {
   drawLinks();
 }
 
+/** Whether the block's box is checked: all its lines staged as they are seen. */
+function isStaged(at: number): boolean {
+  const chunk = chunks[at];
+  return data.stage !== undefined && chunk !== undefined && choiceOf(at).every(Boolean)
+    && !(stageRead[at]?.differently && !pending.has(blockKey(chunk)));
+}
+
 /** The block's box: all lines staged, or none when all were. A block staged differently is checked to stage what is seen. */
 function toggleBlock(at: number): void {
   const chunk = chunks[at];
-  if (!chunk) return;
-  const read = stageRead[at];
-  const all = choiceOf(at).every(Boolean) && !(read?.differently && !pending.has(blockKey(chunk)));
-  choose(at, new Array<boolean>(unitsOf(chunk)).fill(!all));
+  if (chunk) choose(at, new Array<boolean>(unitsOf(chunk)).fill(!isStaged(at)));
 }
 
 /** A line's box: the block turns into line boxes, and this line flips (only it checked, from nothing staged). */
@@ -299,28 +334,137 @@ function unitAt(side: 'a' | 'b', line: number): { at: number; unit: number } | u
   return at < 0 ? undefined : { at, unit: line - (chunks[at] as Chunk)[side][0] };
 }
 
-/** The block under the caret of a column, an empty side counting its boundary line. */
-function blockAt(side: 'a' | 'b', line: number): number {
-  return chunks.findIndex((chunk) => line >= chunk[side][0] && line < Math.max(chunk[side][1], chunk[side][0] + 1));
+/**
+ * The block under the caret of a column, an empty side counting its boundary line: the column's last line for lines
+ * added after it, where no caret can stand.
+ */
+function blockAt(view: EditorView): number {
+  const at = trackedIn(view);
+  if (at !== undefined) return at;
+  const side = sideOf(view);
+  const line = caretLine(view);
+  return chunks.findIndex((chunk) => {
+    const from = Math.min(chunk[side][0], view.state.doc.lines - 1);
+    return line >= from && line < Math.max(chunk[side][1], from + 1);
+  });
+}
+
+// --- The changes of all files as one list (REQ-DIF-127) ----------------------------------
+
+/**
+ * The change Next Change, Previous Change or Space last went to, while the caret is where that put it. By its index:
+ * the caret cannot stand on lines added after a last line without a newline, and the next press would stop there again.
+ */
+let tracked: { readonly view: EditorView; readonly head: number; readonly at: number; readonly key: string } | undefined;
+function trackedIn(view: EditorView): number | undefined {
+  const chunk = tracked && chunks[tracked.at];
+  return tracked && chunk && tracked.view === view && tracked.head === view.state.selection.main.head && tracked.key === blockKey(chunk) ? tracked.at : undefined;
+}
+
+/** To change `at`, in both columns. */
+function goTo(view: EditorView, at: number, focus: boolean): void {
+  const chunk = chunks[at];
+  if (!chunk) return;
+  moveTo(view, chunk[sideOf(view)][0], focus);
+  tracked = { view, head: view.state.selection.main.head, at, key: blockKey(chunk) };
+}
+
+/** The host was asked for the next or previous file: the columns change nothing until it answers. */
+let moving = false;
+let movingTimer: ReturnType<typeof setTimeout> | undefined;
+/** Space in *Unstaged Changes Only*: the step to make once the index is written and the columns are drawn again. */
+let afterWrite: { readonly run: () => void; seen: boolean } | undefined;
+/** The keys pressed while neither can act, in order; a stage waits for the view's own write too. */
+const presses: { readonly run: () => void; readonly stages: boolean; readonly step: boolean }[] = [];
+const mustWait = (stages: boolean): boolean => moving || afterWrite !== undefined || (stages && busy.writing);
+/** `step`: Next or Previous Change; one of them waits at most, so a held key does not walk on after it is let go. */
+function press(run: () => void, stages = false, step = false): void {
+  if (presses.length === 0 && !mustWait(stages)) run();
+  else if (!step || !presses.some((each) => each.step)) presses.push({ run, stages, step });
+}
+function replay(): void {
+  for (let next = presses[0]; next && !mustWait(next.stages); next = presses[0]) {
+    presses.shift();
+    next.run();
+  }
+}
+
+/** Past the last or first change: the host opens the next or previous file, or says why not (`stay`). */
+function leave(view: EditorView | undefined, direction: 1 | -1, stage: boolean): void {
+  moving = true;
+  // For tier 3, which reads the page.
+  root.dataset.moving = 'true';
+  opening.say(direction === 1 ? WRITE.opening : WRITE.openingBefore);
+  movingTimer = setTimeout(() => opening.start('walk'), TREE_PROGRESS_AFTER_MS);
+  host.postMessage({ kind: 'walk', direction, stage, pane: view && sideOf(view) === 'a' ? 0 : 1 });
+}
+function arrived(): void {
+  moving = false;
+  root.dataset.moving = 'false';
+  clearTimeout(movingTimer);
+  opening.stop();
+}
+
+/** REQ-DIF-055 and the side-by-side view's Alt+Up/Down: the next change, in both columns, then the next file. */
+function go(direction: 1 | -1): void {
+  const view = views.find((each) => each.hasFocus) ?? lastFocused ?? views[1] ?? views[0];
+  if (!view) return;
+  say('');
+  const side = sideOf(view);
+  const next = nextChange(chunks.map((chunk) => chunk[side][0]), caretLine(view), trackedIn(view), direction);
+  if (next === null) leave(view, direction, false);
+  else goTo(view, next, true);
 }
 
 /**
- * Space: the caret line's box (and line mode); Ctrl+Space: the caret's block. In
- * HEAD's column only: in the working tree's, Space types.
+ * Space in the read-only column: the whole change under the caret, then the next one that is not staged, in this file or
+ * the next. A staged change is unstaged, and the caret stays.
  */
-function stageKey(view: EditorView, whole: boolean): boolean {
-  if (!data.stage || sideOf(view) !== 'a') return false;
-  const side = sideOf(view);
-  const line = caretLine(view);
-  if (whole) {
-    const at = blockAt(side, line);
-    if (at < 0) return false;
+function stageChange(view: EditorView): void {
+  say('');
+  const at = blockAt(view);
+  const chunk = chunks[at];
+  if (!chunk) return;
+  const onward = (next: number): void => {
+    if (next >= 0) goTo(view, next, true);
+    else leave(view, 1, true);
+  };
+  if (data.stage) {
+    if (busy.blocked()) return;
+    const staged = isStaged(at);
     toggleBlock(at);
-    return true;
+    if (!staged) onward(chunks.findIndex((_, other) => other > at && !isStaged(other)));
+    return;
   }
-  const hit = unitAt(side, line);
-  if (!hit) return false;
-  toggleUnit(hit.at, hit.unit);
+  // Staged ↔ Local: what ← does, with the saved text only, as the boxes.
+  if (dirty) {
+    say(data.stageMode?.text.save ?? '');
+    return;
+  }
+  // The change is gone from the columns once it is staged; still there, it was not.
+  const key = blockKey(chunk);
+  if (!act(chunk, 'b', 'replace')) return;
+  afterWrite = {
+    seen: false,
+    run: () => {
+      if (!chunks.some((each) => blockKey(each) === key)) onward(chunks.findIndex((each) => each.b[0] >= chunk.b[0]));
+    },
+  };
+}
+
+/** Ctrl+Space: the box of the caret's line (and line mode). */
+function stageLine(view: EditorView): void {
+  const hit = unitAt('a', caretLine(view));
+  if (hit) toggleUnit(hit.at, hit.unit);
+}
+
+/** Whether the last keydown was a held key's repeat: Space held down does not stage file after file. */
+let repeated = false;
+
+/** Space and Ctrl+Space, in the read-only column of the staging view only: in the working tree's, Space types. */
+function stageKey(view: EditorView, whole: boolean): boolean {
+  if (sideOf(view) !== 'a' || !(data.stage || (whole && data.stageMode))) return false;
+  if (!repeated) press(() => (whole ? stageChange : stageLine)(view), true);
   return true;
 }
 
@@ -556,17 +700,6 @@ function syncFrom(view: EditorView): void {
   placeColumns(view, middleLine(editorGeometry(view)), [[other, (line) => mapLine(chunks, line, sideOf(view))]], drawLinks);
 }
 
-/** REQ-DIF-055 and the side-by-side view's Alt+Up/Down: the next change, in both columns. */
-function go(direction: 1 | -1): void {
-  const view = views.find((each) => each.hasFocus) ?? views[1] ?? views[0];
-  if (!view) return;
-  const side = sideOf(view);
-  const line = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
-  const stop = nextStop(chunks.map((chunk) => chunk[side][0]), line, direction);
-  if (stop === null) return;
-  moveTo(view, stop, true);
-}
-
 /** The editor the caret was last in, for a key that arrives through VS Code. */
 let lastFocused: EditorView | undefined;
 
@@ -608,7 +741,7 @@ function copyToward(toward: 'left' | 'right'): void {
  * becomes this one, through git when that side is the index; a commit side is never a target.
  */
 function applyAll(from: 'a' | 'b'): void {
-  if (!canApply(data, 'replace', from)) return;
+  if (opensFile() || !canApply(data, 'replace', from)) return;
   const index = from === 'a' ? 1 : 0;
   const target = views[index];
   const source = views[from === 'a' ? 0 : 1];
@@ -660,7 +793,9 @@ function editor(index: 0 | 1): EditorView {
     drawSelection(),
     selectionTheme,
     highlightActiveLine(),
-    history(),
+    past.of(history()),
+    // Nothing typed into a file that is about to go.
+    EditorState.changeFilter.of(() => !moving || fromHost),
     // REQ-DIF-102: the find widget's marks; its keys are the page's (`findKey`), not CodeMirror's.
     findMarks,
     marks,
@@ -677,15 +812,17 @@ function editor(index: 0 | 1): EditorView {
       { key: 'Alt-Enter', run: () => true },
       // REQ-DIF-107: Alt+Z is the contributed word wrap key; the working tree takes no `z` from it (E2E-DIF-108 typed one).
       { key: 'Alt-z', run: () => true },
-      // REQ-DIF-103: Space the caret line's box, Ctrl+Space the caret's block.
-      { key: 'Space', run: (view) => stageKey(view, false) },
-      { key: 'Mod-Space', run: (view) => stageKey(view, true) },
+      // REQ-DIF-103, REQ-DIF-127: Space the caret's block, Ctrl+Space the caret line's box (Ctrl on macOS too: Cmd+Space is Spotlight).
+      { key: 'Space', run: (view) => stageKey(view, true) },
+      { key: 'Ctrl-Space', run: (view) => stageKey(view, false) },
       { key: 'Alt-Shift-ArrowLeft', run: (view) => pushOrPull(view, 'left', true) },
       { key: 'Alt-Shift-ArrowRight', run: (view) => pushOrPull(view, 'right', true) },
       {
         key: 'Mod-s',
         run: (view) => {
           if (!editable) return false;
+          // The text of a file that is about to go.
+          if (moving) return true;
           // A second Ctrl+S while the first is written is dropped, and says why; a plain file write, so an
           // add or a commit elsewhere in the repository does not stop it (REQ-DIF-119).
           if (busy.pressFile(WRITE.saving)) host.postMessage({ kind: 'save', text: view.state.doc.toString(), revision: data.revision });
@@ -697,15 +834,16 @@ function editor(index: 0 | 1): EditorView {
     initialEditorKeys(),
     keymap.of(baseKeymap),
     EditorView.updateListener.of((update) => {
-      if (!update.docChanged) return;
-      if (editable && !dirty && !fromHost) {
+      // The host's texts are aligned once, when both columns hold theirs.
+      if (!update.docChanged || fromHost) return;
+      note = '';
+      if (editable && !dirty) {
         dirty = true;
         host.postMessage({ kind: 'dirty', dirty: true });
       }
       realign();
     }),
-    // REQ-DIF-116: focusable now, so a screen reader hears that the text cannot be changed.
-    EditorView.contentAttributes.of({ 'aria-label': pane.title, 'aria-readonly': String(!editable) }),
+    named.of(nameOf(index)),
   ];
   const parent = document.createElement('div');
   // REQ-DIF-117: every column but the working tree's is tinted, HEAD's too while it takes Space.
@@ -737,6 +875,7 @@ function editor(index: 0 | 1): EditorView {
   }
   const view = new EditorView({ state: EditorState.create({ doc: pane.text, extensions }), parent });
   view.dom.addEventListener('mousemove', (event) => hover(view, event));
+  openEditorLinks(view, (url) => host.postMessage({ kind: 'openLink', url }));
   trackLeader(view.scrollDOM);
   view.scrollDOM.addEventListener('scroll', () => syncFrom(view));
   return view;
@@ -778,9 +917,16 @@ const chatButton = iconButton('chat', '', CHAT_TEXT, () => host.postMessage({ ki
 chatButton.addEventListener('mousedown', (event) => event.preventDefault());
 chatButton.style.display = 'none';
 
+/** A toolbar action: Next and Previous Change wait for the next file; a write is dropped while it opens (`opensFile`). */
+function run(name: string): void {
+  const action = ACTIONS[name];
+  if (name === 'nextChange' || name === 'previousChange') press(() => action?.run(), false, true);
+  else action?.run();
+}
+
 const actionButtons = new Map<string, HTMLButtonElement>();
 for (const [name, action] of Object.entries(ACTIONS)) {
-  const element = iconButton(action.icon, action.text, action.text, action.run);
+  const element = iconButton(action.icon, action.text, action.text, () => run(name));
   // Keep the caret where it was: a click on the toolbar must not take the editor's focus.
   element.addEventListener('mousedown', (event) => event.preventDefault());
   actionButtons.set(name, element);
@@ -805,6 +951,9 @@ function showMode(): void {
 showMode();
 toolbar.append(chatButton, blame.button, modeButton, status);
 busy.attach(toolbar);
+/** DESIGN §8.1: the next file takes longer than 300 ms. */
+const opening = new WaitingIndicator(grid, WRITE.opening, { inline: true });
+opening.attach(toolbar);
 // The toolbar's copies and Apply Alls whose target column is git's index.
 const TARGET: Record<string, 0 | 1> = { copyToLeft: 0, copyToRight: 1, applyAllFromLeft: 1, applyAllFromRight: 0 };
 for (const [name, element] of actionButtons) {
@@ -856,6 +1005,7 @@ for (const view of views) {
   for (const type of ['mousedown', 'keydown', 'wheel', 'touchstart'] as const) {
     view.dom.addEventListener(type, () => { placed = true; }, { passive: true });
   }
+  view.dom.addEventListener('keydown', (event) => { repeated = event.repeat; }, true);
 }
 realign();
 views.forEach((view, index) => colours.attach(index, view));
@@ -868,8 +1018,17 @@ window.addEventListener('resize', drawLinks);
 // from this state, since an empty column saved would empty the file.
 /** Set while the too-large notice is shown; the host's answer to a Diff Anyway that could not load. */
 let anywayFailed: (() => void) | undefined;
-if (data.tooLarge) {
-  const notice = document.createElement('div');
+let notice: HTMLElement | undefined;
+/**
+ * The notice in place of the columns, or none. Reached along the list (`walked`), the notice has the focus and not its
+ * button: the next Space goes on and does not load the file.
+ */
+function showTooLarge(walked: boolean): void {
+  notice?.remove();
+  notice = undefined;
+  anywayFailed = undefined;
+  if (!data.tooLarge) return;
+  notice = document.createElement('div');
   notice.className = 'side-by-side-too-large';
   notice.setAttribute('role', 'alert');
   const text = document.createElement('p');
@@ -898,21 +1057,120 @@ if (data.tooLarge) {
     text.textContent = data.tooLarge?.failed ?? '';
   };
   root.append(notice);
-  anyway.focus();
+  if (!walked) {
+    anyway.focus();
+    return;
+  }
+  notice.tabIndex = -1;
+  notice.addEventListener('keydown', (event) => {
+    if (event.key !== ' ' || event.target !== notice) return;
+    event.preventDefault();
+    if (!event.repeat) press(() => leave(lastFocused, 1, true));
+  });
+  notice.focus();
 }
+showTooLarge(false);
 
 // --- The host's answers ------------------------------------------------------------------
+
+/** Where a file reached along the list opens: the column, and which change. */
+interface Place { readonly pane: 0 | 1; readonly at: 'first' | 'last' | 'unstaged' }
+
+function showHeadings(): void {
+  data.panes.forEach((pane, index) => {
+    const heading = headings[index];
+    if (!heading) return;
+    heading.textContent = pane.title;
+    heading.title = pane.detail;
+    if (index === 1) heading.append(pendingNote);
+  });
+}
+
+/**
+ * Another file in the same page, so the focus and the keys stay where they are. Nothing of the file before is kept:
+ * its boxes, its undo history, its blame and its colours.
+ */
+function showFile(next: TwoWayData, of: number, place: Place | undefined, skipped: string): void {
+  generation = of;
+  root.dataset.generation = String(of);
+  data = next;
+  dirty = false;
+  pending.clear();
+  lineMode.clear();
+  seen.clear();
+  hovered = undefined;
+  tracked = undefined;
+  afterWrite = undefined;
+  chunks = [];
+  stageRead = [];
+  note = skipped;
+  placed = place !== undefined;
+  blame.apply(undefined, null);
+  showMode();
+  showHeadings();
+  fromHost = true;
+  views.forEach((view, index) => {
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: data.panes[index as 0 | 1].text }, selection: { anchor: 0 },
+      effects: [past.reconfigure([]), named.reconfigure(nameOf(index as 0 | 1))],
+    });
+    view.dispatch({ effects: past.reconfigure(history()) });
+  });
+  fromHost = false;
+  colours.restart(of);
+  arrived();
+  realign();
+  showTooLarge(place !== undefined);
+  const view = place && views[place.pane];
+  if (view) {
+    const open = chunks.findIndex((_, at) => !isStaged(at));
+    const at = place.at === 'last' ? chunks.length - 1 : place.at === 'unstaged' && open >= 0 ? open : 0;
+    // The other column's caret too: the keys go on from here in either one.
+    const other = views[place.pane === 0 ? 1 : 0];
+    if (other) goTo(other, at, false);
+    goTo(view, at, !data.tooLarge);
+    if (data.tooLarge) lastFocused = view;
+    // The focus did not move, so a screen reader is told which file this is.
+    announce([data.panes[1].title, status.textContent].filter(Boolean).join(', '), true);
+  }
+  replay();
+}
 
 window.addEventListener('message', (event: MessageEvent<unknown>) => {
   const message = event.data as { kind?: string; data?: TwoWayData; action?: string; keys?: Record<string, string | undefined> };
   if (message.kind === 'key') {
     if (message.action === 'showLineCommit') showLineCommit();
-    else ACTIONS[message.action ?? '']?.run();
+    else {
+      run(message.action ?? '');
+    }
+    return;
+  }
+  if (message.kind === 'stay') {
+    // The host opened no other file: the end of the list, or the user keeps the edits of this one.
+    const answer = event.data as { generation?: unknown; text?: unknown; drop?: unknown };
+    if (answer.generation !== generation || !moving) return;
+    arrived();
+    if (answer.drop === true) presses.length = 0;
+    if (typeof answer.text === 'string' && answer.text !== '') {
+      say(answer.text);
+      // Pressed again, it is read again.
+      hush(answer.text);
+      announce(answer.text, true);
+    }
+    if (!data.tooLarge) (views.find((each) => each.hasFocus) ?? lastFocused)?.focus();
+    replay();
     return;
   }
   if (message.kind === 'busy') {
     const state = event.data as { label?: unknown; reason?: unknown; tree?: unknown; refused?: unknown };
     busy.host(state.label, state.reason, state.tree, state.refused);
+    if (afterWrite && busy.writing) afterWrite.seen = true;
+    else if (afterWrite && (afterWrite.seen || state.refused === true)) {
+      const { run } = afterWrite;
+      afterWrite = undefined;
+      run();
+    }
+    replay();
     return;
   }
   if (message.kind === 'anywayFailed') {
@@ -959,16 +1217,18 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
   const chat = (event.data as { chat?: { available?: unknown; key?: unknown } }).chat;
   chatButton.style.display = chat?.available === true ? '' : 'none';
   chatButton.title = typeof chat?.key === 'string' ? `${CHAT_TEXT} (${chat.key})` : CHAT_TEXT;
+  // Another comparison than the page holds: the next file of the list, or the page was loaded again from an older one.
+  const { generation: of, place, note: skipped } = event.data as { generation?: unknown; place?: Place; note?: unknown };
+  if (typeof of === 'number' && of !== generation) {
+    if (of > generation) showFile(message.data, of, place, typeof skipped === 'string' ? skipped : '');
+    return;
+  }
+  if (message.data.tooLarge) return;
   data = message.data;
   showMode();
+  showHeadings();
   data.panes.forEach((pane, index) => {
     const view = views[index];
-    const heading = headings[index];
-    if (heading) {
-      heading.textContent = pane.title;
-      heading.title = pane.detail;
-      if (index === 1) heading.append(pendingNote);
-    }
     if (!view) return;
     if (pane.role === 'working' && dirty) {
       // The working tree's column keeps what is being typed — until the host's text is the

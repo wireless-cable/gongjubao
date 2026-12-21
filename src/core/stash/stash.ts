@@ -241,7 +241,7 @@ export function rebaseDirt(status: string | null, recurse: boolean): { dirty: bo
 }
 
 /** Whether a `trackedStatusArgs` status lists an unmerged entry (a rename's old path is its own field). */
-function unmerged(status: string): boolean {
+export function unmerged(status: string): boolean {
   const fields = status.split('\0');
   for (let index = 0; index < fields.length; index++) {
     const code = (fields[index] as string).slice(0, 2);

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, fileRows, git, reset, root, waitFor } from '../support/harness';
+import { api, fileRows, git, quiesce, reset, root, waitFor } from '../support/harness';
 
 /**
  * IT-GIT-032 — a submodule bump is one row in its host, labelled as a pointer.
@@ -62,6 +62,35 @@ describe('IT-GIT-032 — a submodule bump is one row in its host, labelled as a 
     assert.equal(inside[0]?.entry?.repository, 'vendor/lib', 'attributed to the nested repository');
     const pointer = fileRows(extension.changes).find((row) => row.path === 'vendor/lib')!;
     assert.match(String(extension.changes.getTreeItem(pointer).description), /new commits.*modified content/);
+  });
+
+  it('reads the host again after an action in the submodule, so its row is not old', async () => {
+    mkdirSync(nested(), { recursive: true });
+    inNested('init', '-q', '-b', 'main');
+    writeFileSync(join(nested(), 'inner.txt'), 'one\n');
+    inNested('add', '-A');
+    inNested('commit', '-q', '--no-gpg-sign', '-m', 'one');
+    git('add', 'vendor/lib');
+    git('commit', '-q', '--no-gpg-sign', '-m', 'add the gitlink');
+    writeFileSync(join(nested(), 'inner.txt'), 'two\n');
+    const { changes, repositories } = await api();
+    await repositories.rescan();
+    const paths = () => fileRows(changes).map((row) => row.path).filter((path) => path.startsWith('vendor/lib')).sort();
+    await waitFor(() => paths().join() === 'vendor/lib,vendor/lib/inner.txt', 'the row in the submodule and the pointer row of the host');
+    const saved = vscode.window.showWarningMessage;
+    vscode.window.showWarningMessage = (async () => 'Rollback') as unknown as typeof saved;
+    // No watcher event reads the host in place of the command.
+    await quiesce(repositories);
+    const manager = repositories as unknown as { onWorkingTreeChange?: unknown };
+    manager.onWorkingTreeChange = () => undefined;
+    try {
+      await vscode.commands.executeCommand('gongjubao.rollback', fileRows(changes).find((row) => row.path === 'vendor/lib/inner.txt'));
+      assert.equal(git('status', '--porcelain', '--', 'vendor/lib').trim(), '', 'the control: git lists no change of the submodule');
+      await waitFor(() => paths().length === 0, 'the pointer row to go');
+    } finally {
+      delete manager.onWorkingTreeChange;
+      vscode.window.showWarningMessage = saved;
+    }
   });
 
   /**

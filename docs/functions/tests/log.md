@@ -24,7 +24,7 @@ Checks that the layout module imports without a VS Code host and returns plain d
 <a id="ut-log-003"></a>
 ## UT-LOG-003 — ref chips survive High Contrast and colour blindness
 
-**Where:** `tools/log-view.test.mjs:164`, `tools/log-column.test.mjs:159` · **Covers:** REQ-LOG-003
+**Where:** `tools/log-view.test.mjs:165`, `tools/log-column.test.mjs:159` · **Covers:** REQ-LOG-003
 
 Checks the decoration parser behind ref chips, and that the HEAD chip is filled with `gitDecoration.modifiedResourceForeground` in `graph.css` and written in `--ij-head-chip-foreground`, black or white by `textOn`, at 4.5:1 or more on Dark+'s, Light+'s and High Contrast's fills. Full `%D` decoration is parsed into the four kinds (HEAD, local branch, remote branch, tag); a detached HEAD (bare `HEAD`, no arrow) is read; every kind carries a non-colour cue (glyph plus accessible label) so chips survive High Contrast and colour-vision deficiency; an undecorated commit gives nothing; an unmodelled ref namespace is named rather than dropped; a bare `refs/tags/` entry is a tag; unicode branch names and slashes in names survive; stray separators do not produce empty chips.
 
@@ -33,21 +33,25 @@ Checks the decoration parser behind ref chips, and that the HEAD chip is filled 
 <a id="ut-log-004"></a>
 ## UT-LOG-004 — the chip toggles
 
-**Where:** `tools/log-view.test.mjs:262` · **Covers:** REQ-LOG-004, REQ-LOG-006
+**Where:** `tools/log-view.test.mjs:263` · **Covers:** REQ-LOG-004, REQ-LOG-006
 
 Checks the chip toggles. Compact mode collapses to the first chip plus a count of the rest; with the toggle off all chips show and an overflow of zero is never rendered; turning tag names off hides tag chips and nothing else. Chips always sit after the subject (removed the references-on-the-left layout).
+
+`RefsOpening`, with the same clock: the popup opens after the pointer was on `+N` for 150 ms, not at 149 ms, one time. A pointer that only crosses `+N` opens nothing, and each `+N` has its own 150 ms.
+
+`RefsHover` (`src/core/log/refs-hover.ts`), how long the popup of `+N` stays open, with a fake clock: open while the pointer is on `+N` or in the popup, closed 500 ms after it left both and not at 499 ms, kept when the pointer comes back in time, not put off by a pointer that moves about outside. From a right-click on a name it waits for the page to get the keyboard or the pointer back.
 
 <a id="ut-log-008"></a>
 ## UT-LOG-008 — collapsing linear runs
 
-**Where:** `tools/log-view.test.mjs:446` · **Covers:** REQ-LOG-008
+**Where:** `tools/log-view.test.mjs:558` · **Covers:** REQ-LOG-008
 
 Checks `linearRuns`. A 50-commit linear run collapses to one segment labelled 50 (the requirement's acceptance); a commit carrying a ref is never swallowed; a run of two or fewer is left alone; collapsing never crosses a merge; an empty history is fine.
 
 <a id="ut-log-009"></a>
 ## UT-LOG-009 — what the graph asks git for
 
-**Where:** `tools/log-view.test.mjs:379`, `tools/log-view.test.mjs:287` · **Covers:** REQ-LOG-009
+**Where:** `tools/log-view.test.mjs:399`, `tools/log-view.test.mjs:491` · **Covers:** REQ-LOG-009
 
 Checks `graphArgs`, the `git log` argument builder. It asks for the order it means (`--date-order` or `--topo-order`) instead of git's default, adds `--first-parent` / `--no-merges` only when on, pages with `--skip` (which does not lose branches, unlike a parent-hash cursor), terminates options with `--end-of-options` before revisions and asks for full decoration, and keeps the record format and its field list in step. A second block: `streamGraphArgs` is the page's argument list without `--skip` and `--max-count`, and leaves a path spelled like the option after the terminator alone; `LogStream`, against a fake executor, reads one page ahead and then parks git until that page is taken; ends a page short only at the true end of history, and marks a page from a process that died early as incomplete; and serves only its own walk at its own position, ending by itself when left idle. With no `--end-of-options` in the arguments (`filterArgs` mocked to write nothing, which no real query does), the streamed walk still drops `--max-count=1` and keeps every other argument (rel1117; before, `indexOf` gave -1 and `slice(-1)` carried the last argument, `--max-count=1`, past the filter).
 
@@ -159,7 +163,7 @@ Checks the changed-files tree. `--name-status -z` is parsed including the three 
 <a id="ut-log-132"></a>
 ## UT-LOG-132 — a changed file's box: its letter, its colour and a rename's old name
 
-**Where:** `tools/log-details.test.mjs:786` · **Covers:** REQ-LOG-132
+**Where:** `tools/log-details.test.mjs:788` · **Covers:** REQ-LOG-132
 
 M, A, D and R are their own letter and the modified, added, deleted and renamed colour; `R100` is R, never git's score, with its old name. A copy (`C75`) is C in the added colour with its source; a type change (T) is modified. A rename parsed from git's own `--name-status -z` output keeps its old name.
 
@@ -187,7 +191,7 @@ Source-level checks for keybindings. `Ctrl+L` is bound to the text filter, scope
 <a id="ut-log-090"></a>
 ## UT-LOG-090 — the full commit menu, in the specification's groups
 
-**Where:** `tools/log-menu.test.mjs:82`, `tools/log-menu.test.mjs:380`, `tools/log-menu.test.mjs:404` · **Covers:** REQ-LOG-090, REQ-RWR-060
+**Where:** `tools/log-menu.test.mjs:83`, `tools/log-menu.test.mjs:387`, `tools/log-menu.test.mjs:411` · **Covers:** REQ-LOG-090, REQ-RWR-060
 
 Checks the commit menu model across four blocks. The menu carries every row of the specification table (23 rows since Cherry-Pick joined), grouped in order (Inspect, Apply, Browse, Rewrite, Publish, Create, Navigate, Open); with three commits selected Compare Versions and Fixup are refused while Drop Commits is not; Compare Versions runs on exactly two; every allowed entry reports no reason and every refused one reports one. A second block checks that every menu row resolves to a registered command in this build. A third checks that the menu asks the rewrite guard rather than deciding itself (a protected branch refuses every rewrite in one change, and the refusal text is identical to the runtime guard's). A fourth holds `package.json`'s `webview/context` entries with `webviewSection == logCommit` to what the test derives from `COMMIT_MENU`: every row in the table's order, the tip's `gongjubao.push` beside *Push All up to Here…*, groups `1_inspect` to `8_open`; Compare Versions shows on `logSelection == 2`, Fixup… on `== 1`, Drop Commits on any; `commitContext` hands VS Code `logSelection`, `logMerge` and `logTip` (`none` without a tip), and `logMenuArguments` turns the context VS Code hands back (with `webview` added) into the command's arguments: the selection for Drop Commits, the compared pair in order for Compare Versions, the hash for Edit Commit Message…; a context that is not the Log's, a command that is not a menu row, a hash that is a revision expression is refused, and a selection entry that is not a hash is dropped. The fourth block failed before the change (no such entries, no `commitContext`).
 
@@ -201,7 +205,7 @@ Test blocks with this ID:
 <a id="ut-log-091"></a>
 ## UT-LOG-091 — what cannot run is hidden, and a refused item says which state refused it
 
-**Where:** `tools/log-menu.test.mjs:142` · **Covers:** REQ-LOG-091
+**Where:** `tools/log-menu.test.mjs:143` · **Covers:** REQ-LOG-091
 
 Checks the reasons, which are the click-time refusal of an item VS Code's menu showed. A paused operation is named in the specification's phrasing (rebase, and identically for merge, cherry-pick, revert); a commit outside the current branch names itself; a merge commit names its parent count; a not-yet-built command is not dressed up as a repository state; when several reasons apply the most actionable comes first. `menuOperation` (moved from the Log view to `core/log/commit-menu.ts`) reads the repository's operation in the menu's terms: `cherry-pick` is a cherry-pick (the view matched `cherryPick`, which no repository reports, so a paused cherry-pick disabled nothing), and bisect or nothing is none. A second block checks what the `when` clauses hide: every rewrite and only the rewrites carry `gongjubao.operationInProgress == none`, Fixup… carries `!logMerge` and Drop Commits does not, and `commitMenuRefusal` answers *Cannot Edit Commit Message… during rebase* and *Commit abc1234 is not in the current branch*, nothing on a commit it can run on, and nothing for the tip's Push (failed before the change: no `commitMenuRefusal`). A third block: `runFromLogMenu` with a commit context no Log owns warns *Commit <8> is no longer listed in the Log; right-click it again* and runs nothing; with an owner that allows it, it runs the command with the hash, with one that refuses it warns the owning Log's reason and runs nothing, and a plain argument passes through (the control); `pageInvocation`, what the page's `invoke` may run, accepts Compare Versions and refuses Drop Commits, Interactively Rebase, Reset and Delete Tag, and the view uses it; `logMenuArguments` refuses an abbreviated hash, accepts a 64-hex one, drops an abbreviated selection entry and ignores an abbreviated compared pair. All four failed before the fix.
 
@@ -215,7 +219,7 @@ The Log resolved against a stub view, and each command run as VS Code runs a `we
 <a id="ut-log-131"></a>
 ## UT-LOG-131 — Push on the unpushed tip, and the menu's keys
 
-**Where:** `tools/log-menu.test.mjs:431` · **Covers:** REQ-LOG-131
+**Where:** `tools/log-menu.test.mjs:438` · **Covers:** REQ-LOG-131
 
 Since also as contributions: `gongjubao.push` shows on `logTip =~ /^(unpushed|unpublished)$/` and *Push All up to Here…* on the other tips, and `menuTips` reads each repository's tip from its state (`status.branch.oid`, `ahead`, `upstream`): ahead of its upstream unpushed, level with it pushed, no upstream unpublished, detached or unborn none. `resolveCommitMenu` with `tip: 'unpushed'` (and `gongjubao.push` registered) shows **Push** (`gongjubao.push`, Publish, enabled) in place of *Push All up to Here…*; with `tip: 'unpublished'` (no upstream) the row reads **Push…** (same command, it opens the Push dialog; failed before the change, still *Push*); with `tip` null, `'pushed'` or absent there is no Push and *Push All up to Here…* is there. `invocationFor` lets the page ask for `gongjubao.push` with the clicked hash. `menuStep` (core/log/menu.ts, the shared menu's keys): ArrowDown 2→3 and 4→0 of 5 (wrapping), ArrowUp 0→4 and from none (-1) to 4, Home → 0, End → 4, any other key and an empty menu → null. The Push and keys cases failed before the change (`menuStep is not a function`, no `gongjubao.push` row).
 
@@ -268,7 +272,7 @@ A second block, in the default label (`tests/integration/default/tree-progress-q
 <a id="ut-log-092"></a>
 ## UT-LOG-092 — a ref chip offers the ref actions, not the commit menu
 
-**Where:** `tools/log-menu.test.mjs:207` · **Covers:** REQ-LOG-092
+**Where:** `tools/log-menu.test.mjs:208` · **Covers:** REQ-LOG-092
 
 Checks ref-chip menus. A remote chip offers remote-branch actions; a tag chip offers Checkout, Delete Tag and Push Tag; HEAD is treated as the local branch it is; a ref chip never offers a commit-menu rewrite. Since the `webview/context` entries with `webviewSection == logRef` are each kind's table (one entry per row, its `logRefKind` pattern), and for each kind (`head`, `localBranch`, `remoteBranch`, `tag`) the entries whose `logRefKind` pattern holds are that kind's table in order; `logMenuArguments` hands a chip's command `{ name, kind }`, refuses a name that is not a ref (`--upload-pack=x`) and a command outside the kind's table (Delete Branch from a tag chip).
 
@@ -328,7 +332,7 @@ A reported defect, *"selecting a worktree item clears all in the git window and 
 <a id="ut-log-107"></a>
 ## UT-LOG-107 — an author link is built only from an address that is one
 
-**Where:** `tools/containment.test.mjs:354`, `tools/log-details.test.mjs:655` · **Covers:** REQ-LOG-107
+**Where:** `tools/containment.test.mjs:354`, `tools/log-details.test.mjs:657` · **Covers:** REQ-LOG-107
 
 Checks the details pane composition. The author shows as a name linked to the address, not the whole identity; the hash shows short and copies the full one; signature state is carried by a phrase as well as by colour; Copy Signature copies the signer and key on one line (`Robert Meier <…> key ABCD…`, an empty part left out); every abbreviated value stays reachable (REQ-LOG-108); the subject wins the row and author/date drop while the pane is open; closing the pane restores layout; both routes out of a selection (click again, Escape) exist. A second block in `containment.test.mjs` checks that the author link (`mailto:`) is built only from a well-formed address and refuses anything with an encoded line break, extra recipients, whitespace, angle brackets or query strings, rather than encoding it.
 
@@ -359,7 +363,7 @@ Test blocks with this ID:
 <a id="ut-log-115"></a>
 ## UT-LOG-115 — a signature has more than two states
 
-**Where:** `tools/log-details.test.mjs:739`, `tools/signatures.test.mjs:24` · **Covers:** REQ-LOG-115
+**Where:** `tools/log-details.test.mjs:741`, `tools/signatures.test.mjs:24` · **Covers:** REQ-LOG-115
 
 Checks signature badges. A lock only for a signature that verified; a failed signature is never called unsigned; `could not be checked` is kept apart from both; an unsigned commit gets no mark at all; the signature code is carried in the row format before the subject, which stays last.
 
@@ -410,7 +414,7 @@ Test blocks with this ID:
 <a id="ut-log-121"></a>
 ## UT-LOG-121 — every ref-chip row resolves to a command, and is told which ref
 
-**Where:** `tools/log-menu.test.mjs:243` · **Covers:** REQ-LOG-121
+**Where:** `tools/log-menu.test.mjs:250` · **Covers:** REQ-LOG-121
 
 Checks that menu rows resolve to commands and are told which ref. A further case covers the commit rows that take any number of commits: with `aaa111`, `bbb222`, `ccc333` selected and `bbb222` clicked, Cherry-Pick, Revert Commit and Drop Commits receive `['bbb222', 'aaa111', 'ccc333']`, the clicked commit first. Controls: a one-commit row (Checkout Revision) keeps only the clicked commit, and so does a Cherry-Pick click on a commit outside the selection. No ref-chip row names a command nothing contributes; the eleven chip rows route through one implementation; every row of every chip menu is registered so none is ever greyed; six rows whose commands take a string receive the ref name; the chip knows which ref it stands for; invoking from a chip runs the command with the chip's ref; a commit row still runs on its hash and refuses what it always refused; a ref name is accepted and a revision expression refused.
 
@@ -482,9 +486,9 @@ flowchart LR
 <a id="it-log-101"></a>
 ## IT-LOG-101 — indexing into a storage directory that does not exist
 
-**Where:** `tests/integration/default/index-storage.test.ts:26`, `tests/integration/default/index-storage.test.ts:61`, `tests/integration/default/index-storage.test.ts:94`, `tests/integration/large/budgets.test.ts:581` · **Covers:** REQ-LOG-101
+**Where:** `tests/integration/default/index-storage.test.ts:26`, `tests/integration/default/index-storage.test.ts:105`, `tests/integration/default/index-storage.test.ts:138`, `tests/integration/large/budgets.test.ts:581` · **Covers:** REQ-LOG-101
 
-Deletes the extension's index storage directory first (a test run against an existing one would pass against the defect), then builds the index and asserts that the directory was created and the index written. This is the remote-workspace failure `ENOENT … globalStorage` from v0.4.0. Since M4 two more blocks. Default label: a file written in the pre-M4 form (header without the trailing space) reads as complete, and a build leaves it byte for byte. Label `large`: the full build is timed against `git log` of the same walk run in the same test (its uncollected peak heap growth printed, not asserted), then built again for its heap: the peak of the live heap above what was live before, each sample taken after a forced collection every 250 ms (`withLiveHeap` in the harness), at most 15 MB (heap101: the uncollected peak swung 17–31 MB between runs of the same build, failing a gate once, and 42–59 MB once the meter's control ran first; live, five runs read 2.4–5.3 MB, and a build changed to keep its records read 92 MB and failed). A control case first checks the meter: 40 MB of doubles held across samples reads ≥ 35 MB, the same 40 MB made and dropped repeatedly reads < 10 MB; and a build is cancelled part-way by a second one, which waits for it, resumes with `--skip` (seen through the executor's record of the run), and leaves a file ending on a whole record with exactly one record per commit and none twice.
+Deletes the extension's index storage directory first (a test run against an existing one would pass against the defect), then builds the index and asserts that the directory was created and the index written. This is the remote-workspace failure `ENOENT … globalStorage` from v0.4.0. A second case starts a discard at the last step of a build, where the file is whole and its header is not yet remembered as complete, then deletes the directory: the next build writes the index again. A third case deletes only the index file: the index does not count as built, and the next build writes it. Since M4 two more blocks. Default label: a file written in the pre-M4 form (header without the trailing space) reads as complete, and a build leaves it byte for byte. Label `large`: the full build is timed against `git log` of the same walk run in the same test (its uncollected peak heap growth printed, not asserted), then built again for its heap: the peak of the live heap above what was live before, each sample taken after a forced collection every 250 ms (`withLiveHeap` in the harness), at most 15 MB (heap101: the uncollected peak swung 17–31 MB between runs of the same build, failing a gate once, and 42–59 MB once the meter's control ran first; live, five runs read 2.4–5.3 MB, and a build changed to keep its records read 92 MB and failed). A control case first checks the meter: 40 MB of doubles held across samples reads ≥ 35 MB, the same 40 MB made and dropped repeatedly reads < 10 MB; and a build is cancelled part-way by a second one, which waits for it, resumes with `--skip` (seen through the executor's record of the run), and leaves a file ending on a whole record with exactly one record per commit and none twice.
 
 part 2 (c), every git run observed: after a commit, the build walks only `--ignore-missing` (the incremental walk), the new commit is first in the file and no progress shows; after `reset --hard HEAD~1` the build walks the whole history and the dropped commit is gone from the file; Resume Indexing on a discarded index shows *Log Indexing…* (the control). Red first: the commit was indexed by a full walk.
 
@@ -629,7 +633,25 @@ Hit-tests the toolbar in a rendered Log: `elementFromPoint` at the filter input'
 
 A real window, the Log. In Default Dark+, Default Light+, Default High Contrast and Default High Contrast Light (every theme kind) the HEAD chip's computed background is the theme's `gitDecoration.modifiedResourceForeground` (read through a probe), its text reads at 4.5:1 or more on it, and another chip, where one is drawn, is not filled the same. Measured: Dark+ and High Contrast black on rgb(226, 192, 141), 12.16:1; Light+ and High Contrast Light white on rgb(137, 85, 3), 6.24:1. With the old stylesheet the chip's background is transparent and the case times out. Shots: `log003-head-chip-<theme>.png`.
 
-(`log-row-cells.test.js`): a signed commit (not HEAD) carries a 75-character tag and branch. With compact references on (the default) and off, at a 420 px page and at the panel's full width (the Log's neighbours collapsed; a control asserts the row is wider than 700 px), every chip of that row ends before the next column's cell, stays inside the row's height, shows at most two lines (counted from its text's line boxes), ends in an ellipsis when cut, and no element of the row has the name in a `title`; at 420 px the long chip uses exactly two lines. The pointer on the first chip shows its whole name in an element drawn on top (hit-tested at both ends), inside the row, past the next column's left edge, with the Author, Date and Hash cells where they were; moving off folds it back. The strip starts at the chips' cell (1B). A row the keyboard moved to (`:focus-visible`) shows no strip (2B), and its `aria-label` holds the long tag and branch, also the one behind `+1` (a control asserts that a name is behind `+N`); a control run with the old `:focus-visible` rule put back failed this case. The pointer on `+N`, then a nudge onto the strip under it, shows every name (the tag hidden). At 420 px the HEAD chip `▶ main` keeps `main` on one line (`mai / n`). Then the same containment and the hash alignment of E2E-LOG-115 in Default Dark Modern, Light Modern and High Contrast, narrow and wide, with a shot of each and of its hover: `log194-<theme>-<420|wide>[-hover].png`. Red first on `main`: the tag chip ended at x 532 in a 420 px row, the `+1` chip had the names in its `title`, and nothing showed on hover or focus. The suite collapses the Git panel's other views to widen the Log and expands exactly those again afterwards, by each view's *Git: Focus on … View* command, waiting for each; a view it cannot expand fails the suite (Gate B: the earlier restore left Worktrees collapsed, and E2E-BRN-064 failed after it). It also scrolls the Log to its top before it waits for its commits: a quiet reload keeps the place an earlier suite left (REQ-LOG-130), and the newest rows are not built nine rows down (Gate B).
+(`log-row-cells.test.js`): a signed commit (not HEAD) carries a 75-character tag and branch. With compact references on (the default) and off, at a 420 px page and at the panel's full width (the Log's neighbours collapsed; a control asserts the row is wider than 700 px), every chip of that row ends before the next column's cell, stays inside the row's height, shows at most two lines (counted from its text's line boxes), ends in an ellipsis when cut, and no element of the row has the name in a `title`; at 420 px the long chip uses exactly two lines. The pointer on the first chip shows its whole name in an element drawn on top (hit-tested at both ends), inside the row, past the next column's left edge, with the Author, Date and Hash cells where they were; moving off folds it back. The strip starts at the chips' cell (1B). A row the keyboard moved to (`:focus-visible`) shows no strip (2B), and its `aria-label` holds the long tag and branch, also the one behind `+1` (a control asserts that a name is behind `+N`); a control run with the old `:focus-visible` rule put back failed this case. The pointer on `+N` hides the strip, which the chip beside it showed (the control): its names are in the popup of E2E-LOG-004. At 420 px the HEAD chip `▶ main` keeps `main` on one line (`mai / n`). Then the same containment and the hash alignment of E2E-LOG-115 in Default Dark Modern, Light Modern and High Contrast, narrow and wide, with a shot of each and of its hover: `log194-<theme>-<420|wide>[-hover].png`. Red first on `main`: the tag chip ended at x 532 in a 420 px row, the `+1` chip had the names in its `title`, and nothing showed on hover or focus. The suite collapses the Git panel's other views to widen the Log and expands exactly those again afterwards, by each view's *Git: Focus on … View* command, waiting for each; a view it cannot expand fails the suite (Gate B: the earlier restore left Worktrees collapsed, and E2E-BRN-064 failed after it). It also scrolls the Log to its top before it waits for its commits: a quiet reload keeps the place an earlier suite left (REQ-LOG-130), and the newest rows are not built nine rows down (Gate B).
+
+<a id="e2e-log-004"></a>
+## E2E-LOG-004 — the refs behind `+N`, in a popup
+
+**Where:** `tests/ui/log-refs-popup.test.js:92` · **Covers:** REQ-LOG-003, REQ-LOG-004, REQ-LOG-092
+
+A real window, the Log, a real pointer, commits with 2 refs, 12 refs and a very long branch name. The page's 500 ms timers are held by the test, which runs them itself. With the 150 ms timer held, the pointer on `+N` opens nothing until the timer runs, and the timer goes when the pointer leaves. The pointer on `+N` opens the popup: every ref in git's order, one on each line, none cut, the first in the colour of the row's chip, a name with `<b>` in it as text, inside the window, the cells where they were. On the last row in view it opens above its chip (a control asserts that there is no room below). With less height than its names need, it scrolls inside to the last one. It stays while the pointer is in it; a close waits after the pointer left, goes away when the pointer comes back, and closes it when it runs. Escape (the selected commit stays selected), a click outside, a scroll and a new branch on the commit close it at once. From the chip beside it, whose strip covers `+N`, the pointer still opens it. The right-click menu on a name has the entries of the chip's, and no close waits while that menu is open. A drag over a name and Ctrl+C give the name without its glyph, read back by a paste, and select no commit; a click selects the commit. Shots in Default Dark Modern and Light Modern: `refs-popup-<dark|light>-<2|12|long>.png`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Open: "pointer on +N"
+  Open --> Waiting: "pointer left both"
+  Waiting --> Open: "pointer back"
+  Waiting --> [*]: "500 ms"
+  Open --> Held: "right-click on a name"
+  Held --> Open: "menu closed"
+  Open --> [*]: "Escape, click outside, scroll, rows changed"
+```
 
 <a id="e2e-log-114"></a>
 ## E2E-LOG-114 — the graph column
@@ -723,14 +745,14 @@ On the 250 000-commit reference repository, loads the whole history through the 
 <a id="ut-arc-010"></a>
 ## UT-ARC-010 — the graph is a webview, declared as one
 
-**Where:** `tools/log-view.test.mjs:502` · **Covers:** REQ-ARC-010
+**Where:** `tools/log-view.test.mjs:614` · **Covers:** REQ-ARC-010
 
 Source checks that the log is registered as a `webview` view, through `registerWebviewViewProvider`, never as a tree view.
 
 <a id="ut-arc-030"></a>
 ## UT-ARC-030 — a strict policy, and a nonce that is new every load
 
-**Where:** `tools/log-view.test.mjs:56`, `tools/containment.test.mjs:401` · **Covers:** REQ-ARC-030
+**Where:** `tools/log-view.test.mjs:57`, `tools/containment.test.mjs:401` · **Covers:** REQ-ARC-030
 
 Checks the webview's content security policy and script embedding. Every page's frame comes from one `webviewDocument` (audit D2): doctype, charset, the policy before the stylesheet, the title, HTML-escaped (`&<>"`), the viewport only when asked, and a scan of `src/` fails if any other file writes its own `<!doctype html>`. The policy starts from `default-src 'none'`; two loads get different nonces; inline script is never allowed; the policy carries the webview origin it is given; and (in `containment.test.mjs`) a repository-controlled payload cannot close the `<script>` element it is embedded in.
 
@@ -742,7 +764,7 @@ Test blocks with this ID:
 <a id="ut-arc-031"></a>
 ## UT-ARC-031 — the message union has a producer and a consumer for every kind
 
-**Where:** `tools/log-view.test.mjs:130`, `tools/history-protocol.test.mjs:20`, `tools/history-protocol.test.mjs:44`, `tools/log-view.test.mjs:790`, `tools/tree-pages.test.mjs:84` · **Covers:** REQ-ARC-031, REQ-TST-032
+**Where:** `tools/log-view.test.mjs:131`, `tools/history-protocol.test.mjs:20`, `tools/history-protocol.test.mjs:44`, `tools/log-view.test.mjs:902`, `tools/tree-pages.test.mjs:84` · **Covers:** REQ-ARC-031, REQ-TST-032
 
 The block at the end of `log-view.test.mjs` covers the two panels that key on `type` rather than `kind`: `isTypedMessage` accepts only an object with a string `type` (null, a string, a number, an array, an empty object, a numeric `type` and a `kind`-shaped message are all refused), and the rebase and merge editors' handlers take `raw: unknown` and check it first — a page VS Code restored from an older build used to throw inside them as an unhandled rejection.
 
@@ -757,21 +779,21 @@ Test blocks with this ID:
 <a id="ut-arc-032"></a>
 ## UT-ARC-032 — the theme rule rejects a literal colour
 
-**Where:** `tools/log-view.test.mjs:522` · **Covers:** REQ-ARC-032
+**Where:** `tools/log-view.test.mjs:634` · **Covers:** REQ-ARC-032
 
 Checks the theme rule: a stylesheet scan flags hex, functional and named literal colours, passes `--vscode-*` tokens and the two literals the requirement allows, does not flag a token whose name merely contains a colour word, and finds no literal colour in the shipped stylesheet.
 
 <a id="ut-arc-033"></a>
 ## UT-ARC-033 — surviving being hidden without retaining the DOM
 
-**Where:** `tools/log-view.test.mjs:551` · **Covers:** REQ-ARC-033
+**Where:** `tools/log-view.test.mjs:663` · **Covers:** REQ-ARC-033
 
 Checks that the log view does not set `retainContextWhenHidden` and persists scroll position and selection through `getState` / `setState` instead.
 
 <a id="ut-arc-034"></a>
 ## UT-ARC-034 — Lit for the chrome, canvas for the graph, neither in the other place
 
-**Where:** `tools/log-view.test.mjs:571` · **Covers:** REQ-ARC-034
+**Where:** `tools/log-view.test.mjs:683` · **Covers:** REQ-ARC-034
 
 Source checks on the webview: Lit is used for the chrome and a canvas for the graph, each in its own half; Lit stays off the per-frame scroll path however many calls deep; rows are built with plain DOM rather than a template.
 
@@ -906,7 +928,7 @@ A commit on HEAD that modifies, adds, deletes and renames a file (`lgf/`), selec
 <a id="e2e-log-115"></a>
 ## E2E-LOG-115 — a signed commit shows a lock beside its hash in the Log
 
-**Where:** `tests/ui/log-signature-lock.test.js:28`, `tests/ui/log-row-cells.test.js:527` · **Covers:** REQ-LOG-115, REQ-LOG-020
+**Where:** `tests/ui/log-signature-lock.test.js:28`, `tests/ui/log-row-cells.test.js:522` · **Covers:** REQ-LOG-115, REQ-LOG-020
 
 On the scratch repository, an unsigned commit and then one signed with a fresh ssh key (the repository's `gpg.ssh.allowedSignersFile` names it). In the rendered Log the signed row gains `.signature.signed`, labelled *Signature verified*, once the view holds still; the unsigned row has no badge. The tint is not asserted: `log.signatureTint` is off by default.
 
@@ -1108,6 +1130,20 @@ flowchart LR
   D --> E["Setting on: N + 5 rows, filter finds 3"]
 ```
 
+<a id="ut-log-141"></a>
+## UT-LOG-141 — a stash is no tip of the Log
+
+**Where:** `tools/log-filters.test.mjs:553` · **Covers:** REQ-LOG-141
+
+`--exclude=refs/stash` is directly before `--all` whatever `log.showAgentCheckpoints` says, and the ref is not a tip that the Log or the commit index compares.
+
+<a id="it-log-141"></a>
+## IT-LOG-141 — the stash entries are not in the Log
+
+**Where:** `tests/integration/default/stash-log.test.ts:5` · **Covers:** REQ-LOG-141
+
+A stash with unversioned files adds three commits to git's own `--all` (the control) and no row to the Log. A text filter for its message finds nothing.
+
 <a id="ut-log-137"></a>
 ## UT-LOG-137 — the signature key settings, the content checks, the reads that get the keys, and the companion's bundle
 
@@ -1136,7 +1172,7 @@ flowchart LR
 <a id="ut-log-138"></a>
 ## UT-LOG-138 — a filter set that lists every commit the one before listed
 
-**Where:** `tools/log-filters.test.mjs:553` · **Covers:** REQ-LOG-138
+**Where:** `tools/log-filters.test.mjs:567` · **Covers:** REQ-LOG-138
 
 Pure check of `onlyClears(before, after)`: every condition of `after` was already in `before`. A removal: one chip's dimension removed (author, branch with its exclusions), every filter reset, the text emptied with the regex flag still on, a picker left with nothing, either of two date bounds removed, one of two excluded refs taken out, a value added to the author, ref, path or signature union, no change. Not a removal: a filter added to none, the text shortened, an author removed and a date added at once, the regex flag turned on, an earlier since, an excluded ref added, a value taken out of the author, ref or path union, a ref picked where every ref was shown. Against the onlyClears of a65dfd05 (per dimension) the first case fails (measured).
 

@@ -12,7 +12,7 @@ import { optionLikeRefusal } from '../core/sync/operands';
 import { gitReason } from '../core/git/delimited';
 import { isProtected } from '../core/commit/amend';
 import { protectedBranchPatterns, folderScope } from '../settings';
-import { resolveRepository, resolveRef, listBranchRefs } from '../git/operations';
+import { resolveRepository, resolveRef, listBranchRefs, runTaking } from '../git/operations';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { safeWindow } from '../notify/messages';
 
@@ -293,7 +293,8 @@ export class BranchesPopup {
   }
 
   private async git(repository: Repository, args: string[], what: string): Promise<boolean> {
-    const result = await this.repositories.git.run(args, { cwd: repository.root, intent: 'mutate' });
+    const run = () => this.repositories.git.run(args, { cwd: repository.root, intent: 'mutate' });
+    const result = args[0] === 'pull' || args[0] === 'rebase' ? await runTaking(this.repositories, repository, what, run) : await run();
     await this.repositories.rescan();
     if (result.exitCode === 0) return true;
     // REQ-GIT-025: git's own words; a cancelled review page says nothing.

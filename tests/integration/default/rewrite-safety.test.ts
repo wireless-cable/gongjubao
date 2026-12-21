@@ -297,6 +297,42 @@ describe('IT-RWR-062 — Stash and Continue names its stash and puts the work ba
   };
   const offered = (said: string[], title: string): void =>
     assert.ok(said.includes(`${title} needs a clean working tree.`), `Stash and Continue was not offered: ${JSON.stringify(said)}`);
+  it('puts the split back when Abort undoes a Drop that stopped on a conflict', async () => {
+    commit('a.txt', 'a1\n', 'A');
+    commit('c.txt', 'c1\n', 'C');
+    commit('x.txt', 'x1\n', 'X1');
+    const dropped = commit('x.txt', 'x2\n', 'X2');
+    const tip = commit('x.txt', 'x3\n', 'X3');
+    dirtyMixed();
+    await drive('gongjubao.dropCommits', [dropped], undefined, stashAndContinue);
+    assert.ok(existsSync(join(root(), '.git', 'rebase-merge')), 'the control: the drop stopped');
+    const repository = (await api()).repositories.all.find((each) => each.root === root()) ?? (await api()).repositories.all[0];
+    const said = await drive('gongjubao.abortOperation', [repository?.root], undefined, (_text: string, items: string[]) => items.find((item) => item.startsWith('Abort')));
+    assert.equal(git('rev-parse', 'HEAD').trim(), tip, JSON.stringify(said));
+    keptMixed(said);
+    assert.deepEqual(asideEntries(), [], 'the stash was left behind');
+  });
+
+  it('puts the split back when Continue ends a Drop that stopped on a conflict', async () => {
+    commit('a.txt', 'a1\n', 'A');
+    commit('c.txt', 'c1\n', 'C');
+    commit('x.txt', 'x1\n', 'X1');
+    const dropped = commit('x.txt', 'x2\n', 'X2');
+    commit('x.txt', 'x3\n', 'X3');
+    dirtyMixed();
+    const said = await drive('gongjubao.dropCommits', [dropped], undefined, stashAndContinue);
+    assert.ok(existsSync(join(root(), '.git', 'rebase-merge')), `the control: the drop stopped: ${JSON.stringify(said)}`);
+    assert.equal(asideEntries().length, 1, 'the control: the entry waits');
+    write('x.txt', 'x3\n');
+    git('add', '--', 'x.txt');
+    await (await api()).repositories.rescan();
+    const after = await drive('gongjubao.continueOperation', [], undefined, () => undefined);
+    assert.deepEqual(subjects().slice(0, 2), ['X3', 'X1'], JSON.stringify(after));
+    keptMixed(after);
+    assert.deepEqual(asideEntries(), [], 'the stash was left behind');
+    assert.ok(said.some((text) => /^Your changes were set aside before Drop Commits, which stopped before its end: /.test(text)), JSON.stringify(said));
+  });
+
   /** Run Interactive Rebase on `hash` with the rebase editor handing back `todo` (undefined: closed without a plan). */
   async function rebaseWith(hash: string, todo: string | undefined, warn = stashAndContinue): Promise<string[]> {
     const editor = (await api()).rebaseEditor as { edit: unknown };
@@ -364,7 +400,7 @@ describe('IT-RWR-062 — Stash and Continue names its stash and puts the work ba
     assert.ok(existsSync(join(root(), '.git', 'rebase-merge')), `the control: the plan stopped on the second pick: ${JSON.stringify(said)}`);
     assert.deepEqual(asideEntries(), ['On work: GongJuBao: set aside before Interactively Rebase from Here'], git('stash', 'list'));
     const sha = git('rev-parse', 'refs/stash').trim();
-    assert.ok(said.some((text) => text.startsWith('Your changes were set aside before Interactively Rebase from Here and could not be put back: they are in the stash ' + sha.slice(0, 12))), JSON.stringify(said));
+    assert.ok(said.some((text) => text.startsWith('Your changes were set aside before Interactively Rebase from Here, which stopped before its end: they are in the stash ' + sha.slice(0, 12))), JSON.stringify(said));
     // What the user does next: abort, then the restore the message copies (`stash apply --index`).
     git('rebase', '--abort');
     assert.equal(git('rev-parse', 'HEAD').trim(), head, 'the abort did not bring the branch back');

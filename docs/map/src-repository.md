@@ -17,7 +17,7 @@ Requirements: REQ-SYN-013
 Workspace-relative root — the form every surface addresses paths in (REQ-GIT-030).
 
 - `interface Repository`
-- `class RepositoryManager { all, atRoot, resolver, absoluteRoot, locate, initialise, rescan, scanning, refreshing, refresh, setEnabled, warn, add, dispose }` — Discovers repositories, keeps the registry in step, and tracks them as they come and go at runtime (REQ-GIT-001, REQ-GIT-002, REQ-GIT-007).
+- `class RepositoryManager { inOrder, settled, all, atRoot, resolver, absoluteRoot, locate, initialise, rescan, scanning, refreshing, refresh, setEnabled, warn, add, dispose }` — Discovers repositories, keeps the registry in step, and tracks them as they come and go at runtime (REQ-GIT-001, REQ-GIT-002, REQ-GIT-007).
 
 Settings read: `gongjubao`, `repositories.autoDiscover`, `repositories.exclude`, `repositories.maxDepth`, `repositories.maxDirectories`
 

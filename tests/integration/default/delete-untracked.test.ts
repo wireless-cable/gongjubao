@@ -1,6 +1,8 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, rowsFor, waitFor, write } from '../support/harness';
+import { chmodSync, existsSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { api, fileRows, git, quiesce, reset, root, rowsFor, skipBecause, waitFor, write } from '../support/harness';
 
 /**
  * IT-CMT-081 — Delete… on an unversioned file where the file system has no trash.
@@ -35,11 +37,14 @@ describe('IT-CMT-081 — Delete… where the file system has no trash', function
       return data;
     },
     writeFile: (uri, content) => { files.set(uri.path, content); },
-    delete: (uri) => {
+    delete: async (uri) => {
+      await during?.();
       if (!files.delete(uri.path)) throw vscode.FileSystemError.FileNotFound(uri);
     },
     rename: () => { throw vscode.FileSystemError.NoPermissions('rename'); },
   };
+  /** Awaited in the provider's delete, before the file goes. */
+  let during: (() => Promise<void>) | undefined;
   const registration = vscode.workspace.registerFileSystemProvider(SCHEME, provider);
 
   const window = vscode.window as { -readonly [K in keyof typeof vscode.window]: (typeof vscode.window)[K] };
@@ -80,6 +85,7 @@ describe('IT-CMT-081 — Delete… where the file system has no trash', function
   };
 
   afterEach(() => {
+    during = undefined;
     window.showWarningMessage = original.warning;
     window.showErrorMessage = original.error;
     window.showInformationMessage = original.information;
@@ -112,6 +118,26 @@ describe('IT-CMT-081 — Delete… where the file system has no trash', function
     assert.deepEqual(errors, []);
   });
 
+  for (const refused of [false, true]) {
+    it(`takes the row away while the file is deleted, not while a question is open${refused ? ', and brings it back when the delete is refused' : ''}`, async () => {
+      const { changes } = await api();
+      const shown = () => rowsFor(changes, 't.ttt').length;
+      const seen: number[] = [];
+      const answering = (answer: string) => () => { seen.push(shown()); return answer; };
+      const row = await setUp([answering('Move to Trash'), answering('Delete Permanently')]);
+      during = async () => {
+        seen.push(shown());
+        if (refused) throw vscode.FileSystemError.NoPermissions('t.ttt');
+        // The file that git lists is the one on disk.
+        rmSync(join(root(), 't.ttt'));
+      };
+      await vscode.commands.executeCommand('gongjubao.deleteUntracked', row);
+      assert.deepEqual(seen, [1, 1, 0], 'the first question, the second one, the delete');
+      assert.equal(shown(), refused ? 1 : 0);
+      assert.equal(errors.length, refused ? 1 : 0, JSON.stringify(errors));
+    });
+  }
+
   it('keeps the file when deleting permanently is declined, and says nothing went wrong', async () => {
     const row = await setUp(['Move to Trash', undefined]);
     await vscode.commands.executeCommand('gongjubao.deleteUntracked', row);
@@ -139,5 +165,77 @@ describe('IT-CMT-081 — Delete… where the file system has no trash', function
     await vscode.commands.executeCommand('gongjubao.deleteUntracked', row);
     assert.deepEqual(asked.map(({ text }) => text), ['Are you sure you want to delete \'t.ttt\'?'], 'a file already gone was asked about');
     assert.deepEqual(errors, []);
+  });
+
+  /**
+   * The rows read the moment the command returns, with the working tree's watcher silenced for the case: a remote
+   * window can miss its events, so the row goes because the command read git's status again.
+   */
+  describe('the rows right after the command, with no watcher event', () => {
+    let restoreWatcher: (() => void) | undefined;
+    const locked = () => join(root(), 'locked');
+
+    /** Untracked files at `paths`, their rows drawn, nothing left to refresh, then no more watcher events. */
+    const loose = async (...paths: string[]) => {
+      await reset();
+      for (const path of paths) write(path, 'mine\n');
+      const { changes, repositories } = await api();
+      await repositories.rescan();
+      await quiesce(repositories);
+      await waitFor(() => !repositories.refreshing && paths.every((path) => rowsFor(changes, path).length === 1), 'the untracked rows');
+      const manager = repositories as unknown as { onWorkingTreeChange?: unknown };
+      manager.onWorkingTreeChange = () => undefined;
+      restoreWatcher = () => { delete manager.onWorkingTreeChange; };
+      return changes;
+    };
+    const answering = (...answers: string[]) => {
+      window.showWarningMessage = (async (_text: string, ...rest: unknown[]) =>
+        rest.find((item) => answers.includes(item as string))) as typeof window.showWarningMessage;
+      window.showErrorMessage = (async (text: string) => { errors.push(text); return undefined; }) as typeof window.showErrorMessage;
+      errors = [];
+    };
+    const shown = (changes: Parameters<typeof fileRows>[0]) => fileRows(changes).map((row) => row.path).sort();
+
+    afterEach(() => {
+      restoreWatcher?.();
+      restoreWatcher = undefined;
+      if (existsSync(locked())) chmodSync(locked(), 0o755);
+      rmSync(locked(), { recursive: true, force: true });
+    });
+
+    it('one file', async () => {
+      const changes = await loose('one.txt', 'stays.txt');
+      answering('Move to Trash');
+      await vscode.commands.executeCommand('gongjubao.deleteUntracked', rowsFor(changes, 'one.txt')[0]);
+      assert.equal(existsSync(join(root(), 'one.txt')), false, 'the control: the file is gone');
+      assert.deepEqual(shown(changes), ['stays.txt']);
+    });
+
+    it('a section row: only the file that could not be deleted stays', async function () {
+      if (process.platform === 'win32' || process.getuid?.() === 0) skipBecause(this, 'no folder refuses a delete to this user');
+      const changes = await loose('one.txt', 'folder/two.txt', 'locked/three.txt');
+      chmodSync(locked(), 0o555);
+      answering('Move to Trash', 'Delete Permanently');
+      const section = changes.getChildren().find((row) => row.kind === 'section' && row.section === 'unversioned');
+      assert.ok(section, 'no Unversioned Files row');
+      await vscode.commands.executeCommand('gongjubao.deleteUntracked', section);
+      assert.equal(existsSync(join(root(), 'one.txt')) || existsSync(join(root(), 'folder/two.txt')), false, 'the control: two files are gone');
+      assert.ok(existsSync(join(locked(), 'three.txt')), 'the control: the locked folder kept its file');
+      assert.equal(errors.length, 1, JSON.stringify(errors));
+      assert.deepEqual(shown(changes), ['locked/three.txt']);
+    });
+
+    it('Rollback of a staged added file and an untracked one, with Delete local copies of added files', async () => {
+      const changes = await loose('added.txt', 'loose.txt', 'stays.txt');
+      git('add', '--', 'added.txt');
+      const { repositories } = await api();
+      await repositories.rescan();
+      await waitFor(() => !repositories.refreshing && rowsFor(changes, 'added.txt')[0]?.entry?.side === 'staged', 'the staged row');
+      answering('Delete local copies of added files (1)');
+      const rows = [rowsFor(changes, 'added.txt')[0], rowsFor(changes, 'loose.txt')[0]];
+      await vscode.commands.executeCommand('gongjubao.rollback', rows[0], rows);
+      assert.equal(existsSync(join(root(), 'added.txt')) || existsSync(join(root(), 'loose.txt')), false, 'the control: both files are gone');
+      assert.deepEqual(shown(changes), ['stays.txt']);
+    });
   });
 });

@@ -45,17 +45,15 @@ File and directory history (REQ-HIS-001…007, REQ-HIS-020, REQ-HIS-021).
 - `WIDEN_SCOPE_ACTION`
 - `affectedPathsTitle` — REQ-HIS-005: the dialog's verified title.
 - `getVersionConfirmation` — REQ-HIS-021: the confirmation before overwriting a working-tree file.
-- `showFileAtRevisionArgs(revision: string, path: string): string[]` — REQ-HIS-020: the read-only tree at a revision.
+- `showFileAtRevisionArgs(revision: string, path: string): string[]` — REQ-HIS-004: one file's content at a revision.
 - `restoreFileAtRevisionArgs(revision: string, path: string): string[]` — REQ-HIS-021's write, through git rather than `fs`.
 - `encodeRepositoryRoot(root: string): string` — A repository root, encoded to survive a URI authority (REQ-HIS-020, REQ-HIS-026).
 - `decodeRepositoryRoot(authority: string): string`
 - `nothingChangedHere(path: string, hash: string): Message` — A commit that did not touch the file the History view is following (REQ-HIS-032).
 - `repositoryForPath(absolutePath: string, roots: readonly string[]): { root: string; path: string } | null` — Which repository a path belongs to, without asking the disk (REQ-HIS-025, REQ-HIS-028).
 - `repositoryForCommand(preferred: string | null | undefined, roots: readonly string[]): string | null` — The repository a command should act on (REQ-HIS-028).
-- `browsedFolderName(label: string, revision: string): string` — The name of the workspace folder that browses a repository at a revision (REQ-HIS-029).
-- `browsedFolderAnnouncement(name: string): Message` — What to say when that folder appears (REQ-HIS-029).
 
-Requirements: REQ-HIS-001, REQ-HIS-002, REQ-HIS-003, REQ-HIS-005, REQ-HIS-006, REQ-HIS-007, REQ-HIS-020, REQ-HIS-021, REQ-HIS-025, REQ-HIS-026, REQ-HIS-028, REQ-HIS-029, REQ-HIS-032, REQ-LOG-102, REQ-PERF-008, REQ-PERF-012
+Requirements: REQ-HIS-001, REQ-HIS-002, REQ-HIS-003, REQ-HIS-004, REQ-HIS-005, REQ-HIS-006, REQ-HIS-007, REQ-HIS-020, REQ-HIS-021, REQ-HIS-025, REQ-HIS-026, REQ-HIS-028, REQ-HIS-032, REQ-LOG-102, REQ-PERF-008, REQ-PERF-012
 
 ## protocol.ts
 

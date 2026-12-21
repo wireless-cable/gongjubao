@@ -219,21 +219,21 @@ flowchart LR
 <a id="e2e-cnf-041"></a>
 ## E2E-CNF-041 — take and deny per side, the box kept until both are decided, and undo
 
-**Where:** `tests/ui/merge-view.test.js:348` · **Covers:** REQ-CNF-041
+**Where:** `tests/ui/merge-view.test.js:358` · **Covers:** REQ-CNF-041
 
 From a fresh view (see E2E-CNF-040): four deny controls (✕) for two conflicts. Clicking the first conflict's *Accept Yours* leaves its box, now showing *ONE-O* and "taken", and the count at 2; *Deny Theirs* resolves it, the merged text reads *ONE-O*, and the page's live region says *1 conflict left* at once, within 5 s of the read-out before it (code review 3: the new count was held back by the 5 s limit). The second case resolves the first conflict the same way. Select-all and typing *X* replaces everything but the open box, which survives. Ctrl+Z undoes the typing, and a second Ctrl+Z brings the first conflict back with its take still recorded. This case found that VS Code also runs the browser's own undo after CodeMirror's, which CodeMirror read back as a new edit. The cause (probed in the page): VS Code's webview frame forwards every keydown that reaches the window to the workbench, and the workbench answers Ctrl+Z with `document.execCommand('undo')` and Ctrl+A with `('selectAll')` a round trip later; the editor's keys called `preventDefault` but not `stopPropagation`, so Ctrl+Z reached the window and the late undo put back the `X` CodeMirror had just undone (1 run in 5 alone; with the text watched for 4 s after the undo, 8 of 8). The editor's keys now stop propagation as well (`src/webview/editor-keys.ts`), and the case counts the Ctrl+A and Ctrl+Z keydowns that reach the page's window: none. Red without the fix, 2 of 2 (the `X` back after the undo of the typing). In the 0.11.4 release run (on the desktop) the undo of the typing did not happen once, likely the same race; the view's reading in a failure message includes `document.hasFocus` and the focused element.
 
 <a id="e2e-cnf-042"></a>
 ## E2E-CNF-042 — the keys its tooltips name, and the Ctrl+K chord
 
-**Where:** `tests/ui/merge-view.test.js:390` · **Covers:** REQ-CNF-042
+**Where:** `tests/ui/merge-view.test.js:400` · **Covers:** REQ-CNF-042
 
 The toolbar's *Next conflict* tooltip names its key, and the left take arrow reads *Accept Yours (Alt+Left)*. From a fresh view, *Accept Yours* on the first conflict, then a click in the merged column and Ctrl+Home: Alt+Right takes the incoming side of the first open conflict, which, with local already taken, resolves it as *ONE-O* then *ONE-T*. With the caret in the merged column, Ctrl+K Ctrl+S opens VS Code's Keyboard Shortcuts: the chord reaches VS Code (the view's own Ctrl+K binding was removed, decision N3), and the page leaves a chord's second Ctrl+S to VS Code too.
 
 <a id="e2e-cnf-043"></a>
 ## E2E-CNF-043 — Accept All from the "…" menu, then Save and Stage
 
-**Where:** `tests/ui/merge-view.test.js:426` · **Covers:** REQ-CNF-043
+**Where:** `tests/ui/merge-view.test.js:436` · **Covers:** REQ-CNF-043
 
 From a fresh view, the More menu's *Accept All Theirs* resolves both conflicts and the status reads "All conflicts resolved". *Save and Stage* writes the file and stages it, and, as it was the last conflict, the merge continues by itself (REQ-CNF-050, D1 B): `git status` is empty, no `MERGE_HEAD`, HEAD is a merge commit holding the file, and the file is the incoming text, `ONE-T` … `FIVE-T`, with no marker. On a failure the test reports VS Code's notifications. In one run of three this case found the file still unmerged, cause not yet seen. Two more cases run the same fixture as a cherry-pick (`git cherry-pick other`): the first is E2E-CNF-047; after *Accept All Theirs*, *Save and Stage* stages the file and the cherry-pick continues by itself: no `CHERRY_PICK_HEAD`, a clean status, and HEAD is the picked commit `theirs` holding the incoming text.
 
@@ -258,14 +258,14 @@ A real two-conflict merge, the page's messages posted by the test. *Save* with t
 <a id="e2e-cnf-047"></a>
 ## E2E-CNF-047 — Save in sight writes the open conflicts as markers, and the view resumes from them
 
-**Where:** `tests/ui/merge-view.test.js:484` · **Covers:** REQ-CNF-047, REQ-CNF-043
+**Where:** `tests/ui/merge-view.test.js:494` · **Covers:** REQ-CNF-047, REQ-CNF-043
 
 E2E-CNF-040's fixture as a cherry-pick (`git cherry-pick other`). With both conflicts open, *Save and Stage* leaves the file with git's markers. *Accept Theirs* and *Deny Yours* resolve the first conflict; the toolbar then has *Save* as a button of its own, and a click writes `scratch`, `ONE-T`, `two`, `THREE-T`, `four`, then the second conflict as `FIVE-O` / `=======` / `FIVE-T` between markers, and leaves `UU README.md`. The tab stays open after the Save; its *Cancel* closes it and no dialog comes up (on 11e22163 the Save closed the tab, so there was no Cancel to click). *Open in Merge View* again opens the view with one box, *1 conflict left*, and the merged text starting `scratch`, `ONE-T`, `two`, `THREE-T`, `four`. Before 8 A the Save was only in the caret's menu, wrote the base text `five` for the open conflict, and reopening asked whether to start over.
 
 <a id="e2e-cnf-046"></a>
 ## E2E-CNF-046 — the merge view coloured by kind, a conflict in the merge editor's orange
 
-**Where:** `tests/ui/merge-view.test.js:278` · **Covers:** REQ-DIF-105, REQ-CNF-040, REQ-CNF-041
+**Where:** `tests/ui/merge-view.test.js:288` · **Covers:** REQ-DIF-105, REQ-CNF-040, REQ-CNF-041
 
 E2E-CNF-040's fixture, in the window's default theme (Dark 2026). Each colour is compared with a probe painted from the theme variable that should give it, and each of those variables must be set. The CONFLICT box's border is `mergeEditor.conflict.unhandledFocused.border` and its title `editorWarning.foreground`; an open conflict's line on the left side (`FIVE-O`) carries a 3 px bar in the conflict colour and a conflict band is outlined in it; ours' `three`, where the merged text took theirs' `THREE-T`, carries the modified bar; the change map's conflict marks are `mergeEditor.conflict.unhandled.minimapOverViewRuler`, and `FIVE-O`, in an open conflict, has no character marks. Denying both sides of the first conflict leaves nothing in the merged text there, so `ONE-O` is only on the left side and must carry the added bar; resolving the second conflict to theirs makes `FIVE-O` a changed line with its `O` marked. Before the change the box's border was the error colour (`rgb(241, 76, 76)` against `rgb(255, 166, 0)`). The conflict colour's variable keeps the dots of its id (`--vscode-mergeEditor-conflict.unhandledFocused.border`), so the probe goes through `CSS.escape`. With `E2E_SHOTS` set to a folder, a second case saves the view in Dark 2026, Light 2026 and Dark High Contrast (skipped otherwise).
 
@@ -524,6 +524,6 @@ In the fresh window, a TypeScript file conflicted between two branches, opened t
 <a id="e2e-cnf-054"></a>
 ## E2E-CNF-054 — the merge view's Save tidies the file as VS Code's Save does, and the view shows it
 
-**Where:** `tests/ui/merge-view.test.js:901` · **Covers:** REQ-CNF-054
+**Where:** `tests/ui/merge-view.test.js:911` · **Covers:** REQ-CNF-054
 
 . E2E-CNF-040's fixture, with `files.trimTrailingWhitespace` on in the user settings. *Accept All Theirs* resolves both conflicts; three blanks typed at the end of the merged column's first line show as `scratch `. *Save* writes the incoming side's text with no blanks, the merged column's first line reads `scratch` again, and `README.md` stays unmerged. With the page's part of the change taken out, the file was trimmed but the merged column still showed `scratch `.

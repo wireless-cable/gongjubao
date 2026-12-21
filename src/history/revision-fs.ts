@@ -6,14 +6,14 @@ import { isCommitHash } from '../core/log/menu';
 import type { GitExecutor } from '../git/executor';
 
 /**
- * A repository's tree at a revision, browsable and read-only (REQ-HIS-020).
+ * A repository's files at a revision, read-only: what Show File at Revision opens (REQ-HIS-004).
  *
  * `gongjubao-rev://<base64url of repository root>/<revision>/<path>` — a
- * `FileSystemProvider`, so the Explorer, the editor, search and Go to Definition all work
- * on it without any of them knowing it is not a directory on disk.
+ * `FileSystemProvider`, so an editor and its breadcrumbs work on it
+ * without knowing that it is not a file on disk.
  *
  * **Read-only is enforced by refusing, not by hoping.** Every mutating method throws
- * `NoPermissions`, which is what makes the acceptance's "all are read-only" structural.
+ * `NoPermissions`, which is what makes it structural.
  * A provider that simply omitted `writeFile` would still let VS Code offer Save and then
  * fail in a way that looks like a bug in the editor.
  */

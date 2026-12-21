@@ -16,25 +16,27 @@ Requirements: REQ-CMT-103, REQ-CNF-002, REQ-CNF-032, REQ-CNF-033, REQ-CNF-035, R
 
 ## changes-page.ts
 
-The Changes view as a webview (REQ-CMT-090…092), on the tree page it shares with Branches and Worktrees.
+What the two pages of the Changes view share, its tabs Changes and Stashes: the file icon theme, whose icons the page is sent once (`IconsSent`), whichever of the two names them.
 
-- `class ChangesPage { posted, setDescription, receive }` — The Changes view as a webview (REQ-CMT-090…092), on the tree page it shares with Branches and Worktrees.
+- `class ThemedPage` — What the two pages of the Changes view share, its tabs Changes and Stashes: the file icon theme, whose icons the page is sent once (`IconsSent`), whichever of the two names them.
+- `class ChangesPage { posted, showTab, tabs, resolveWebviewView, setDescription, receive, openFilter, clearFilter }` — The Changes view as a webview (REQ-CMT-090…092), on the tree page it shares with Branches and Worktrees.
+- `class StashesPage { attach, count, receive }` — The Stashes tab of the Changes view (REQ-SHV-009), on the view of `ChangesPage`, which hands it the page's messages.
 
 Settings read: `merge.incomingSide`
 
-Requirements: REQ-CMT-082, REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-102, REQ-CMT-103, REQ-CMT-105, REQ-CNF-004
+Requirements: REQ-CMT-082, REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-102, REQ-CMT-103, REQ-CMT-105, REQ-CMT-106, REQ-CMT-110, REQ-CNF-004, REQ-SHV-009, REQ-SHV-011
 
 ## changes.ts
 
 The changes tree (REQ-CMT-010…015).
 
-- `class ChangesView { toggleConflictsOnly, filtered, refresh, onlyHeader, layout, repositoryOf, namesRepositories, toggleIgnored, toggleFlatten, getChildren, getTreeItem, markOf, rootState, headerOf, uriFor, onDidChangeCheckbox, asAsked, stillUntracked, stage, unstage, stageAll, dispose }` — The changes tree (REQ-CMT-010…015).
+- `class ChangesView { pathFilterText, filtersPaths, narrowed, setPathFilter, toggleConflictsOnly, scopedTo, shownRepositories, count, filtered, refresh, onlyHeader, layout, conflictRows, repositoryOf, namesRepositories, toggleIgnored, toggleFlatten, getChildren, getTreeItem, markOf, takesIncoming, rootState, headerOf, uriFor, onDidChangeCheckbox, asAsked, stillUntracked, stage, unstage, stageAll, dispose }` — The changes tree (REQ-CMT-010…015).
 - `class ChangeDecorationProvider { update, provideFileDecoration, dispose }` — Status badges and colours on the row (REQ-CMT-011).
 - `gitDecorates(): boolean` — Whether VS Code's built-in Git decorates files, read from its settings alone: asking whether that extension is installed or active is what REQ-ARC-003 forbids (the gutter markers' rule).
 
 Settings read: `changes.layout`, `diff.viewer`, `git`
 
-Requirements: REQ-ARC-003, REQ-CMT-010, REQ-CMT-011, REQ-CMT-012, REQ-CMT-020, REQ-CMT-021, REQ-CMT-023, REQ-CMT-024, REQ-CMT-025, REQ-CMT-030, REQ-CMT-080, REQ-CMT-081, REQ-CMT-082, REQ-CMT-092, REQ-CMT-096, REQ-CMT-099, REQ-CMT-101, REQ-CMT-102, REQ-CMT-103, REQ-CNF-002, REQ-CNF-004, REQ-CNF-005, REQ-CNF-010, REQ-CNF-032, REQ-CNF-033, REQ-CNF-034, REQ-CNF-035, REQ-CNF-036, REQ-EDT-031, REQ-GIT-032, REQ-GIT-034, REQ-LOG-106, REQ-RWR-005, REQ-TW-004, REQ-TW-033
+Requirements: REQ-ARC-003, REQ-CMT-010, REQ-CMT-011, REQ-CMT-012, REQ-CMT-020, REQ-CMT-021, REQ-CMT-023, REQ-CMT-024, REQ-CMT-025, REQ-CMT-030, REQ-CMT-080, REQ-CMT-081, REQ-CMT-082, REQ-CMT-092, REQ-CMT-096, REQ-CMT-099, REQ-CMT-101, REQ-CMT-102, REQ-CMT-103, REQ-CMT-106, REQ-CMT-110, REQ-CNF-002, REQ-CNF-004, REQ-CNF-005, REQ-CNF-010, REQ-CNF-032, REQ-CNF-033, REQ-CNF-034, REQ-CNF-035, REQ-CNF-036, REQ-EDT-031, REQ-GIT-032, REQ-GIT-034, REQ-LOG-106, REQ-RWR-005, REQ-TW-004, REQ-TW-033
 
 ## file-icons.ts
 
@@ -62,6 +64,23 @@ Settings read: `gongjubao`
 
 Requirements: REQ-ARC-030, REQ-DIF-055, REQ-SET-020, REQ-SET-041, REQ-SET-042, REQ-SET-043, REQ-TW-003
 
+## incoming-marks.ts
+
+REQ-CMT-110: Always Take Incoming on the rows of the Changes view.
+
+- `class IncomingMarks { mark, unmark, markPattern, dispose }` — REQ-CMT-110: Always Take Incoming on the rows of the Changes view.
+
+Requirements: REQ-CMT-110
+
+## page-focus.ts
+
+The id of the view whose page has the keyboard focus, '' for none: the `gongjubao.focusedPage` context key.
+
+- `onDidChangeFocusedPage` — The id of the view whose page has the keyboard focus, '' for none: the `gongjubao.focusedPage` context key.
+- `onPageMessage(view: vscode.WebviewView, receive: (raw: unknown) => void): void` — A view page's messages, without the ones that say whether it has the focus (REQ-CMD-031): those go to the context key.
+
+Requirements: REQ-CMD-031
+
 ## repositories.ts
 
 The Repositories view in the Git container (REQ-TW-001, REQ-TW-004, REQ-TW-005).
@@ -70,12 +89,22 @@ The Repositories view in the Git container (REQ-TW-001, REQ-TW-004, REQ-TW-005).
 
 Requirements: REQ-CMT-102, REQ-CNF-035, REQ-EDT-058, REQ-GIT-060, REQ-GIT-061, REQ-GIT-070, REQ-TW-001, REQ-TW-004, REQ-TW-005, REQ-TW-013, REQ-TW-023, REQ-TW-033
 
+## stashes.ts
+
+A row of the Stashes tab: a repository (with several open), a stash, or a file of it.
+
+- `type StashNode` — A row of the Stashes tab: a repository (with several open), a stash, or a file of it.
+- `type StashFileNode`
+- `class StashesView { refresh, count, filtered, getChildren, readAgain, getTreeItem, age, stashCount, dispose }` — The Stashes tab of the Changes view (REQ-SHV-009), as a tree source: the stashes of each repository in scope, newest first.
+
+Requirements: REQ-SHV-009
+
 ## tree-page.ts
 
 What a tree page draws: a tree data provider's own `getChildren` and `getTreeItem`, read as they are.
 
 - `interface TreeSource` — What a tree page draws: a tree data provider's own `getChildren` and `getTreeItem`, read as they are.
 - `interface TreePageOptions`
-- `class TreePage { viewId, owns, visible, description, resolveWebviewView, receive, selection, reveal, collapseAll, rowsOf, rowOf, posted, dispose }` — A tree view drawn as a webview page (Changes, Branches and Worktrees).
+- `class TreePage { viewId, owns, visible, description, resolveWebviewView, receive, selection, reveal, collapseAll, rowsOf, rowsNamed, rowOf, setShowing, posted, dispose }` — A tree view drawn as a webview page (Changes, Branches and Worktrees).
 
 Requirements: REQ-ARC-033, REQ-BRN-085, REQ-CMT-103, REQ-TW-033

@@ -53,9 +53,9 @@ Requirements: REQ-BRN-010, REQ-BRN-011, REQ-BRN-012, REQ-BRN-013, REQ-BRN-014, R
 
 Tags, remotes, worktrees and all-roots operations (REQ-BRN-040…041, 050…051, 060…063, 070).
 
-- `class BranchManagement { createTag, manageTags, deleteTag, pushTag, deleteRemoteBranch, deleteRemoteBranches, manageRemotes, pruneRemote, worktreesOf, createWorktree, removeWorktree, nestedIn, pruneWorktrees }`
+- `class BranchManagement { createTag, manageTags, deleteTag, pushTag, deleteRemoteBranch, deleteRemoteBranches, manageRemotes, pruneRemote, worktreesOf, createWorktree, openCommit, removeWorktree, nestedIn, pruneWorktrees }`
 
-Requirements: REQ-BRN-031, REQ-BRN-033, REQ-BRN-040, REQ-BRN-041, REQ-BRN-050, REQ-BRN-051, REQ-BRN-060, REQ-BRN-061, REQ-BRN-062, REQ-BRN-063, REQ-BRN-064, REQ-BRN-065, REQ-EDT-054, REQ-LOG-121
+Requirements: REQ-BRN-031, REQ-BRN-033, REQ-BRN-040, REQ-BRN-041, REQ-BRN-050, REQ-BRN-051, REQ-BRN-060, REQ-BRN-061, REQ-BRN-062, REQ-BRN-063, REQ-BRN-064, REQ-BRN-065, REQ-EDT-054, REQ-HIS-020, REQ-LOG-121
 
 ## popup.ts
 
@@ -74,6 +74,17 @@ What deleting a branch costs, read before the question.
 - `class BranchRemover { delete, deleteMany, cleanUp, recover }` — Deleting a branch, undoing that, and finding what was lost (REQ-BRN-030…032).
 
 Requirements: REQ-BRN-030, REQ-BRN-031, REQ-BRN-032, REQ-BRN-033, REQ-BRN-052
+
+## submodules.ts
+
+A submodule that stayed empty, and why.
+
+- `interface EmptySubmodule` — A submodule that stayed empty, and why.
+- `submodulesToFill(git: GitExecutor, at: string, store: string): Promise<{ path: string; commit: string; name: string; url: string; shared: boolean }[]>` — The submodules of the checkout at `at` that the repository with the git directory `store` has initialised.
+- `fillSubmodules(git: GitExecutor, at: string, stores: readonly string[], signal: AbortSignal, say: (path: string) => void): Promise<EmptySubmodule[]>` — Fills the submodules of the new linked worktree at `at` of the repository whose git directories are `stores`; see `fillIn`.
+- `inTheWay(at: string, path: string): Promise<Message | null>` — Why the submodule at `path` must not be filled: a symbolic link on the way, or something in its folder; null when it can be.
+- `isClonedFrom` — Whether a clone's `origin` is the configured `url`: git joins one that starts with `./` or `../` to the checkout at `at`.
+- `isInterrupted(git: GitExecutor, at: string): Promise<boolean>` — Whether everything that changed in the checkout at `at` is what an interrupted checkout leaves: an empty index, with each file deleted in it or written already, or only submodules of which that is true.
 
 ## switch-page.ts
 

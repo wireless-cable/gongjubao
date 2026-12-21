@@ -11,7 +11,7 @@ import {
   type Worktree, type NestedRepository,
 } from '../core/branches/manage';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { resolveGitdirPointer } from '../core/repository/gitdir';
 import { branchListArgs, parseBranchRefs } from '../core/branches/popup';
 import { localise } from '../l10n';
@@ -19,9 +19,12 @@ import { message } from '../core/l10n/message';
 import { gitReason } from '../core/git/delimited';
 import type { WorktreePage } from './worktree-page';
 import { gitVersionAt } from './worktree-create';
+import { fillSubmodules, isInterrupted, submodulesToFill } from './submodules';
+import { gitlinks } from '../core/branches/submodules';
+import { defaultPath, nestedAddArgs, shown } from '../core/branches/worktree-create';
 import type { Repository, RepositoryManager } from '../repository/manager';
-import { resolveRepository } from '../git/operations';
-import { safeWindow } from '../notify/messages';
+import { abortOn, resolveRepository } from '../git/operations';
+import { gitProgress, safeWindow, viewProgress } from '../notify/messages';
 import { isFullOid } from '../core/git/object-id';
 import { keptRef } from '../core/repository/kept-refs';
 import { refusedTransport } from '../core/git/new-repository';
@@ -424,10 +427,113 @@ export class BranchManagement {
     return this.worktreePage.open(target, branch);
   }
 
+  /**
+   * REQ-HIS-020: a detached worktree at `commit`, opened in a new window. It stands beside the main checkout, also when
+   * `repository` is a linked worktree, as `<name>-<first 8 of the commit>`, with `-2`, `-3`, … while a name is taken.
+   *
+   * A worktree under one of these names is opened again only while its HEAD is the commit. One that stands on another
+   * commit holds work that its user did there: it is left alone and the next name is made. So is one that git still
+   * checks out, or never finished: its HEAD is the commit before its files are there.
+   */
+  async openCommit(repository: Repository, commit: string): Promise<void> {
+    const hash = (await this.repositories.git.textOrNull(
+      ['rev-parse', '--verify', '--quiet', '--end-of-options', `${commit}^{commit}`], { cwd: repository.root }))?.trim();
+    if (!hash) {
+      void safeWindow.showErrorMessage(vscode.l10n.t('Cannot check out {0}: it is not a branch, tag or commit.', commit));
+      return;
+    }
+    // Only a linked worktree takes the place from its common directory. In a main checkout that directory can be
+    // anywhere (a submodule's, a separate one), and one that git reads otherwise than discovery did names no place.
+    const store = await this.commonDirOf(repository.root);
+    const main = repository.gitDir !== repository.commonDir && basename(repository.commonDir) === '.git'
+      && store === await real(repository.commonDir) ? dirname(repository.commonDir) : repository.root;
+    const first = defaultPath(main, hash.slice(0, 8));
+    const parent = await real(dirname(first));
+    const taken = new Set<string>();
+    for (const { path, lockReason } of await this.worktreesOf(repository)) {
+      const name = basename(path);
+      if (!name.startsWith(basename(first)) || await real(dirname(path)) !== parent) continue;
+      if (/^(-\d+)?$/.test(name.slice(basename(first).length)) && lockReason !== 'initializing'
+        && store !== null && await this.standsAt(store, path, hash)) return this.openFolder(path);
+      taken.add(name);
+    }
+    let path = first;
+    // Whatever is there takes the name, also an empty folder, which git itself would put the worktree in.
+    for (let next = 2; taken.has(basename(path)) || await lstat(path).then(() => true, () => false); next += 1) path = `${first}-${next}`;
+    const made = this.mutate(repository, nestedAddArgs(path, hash, 'detached'), vscode.l10n.t('create the worktree at {0}', path));
+    if (!(await viewProgress(['gongjubao.graph'], made))) return;
+    if (await this.fillSubmodules(repository, path)) await this.openFolder(path);
+  }
+
+  /** The submodules of the new worktree at `path`, as `repository` has them; one that stays empty is named and stops
+   * nothing. False after Cancel: the worktree, which this run made and no window has shown, is removed again. */
+  private async fillSubmodules(repository: Repository, path: string): Promise<boolean> {
+    const { git } = this.repositories;
+    if ((await submodulesToFill(git, path, repository.commonDir)).length === 0) return true;
+    let cancelled = false;
+    // As git holds a worktree that it still checks out: no second run opens the folder half filled.
+    const held = (await git.run(['worktree', 'lock', '--reason', 'initializing', '--end-of-options', path], { cwd: repository.root, intent: 'mutate' })).exitCode === 0;
+    const filling = gitProgress({ title: vscode.l10n.t('Filling the submodules of {0}', basename(path)), cancellable: true },
+      async (progress, token) => {
+        const signal = abortOn(token);
+        const left = await fillSubmodules(git, path, [repository.gitDir, repository.commonDir], signal, (at) => progress.say(at));
+        cancelled = signal.aborted;
+        return left;
+      });
+    const empty = await Promise.resolve(filling).finally(() => held ? this.unlock(repository, path) : undefined);
+    if (cancelled) {
+      // Forced, because git refuses a worktree with submodules otherwise; there is no work in it yet.
+      if (await this.mutate(repository, removeWorktreeArgs(path, true), vscode.l10n.t('delete the worktree'))) {
+        void safeWindow.showInformationMessage(vscode.l10n.t('Cancelled. The new worktree {0} was removed again.', path));
+      }
+      return false;
+    }
+    if (empty.length === 0) return true;
+    void safeWindow.showWarningMessage(vscode.l10n.t('These submodules of {0} are empty: {1}.', path,
+      empty.map((each) => `${each.path} (${typeof each.reason === 'string' ? each.reason : localise(each.reason)})`).join(', ')));
+    return true;
+  }
+
+  /** The git directory that the checkout at `path` shares with its linked worktrees, as git reads it; null when git refuses. */
+  private async commonDirOf(path: string): Promise<string | null> {
+    const said = await this.repositories.git.textOrNull(['rev-parse', '--git-common-dir'], { cwd: path });
+    return said === null ? null : real(resolve(path, said.replace(/\r?\n$/, '')));
+  }
+
+  /** Whether `path` is the top of a worktree of the repository at `store` with its HEAD at `hash`, asked in the folder itself. */
+  private async standsAt(store: string, path: string, hash: string): Promise<boolean> {
+    if (!(await lstat(join(path, '.git')).then(() => true, () => false))) return false;
+    const head = await this.repositories.git.textOrNull(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: path });
+    return head?.trim() === hash && await this.commonDirOf(path) === store;
+  }
+
+  /** Ends the hold of a fill; says it, with the command, when the worktree stays locked. */
+  private async unlock(repository: Repository, path: string): Promise<void> {
+    const args = ['worktree', 'unlock', '--end-of-options', path];
+    if ((await this.repositories.git.run(args, { cwd: repository.root, intent: 'mutate' })).exitCode === 0) return;
+    // Somebody else can have unlocked it: git refuses that too.
+    const place = await real(path);
+    let locked = false;
+    for (const each of await this.worktreesOf(repository)) if (each.locked && await real(each.path) === place) locked = true;
+    if (!locked) return;
+    void safeWindow.showWarningMessage(vscode.l10n.t('The worktree {0} is still locked. To unlock it, run `{1}`.', path,
+      shown({ cwd: repository.root, args, note: message('') }, '')));
+  }
+
+  private async openFolder(path: string): Promise<void> {
+    await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(path), { forceNewWindow: true });
+  }
+
   /** REQ-BRN-062: the one this window has open is refused, not attempted. */
-  async removeWorktree(worktree: Worktree, repository?: Repository): Promise<void> {
+  async removeWorktree(row: Worktree, repository?: Repository): Promise<void> {
     const target = await this.target(repository);
     if (!target) return;
+    // The row can be old: whether it is locked, and why, is what git says now.
+    const place = await real(row.path);
+    let now: Worktree | undefined;
+    for (const each of await this.worktreesOf(target)) if (await real(each.path) === place) now = each;
+    const { lockReason: _, ...rest } = row;
+    const worktree: Worktree = now ? { ...rest, locked: now.locked, ...(now.lockReason !== undefined ? { lockReason: now.lockReason } : {}) } : row;
 
     const problem = worktreeRemovalProblem(worktree, target.root);
     if (problem !== null) {
@@ -446,14 +552,21 @@ export class BranchManagement {
     // ignored ones are deleted with it), so a delete it would refuse is not offered.
     // A checkout Create stopped before (a failure or Cancel after `--no-checkout`) has an
     // empty index, so status calls every file a staged deletion; nothing in it is lost, so it is removed forced.
-    const records = status.split('\0').filter((record) => record !== '' && !record.startsWith('!! '));
+    // One held as `initializing` was not finished: the checkout of a submodule can have stopped half way, which loses
+    // nothing. Any other change in a submodule stops the delete: the user can have worked in the folder since.
+    const held = worktree.locked && worktree.lockReason === 'initializing';
+    const halfFilled = new Set<string>();
+    for (const each of held ? nested : []) {
+      if (each.kind === 'submodule' && each.changes > 0 && await isInterrupted(this.repositories.git, join(worktree.path, each.path))) halfFilled.add(` M ${each.path.replace(/\/$/, '')}`);
+    }
+    const records = status.split('\0').filter((record) => record !== '' && !record.startsWith('!! ') && !halfFilled.has(record));
     const unfinished = records.length > 0 && records.every((record) => record.startsWith('D  '))
       && (await this.repositories.git.text(['ls-files', '-s'], { cwd: worktree.path })).trim() === '';
     if (records.length > 0 && !unfinished) {
       void safeWindow.showWarningMessage(vscode.l10n.t('The worktree at {0} has uncommitted changes or untracked files, so git will not delete it. Commit, stash or remove them first.', worktree.path), named(nested));
       return;
     }
-    const stops = nestedRefusal(nested);
+    const stops = nestedRefusal(nested).filter((each) => !(halfFilled.has(` M ${each.path.replace(/\/$/, '')}`) && !each.unreadable && each.unpushed === 0 && !each.stashes));
     // Its record keeps the submodules' repositories, a submodule's own ones too, and goes with the worktree;
     // those with a checkout here were read through it.
     const record = (await this.repositories.git.textOrNull(['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: worktree.path }))?.trim();
@@ -466,8 +579,11 @@ export class BranchManagement {
     }
     const unreachable = await this.unreachableHead(target.root, worktree);
     const kept = unreachable ? keptWorktreeRef('removed', unreachable, Date.now()) : undefined;
-    const losses = [...(unfinished ? [vscode.l10n.t('Its checkout never finished: no file is in it.')] : []),
-      ...worktreeLosses(status, unreachable, kept, nested).map((line) => typeof line === 'string' ? line : localise(line))];
+    const losses = [...(held ? [vscode.l10n.t('It is not finished: another window still fills it, or stopped before the end.')] : []),
+      // A file that the stopped checkout wrote and one edited since look the same: both are only "not in the index".
+      ...(halfFilled.size > 0 ? [vscode.l10n.t('The checkout of a submodule in it did not end. Edits in that submodule are deleted too.')] : []),
+      ...(unfinished ? [vscode.l10n.t('Its checkout never finished: no file is in it.')] : []),
+      ...worktreeLosses(status + (await this.ignoredInSubmodules(worktree.path)).map((path) => `!! ${path}\0`).join(''), unreachable, kept, nested).map((line) => typeof line === 'string' ? line : localise(line))];
     const confirmed = await safeWindow.showWarningMessage(
       vscode.l10n.t('Delete the worktree at {0}?', worktree.path),
       { modal: true, ...(losses.length > 0 ? { detail: losses.join('\n') } : {}) },
@@ -497,6 +613,7 @@ export class BranchManagement {
     if (unreachable && kept && !(await this.keep(target, kept, unreachable))) return;
     // A submodule: git removes the worktree only forced, and `nestedRefusal` let it through only when no
     // repository inside has changes or commits on no remote.
+    if (held) await this.unlock(target, worktree.path);
     const forced = unfinished || nested.some((repository) => repository.kind === 'submodule');
     const removed = await this.mutate(target, removeWorktreeArgs(worktree.path, forced), vscode.l10n.t('delete the worktree'));
     if (removed && unreachable && kept) {
@@ -553,7 +670,8 @@ export class BranchManagement {
       const dotGit = join(at, '.git');
       const pointer = (await lstat(dotGit)).isFile() ? resolveGitdirPointer(at, await readFile(dotGit, 'utf8')) : null;
       const kind = nestedKind(pointer, gitlinks.includes(path));
-      const status = await this.repositories.git.textOrNull(['status', '--porcelain'], { cwd: at });
+      // Said here, so that no configuration hides a change: a forced delete takes it.
+      const status = await this.repositories.git.textOrNull(['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'], { cwd: at });
       const changes = (status ?? '').split('\n').filter((line) => line !== '').length;
       if (kind === 'worktree') {
         const common = (await quiet(['rev-parse', '--path-format=absolute', '--git-common-dir'], at)).trim();
@@ -567,6 +685,20 @@ export class BranchManagement {
       const [unpushed, stashes] = read ?? [0, 0];
       return { path, kind, changes, unpushed, stashes, ...(pointer ? { gitdir: pointer } : {}), ...(read === null || status === null ? { unreadable: true } : {}) };
     }));
+  }
+
+  /** The ignored files in the submodules of the checkout at `at`, nested ones too, by their path under it: the status of `at` does not list them. */
+  private async ignoredInSubmodules(at: string): Promise<string[]> {
+    const { git } = this.repositories;
+    const links = gitlinks(await git.textOrNull(['ls-files', '-t', '--stage', '-z'], { cwd: at }) ?? '');
+    const found = await Promise.all(links.map(async ({ path }) => {
+      const folder = join(at, path);
+      if (!(await lstat(join(folder, '.git')).then(() => true, () => false))) return [];
+      const status = await git.textOrNull(['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all'], { cwd: folder }) ?? '';
+      const ignored = status.split('\0').filter((record) => record.startsWith('!! ')).map((record) => record.slice(3));
+      return [...ignored, ...await this.ignoredInSubmodules(folder)].map((each) => `${path}/${each}`);
+    }));
+    return found.flat();
   }
 
   /** A ref that keeps `sha` reachable; false, said, when it could not be written. */

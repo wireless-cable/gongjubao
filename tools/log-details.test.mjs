@@ -586,8 +586,10 @@ describe('UT-LOG-106 — selection scopes the surfaces, and clearing restores th
     // have produced; hiding rows in a combined tree would leave their parents behind.
     const changes = readFileSync(join(ROOT, 'src', 'views', 'changes.ts'), 'utf8');
     const refresh = changes.slice(changes.indexOf('refresh(): void'), changes.indexOf('buildTree('));
-    expect(refresh).toContain('this.scope?.root');
-    expect(refresh).toContain('.filter(');
+    expect(refresh).toContain('this.shownRepositories');
+    const shown = changes.slice(changes.indexOf('get shownRepositories()'), changes.indexOf('get count()'));
+    expect(shown).toContain('this.scope?.root');
+    expect(shown).toContain('.filter(');
   });
 });
 

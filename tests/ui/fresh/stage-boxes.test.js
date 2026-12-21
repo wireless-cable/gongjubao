@@ -7,7 +7,7 @@
  * that Show Diff opens HEAD ↔ working tree with one box per block where ← was, that a box changes
  * nothing until the window loses focus and then stages exactly what it says, that a line's box
  * appears under the pointer and turns the block into line boxes, that a reopened diff shows what is
- * staged, and that Space and Ctrl+Space reach the boxes from the keyboard. The example: a
+ * staged, and that Ctrl+Space and Space reach the boxes from the keyboard. The example: a
  * five-line block, line 8 staged alone. A staged row's click opens the same view, checked. Every box
  * of a block in one column, the block's one row above it.
  */
@@ -173,6 +173,8 @@ async function clickLine(column, text) {
   }, TIMEOUT, `the line ${text} in column ${column}`);
 }
 
+const ctrlSpace = () => driver().actions().keyDown(Key.CONTROL).sendKeys(Key.SPACE).keyUp(Key.CONTROL).perform();
+
 async function open() {
   await openInEditor(FILE, TIMEOUT);
   await runCommandByKeyboard('GongJuBao: Show Diff');
@@ -312,15 +314,15 @@ describe('E2E-DIF-103 — staging by checkbox', function () {
     assert.ok(seen.every((b) => b.label && b.tab === 0), `every box named and reachable by Tab: ${JSON.stringify(seen)}`);
   });
 
-  it('Space in the HEAD column toggles the caret line\'s box, Ctrl+Space its block', async () => {
+  it('Ctrl+Space in the HEAD column toggles the caret line\'s box, Space its block', async () => {
     // The keys act in the left column only. The caret on "old 7", HEAD's line 7.
     await evaluate(`document.querySelectorAll('#side-by-side .cm-content')[0].focus();`);
     await driver().actions().keyDown(Key.CONTROL).sendKeys(Key.HOME).keyUp(Key.CONTROL).perform();
     for (let i = 0; i < 6; i++) await driver().actions().sendKeys(Key.DOWN).perform();
+    await ctrlSpace();
+    await driver().wait(async () => (await boxes()).find((b) => b.label === 'Stage line 7')?.checked === true, TIMEOUT, 'Ctrl+Space to check line 7');
     await driver().actions().sendKeys(Key.SPACE).perform();
-    await driver().wait(async () => (await boxes()).find((b) => b.label === 'Stage line 7')?.checked === true, TIMEOUT, 'Space to check line 7');
-    await driver().actions().keyDown(Key.CONTROL).sendKeys(Key.SPACE).keyUp(Key.CONTROL).perform();
-    await driver().wait(async () => (await boxes()).every((b) => b.checked), TIMEOUT, 'Ctrl+Space to check the whole block');
+    await driver().wait(async () => (await boxes()).every((b) => b.checked), TIMEOUT, 'Space to check the whole block');
     await leave();
     await driver().wait(() => index() === WORK, TIMEOUT, `the block to be staged from the keyboard: ${JSON.stringify(index())}`);
     await switchToWebviewWith('#side-by-side .side-by-side-box');
@@ -373,9 +375,11 @@ describe('E2E-DIF-103 — staging by checkbox', function () {
       new MutationObserver(() => window.__said.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });`);
     const said = async () => (await evaluate('return window.__said;')).filter((text) => /stage/i.test(text));
     await clickLine(0, 'old 6');
-    await driver().actions().sendKeys(Key.HOME, Key.SPACE).perform();
+    await driver().actions().sendKeys(Key.HOME).perform();
+    await ctrlSpace();
     await driver().wait(async () => (await said()).length > 0, TIMEOUT, 'the first change to be announced');
-    await driver().actions().sendKeys(Key.DOWN, Key.SPACE).perform();
+    await driver().actions().sendKeys(Key.DOWN).perform();
+    await ctrlSpace();
     await driver().wait(async () => (await boxes()).filter((b) => b.pending).length >= 2, TIMEOUT, `the second toggle: ${JSON.stringify(await boxes())}`);
     const staged = index();
     await leave();

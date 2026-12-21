@@ -43,7 +43,7 @@ export class CodeMirrorColours {
    * `ask` posts the page's own request message: the two pages name it differently
    * (`kind` on the side-by-side page, `type` on the merge page), and the host checks every field.
    */
-  constructor(root: HTMLElement, private readonly generation: number, panes: number,
+  constructor(root: HTMLElement, private generation: number, panes: number,
     private readonly ask: (pane: number, from: number, to: number, generation: number) => void) {
     this.colours = new TokenColours(root, generation, panes);
     this.painted = Array.from({ length: panes }, () => new Map());
@@ -65,6 +65,13 @@ export class CodeMirrorColours {
     this.views[pane] = view;
     view.scrollDOM.addEventListener('scroll', () => this.request(pane));
     this.request(pane, 0);
+  }
+
+  /** Other texts in the same views: what is painted goes, and each pane asks for the new comparison. */
+  restart(generation: number): void {
+    this.generation = generation;
+    this.colours.generation = generation;
+    this.painted.forEach((map, pane) => { map.clear(); this.request(pane, 0); });
   }
 
   /** Every pane asks again: the theme changed. */

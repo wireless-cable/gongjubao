@@ -21,7 +21,6 @@ tests/workspaces/nested/
 tests/workspaces/perf/
 tests/workspaces/perf.scale
 tests/workspaces/*-remote.git/
-tests/workspaces/browsed.code-workspace
 
 # Claude Code project settings are tracked since Q7 (2026-10-11): the hooks and the deny-read
 # list are the project's agent setup. Personal choices (plugins) live in settings.local.json.

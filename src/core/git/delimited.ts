@@ -158,3 +158,9 @@ export function progressLines(report: (line: string) => void): (chunk: string) =
     for (const part of parts) if (part.trim()) report(part.trim());
   };
 }
+
+/** A path for a message or the log: control characters and bidi controls escaped, so a name stays on its line. */
+export function printable(path: string): string {
+  return path.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, (char) =>
+    ({ '\n': '\\n', '\r': '\\r', '\t': '\\t' })[char] ?? `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}

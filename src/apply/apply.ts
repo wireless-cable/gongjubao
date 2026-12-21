@@ -21,8 +21,9 @@ import type { GitConsole } from '../console/git-console';
 import { isProtected } from '../core/commit/amend';
 import { lastLine, progressLines, gitReason } from '../core/git/delimited';
 import { parseVersion } from '../core/git/pathspec';
-import { treeIsDirty, submodulePointerStaged } from '../core/rewrite/guard';
-import { abortOn, publishedCheck, resolveRepository, lockFiles, offerToRemoveLeftLocks, stashAll, putBackAside, readRebaseDirt, type SetAside } from '../git/operations';
+import { cannotDuring, treeIsDirty, submodulePointerStaged } from '../core/rewrite/guard';
+import { abortOn, publishedCheck, resolveRepository, lockFiles, offerToRemoveLeftLocks, stashAll, putBackAside, openOperation, readRebaseDirt, runTaking, type SetAside } from '../git/operations';
+import { everyChangeMarked } from '../git/incoming';
 import { read, protectedBranchPatterns, folderScope } from '../settings';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { gitProgress, safeWindow } from '../notify/messages';
@@ -102,9 +103,11 @@ export class ApplyOperations {
     repository: Repository, args: string[], what: string, failed: string, steps?: number, env?: Record<string, string>,
     /** Review mode: the ticket of the plan the rebase editor's caller had reviewed. */
     review?: ReviewOption,
+    /** REQ-SYN-043: marked files in the way are set aside, without a question, and take the incoming version. */
+    taking = false,
   ): Promise<'done' | 'stopped' | 'cancelled'> {
     const locksBefore = await lockFiles(repository.gitDir);
-    const result = await gitProgress(
+    const start = () => gitProgress(
       { title: what, cancellable: true },
       async (progress, token) => {
         let landed = 0;
@@ -134,6 +137,7 @@ export class ApplyOperations {
         });
       },
     );
+    const result = taking ? await runTaking(this.repositories, repository, failed, start) : await start();
     await this.repositories.rescan();
     if (result.exitCode === 0) return 'done';
     if (result.cancelled) {
@@ -220,7 +224,7 @@ export class ApplyOperations {
 
     const args = mergeArgs({ branch: name, options, ...(message !== undefined ? { message } : {}) });
     for (const [index, target] of pending.entries()) {
-      if (await this.run(target, args, several ? `Merging ${name} in ${target.identity.label}` : `Merging ${name}`, vscode.l10n.t('merge {0}', name)) === 'done') continue;
+      if (await this.run(target, args, several ? `Merging ${name} in ${target.identity.label}` : `Merging ${name}`, vscode.l10n.t('merge {0}', name), undefined, undefined, undefined, true) === 'done') continue;
       this.notStarted(target, pending.slice(index + 1));
       return;
     }
@@ -235,10 +239,22 @@ export class ApplyOperations {
     return result.exitCode === 0 ? out : null;
   }
 
+  /**
+   * True, and said, while an operation is open: the changes can be its resolution, and the stash would take them out of
+   * it. Asked again before the stash, as the dialogs can stay open for long. A bisect has no resolution.
+   */
+  private async rebaseRefused(target: Repository): Promise<boolean> {
+    const open = await openOperation(this.repositories, target.root);
+    if (open === null || open === 'bisect') return false;
+    void safeWindow.showWarningMessage(localise(cannotDuring('Rebase', open)));
+    return true;
+  }
+
   async rebase(upstream?: string, repository?: Repository | readonly Repository[]): Promise<void> {
     const targets = await this.targets(repository);
     const first = targets[0];
     if (!first) return;
+    for (const target of targets) if (await this.rebaseRefused(target)) return;
     const several = targets.length > 1;
 
     const onto = upstream ?? (await vscode.window.showInputBox({
@@ -308,7 +324,9 @@ export class ApplyOperations {
       if (dirt.dirty) dirty.add(target.root);
     }
     const stashAndContinue = vscode.l10n.t('Stash and Continue');
-    if (dirty.size > 0 && (await safeWindow.showWarningMessage(localise(treeIsDirty('Rebase')), { modal: true }, stashAndContinue)) !== stashAndContinue) return;
+    // REQ-SYN-043: where every change is to a marked file, there is nothing to ask.
+    const asks = await Promise.all(targets.filter((target) => dirty.has(target.root)).map(async (target) => !(await everyChangeMarked(this.repositories.git, target))));
+    if (asks.includes(true) && (await safeWindow.showWarningMessage(localise(treeIsDirty('Rebase')), { modal: true }, stashAndContinue)) !== stashAndContinue) return;
     const interactive = options.includes('interactive') && this.planRebase !== undefined;
 
     const args = rebaseArgs({
@@ -321,8 +339,12 @@ export class ApplyOperations {
       let aside: SetAside | undefined;
       try {
         if (dirty.has(target.root)) {
+          if (await this.rebaseRefused(target)) {
+            this.notStarted(target, targets.slice(index + 1));
+            return;
+          }
           const { pushed, ref } = await stashAll(this.repositories.git, target, 'GongJuBao: set aside before Rebase');
-          if (ref) aside = { root: target.root, sha: ref, operation: 'Rebase' };
+          if (ref) aside = { root: target.root, sha: ref, operation: 'Rebase', incoming: true };
           if (pushed.exitCode !== 0 || !ref) {
             // As Stash and Continue says it for a rewrite: no entry, a still dirty tree.
             if (pushed.exitCode === 0) void safeWindow.showWarningMessage(vscode.l10n.t('Stash and Continue set nothing aside: git made no stash entry, as for changes inside a submodule. {0} was not started.', 'Rebase'));

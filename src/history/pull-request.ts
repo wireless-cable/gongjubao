@@ -3,13 +3,14 @@ import {
   pullRequestUrl, pullRequestNumber, parseCommit, offlineNumber, defaultBranchRef, messageArgs, ancestryArgs,
   mergeThatBrought, tokenOrigin, tokenKey, apiRequest, parseApiAnswer, type FoundPullRequest, type PullRequestLocation,
 } from '../core/history/pull-request';
-import { commitUrl, linkRefusal, remoteCommitHash, remoteLocation, unknownHostMessage } from '../core/history/remote-url';
+import { commitUrl, remoteCommitHash, remoteLocation, unknownHostMessage } from '../core/history/remote-url';
 import { branchUrl, newPullRequestUrl, parseUpstream, remoteBranchOf, upstreamArgs } from '../core/history/branch-link';
 import { resolveRef } from '../git/operations';
 import { read, folderScope } from '../settings';
 import { localise } from '../l10n';
 import type { RepositoryManager } from '../repository/manager';
 import { safeWindow } from '../notify/messages';
+import { openUrl } from './remote';
 
 /** How long the host's API may take before the command gives up on it. */
 const API_TIMEOUT_MS = 10_000;
@@ -65,23 +66,23 @@ export class PullRequests {
     const location = remote.location;
 
     const offline = await this.fromGit(root, remote, sha);
-    if (offline !== null) return this.openUrl(pullRequestUrl(location, offline));
+    if (offline !== null) return openUrl(pullRequestUrl(location, offline));
 
     const found = await this.fromHost(location, sha);
     if (found === 'failed') return;
-    if (found.length === 1) return this.openUrl(pullRequestUrl(location, found[0]!.number));
+    if (found.length === 1) return openUrl(pullRequestUrl(location, found[0]!.number));
     if (found.length > 1) {
       const picked = await vscode.window.showQuickPick(
         found.map((each) => ({ label: `#${each.number}`, description: each.title, number: each.number })),
         { title: vscode.l10n.t('Pull Requests Containing {0}', sha.slice(0, 8)) },
       );
-      if (picked) await this.openUrl(pullRequestUrl(location, picked.number));
+      if (picked) await openUrl(pullRequestUrl(location, picked.number));
       return;
     }
     const openCommit = vscode.l10n.t('Open Commit on Remote');
     const answer = await safeWindow.showInformationMessage(
       vscode.l10n.t('No pull request was found for {0}.', sha.slice(0, 8)), openCommit);
-    if (answer === openCommit) await this.openUrl(commitUrl(location, sha));
+    if (answer === openCommit) await openUrl(commitUrl(location, sha));
   }
 
   /**
@@ -109,7 +110,7 @@ export class PullRequests {
   /** The branch's page on its remote. */
   async openBranch(root: string, name: string, kind: string): Promise<void> {
     const target = await this.branchTarget(root, name, kind);
-    if (target) await this.openUrl(branchUrl(target.remote.location, target.branch));
+    if (target) await openUrl(branchUrl(target.remote.location, target.branch));
   }
 
   /**
@@ -125,15 +126,15 @@ export class PullRequests {
     const tip = await resolveRef(this.repositories.git, root, `refs/remotes/${remote.name}/${branch}^{commit}`);
     if (tip !== '') {
       const offline = await this.fromGit(root, remote, tip);
-      if (offline !== null) return this.openUrl(pullRequestUrl(remote.location, offline));
+      if (offline !== null) return openUrl(pullRequestUrl(remote.location, offline));
       const found = await this.fromHost(remote.location, tip);
       if (found === 'failed') return;
       const first = found[0];
-      if (first) return this.openUrl(pullRequestUrl(remote.location, first.number));
+      if (first) return openUrl(pullRequestUrl(remote.location, first.number));
     }
     const head = (await this.repositories.git.textOrNull(['symbolic-ref', '-q', '--short', defaultBranchRef(remote.name)], { cwd: root }))?.trim() ?? '';
     const base = head.startsWith(`${remote.name}/`) ? head.slice(remote.name.length + 1) : null;
-    await this.openUrl(newPullRequestUrl(remote.location, branch, base));
+    await openUrl(newPullRequestUrl(remote.location, branch, base));
   }
 
   /** The number from git, in `offlineNumber`'s order. */
@@ -175,16 +176,6 @@ export class PullRequests {
       void safeWindow.showWarningMessage(vscode.l10n.t('{0} did not answer the request for pull requests.', origin));
       return 'failed';
     }
-  }
-
-  private async openUrl(url: string): Promise<void> {
-    // A configured server could name another scheme; only a web page is opened.
-    const refusal = linkRefusal(url);
-    if (refusal) {
-      void safeWindow.showWarningMessage(localise(refusal));
-      return;
-    }
-    await vscode.env.openExternal(vscode.Uri.parse(url));
   }
 
   /** The https origin whose token the commands set and clear, or `undefined` with the reason shown. */

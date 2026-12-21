@@ -523,3 +523,63 @@ describe('IT-SHV-027 — Copy Diff and Save Patch… on a commit, for this file 
     assert.equal(await save(log('Save Patch…')), whole());
   });
 });
+
+/** @covers REQ-SHV-006 */
+describe('IT-SHV-026 — an apply or a pop that git stops says why, and that the stash was kept', function () {
+  this.timeout(30_000);
+  let start = '';
+  let commit = '';
+
+  /** A stash that changes f.txt and holds the untracked n.txt. */
+  beforeEach(async () => {
+    await reset();
+    start = git('rev-parse', 'HEAD').trim();
+    committed('f.txt', 'base\n');
+    write('f.txt', 'stashed\n');
+    write('n.txt', 'stashed n\n');
+    git('stash', 'push', '-q', '--include-untracked', '-m', 'work');
+    commit = git('rev-parse', 'refs/stash').trim();
+  });
+  afterEach(async () => {
+    git('stash', 'clear');
+    git('reset', '-q', '--hard', start);
+    await reset();
+  });
+
+  async function unstash(id: 'apply' | 'pop'): Promise<string[]> {
+    await (await api()).repositories.rescan();
+    const said: string[] = [];
+    await withStubs({
+      showQuickPick: async (items: { entry?: unknown; id?: string; index?: boolean }[]) =>
+        items.find((item) => item.entry !== undefined) ?? items.find((item) => item.id === id) ?? items.find((item) => item.index === false),
+      showWarningMessage: async (text: string) => { said.push(text); return undefined; },
+    }, () => vscode.commands.executeCommand('gongjubao.showStash'));
+    assert.equal(git('rev-parse', 'refs/stash').trim(), commit, 'the stash is kept');
+    return said;
+  }
+
+  for (const id of ['apply', 'pop'] as const) {
+    it(`${id}: local changes in the way are named, and no conflict is claimed`, async () => {
+      write('f.txt', 'MY WORK\n');
+      const said = await unstash(id);
+      assert.equal(readFileSync(join(root(), 'f.txt'), 'utf8'), 'MY WORK\n', 'the local change stays');
+      assert.deepEqual(said, [`Could not apply the stash ${commit.slice(0, 12)}: Your local changes to the following files would be overwritten by merge: f.txt. The stash was kept.`]);
+    });
+
+    it(`${id}: a conflict is said as one`, async () => {
+      committed('f.txt', 'committed\n');
+      const said = await unstash(id);
+      assert.equal(git('diff', '--name-only', '--diff-filter=U').trim(), 'f.txt', 'the control: git left a conflict');
+      assert.deepEqual(said, [`Applying ${commit.slice(0, 12)} conflicted, so the stash was kept. Resolve the conflicts, then drop it when you are done.`]);
+    });
+
+    it(`${id}: an untracked file in the way is said as such`, async () => {
+      write('n.txt', 'mine\n');
+      const said = await unstash(id);
+      assert.equal(readFileSync(join(root(), 'f.txt'), 'utf8'), 'stashed\n', 'the control: the tracked change is back');
+      assert.equal(readFileSync(join(root(), 'n.txt'), 'utf8'), 'mine\n', 'the file in the way stays');
+      assert.equal(said.length, 1);
+      assert.match(said[0] ?? '', /^Restored your changes, except the untracked files of the stash that already exist here/);
+    });
+  }
+});

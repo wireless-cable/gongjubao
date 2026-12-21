@@ -51,6 +51,8 @@ interface Context {
   locateFolder: (node?: unknown) => Promise<{ root: string; folder?: string } | undefined>;
   /** Where a failure's git output is, for its notification's Show details in console. */
   console: GitConsole;
+  /** The selected row of the Changes view while it shows, which a command with no argument acts on (`locate`). */
+  changesRow: () => unknown;
 }
 
 /**
@@ -83,6 +85,10 @@ function activeFile(
   const target = context.manager.locate(document.uri);
   return target ? { root: target.root, path: target.path } : undefined;
 }
+
+/** REQ-DIF-127: a file's row of the Changes view, not a file of the Explorer, an editor or the palette. */
+const fromChangesRow = (node: unknown): boolean =>
+  typeof node === 'object' && node !== null && 'entry' in node && 'section' in node && node.section !== 'compared';
 
 /** REQ-DIF-041: the title this extension shows for a command, for the message it must give. */
 function titleOf(command: string): string {
@@ -405,7 +411,7 @@ export function registerComparisons(context: Context): vscode.Disposable[] {
       const target = requireFile(context, 'showDiff', invocationOf(a, b));
       if (!target) return;
       // REQ-DIF-103: HEAD ↔ working tree, staged by checkbox, in the side-by-side view.
-      await diffs.openDiff({ repositoryRoot: target.root, path: target.path, left: INDEX, right: WORKING, stage: true });
+      await diffs.openDiff({ repositoryRoot: target.root, path: target.path, left: INDEX, right: WORKING, stage: true, list: fromChangesRow(a ?? context.changesRow()) });
     }),
 
     // REQ-DIF-042: from a ref's menu this compares whole trees, so it opens the review
@@ -521,7 +527,7 @@ export function registerComparisons(context: Context): vscode.Disposable[] {
       // A new editor group is the closest stable equivalent to a standalone diff window.
       await vscode.commands.executeCommand('workbench.action.splitEditor');
       // The staging view, as Show Diff opens it.
-      await diffs.openDiff({ repositoryRoot: target.root, path: target.path, left: INDEX, right: WORKING, stage: true });
+      await diffs.openDiff({ repositoryRoot: target.root, path: target.path, left: INDEX, right: WORKING, stage: true, list: fromChangesRow(a ?? context.changesRow()) });
     }),
 
     // REQ-DIF-011: the active file, or the selection, against the clipboard.

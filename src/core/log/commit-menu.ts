@@ -119,7 +119,7 @@ export const COMMIT_MENU: readonly MenuItem[] = [
   { group: 'Apply', id: 'gongjubao.cherryPick', title: 'Cherry-Pick', selection: 'any' },
 
   { group: 'Browse', id: 'gongjubao.checkoutRevision', title: 'Checkout Revision', selection: 'one' },
-  { group: 'Browse', id: 'gongjubao.showRepositoryAtRevision', title: 'Show Repository at Revision', selection: 'one' },
+  { group: 'Browse', id: 'gongjubao.showRepositoryAtRevision', title: 'Open This Commit in New Window', selection: 'one' },
 
   { group: 'Rewrite', id: 'gongjubao.resetToHere', title: 'Reset Current Branch to Here…', selection: 'one', rewrites: true },
   { group: 'Rewrite', id: 'gongjubao.revertCommit', title: 'Revert Commit', selection: 'any' },

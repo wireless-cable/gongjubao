@@ -8,6 +8,7 @@
  */
 
 import { filesIn, type TreeNode } from './tree';
+import { MAX_FILTER } from './path-filter';
 import { message, type Message } from '../l10n/message';
 import { isFromTreePage, type FromTreePage, type ToTreePage, type TreeRow } from '../tree-page';
 
@@ -82,11 +83,13 @@ export function inlineActionsFor(viewItem: string, incomingSide: 'left' | 'right
 
 /** One Changes row as the page draws it: a tree page's row with the Changes view's own parts. */
 export interface PageRow extends TreeRow {
-  kind: TreeNode['kind'];
+  kind: TreeNode['kind'] | 'stash';
   /** null: Space does nothing on the row (a compared or an action row). */
   mark: Mark | null;
   /** REQ-CMT-096: a file staged and changed again: Staged's band in the modified colour, and a mark beside its letter. */
   partial: boolean;
+  /** REQ-CMT-110: marked Always Take Incoming: a small sign, and its counterpart in the menu. */
+  incoming: boolean;
   /** REQ-CMT-093: the file icon theme's definition for the row, drawn instead of `icon` when set. */
   themeIcon: string | null;
   /** The status letter at the row's right end, in its theme colour (REQ-CMT-081). */
@@ -103,7 +106,23 @@ export interface PageRow extends TreeRow {
   count: number | null;
   /** REQ-CMT-105: the row stays at the top while its rows scroll (a root; in B, a section too). */
   pin: boolean;
+  /** REQ-SHV-009: a stash's age, at the row's end. */
+  age?: string;
+  /** REQ-SHV-009: a stash file's marks before its status letter, *staged* or *unversioned*, with their theme colour. */
+  tags?: { text: string; colour: string }[];
 }
+
+/** The words that the page's own script draws, from the host. */
+export interface PageTexts {
+  changes: string; stashes: string; tabs: string; bar: string; selected: string; applyFile: string; applyFiles: string;
+  incoming: string; filter: string; filterHint: string; filterLabel: string; clear: string; clearHint: string;
+}
+
+/** REQ-SHV-009: the tabs of the Changes view. */
+export type ChangesTab = 'changes' | 'stashes';
+
+/** The tabs as the page draws them, with their counts; `open` is null while no repository is open, and no tab shows. */
+export interface ToTabs { type: 'tabs'; open: ChangesTab | null; changes: number; stashes: number }
 
 /**
  * REQ-CMT-097: whether `row` was drawn as the user asked of it: its box ticked in Unstaged or cleared in Staged, which
@@ -121,13 +140,18 @@ export interface EmptyState { text: Message; links: { label: Message; command: s
  * The tree's three `viewsWelcome` contents, which a webview view does not show (REQ-CMT-090, REQ-GIT-001): looking
  * while a scan runs with no repository yet, Initialize and Clone once it ended without one, else no changes.
  */
-export function emptyState(scanning: boolean, hasRepository: boolean, hiddenByFilter = 0): EmptyState {
+export function emptyState(scanning: boolean, hasRepository: boolean, hiddenByFilter = 0, byPath = false): EmptyState {
   if (!hasRepository && scanning) return { text: message('Looking for Git repositories in this workspace…'), links: [] };
   if (!hasRepository) {
     return { text: message('No Git repository is open in this workspace.'), links: [
       { label: message('Initialize Repository…'), command: 'gongjubao.initRepository' },
       { label: message('Clone Repository…'), command: 'gongjubao.cloneRepository' },
     ] };
+  }
+  // REQ-CMT-106: the file filter hides the changes.
+  if (hiddenByFilter > 0 && byPath) {
+    return { text: message('No files match the filter. It hides {0} changed {0,choice,1#file|2#files}.', hiddenByFilter),
+      links: [{ label: message('Clear Filter'), command: 'gongjubao.clearChangesFilter' }] };
   }
   // REQ-TW-033: Filter by Conflicted File hides the changes; the page says so, and offers them back.
   if (hiddenByFilter > 0) {
@@ -146,6 +170,10 @@ export type PageIcon = { uri: string } | { char: string; font: string; color?: s
 export interface ToPage extends ToTreePage<PageRow> {
   /** The definitions the rows name, and the theme's fonts as `@font-face` rules. */
   icons: Record<string, PageIcon>; fontFaces: string;
+  /** The file filter, when the host changed it or the page is new: its text, null for no field. Else the page keeps its own. */
+  filter?: string | null;
+  /** The filter field takes the focus; sent until the page answers with its text. */
+  focusFilter?: true;
 }
 
 /** What the page is sent of `ToPage`'s icons: those it has not had, the fonts when they changed. */
@@ -188,12 +216,14 @@ export class IconsSent {
     return update;
   }
 }
-export type FromPage = FromTreePage | { type: 'toggle'; id: string; checked: boolean };
+export type FromPage = FromTreePage | { type: 'toggle'; id: string; checked: boolean } | { type: 'filter'; text: string | null } | { type: 'tab'; tab: ChangesTab };
 
 /** The page's messages, checked at the boundary (REQ-ARC-031): anything else is dropped. */
 export function isFromPage(value: unknown): value is FromPage {
   if (isFromTreePage(value)) return true;
   const message = value as Record<string, unknown> | null;
+  if (message?.type === 'tab') return message.tab === 'changes' || message.tab === 'stashes';
+  if (message?.type === 'filter') return message.text === null || (typeof message.text === 'string' && message.text.length <= MAX_FILTER);
   return typeof message === 'object' && message !== null && message.type === 'toggle' && typeof message.id === 'string' && typeof message.checked === 'boolean';
 }
 

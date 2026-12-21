@@ -253,9 +253,12 @@ function flatList(entries: readonly ChangeEntry[], section: SectionId): TreeNode
     .map((entry) => fileNode(entry, section, entry.path));
 }
 
+/** The id of a file's row in `section`; `path` is the workspace path. */
+export const fileId = (section: SectionId, path: string): string => `${section}:${path}`;
+
 const fileNode = (entry: ChangeEntry, section: SectionId, label: string): TreeNode => ({
   kind: 'file',
-  id: `${section}:${entry.path}`,
+  id: fileId(section, entry.path),
   label,
   path: entry.path,
   children: [],

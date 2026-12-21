@@ -15,6 +15,7 @@ import { STATUS_ARGS } from '../core/git/invocation';
 import { oneAtATime } from '../core/repository/serial';
 import { nodeFileSystem, realPathOrSelf, storeOf } from './filesystem';
 import { RegistryStore } from './registry-store';
+import { ExpectedChanges } from '../core/changes/expected';
 import { read } from '../settings';
 import { PathResolver } from '../core/workspace/resolve';
 import { deriveIdentities, type RepositoryIdentity } from '../core/workspace/identity';
@@ -25,7 +26,8 @@ import { localise } from '../l10n';
 import { gitDeadlineMs, DEADLINE, statusDidNotAnswer, parseConfigOrigin } from '../core/git/deadline';
 import { parse } from 'node:path';
 import { missingFolder, type GitExecutor } from '../git/executor';
-import { safeWindow, STATE_VIEWS, viewProgress } from '../notify/messages';
+import { gitProgress, safeWindow, STATE_VIEWS, viewProgress } from '../notify/messages';
+import { afterClock } from '../core/notify/after-clock';
 import { formatArgs, parseFormats, DEFAULT_FORMATS, type RepositoryFormats } from '../core/git/object-id';
 
 export interface Repository extends DiscoveredRepository {
@@ -77,6 +79,38 @@ export class RepositoryManager implements vscode.Disposable {
    * `Repository` because a rescan rebuilds those objects on every `.git` change.
    */
   readonly conflictNotes = new Map<string, ConflictNote>();
+
+  /** What the actions under way will have done, for the rows of the Changes view. */
+  readonly expected = new ExpectedChanges((root) => this.repositories.get(root)?.state.status, (root) => this.refresh(root), () => this.expectedChanged.fire());
+  private readonly expectedChanged = new vscode.EventEmitter<void>();
+  /** The rows that `expected` gives differ, with no new state from git. */
+  readonly onDidChangeExpected = this.expectedChanged.event;
+
+  /**
+   * For a command that reads the state (`ExpectedChanges.inOrder`): runs `act` once the actions under way are done, so
+   * that it works on what the rows show.
+   */
+  inOrder<T>(title: string, key: string, act: () => Promise<T>): Promise<T | undefined> {
+    return this.expected.inOrder(key, act, (wait, cancel) => this.showWait(title, wait, cancel));
+  }
+
+  /** The same wait again inside such a command, after its questions. False on Cancel. */
+  settled(title: string): Promise<boolean> {
+    const cancel = new AbortController();
+    const wait = this.expected.settled(cancel.signal);
+    this.showWait(title, wait, () => cancel.abort());
+    return wait;
+  }
+
+  private showWait(title: string, wait: Promise<boolean>, cancel: () => void): void {
+    void afterClock(wait, (until) => {
+      void gitProgress({ title, cancellable: true }, (progress, token) => {
+        token.onCancellationRequested(cancel);
+        progress.say(vscode.l10n.t('Waiting for the change before it to finish…'));
+        return until;
+      });
+    });
+  }
 
   private readonly changed = new vscode.EventEmitter<readonly Repository[]>();
   readonly onDidChange = this.changed.event;
@@ -141,6 +175,8 @@ export class RepositoryManager implements vscode.Disposable {
         kept.push(repository);
         continue;
       }
+      // Deleted since the walk found it: git then answered for a repository around the folder. Not there, so not wrong.
+      if (repository.gitDir !== repository.root && !nodeFileSystem.exists(`${repository.root}/.git`)) continue;
       const why = placement === 'worktreeElsewhere'
         ? 'its configuration puts the working tree elsewhere (core.worktree)'
         : 'its .git file points at a repository made for another working tree';
@@ -552,11 +588,19 @@ export class RepositoryManager implements vscode.Disposable {
    * A destructive action that appears to do nothing is one people repeat until they do
    * damage, which is why this is awaited *before* success is reported rather than left to
    * arrive on its own.
+   *
+   * A host that lists `root` as a changed submodule is read after it, and nobody waits for that: its row says what
+   * changed in the submodule.
    */
   async refresh(root: string): Promise<void> {
     if (!this.repositories.has(root)) return;
     await viewProgress(STATE_VIEWS, this.refreshState(root));
     this.publish([root]);
+    for (const host of this.all) {
+      if (!host.state.status.entries.some((entry) => entry.submodule !== undefined && `${host.root}/${entry.path}` === root)) continue;
+      void this.refreshState(host.root).then(() => this.publish([host.root]),
+        (error: unknown) => this.output.warn(`The status of ${host.root} could not be read: ${String(error)}`));
+    }
   }
 
   /**
@@ -903,6 +947,7 @@ export class RepositoryManager implements vscode.Disposable {
     for (const path of [...this.stateWatchers.keys()]) this.unwatchState(path);
     for (const watcher of this.watchers) watcher.dispose();
     this.watchers.length = 0;
+    this.expectedChanged.dispose();
     this.changed.dispose();
     this.refreshed.dispose();
     this.refsChanged.dispose();

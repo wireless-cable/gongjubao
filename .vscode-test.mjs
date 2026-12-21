@@ -1,7 +1,7 @@
 import { defineConfig } from '@vscode/test-cli';
 import {
   createAllWorkspaces, createLargeWorkspace, createStressWorkspace, createSha256Workspace, createHalfWorkspaces, CONTAINING_FOLDER,
-  BROWSED, SCRATCH, SCRATCH_SHA256, SHA256_REFTABLE_ENV, SPLIT_LABELS, SPLIT_VERSIONS, halfScratch, UNTRUSTED, PARENT, PERF, LARGE, STRESS,
+  SCRATCH, SCRATCH_SHA256, SHA256_REFTABLE_ENV, SPLIT_LABELS, SPLIT_VERSIONS, halfScratch, UNTRUSTED, PARENT, PERF, LARGE, STRESS,
 } from './tools/test-workspaces.mjs';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -82,13 +82,13 @@ const suite = (name, half) => (half ? defaultHalf(half) : `out/test/tests/integr
  * are the `default` suite, once each.
  */
 export const SECOND_HALF = [
-  'annotation-actions', 'auto-fetch', 'blame-args', 'blame-column', 'blame-editors', 'blame-pane',
+  'annotation-actions', 'apply', 'auto-fetch', 'blame-args', 'blame-column', 'blame-editors', 'blame-pane',
   'blame-revision', 'bounded-paths', 'branches', 'commit', 'commit-message', 'commit-template',
-  'comparison-menu', 'conflict-commands', 'diagnostics', 'diff', 'diff-lenses', 'discovery-symlinks',
+  'comparison-menu', 'conflict-commands', 'continue-auto', 'diagnostics', 'diff', 'diff-lenses', 'discovery-symlinks',
   'everywhere-schemes', 'explorer-menu', 'first-run', 'git-deadline', 'git-path-change', 'history-restore',
   'history-row', 'history-scope', 'host-verification', 'hunk-direction', 'ignore', 'index-lock',
   'index-storage', 'log-branch-picker', 'log-cherry-source', 'log-details-pane', 'log-filters', 'log-highlight-inputs',
-  'log-incoming', 'log-lead-selection', 'log-paging', 'log-reveal', 'log-signature-badge', 'log-signed-page',
+  'log-incoming', 'log-lead-selection', 'log-paging', 'log-reveal', 'log-signature-badge', 'log-signed-page', 'merge-view-actions', 'modify-commit',
   'side-by-side-colours', 'notifications', 'object-format', 'operation-actions', 'partial-commit-fault', 'pull-default',
   'push', 'rebase-sequencer', 'refresh', 'resolve-row', 'rewrite-entry', 'rewrite-reword',
   'rewrite-safety', 'rollback-rows', 'staged-follow', 'stash-patch', 'syntax-tokens', 'three-way-view',
@@ -254,24 +254,7 @@ const entries = [
     workspaceFolder: 'tests/workspaces/nested.code-workspace',
   },
   {
-    // REQ-HIS-029, and a label of its own because the test **mutates the workspace folder
-    // list**. Measured twice: in `default` — a single-folder workspace — adding a folder
-    // turns it multi-root and restarts the extension host, which took 44 unrelated cases
-    // down with it; in `multiRoot` it does not restart anything but the added folder is
-    // visible to every other suite in the label, and the two then race. A workspace nothing
-    // else shares is the only arrangement in which this can be tested at all.
-    ...shared,
-    files: suite('browsed'),
-    label: 'browsedRevision',
-    version: 'stable',
-    // A **generated** workspace file, not the committed one: `updateWorkspaceFolders`
-    // rewrites the `.code-workspace` on disk, so a run that failed part-way would leave a
-    // browsed folder written into a tracked fixture. Measured — a run reformatted
-    // `multi-root.code-workspace` in place.
-    workspaceFolder: BROWSED,
-  },
-  {
-    // REQ-PERF-004…005, measured on the `medium` reference repository. An eighth label
+    // REQ-PERF-004…005, measured on the `medium` reference repository. A label of its own
     // rather than more tests in `default`, because the budgets are stated against a
     // repository of a stated size and the scratch workspace is three files.
     ...shared,
@@ -282,7 +265,7 @@ const entries = [
   },
   {
     // REQ-PERF-001, -003, -006, -007, each stated against `large` and measurable on
-    // nothing smaller. A ninth label rather than more tests under `perf`, because the
+    // nothing smaller. A label of its own rather than more tests under `perf`, because the
     // workspace it opens costs 25 s and 404 MB to build and every other label would pay
     // for it — see `createLargeWorkspace`.
     ...shared,

@@ -218,14 +218,20 @@
   {
     "action": "Previous Change",
     "command": "gongjubao.diffView.previousChange",
-    "access": "Alt+Up in the side-by-side diff or the three-column view · toolbar button · Command Palette while one is in front",
+    "access": "Alt+Up in the side-by-side diff or the three-column view (in a diff from Changes, then the file before) · toolbar button · Command Palette while one is in front",
     "git": false
   },
   {
     "action": "Next Change",
     "command": "gongjubao.diffView.nextChange",
-    "access": "Alt+Down in the side-by-side diff or the three-column view · toolbar button · Command Palette while one is in front",
+    "access": "Alt+Down in the side-by-side diff or the three-column view (in a diff from Changes, then the next file) · toolbar button · Command Palette while one is in front",
     "git": false
+  },
+  {
+    "action": "Stage the change under the caret and go to the next one not staged, also in the next file",
+    "command": null,
+    "access": "Space in the read-only column of a diff opened from Changes · Ctrl+Space stages one line",
+    "git": true
   },
   {
     "action": "Copy to Left",

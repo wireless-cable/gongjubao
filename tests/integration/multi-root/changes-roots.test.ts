@@ -77,8 +77,8 @@ describe('IT-CMT-101 / IT-CMT-102 — repository roots in the Changes view', fun
   it('IT-CMT-101: the … menu offers the other layout only, on the setting', async () => {
     const menus = vscode.extensions.getExtension(EXTENSION_ID)!.packageJSON.contributes.menus['view/title'] as { command: string; when: string }[];
     const when = (command: string) => menus.find((entry) => entry.command === command)?.when;
-    assert.equal(when('gongjubao.showRepositoriesFirst'), 'view == gongjubao.changes && config.gongjubao.changes.layout != repositories');
-    assert.equal(when('gongjubao.showSectionsFirst'), 'view == gongjubao.changes && config.gongjubao.changes.layout == repositories');
+    assert.equal(when('gongjubao.showRepositoriesFirst'), 'view == gongjubao.changes && gongjubao.changesTab != stashes && config.gongjubao.changes.layout != repositories');
+    assert.equal(when('gongjubao.showSectionsFirst'), 'view == gongjubao.changes && gongjubao.changesTab != stashes && config.gongjubao.changes.layout == repositories');
   });
 
   it('IT-CMT-101: repositories first (A) puts a root per repository at the top with its own sections, kept in the settings', async () => {

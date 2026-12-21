@@ -46,7 +46,7 @@ function rig({ level = 'some', trusted = true, answer = (plan, executable) => ti
     review: async (plan, executable, signal, gate) => { asked.push({ plan, signal, gate }); return answer(plan, executable, signal, gate); },
   };
   const executor = new GitExecutor('/usr/bin/git', (_exe, argv, options) => {
-    spawned.push({ argv, cwd: options.cwd });
+    spawned.push({ argv, cwd: options.cwd, index: options.env.GIT_INDEX_FILE });
     const [code, stderr] = exits[spawned.length - 1] ?? [0, ''];
     return child(code, stderr);
   }, () => trusted, reviewer);
@@ -65,6 +65,21 @@ describe('UT-RVW-007 — the executor runs a reviewed command only as approved',
     expect(result.exitCode).toBe(0);
     expect(asked).toHaveLength(0);
     expect(ran()).toEqual([['merge', 'feature']]);
+  });
+
+  it('says that a mutation is approved at once without a page, after Continue with one, and never on Cancel', async () => {
+    const approvals = async (level, answer) => {
+      const { executor, ran } = rig({ level, ...(answer ? { answer } : {}) });
+      const said = [];
+      const run = executor.run(['merge', 'feature'], { cwd: '/repo', intent: 'mutate', onApproved: () => said.push(ran().length) });
+      const atOnce = said.length;
+      await run;
+      return { asks: executor.asks(['merge', 'feature']), atOnce, said };
+    };
+    // Each entry of `said` is the number of commands that ran before it.
+    expect(await approvals('none')).toEqual({ asks: false, atOnce: 1, said: [0] });
+    expect(await approvals('some')).toEqual({ asks: true, atOnce: 0, said: [0] });
+    expect(await approvals('some', () => 'cancel')).toEqual({ asks: true, atOnce: 0, said: [] });
   });
 
   it('asks before a reviewed command and runs exactly the approved one', async () => {
@@ -194,6 +209,52 @@ describe('UT-RVW-007 — the executor runs a reviewed command only as approved',
     const cancelled = rig({ answer: () => 'cancel' });
     const declined = await cancelled.executor.runPlanned('/repo', 'test', async () => ({ args: ['reset', '--hard'] }));
     expect(declined.cancelled).toBe(true);
+    expect(cancelled.spawned).toHaveLength(0);
+  });
+
+  it('gives git an index of the caller\'s own only through `indexFile`, and the page shows it', async () => {
+    const { executor, asked, spawned } = rig();
+    const env = { GIT_INDEX_FILE: '/elsewhere' };
+    await executor.runPlanned('/repo', 'test', async (read) => {
+      await read(['ls-files'], { env });
+      await read(['ls-files'], { indexFile: '/own' });
+      return { args: ['reset', '--hard'], indexFile: '/own' };
+    }, (result) => result);
+    expect(spawned.map((each) => each.index)).toEqual([undefined, '/own', '/own']);
+    expect(asked[0].plan.steps[0].env).toEqual({ GIT_INDEX_FILE: '/own' });
+  });
+
+  it('a planned read writes no index but the caller\'s own, and takes no option but the three', async () => {
+    const { executor, spawned } = rig();
+    const answers = [];
+    await executor.runPlanned('/repo', 'test', async (read) => {
+      const update = ['-c', 'core.splitIndex=false', 'update-index', '-z', '--index-info'];
+      await expect(read(update, { stdin: 'x' })).rejects.toThrow(/indexFile/);
+      answers.push(await read(update, { stdin: 'x', indexFile: '/own' }), await read(['ls-files'], { intent: 'mutate', signal: AbortSignal.abort() }));
+      return { args: ['stash', 'apply'] };
+    }, (result) => result);
+    expect(answers).toEqual(['', '']);
+    expect(spawned).toHaveLength(3);
+  });
+
+  it('asks before a reviewed mutation that follows a planned one, and does not run it on Cancel', async () => {
+    const follow = (_result, _read, mutate) => mutate(['update-index', '-z', '--index-info'], { stdin: 'x' });
+    const plan = async () => ({ args: ['stash', 'apply'] });
+    const approved = rig({ level: 'all' });
+    expect((await approved.executor.runPlanned('/repo', 'test', plan, follow)).exitCode).toBe(0);
+    expect([approved.asked.length, approved.spawned.length]).toEqual([1, 2]);
+    const cancelled = rig({ level: 'all', answer: () => 'cancel' });
+    expect((await cancelled.executor.runPlanned('/repo', 'test', plan, follow)).cancelled).toBe(true);
+    expect(cancelled.spawned).toHaveLength(1);
+  });
+
+  it('asks before a reviewed mutation of a plan that answers a result itself, and Cancel runs nothing', async () => {
+    const plan = async (_read, mutate) => mutate(['update-ref', 'refs/gongjubao/backup/x', 'abc', '']);
+    const approved = rig();
+    expect((await approved.executor.runPlanned('/repo', 'test', plan)).exitCode).toBe(0);
+    expect([approved.asked.length, approved.spawned.length]).toEqual([1, 1]);
+    const cancelled = rig({ answer: () => 'cancel' });
+    expect((await cancelled.executor.runPlanned('/repo', 'test', plan)).cancelled).toBe(true);
     expect(cancelled.spawned).toHaveLength(0);
   });
 

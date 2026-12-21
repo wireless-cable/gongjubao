@@ -872,6 +872,9 @@ flowchart TB
 > a cherry-pick
 > also offers **Skip Commit** (`git cherry-pick --skip`, which git accepts since 2.23): below git 2.45 a pick made
 > empty stops (REQ-APL-022), and Continue cannot end that stop.
+> Before Abort or Skip runs, the extension MUST name the files whose changes git will discard and MUST keep a copy of each regular file. For a rebase, these are all tracked files with a change, staged or not. When the extension cannot tell if git keeps the changes of a file, it names the file.
+> **Acceptance:** During a paused rebase, with an unstaged edit in a file that the rebase did not touch, Abort Rebase
+> and Skip Commit name the file, and a `refs/gongjubao/backup/` ref holds the edit.
 > **Tests:** `IT-GIT-013`, (planned) `IT-APL-030`, `IT-CNF-003`, `UT-GIT-013`
 
 > **REQ-GIT-014 (MUST)** — Refresh on a working-tree change, not only on a `.git` change
@@ -1701,9 +1704,8 @@ flowchart LR
 > tooltip. The cells MUST NOT move. The name MUST start at the chip and MUST stop at the end of the row. It MUST NOT
 > move to the left over the subject (1B). If the name needs more than two lines of that width, the
 > second line MUST end in an ellipsis.
-> While the pointer is on the `+n` chip of REQ-LOG-004, the names of all chips MUST show in the same way (3A). If
-> two lines cannot hold all names, each name MUST end in an ellipsis.
-> The keyboard focus MUST NOT show the names (2B). The accessible label of the row MUST contain the name of each
+> While the pointer is on the `+n` chip of REQ-LOG-004, no name MUST show over the cells. The popup of REQ-LOG-004 shows the names. The keyboard focus MUST NOT show the names and MUST NOT open the popup.
+> The accessible label of the row MUST contain the name of each
 > ref of the commit. This includes the names that the `+n` chip holds.
 > **Acceptance:** in a Log of 420 px, a long tag stays in the subject's column on two lines with an ellipsis. No chip
 > has a `title`. When the pointer is on the tag, its name shows over the Author column. The name starts at the x of
@@ -1716,7 +1718,15 @@ flowchart LR
 > commit in the table"* (verified).
 > **Requirement:** A toggle SHOULD collapse multiple ref chips on one commit to the first
 > plus an overflow affordance that reveals the rest.
-> **Tests:** (planned) `IT-LOG-004`, `UT-LOG-004`
+>
+> While the pointer is on the `+n` chip, a popup MUST show each ref of the commit, one on each line, in the order, the colours and with the glyphs of the chips. A name MUST NOT be cut. A long name wraps. The popup MUST stay inside the window. It opens above the chip when there is no room below. When the names need more height, they scroll inside.
+>
+> The popup MUST open after the pointer was on the `+n` chip for 150 ms.
+>
+> The popup MUST stay open while the pointer is on the `+n` chip or in the popup. It MUST close 500 ms after the pointer left both. If the pointer comes back in that time, the popup stays open. It MUST close at once on a click outside, on Escape, on a scroll of the Log, and when the commit moves or its refs change.
+>
+> The user MUST be able to select and copy a name. A click and a right-click on a name MUST do the same as on the chip of that ref. The popup MUST NOT close while that menu is open.
+> **Tests:** (planned) `IT-LOG-004`, `UT-LOG-004`, `E2E-LOG-004`
 
 > **REQ-LOG-005 (SHOULD)** — References on the left — **withdrawn**
 > **Reference implementation:** `Vcs.Log.AlignLabels` — *"Show references on the left of commit message"*
@@ -2578,8 +2588,8 @@ index already does — the clearest case of *adapt, don't clone*. See
 > **REQ-CMT-050 (MUST)** — Commit and Commit and Push
 > **Reference implementation:** `CheckinProject` bound to `Ctrl+K`; `Git.Commit.And.Push.Executor` bound to
 > `Ctrl+Alt+K` (both verified).
-> **Requirement:** The view MUST expose Commit and Commit and Push as separate actions with
-> those default bindings. The message view's Commit is a split button: its main part always runs plain Commit,
+> **Requirement:** The view MUST expose Commit and Commit and Push as separate actions.
+> Commit MUST have no default key: `Ctrl+K` begins VS Code's chords. The message view's Commit is a split button: its main part always runs plain Commit,
 > its menu holds Commit and Push and **Commit and Force Push (with Lease)…**, which commits and then runs Force
 > Push, with its confirmation (REQ-SYN-034, REQ-SYN-035); on a protected branch that item is off, its reason as
 > tooltip.
@@ -2988,7 +2998,9 @@ extension cannot host another program's window (and Wayland forbids it outright)
 > `view.previous-change` = Alt+Up, Alt+KP_Up, Ctrl+E.
 > **Requirement:** Next Change and Previous Change MUST move to the next or previous changed
 > block, by those keys and by buttons in the view's toolbar, and bring it into view in every
-> column. At the last or first change it MUST say so rather than wrap silently. A view MUST
+> column. At the last or first change it MUST say so rather than wrap silently; in a diff
+> opened from the Changes view it goes on to the next or previous file first
+> ([REQ-DIF-127](#87-the-compare-view)). A view MUST
 > open placed at its first change (the merge view at its first conflict), in every column,
 > unless the user has already moved it; a re-render after an action keeps the position
 >.
@@ -3297,10 +3309,34 @@ a setting selects.
 > from the side-by-side tab.
 > the clause *"past the last change
 > of a file, Next Change SHOULD go to the next file when `diff.goToNextFileAfterLastChange` is on"* is removed with
-> the setting, which nothing read (decision 1).
+> the setting, which nothing read (decision 1). In a diff opened from the Changes view, Next Change goes to the next
+> file without a setting (REQ-DIF-127).
 > **Acceptance:** Next File and Previous File move through the list from the view and from
 > the side-by-side tab.
 > **Tests:** (planned) `IT-DIF-081`
+
+> **REQ-DIF-127 (MUST)** — The changes of all files are one list
+> **Requirement:** The changes of all files are one list. In a diff opened from the Changes view, Next Change at the
+> last change MUST open the next file of that view, in its display order and under its filter, at its first change;
+> Previous Change at the first change MUST open the file before at its last change. The tab, the pane and the focus
+> MUST stay. Space in the read-only column MUST stage the change under the caret and go to the next change not staged,
+> in the next file when this one has none below. In an editable column Space MUST type. A file that changes its section
+> or leaves the list MUST NOT change which file comes next. At either end the view MUST say so and not wrap. Files that
+> cannot be shown as text, conflicts, submodules and ignored files are skipped and named. Unsaved edits MUST NOT be lost
+> without a question.
+> **Requirement:** Space on a staged change MUST unstage it and stay. Ctrl+Space is the one line. In *Unstaged Changes
+> Only* (REQ-DIF-122) Space does what ← does, then the same step. A box ticked with the mouse MUST NOT open another
+> file. A file that is too large to load stops the step at its notice. Space MUST NOT leave a file with unsaved edits;
+> the view says *Save your edits first: Space stages only what is saved.* Next Change, Previous Change and Space
+> pressed while the next file opens MUST act on that file; a write pressed then MUST NOT. The boxes of
+> a file that is left MUST be written to the index, and a write that fails MUST name its file. A comparison that is not
+> from the Changes view, and VS Code's own diff (`gongjubao.diff.viewer: native`), stay on their file.
+> **Acceptance:** with a filter, one staged file, two changed files with a binary file between them, and a new file:
+> Space from the first change of the first changed file stages every change up to the new file, skips the binary file
+> and names it, and then says that nothing is left to stage. Alt+Up goes back through every change to the staged file
+> and says that it is the first. Four fast presses of Space stage the same as four slow ones. With an unsaved edit,
+> Alt+Down asks, Cancel stays with the edit and the focus, and Space stays without a question.
+> **Tests:** `UT-DIF-127`, `IT-DIF-127`, `E2E-DIF-127`
 
 ### 8.8 GongJuBao's views everywhere in VS Code
 
@@ -3540,13 +3576,18 @@ from VS Code Git extensions.
 
 ### 9.3 Browsing a repository at a revision
 
-> **REQ-HIS-020 (SHOULD)** — Show repository at revision
+> **REQ-HIS-020 (SHOULD)** — Open This Commit in New Window
 > **Reference implementation:** `Git.BrowseRepoAtRevision` — `Show Repository at Revision` (verified).
-> **Requirement:** From a commit, a command SHOULD open a read-only virtual filesystem
-> rooted at that revision's tree, browsable in the Explorer.
+> **Requirement:** From a commit, the command **Open This Commit in New Window** SHOULD make a detached
+> git worktree at that commit and open it in a new window. The worktree MUST stand beside the main
+> checkout, with the name `<repository>-<first 8 characters of the commit>`. The command MUST open a
+> worktree that it made before again while the HEAD of that worktree is the commit. It MUST NOT change,
+> reset or reuse a folder that is something else or that stands on another commit. It MUST then use the
+> next free name. The submodules that the user has initialised MUST be filled in the new worktree at the
+> state of that commit. If one cannot be filled, the window MUST still open, and a message MUST name it.
 > **Acceptance:** Opening a revision from five years ago lets the user browse and open files
-> as they were then; all are read-only.
-> **Tests:** (planned) `IT-HIS-020`, (planned) `IT-HIS-021`, `UT-HIS-003`, `UT-HIS-020`, `UT-HIS-026`
+> as they were then, its submodules included.
+> **Tests:** `IT-HIS-020`, `UT-HIS-003`, `UT-HIS-020`, `UT-HIS-026`, `UT-HIS-029`
 
 > **REQ-HIS-021 (SHOULD)** — Get file from revision
 > **Reference implementation:** `Vcs.GetVersion`.
@@ -4378,12 +4419,14 @@ Worktree UI is present in the reference implementation — verified actions `Git
 > **Requirement:** Pull with uncommitted changes MUST offer the same three-way choice as
 > Smart Checkout ([REQ-BRN-021](#11-branches-tags-remotes-and-worktrees)) rather than
 > failing with git's raw message.
+> If the pull stops before its end, the extension MUST NOT restore the stash into the open
+> operation, and MUST name the stash.
 > **Acceptance:** Pull with an uncommitted change in a file the incoming commit also changes
 > offers Smart Pull (stash, pull, restore), Force Pull (discard; REQ-BRN-021's second
 > confirmation naming the loss applies) and Don't Pull, not git's raw "would be overwritten"
 > text; Smart Pull leaves the changes intact after the pull. The names mirror REQ-BRN-021's
 > checkout labels.
-> **Tests:** (planned) `IT-SYN-011`, `UT-SYN-011`
+> **Tests:** `IT-SYN-022` (a pull that stops), (planned) `IT-SYN-011`, `UT-SYN-011`
 
 > **REQ-SYN-012 (SHOULD)** — Pull All Repositories
 > **Requirement:** With more than one repository open, the repository picker that Pull opens
@@ -4459,6 +4502,8 @@ Worktree UI is present in the reference implementation — verified actions `Git
 > **Requirement:** When an update requires a clean tree, the extension MUST stash, and the
 > resulting notification MUST name the stash entry it created so the user can find it if
 > the restore step fails.
+> If the pull stops before its end, the extension MUST NOT restore the stash into the open
+> operation, and MUST name the stash.
 > **Acceptance:** An update that needs a clean tree creates a stash, and the notification
 > names that entry (its `stash@{n}` and message). If restoring the stash fails,
 > `git stash list` still holds it.
@@ -5054,6 +5099,8 @@ that distinction — and its vocabulary — is a hard requirement.
 > Interactive Rebase and Drop Commits run their rebase with `--no-autostash`, and with uncommitted changes they always
 > offer *Stash and Continue*, which puts the changes back with what was staged still staged; git's own autostash
 > brings them back all unstaged (measured, git 2.56).
+> When the rebase stops, the rule of [REQ-APL-041](docs/requirements/field-batches.md#2918-reports-of-2026-10-28-to-2026-10-30)
+> for the entry applies.
 > **Tests:** `IT-RWR-062`, `UT-RWR-062`
 
 > **REQ-RWR-063 (MUST)** — Record a recovery point
@@ -5114,6 +5161,9 @@ that distinction — and its vocabulary — is a hard requirement.
 > **Tests:** `UT-CNF-004`, (planned) `IT-CNF-004`
 
 > **REQ-CNF-005 (SHOULD)** — Filter to conflicted files
+> **Requirement:** While Filter by Conflicted File is on, Stage All and Stash All MUST take only the files that it
+> shows, and Stash All MUST have the name **Stash All (Filtered)** (REQ-CMT-106). Stage All MUST say how many files it
+> left. Stage All asks about conflict markers as REQ-CNF-036 says.
 > **N7 — kept:** unchanged.
 > **Reference implementation (verified):** `merge.dialog.customizer.filter.by.conflicted.file.checkbox` =
 > `Filter by conflicted file`.
@@ -5615,8 +5665,10 @@ Only the stash side is in scope. The one genuine capability the shelf adds — s
 > **REQ-SHV-006 (MUST)** — Unstash conflicts are recoverable
 > **Requirement:** If applying a stash conflicts, the stash MUST NOT be dropped, even when
 > Pop was requested. The notification MUST say the stash was kept.
+> If git refuses to apply a stash, the notification MUST give git's reason, MUST say that the
+> stash was kept, and MUST NOT say that there is a conflict.
 > **Acceptance:** A conflicting pop leaves the entry in `git stash list`.
-> **Tests:** (planned) `IT-SHV-026`, `UT-SHV-006`
+> **Tests:** `IT-SHV-026`, (planned) `UT-SHV-006`
 
 > **REQ-SHV-007 (SHOULD)** — Stash diff base
 > **Reference implementation (verified):** `When "Show Diff" is called, compare stashed changes:` with
@@ -5628,6 +5680,43 @@ Only the stash side is in scope. The one genuine capability the shelf adds — s
 > **Acceptance:** with a file committed as *parent*, stashed as *stashed* and edited to *local*, Show Diff shows
 > *parent* → *stashed* and Compare with Local *stashed* → *local*.
 > **Tests:** `UT-SHV-007`, `IT-SHV-007`
+
+> **REQ-SHV-008 (MUST)** — Apply Stash in the Log — **withdrawn**
+> **What it said:** The menu of a stash entry in the Log MUST have **Apply Stash**.
+> **Why withdrawn:** 2026-12-20, before a release had it. The Stashes tab does it (REQ-SHV-009), and the Log does not show
+> stash entries (REQ-LOG-141).
+
+> **REQ-SHV-009 (MUST)** — The Changes view has a Stashes tab
+> **Requirement:** The Changes view MUST have two tabs, **Changes** and **Stashes**. The Stashes tab MUST show the number
+> of stashes, and list each stash with its message, branch and age, for each repository. A stash MUST open to its files,
+> with staged and unversioned files marked.
+> **Acceptance:** two stashes, the newer with a staged, a changed, a deleted, a renamed and an unversioned file: the tab
+> says 2 and lists both, the newer first. Opened, the newer lists the five files with their status letters, the staged
+> ones marked *staged* and the unversioned one *unversioned*. git reads the files of a stash only when it is opened. With
+> more than one repository open, each repository with stashes is a root. The title bar icons and the keys are those of
+> the open tab.
+> **Tests:** `UT-SHV-009`, `IT-SHV-009`, `IT-SHV-012`, `E2E-SHV-009`
+
+> **REQ-SHV-010 (MUST)** — A stashed file is compared with the local file
+> **Requirement:** A click on a file of a stash MUST open a comparison of the stashed version with the local file, and the
+> local side MUST be editable.
+> **Acceptance:** the stashed version is at the left and read-only, the local file at the right; the title names the
+> stash. An unversioned file comes from the stash too. A file that the stash deletes has an empty left side, and a file
+> that does not exist locally an empty right side. A file renamed in the stash is compared with the local file of the old
+> name when only that one exists.
+> **Tests:** `IT-SHV-010`, `E2E-SHV-009`
+
+> **REQ-SHV-011 (MUST)** — A stash is applied fully or partly
+> **Requirement:** A stash row MUST have Apply, Pop and Drop. The user MUST be able to select files of one stash and apply
+> only these with **Apply Selected Files**. The extension MUST merge them into local changes and show conflicts as usual.
+> It MUST NOT replace a local change without a question. After a partial apply, or an apply that conflicts, the stash
+> MUST stay in the list.
+> **Acceptance:** one file of five applied: that file has the stashed change, with a local change of another line kept;
+> every other file and the index are byte for byte as before; the stash is listed. A local change of the same line is a
+> conflict in the Conflicts section, with the local version as *ours*. An unversioned local file conflicts and is not
+> replaced. A partly staged file asks first. With an unresolved conflict in a selected file nothing is applied. When git
+> stops or fails after it changed files, a message names them.
+> **Tests:** `UT-SHV-011`, `IT-SHV-011`, `E2E-SHV-009`
 
 ### 16.2 Patches
 
@@ -6151,7 +6240,7 @@ Abort Cherry-Pick                Git.CherryPick.Abort
 > **Acceptance:** A test parses `contributes.keybindings` and asserts that no entry takes a
 > VS Code default key unless its `when` clause names one of this extension's views or the key
 > is on the measured-free list; `IT-CMD-030` checks the live defaults.
-> **Tests:** `UT-CMD-031`, `IT-CMD-030`
+> **Tests:** `UT-CMD-031`, `IT-CMD-030`, `E2E-CMD-031`
 
 > **REQ-CMD-032 (MUST)** — An in-webview menu closes when the user looks away
 > **Observed (v0.2.0):** right-clicking a file in the log opened the menu; clicking
@@ -7544,7 +7633,7 @@ specification.
 | GitHub / GitLab pull-request tool window, `Open Pull Requests` | A separate product surface; well served by existing extensions. |
 | AI-generated commit messages, AI conflict resolution | Deliberately excluded: the extension must be useful with no model available, and adding a model dependency changes its privacy posture. |
 | Non-Git VCS backends | The reference implementation's VCS layer is generic; this extension is Git-only by design. |
-| `Show Repository at Revision` full project reindex | The read-only virtual filesystem of [REQ-HIS-020](#9-file-history-and-selection-history) is provided; a full language-service reindex of a historical tree is not. |
+| `Show Repository at Revision` full project reindex | The worktree of [REQ-HIS-020](#9-file-history-and-selection-history) is provided; a full language-service reindex of a historical tree is not. |
 | Native merge-editor integration | Not addressable from a Marketplace extension ([REQ-ARC-012](#3-platform-constraints-and-architecture)). |
 | Timeline view contribution | `registerTimelineProvider` is a proposed API and has been for five years. |
 
@@ -7862,7 +7951,7 @@ The count column is the scheduled load; [REQ-DEL-002](#281-rules) caps it at 20.
 | `WP-5.114` | Sign-off signs the commit, never the message field; off by default, `gongjubao.signOffCommits` starts it ticked | CMT-044 | 1 |
 | `WP-5.115` | Open on Remote on a self-hosted server named by its URL, one link per forge; Bitbucket Server with every selection | EDT-055 | 1 |
 | `WP-5.116` | Fetch and pull over all repositories in parallel, `parallelSyncJobs` (4) at a time | SYN-013 | 1 |
-| `WP-5.117` | The Changes page draws no box: + and − stage, Space still does; a partly staged file on Staged's band in the modified colour, with a mark and the hover *(partly staged)* | CMT-096 | 1 |
+| `WP-5.117` | The Changes page draws no box: + and − stage, Space still does; a partly staged file on Staged's band in the modified colour, with a mark and the hover *(partly staged)*; the rows show Stage, Unstage, Stash, Rollback and Delete… while git still works | CMT-096 | 1 |
 | `WP-5.118` | Staging in the Changes view keeps the rows in view where they are, on the redraw and on the next click; the focus goes to the next row | CMT-097 | 1 |
 | `WP-5.119` | VS Code's agent checkpoint commits (`refs/agents/*`, `refs/sessions/*/checkpoints/*`) hidden in the Log; `gongjubao.log.showAgentCheckpoints` shows them | LOG-136 | 1 |
 | `WP-5.120` | Open Commit on Remote and Copy Commit Link from the Log, the History and blame, on the hosts and settings of Open on Remote (part 1) | EDT-056 | 1 |
@@ -7887,6 +7976,13 @@ The count column is the scheduled load; [REQ-DEL-002](#281-rules) caps it at 20.
 | `WP-5.139` | Repository roots in the Changes view: two layouts (sections first, repository first) switched in the view's `…` menu, a root row per repository with changes (name in the repository's colour, branch, ↓behind ↑ahead, change count), also with one repository; no repository name on a file row; `changes.groupByRepository` removed | CMT-101, CMT-102 | 2 |
 | `WP-5.140` | One colour for a repository in every view that names it (a branch: by its kind, on a Log chip); a colour bar down a root's rows and the root pinned at the top while its rows scroll, in both layouts | CMT-103, CMT-104, CMT-105 | 3 |
 | `WP-5.141` | The compact graph draws at most 5 columns, the rest in one grey bundle with stacked arrowheads, a hover and a menu of the commits at its ends; the Repository column hidden from the Log's column menu | LOG-139, LOG-140 | 2 |
+| `WP-5.142` | Links in the text of a comparison: Ctrl+click (Cmd+click on macOS) on an http or https link in the side-by-side, three-pane and merge views opens it | DIF-126 | 1 |
+| `WP-5.143` | A file filter in the Changes view, by glob or part of the path; an action on the rows, Stage All and Stash All take the shown files, also under Filter by Conflicted File | CMT-106 | 1 |
+| `WP-5.144` | Apply Stash in the menu of the stash row of the Log (`SHV-008` withdrawn before the release) | SHV-008 | 1 |
+| `WP-5.145` | The Stashes tab of the Changes view: the stashes with their files, a file compared with the local one, Apply, Pop, Drop and Apply Selected Files | SHV-009, SHV-010, SHV-011 | 3 |
+| `WP-5.146` | Always Take Incoming on a file, folder or pattern of the Changes view: an update, pull, merge or rebase takes the incoming version of a marked file that git cannot combine, and a copy of the local one is kept | CMT-110, SYN-043, SYN-044 | 3 |
+| `WP-5.147` | The stash entries are not in the Log | LOG-141 | 1 |
+| `WP-5.148` | The changes of all files as one list: in a diff from the Changes view, Next Change, Previous Change and Space go on to the next or previous file | DIF-127 | 1 |
 
 **Safety-critical in that group:** the settings writes (REQ-SET-032, REQ-SET-033), the sparse apply (REQ-GIT-083, REQ-GIT-084) and the Unshallow fetch (REQ-GIT-070) and the SHA-256 upgrade swap (REQ-GIT-056) change a user's repository; each git operation they run is proven against real repositories before it ships, in `WP-5.60` and `WP-5.61` too.
 

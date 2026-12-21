@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { settingProperties } from './manifest.mjs';
+import { focusedAfter, isPageFocus } from '../src/core/page-focus.ts';
 import { operationsPopup, POPUP_TITLE } from '../src/core/commands/operations-popup.ts';
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -29,6 +30,35 @@ describe('UT-CMD-031 — no binding shadows a VS Code default outside this exten
     const unscoped = keybindings.filter((entry) => !OWN_VIEW.test(entry.when ?? '')
       && !(FREE_IN_EDITOR.has(entry.key) && (entry.when ?? '').startsWith('editorTextFocus')));
     expect(unscoped.map((entry) => `${entry.key} -> ${entry.command}`)).toEqual([]);
+  });
+
+  it('takes no Ctrl+K, which begins the chords of VS Code', () => {
+    expect(keybindings.filter((entry) => [entry.key, entry.mac].some((key) => /^(ctrl|cmd)\+k\b/.test(key ?? ''))).map((entry) => entry.command)).toEqual([]);
+  });
+
+  it('names the focus in the page of a view beside `focusedView`, which VS Code does not set there', () => {
+    const views = new Set(Object.values(manifest.contributes.views).flat().filter((view) => view.type === 'webview').map((view) => view.id));
+    const scoped = keybindings.flatMap((entry) => [...(entry.when ?? '').matchAll(/\bfocusedView == ([\w.]+)([^|]*)/g)]
+      .filter((match) => views.has(match[1])).map((match) => ({ entry, page: `gongjubao.focusedPage == ${match[1]}${match[2]}`.trim() })));
+    expect(scoped.length).toBeGreaterThan(0);
+    expect(scoped.filter(({ entry, page }) => !entry.when.split('||').some((side) => side.trim() === page)).map(({ entry }) => entry.key)).toEqual([]);
+  });
+
+  it('keeps the page that has the focus, whichever of a focus and a blur comes first', () => {
+    expect(focusedAfter('', 'a', true, true)).toBe('a');
+    expect(focusedAfter('a', 'b', true, true)).toBe('b');
+    expect(focusedAfter('b', 'a', false, true)).toBe('b');
+    expect(focusedAfter('b', 'b', false, true)).toBe('');
+    expect(isPageFocus({ type: 'pageFocus', focused: true })).toBe(true);
+    for (const raw of [null, 'pageFocus', { type: 'pageFocus' }, { type: 'pageFocus', focused: 'yes' }, { type: 'ready', focused: true }]) {
+      expect(isPageFocus(raw)).toBe(false);
+    }
+  });
+
+  it('takes no focus from a page that is hidden or closed: its message came late', () => {
+    expect(focusedAfter('', 'a', true, false)).toBe('');
+    expect(focusedAfter('b', 'a', true, false)).toBe('b');
+    expect(focusedAfter('a', 'a', true, false)).toBe('');
   });
 
   it('rejects a binding scoped to nothing, or to an editor — the control', () => {

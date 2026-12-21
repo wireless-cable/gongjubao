@@ -47,7 +47,7 @@ export interface TwoWayData {
 export interface StageMode {
   /** True: Staged ↔ Local, the changes not staged yet; false: HEAD ↔ Local with the boxes. */
   readonly unstaged: boolean;
-  readonly text: { readonly aria: string; readonly only: string; readonly all: string };
+  readonly text: { readonly aria: string; readonly only: string; readonly all: string; readonly save: string };
 }
 
 const ARROW_MODIFIERS = ' · Shift: delete this block · Ctrl: copy above or below';

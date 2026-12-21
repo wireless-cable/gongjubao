@@ -494,7 +494,7 @@ body[data-vscode-theme-kind^='vscode-high-contrast'] #scroller:focus-within .row
 }
 
 /*
- * The names in full, over the cells beside the chips, while the pointer is on them; not on keyboard
+ * A chip's name in full, over the cells beside the chips, while the pointer is on the chip; not on keyboard
  * focus (the row's label has every name). It starts at the chips and stops at the row's end.
  * Laid out while hidden, so `placeFullRefs` can measure it; not a tooltip.
  * Its background is the page's with the row's state tint over it, so it covers what is under it and still reads
@@ -518,13 +518,59 @@ body[data-vscode-theme-kind^='vscode-high-contrast'] #scroller:focus-within .row
     var(--vscode-editor-background);
 }
 
-/* `placeFullRefs` marks the chips the pointer is not on, when it is on one. */
-.refs-full > .chip-full.off {
+/* `placeFullRefs` marks the chip the pointer is on; on `+N` there is none, and the strip stays hidden. */
+.refs-full > .chip-full:not(.on) {
   display: none;
 }
 
-.refs-inline:hover > .refs-full {
+.refs-inline:hover > .refs-full:has(> .on) {
   visibility: visible;
+}
+
+/* `+N` lies over a strip that covers it, not drawn, so the pointer reaches it from the chip beside it. */
+.refs-inline > .chip.overflow {
+  position: relative;
+  z-index: 4;
+}
+
+.refs-inline:hover > .chip.overflow.covered:not(:hover) {
+  opacity: 0;
+}
+
+/*
+ * The popup of `+N` (REQ-LOG-004): the menus' surface (`.ij-menu`), a whole name on each line in its chip's colours.
+ * A long name wraps; more names than the height holds scroll inside.
+ */
+.refs-popup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  max-width: min(480px, calc(100vw - 8px));
+  max-height: 320px;
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.refs-popup > .chip {
+  flex: none;
+  max-width: 100%;
+  max-height: none;
+  padding: 2px 6px;
+  font-size: inherit;
+  line-height: 1.3;
+}
+
+.refs-popup .chip-text {
+  display: block;
+  -webkit-line-clamp: none;
+  overflow: visible;
+  cursor: text;
+  user-select: text;
+}
+
+.refs-popup .chip-text::before {
+  content: attr(data-glyph);
 }
 
 /* --- The context menu (REQ-CMD-012) -------------------------------------------------- */

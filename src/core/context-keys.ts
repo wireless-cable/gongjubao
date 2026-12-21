@@ -97,10 +97,16 @@ export interface ContextKeyValues {
   'gongjubao.compareFlat': boolean;
   /** REQ-CMT-082: a repository has a hidden list, so Hidden Changes is in the Changes title bar. */
   'gongjubao.hasHiddenChanges': boolean;
+  /** REQ-CMT-106, REQ-CNF-005: the Changes view shows a part of the files, so Stash All is named Stash All (Filtered). */
+  'gongjubao.changesFiltered': boolean;
   /** REQ-DIF-106: chat is there to take a selection (`workbench.action.chat.open` exists): Add Selection to Chat shows. */
   'gongjubao.chatAvailable': boolean;
   /** REQ-DIF-121: a column of the side-by-side diff is a working-tree file that exists: Open File shows in its title bar. */
   'gongjubao.diffWorkingFile': boolean;
+  /** REQ-CMD-031: the id of the view whose page has the keyboard focus, '' for none; the view's keys name it. */
+  'gongjubao.focusedPage': string;
+  /** REQ-SHV-009: the open tab of the Changes view, `changes` or `stashes`: its title bar icons and keys follow it. */
+  'gongjubao.changesTab': string;
 }
 
 export type ContextKey = keyof ContextKeyValues;
@@ -123,12 +129,15 @@ export const CONTEXT_KEYS: readonly ContextKey[] = [
   'gongjubao.changesShowIgnored',
   'gongjubao.changesFlat',
   'gongjubao.hasHiddenChanges',
+  'gongjubao.changesFiltered',
   'gongjubao.messageSignedOff',
   'gongjubao.messageAmending',
   'gongjubao.messageModifying',
   'gongjubao.historyAllBranches',
   'gongjubao.chatAvailable',
   'gongjubao.diffWorkingFile',
+  'gongjubao.focusedPage',
+  'gongjubao.changesTab',
   'gongjubao.comparing',
   'gongjubao.compareFlat',
 ];
@@ -151,12 +160,15 @@ export const DEFAULT_CONTEXT: ContextKeyValues = {
   'gongjubao.changesShowIgnored': false,
   'gongjubao.changesFlat': false,
   'gongjubao.hasHiddenChanges': false,
+  'gongjubao.changesFiltered': false,
   'gongjubao.messageSignedOff': false,
   'gongjubao.messageAmending': false,
   'gongjubao.messageModifying': false,
   'gongjubao.historyAllBranches': false,
   'gongjubao.chatAvailable': false,
   'gongjubao.diffWorkingFile': false,
+  'gongjubao.focusedPage': '',
+  'gongjubao.changesTab': 'changes',
   'gongjubao.comparing': false,
   'gongjubao.compareFlat': false,
 };

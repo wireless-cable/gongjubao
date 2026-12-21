@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { registerDiagnostics, reportState, diagnostics } from './diagnostics';
 import { KeyLabels } from './keys';
@@ -32,16 +32,19 @@ import { blameOfRevision, revisionBlames } from './blame/revision-blame';
 import type { BlameSource } from './core/blame/revision';
 import { ScopeHolder } from './workspace/scope-holder';
 import { repositoriesInScope, scopeOf, worktreeScope } from './core/workspace/scope';
-import { browsedFolderAnnouncement, browsedFolderName, repositoryForCommand } from './core/history/file-history';
 import { RewriteMarks } from './rewrite/marks';
 import { readHeader } from './conflicts/header';
 import { ChangesView, ChangeDecorationProvider } from './views/changes';
 import { ChangesPage } from './views/changes-page';
+import { StashesView, type StashFileNode } from './views/stashes';
+import { stashedChange, stashedWithLocal } from './stash/compare';
+import { onDidChangeFocusedPage } from './views/page-focus';
 import { FileIcons } from './views/file-icons';
 import { isPartlyStaged, rowIdOf } from './core/changes/rows';
 import { registerMenuCommand, setHistoryMenu } from './log/menu-commands';
 import { IgnoreActions } from './ignore/ignore-file';
 import { filesIn, repositoryPathOf } from './core/changes/tree';
+import { filesToWalk } from './core/changes/walk';
 import { entriesFor, changeCount } from './core/changes/from-status';
 import { diffPairOf } from './diff/tabs';
 import { DiffProvider } from './diff/content';
@@ -51,6 +54,9 @@ import { ComparePage } from './compare/compare-page';
 import { registerNewRepository } from './repository/new-repository';
 import { HiddenChanges, hiddenOf } from './commit/hidden';
 import { hiddenDescription } from './core/changes/hidden';
+import { IncomingMarks } from './views/incoming-marks';
+import { incomingCopies } from './git/incoming';
+import { suggestedPattern } from './core/changes/incoming';
 import { applyCommitChange, PartialStaging, unsavedEditorOf as unsavedBuffer, type Seen } from './patch/partial';
 import { CommitMessageEditor } from './commit/message-editor';
 import { keepFindHistoryIn } from './diff/find-history';
@@ -108,7 +114,8 @@ import { EditorKeys } from './diff/editor-keys';
 import { StagedFollow } from './diff/staged-follow';
 import { ExternalTools } from './diff/external-tools';
 import { IGNORE_POLICIES, IGNORE_POLICY_LABELS, surfaceStateKey } from './core/diff/options';
-import { ConflictOperations, keepCopy, sweepKeptRefs } from './conflicts/operations';
+import { ConflictOperations, sweepKeptRefs } from './conflicts/operations';
+import { discardedBy, keepDiscarded } from './conflicts/discarded';
 import { StashOperations } from './stash/operations';
 import { operationsPopup, POPUP_TITLE } from './core/commands/operations-popup';
 import { MergeEditor } from './conflicts/merge-editor';
@@ -135,10 +142,10 @@ import { isCommitHash } from './core/log/menu';
 import { remoteCommitHash, remoteLocation } from './core/history/remote-url';
 import { commitDiffRevisions } from './core/log/files';
 import { containedPath } from './core/git/containment';
-import { failed, gitReason } from './core/git/delimited';
+import { failed, gitReason, printable } from './core/git/delimited';
 import { testDeadline } from './core/git/deadline';
 import { arrangeOnce, linkContainers, resetLayout } from './layout';
-import { abortOn, resolveRef } from './git/operations';
+import { resolveRepository, abortOn, resolveRef } from './git/operations';
 import { localChangeDiffs } from './git/local-changes';
 import { SwitchPage } from './branches/switch-page';
 import { WorktreePage } from './branches/worktree-page';
@@ -541,6 +548,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
   // is tested against an unset key.
   const contextKeys = new ContextKeyPublisher();
   await contextKeys.initialise();
+  // REQ-CMD-031: the keys of a view run while the focus is inside its page.
+  context.subscriptions.push(onDidChangeFocusedPage((view) => { void contextKeys.update({ 'gongjubao.focusedPage': view }); }));
 
   // REQ-SET-011: settings are read at the point of use, so a change needs no reload.
   context.subscriptions.push(
@@ -1029,18 +1038,34 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
   context.subscriptions.push(signatureTrust);
   const fileIcons = new FileIcons(companion);
   context.subscriptions.push(fileIcons);
+  // REQ-SHV-009: the Stashes tab, beside the changes on the one page.
+  const stashesView = new StashesView(manager, changesView);
   const changesPage = new ChangesPage(context.extensionUri, changesView, () => ({
     scanning: contextKeys.snapshot['gongjubao.scanning'], hasRepository: manager.all.length > 0,
-  }), new KeyLabels(context).label, fileIcons);
+  }), new KeyLabels(context).label, fileIcons, stashesView);
   /**
    * A command's arguments from a Changes row (REQ-CMT-015, REQ-CMT-090): the page's menu and row actions hand over
    * the row's context, which becomes the row and the rows it acts on, as the tree handed its node and selection.
    */
-  const fromRow = (node?: unknown, selected?: unknown): [unknown, unknown] =>
-    rowIdOf(node) === null ? [node, selected] : [changesPage.rowOf(node), changesPage.rowsOf(node)];
+  const fromRow = (node?: unknown, selected?: unknown): [unknown, unknown] => {
+    const id = rowIdOf(node);
+    // A row that the Changes tab does not have stays what it is, which names no rows: not "no argument", which is the selection.
+    return id === null || !changesPage.owns(id) ? [node, selected] : [changesPage.rowOf(node, true), changesPage.rowsOf(node, undefined, true)];
+  };
+  /**
+   * Runs `act` on the rows that a command is pressed on, after the actions under way (`manager.inOrder`). They are
+   * named now, so a selection that changes meanwhile is not taken for them; a row that is gone by then is left out.
+   */
+  const onRows = <T>(title: string, command: string, node: unknown, selected: unknown, act: (rows: readonly TreeNode[]) => Promise<T>, byPath = false): Promise<T | undefined> => {
+    const ids = changesPage.rowsOf(node, selected, byPath).map((row) => row.id);
+    return manager.inOrder(title, JSON.stringify([command, node instanceof vscode.Uri ? node.toString() : '', ...ids]), () => act(changesPage.rowsNamed(ids)));
+  };
   context.subscriptions.push(
     changesView,
+    stashesView,
+    repositoryScope.onDidChangeScope(() => void stashesView.refresh()),
     changesPage,
+    changesPage.onDidChangeTab((tab) => void contextKeys.update({ 'gongjubao.changesTab': tab })),
     vscode.window.registerWebviewViewProvider(ChangesPage.viewId, changesPage, { webviewOptions: { retainContextWhenHidden: false } }),
     // The empty page's words follow the scan, which they depend on only while no repository is open. Never
     // with one: a rescan after Stage would rebuild the boxes from the index not yet reread and drop the ticked
@@ -1050,9 +1075,31 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
   // REQ-CMT-082: Hide from Changes, the hidden count as the view's description, and the
   // Hidden Changes pick in its title bar while anything is hidden.
   const hiddenChanges = new HiddenChanges(manager);
+  // REQ-CMT-110: the marks of Always Take Incoming, and where a copy of a local version is named.
+  const incomingMarks = new IncomingMarks(manager);
+  incomingCopies.log = (line) => output.warn(line);
+  /** The repository paths of the clicked or selected file and folder rows, a folder's ending in `/`, by repository. */
+  const pathsOfRows = (node?: unknown, selected?: unknown) => {
+    const rows = changesPage.rowsOf(node, selected, true).filter((row) => row.kind === 'file' || row.kind === 'directory');
+    const byRepository = new Map<string, { repository: Repository; paths: string[] }>();
+    for (const row of rows) {
+      const entry = row.entry ?? filesIn(row)[0]?.entry;
+      const repository = entry && manager.all.find((each) => each.workspacePath === entry.repository);
+      if (!entry || !repository) continue;
+      // REQ-CMT-106: with a filter on, a folder row is the files it shows; the folder's own line would also take
+      // the files that the filter does not show.
+      const paths = row.kind === 'file' ? [repositoryPathOf(entry)]
+        : changesView.narrowed ? filesIn(row).flatMap((file) => (file.entry ? [repositoryPathOf(file.entry)] : []))
+        : [`${repositoryPathOf({ ...entry, path: row.path })}/`];
+      const group = byRepository.get(repository.root) ?? { repository, paths: [] };
+      group.paths.push(...paths);
+      byRepository.set(repository.root, group);
+    }
+    return [...byRepository.values()];
+  };
   const showHidden = () => {
     changesPage.setDescription(changesView.hiddenCount > 0 ? localise(hiddenDescription(changesView.hiddenCount)) : '');
-    void contextKeys.update({ 'gongjubao.hasHiddenChanges': manager.all.some((repository) => hiddenOf(repository).length > 0) });
+    void contextKeys.update({ 'gongjubao.hasHiddenChanges': manager.all.some((repository) => hiddenOf(repository).length > 0), 'gongjubao.changesFiltered': changesView.narrowed });
   };
   showHidden();
   context.subscriptions.push(
@@ -1060,21 +1107,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     hiddenChanges.onDidChange(() => changesView.refresh()),
     changesView.onDidChangeTreeData(showHidden),
     vscode.commands.registerCommand('gongjubao.hideFromChanges', (node?: unknown, selected?: unknown) => {
-      const rows = changesPage.rowsOf(node, selected).filter((row) => row.kind === 'file' || row.kind === 'directory');
-      const byRepository = new Map<string, { repository: Repository; paths: string[] }>();
-      for (const row of rows) {
-        const entry = row.entry ?? filesIn(row)[0]?.entry;
-        const repository = entry && manager.all.find((each) => each.workspacePath === entry.repository);
-        if (!entry || !repository) continue;
-        const path = row.kind === 'file' ? repositoryPathOf(entry)
-          : `${repositoryPathOf({ ...entry, path: row.path })}/`;
-        const group = byRepository.get(repository.root) ?? { repository, paths: [] };
-        group.paths.push(path);
-        byRepository.set(repository.root, group);
-      }
-      for (const group of byRepository.values()) hiddenChanges.hide(group.repository, group.paths);
+      for (const group of pathsOfRows(node, selected)) hiddenChanges.hide(group.repository, group.paths);
+    }),
+    // REQ-CMT-110: Always Take Incoming, its counterpart on a marked row, and a pattern.
+    incomingMarks,
+    incomingMarks.onDidChange(() => changesView.refresh()),
+    vscode.commands.registerCommand('gongjubao.takeIncoming', (node?: unknown, selected?: unknown) => {
+      for (const group of pathsOfRows(node, selected)) incomingMarks.mark(group.repository, group.paths);
+    }),
+    vscode.commands.registerCommand('gongjubao.stopTakingIncoming', (node?: unknown, selected?: unknown) => {
+      for (const group of pathsOfRows(node, selected)) incomingMarks.unmark(group.repository, group.paths);
+    }),
+    vscode.commands.registerCommand('gongjubao.takeIncomingPattern', async (node?: unknown) => {
+      const [group] = node === undefined ? [] : pathsOfRows(node);
+      const repository = await resolveRepository(manager, group?.repository);
+      if (repository) await incomingMarks.markPattern(repository, suggestedPattern(group?.paths[0] ?? ''));
     }),
     vscode.commands.registerCommand('gongjubao.hiddenChanges', () => hiddenChanges.show()),
+    // REQ-CMT-106: the file filter of the Changes view.
+    vscode.commands.registerCommand('gongjubao.filterChanges', async () => {
+      await vscode.commands.executeCommand('gongjubao.changes.focus');
+      changesPage.openFilter();
+    }),
+    vscode.commands.registerCommand('gongjubao.clearChangesFilter', () => changesPage.clearFilter()),
     // REQ-GIT-086: what `git status` in a terminal does, because it is that: one `git status`
     // per repository with optional locks allowed (intent `mutate`, so GIT_OPTIONAL_LOCKS is not set), which
     // writes the refreshed stat data back to the index. Our own status is a read and never does, so on a
@@ -1091,8 +1146,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     })())),
     // REQ-CMT-081: an unversioned file's Delete…, asked first as the Explorer's Delete is,
     // and to the trash; a folder or section row deletes the unversioned files under it.
-    vscode.commands.registerCommand('gongjubao.deleteUntracked', async (node?: unknown, selected?: unknown) => {
-      const rows = changesPage.rowsOf(node, selected);
+    vscode.commands.registerCommand('gongjubao.deleteUntracked', (node?: unknown, selected?: unknown) => onRows(vscode.l10n.t('Delete'), 'deleteUntracked', node, selected, async (rows) => {
       const targets = [...new Map(rows.flatMap(filesIn).flatMap((row) => row.entry?.status === 'unversioned'
         ? [[row.entry.path, { entry: row.entry, uri: changesView.uriFor(row.entry) }] as const] : [])).values()];
       const uris = targets.map(({ uri }) => uri);
@@ -1116,59 +1170,79 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
           return null;
         }
       };
+      // The rows go while the files are deleted; those of a file that was refused come back before the next question.
+      const gone = (from: readonly { entry: (typeof targets)[number]['entry'] }[]) => {
+        const ends = [...new Set(from.map(({ entry }) => entry.repository))].flatMap((repository) => {
+          const root = manager.absoluteRoot(repository);
+          return root === undefined ? [] : [manager.expected.show(root, { kind: 'remove', paths: from.filter(({ entry }) => entry.repository === repository).map(({ entry }) => repositoryPathOf(entry)) })];
+        });
+        return () => { for (const end of ends) end(); };
+      };
+      let shown = gone(targets);
+      // `changesView.refresh()` only draws the state last read. git's status is read again here, since the delete
+      // itself tells git nothing and a remote window can miss the watcher's event.
+      const roots = new Set(targets.flatMap(({ entry }) => manager.absoluteRoot(entry.repository) ?? []));
+      const readAgain = () => mapWithConcurrency([...roots], (root) => manager.refresh(root));
       const refused: { entry: (typeof targets)[number]['entry']; uri: vscode.Uri; error: unknown; kind: vscode.FileType }[] = [];
-      for (const { entry, uri } of targets) {
-        try {
-          await vscode.workspace.fs.delete(uri, { useTrash: true });
-        } catch (error) {
-          // A file already gone is not asked about.
-          const kind = await kindOf(uri);
-          if (kind !== null) refused.push({ entry, uri, error, kind });
-        }
-      }
-      // A file system with no trash (a WSL or SSH window's) refuses every one, with no code of its own
-      // (`FileSystemError` `Unknown`, measured). As the Explorer does after a failed move to the trash: asked once,
-      // modal, and deleted without the trash only on Delete Permanently. Declined, every file stays.
-      if (refused.length > 0) {
-        const permanently = vscode.l10n.t('Delete Permanently');
-        const reasons = [...new Set(refused.map(({ error }) => `${said(error)}.`))].join('\n');
-        const answer = await safeWindow.showWarningMessage(
-          refused.length === 1
-            ? vscode.l10n.t('Unable to move \'{0}\' to the trash. Delete it permanently?', name(refused[0]!.uri))
-            : vscode.l10n.t('Unable to move {0} files to the trash. Delete them permanently?', refused.length),
-          { modal: true, detail: `${refused.length === 1 ? '' : `${refused.map(({ uri }) => name(uri)).join('\n')}\n\n`}${reasons}\n\n${vscode.l10n.t('This cannot be undone.')}` },
-          permanently,
-        );
-        if (answer === permanently) {
-          // What changed while the question was open is not deleted for good. Read again
-          // after the answer: still untracked (one `git status` per repository), and the same kind of file.
-          let untracked: Set<unknown>;
+      try {
+        for (const { entry, uri } of targets) {
           try {
-            untracked = await changesView.stillUntracked(refused.map(({ entry }) => entry));
+            await vscode.workspace.fs.delete(uri, { useTrash: true });
           } catch (error) {
-            void safeWindow.showErrorMessage(vscode.l10n.t('Nothing was deleted: could not read the files\' state again: {0}.', said(error)));
-            untracked = new Set();
-            refused.length = 0;
+            // A file already gone is not asked about.
+            const kind = await kindOf(uri);
+            if (kind !== null) refused.push({ entry, uri, error, kind });
           }
-          const kept: string[] = [];
-          for (const { entry, uri, kind } of refused) {
-            const now = await kindOf(uri);
-            if (now === null) continue;
-            if (!untracked.has(entry) || now !== kind || (now & vscode.FileType.Directory) !== 0) {
-              kept.push(name(uri));
-              continue;
-            }
-            try {
-              await vscode.workspace.fs.delete(uri, { useTrash: false });
-            } catch (error) {
-              void safeWindow.showErrorMessage(vscode.l10n.t('Could not delete {0}: {1}.', name(uri), said(error)));
-            }
-          }
-          if (kept.length > 0) void safeWindow.showInformationMessage(vscode.l10n.t('Not deleted, no longer untracked: {0}.', kept.join(', ')));
         }
+        // A file system with no trash (a WSL or SSH window's) refuses every one, with no code of its own
+        // (`FileSystemError` `Unknown`, measured). As the Explorer does after a failed move to the trash: asked once,
+        // modal, and deleted without the trash only on Delete Permanently. Declined, every file stays.
+        if (refused.length > 0) {
+          await readAgain();
+          shown();
+          const permanently = vscode.l10n.t('Delete Permanently');
+          const reasons = [...new Set(refused.map(({ error }) => `${said(error)}.`))].join('\n');
+          const answer = await safeWindow.showWarningMessage(
+            refused.length === 1
+              ? vscode.l10n.t('Unable to move \'{0}\' to the trash. Delete it permanently?', name(refused[0]!.uri))
+              : vscode.l10n.t('Unable to move {0} files to the trash. Delete them permanently?', refused.length),
+            { modal: true, detail: `${refused.length === 1 ? '' : `${refused.map(({ uri }) => name(uri)).join('\n')}\n\n`}${reasons}\n\n${vscode.l10n.t('This cannot be undone.')}` },
+            permanently,
+          );
+          if (answer === permanently) {
+            // What changed while the question was open is not deleted for good. Read again
+            // after the answer: still untracked (one `git status` per repository), and the same kind of file.
+            let untracked: Set<unknown>;
+            try {
+              untracked = await changesView.stillUntracked(refused.map(({ entry }) => entry));
+            } catch (error) {
+              void safeWindow.showErrorMessage(vscode.l10n.t('Nothing was deleted: could not read the files\' state again: {0}.', said(error)));
+              untracked = new Set();
+              refused.length = 0;
+            }
+            shown = gone(refused.filter(({ entry }) => untracked.has(entry)));
+            const kept: string[] = [];
+            for (const { entry, uri, kind } of refused) {
+              const now = await kindOf(uri);
+              if (now === null) continue;
+              if (!untracked.has(entry) || now !== kind || (now & vscode.FileType.Directory) !== 0) {
+                kept.push(name(uri));
+                continue;
+              }
+              try {
+                await vscode.workspace.fs.delete(uri, { useTrash: false });
+              } catch (error) {
+                void safeWindow.showErrorMessage(vscode.l10n.t('Could not delete {0}: {1}.', name(uri), said(error)));
+              }
+            }
+            if (kept.length > 0) void safeWindow.showInformationMessage(vscode.l10n.t('Not deleted, no longer untracked: {0}.', kept.join(', ')));
+          }
+        }
+        await readAgain();
+      } finally {
+        shown();
       }
-      await changesView.refresh();
-    }),
+    })),
   );
   const setChangesLayout = (layout: 'sections' | 'repositories') => {
     const settings = vscode.workspace.getConfiguration('gongjubao.changes');
@@ -1199,9 +1273,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
    * (a keybinding passes nothing), then the one row. The second argument was ignored, so the
    * selection came only from the view, which a caller other than its own menu cannot set.
    */
-  const rowsOf = (node?: unknown, selected?: unknown): readonly TreeNode[] => changesPage.rowsOf(node, selected);
-  const selectedPaths = (node?: unknown, selected?: unknown): string[] =>
-    [...new Set(rowsOf(node, selected).flatMap((item) => filesIn(item).map((file) => file.path)))];
+  const rowsOf = (node?: unknown, selected?: unknown, byPath = false): readonly TreeNode[] => changesPage.rowsOf(node, selected, byPath);
+  const selectedPaths = (node?: unknown, selected?: unknown, byPath = false): string[] =>
+    [...new Set(rowsOf(node, selected, byPath).flatMap((item) => filesIn(item).map((file) => file.path)))];
 
   context.subscriptions.push(
     // REQ-CMT-096: + and − took the box's place, so they draw the rows as asked and run the view's
@@ -1209,16 +1283,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     vscode.commands.registerCommand('gongjubao.stage', (node?: unknown, selected?: unknown) => {
       // REQ-CMT-099: under a Staged row only what is partly staged has a rest to stage; `git add` on a staged
       // deletion fails (`pathspec did not match`), and on a fully staged file does nothing.
-      const paths = [...new Set(rowsOf(node, selected).flatMap(filesIn)
+      const paths = [...new Set(rowsOf(node, selected, true).flatMap(filesIn)
         .filter((file) => file.section !== 'staged' || isPartlyStaged(file)).map((file) => file.path))];
-      return changesView.asAsked(rowsOf(node, selected), () => changesView.stage(paths), true);
+      return changesView.asAsked(rowsOf(node, selected, true).map((row) => [row, true] as const), { stage: paths });
     }),
     // A staged rename is unstaged with its old path, or that stays staged as deleted.
     vscode.commands.registerCommand('gongjubao.unstage', (node?: unknown, selected?: unknown) => {
-      const rows = rowsOf(node, selected);
-      const paths = [...new Set([...selectedPaths(node, selected), ...rows.flatMap((item) => filesIn(item))
+      const rows = rowsOf(node, selected, true);
+      const paths = [...new Set([...selectedPaths(node, selected, true), ...rows.flatMap((item) => filesIn(item))
         .flatMap((file) => (file.entry?.side === 'staged' && file.entry.status === 'renamed' && file.entry.originalPath ? [file.entry.originalPath] : []))])];
-      return changesView.asAsked(rows, () => changesView.unstage(paths), false);
+      return changesView.asAsked(rows.map((row) => [row, false] as const), { unstage: paths });
     }),
     vscode.commands.registerCommand('gongjubao.stageAll', () => changesView.stageAll(false)),
     vscode.commands.registerCommand('gongjubao.stageAllTracked', () => changesView.stageAll(true)),
@@ -1236,9 +1310,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
   // Its columns are coloured by the tokeniser above.
   const sideBySide = new SideBySideDiff(context, manager, diffs, tokens, output);
   diffs.sideBySide = sideBySide;
+  // REQ-DIF-127: the changes of all files as one list, in the order and under the filter of the Changes view.
+  sideBySide.list = () => filesToWalk(changesView.getChildren().flatMap(filesIn));
+  // The row of the file a step shows is selected; the focus stays in the comparison, and no other diff opens.
+  sideBySide.onWalk = (root, path) => {
+    const repository = manager.atRoot(root)?.workspacePath;
+    const row = changesView.getChildren().flatMap(filesIn)
+      .find((each) => each.entry !== undefined && each.entry.repository === repository && each.section !== 'compared' && repositoryPathOf(each.entry) === path);
+    if (row) void changesPage.reveal(row, { select: true });
+  };
   // REQ-BRN-021: a file in the way opens its diff, the target against your copy.
   localChangeDiffs.open = (root, path, against) =>
     diffs.openDiff({ repositoryRoot: root, path, left: { kind: 'commit', rev: against }, right: WORKING });
+  // REQ-SYN-044: your version against the one taken; alone when the incoming side deleted the file.
+  incomingCopies.open = async (root, path, rev) => {
+    if (existsSync(join(root, path))) return localChangeDiffs.open?.(root, path, rev);
+    await vscode.commands.executeCommand('vscode.open', DiffProvider.uriFor({ repositoryRoot: root, path, revision: { kind: 'commit', rev } }));
+  };
   reviewPanel.openFileDiff = (root, path, change) =>
     diffs.openDiff({ repositoryRoot: root, path, ...fileDiffSides(change), viewColumn: vscode.ViewColumn.Beside });
   context.subscriptions.push(
@@ -1497,16 +1585,38 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
 
   // REQ-CMT-050…058, REQ-CMT-060…061: committing, its guards, and rollback.
   const runner = new CommitRunner(manager, message, gitConsole);
+  let commitWaits: string | null = null;
+  /** A stage still under way is in this commit: its rows already show it. One commit waits at a time, as a second one would find its files committed. */
+  const commitInOrder = async (title: string, act: () => Promise<unknown>): Promise<unknown> => {
+    if (commitWaits !== null) {
+      if (commitWaits !== title) void safeWindow.showInformationMessage(vscode.l10n.t('{0} was not started: {1} already waits for the change before it to finish.', title, commitWaits));
+      return;
+    }
+    commitWaits = title;
+    let waits = true;
+    const waited = () => {
+      if (waits) commitWaits = null;
+      waits = false;
+    };
+    try {
+      return await manager.inOrder(title, 'commit', () => {
+        waited();
+        return act();
+      });
+    } finally {
+      waited();
+    }
+  };
   context.subscriptions.push(
     // REQ-RWR-005: while a Modify Commit waits, Commit is its Amend.
-    vscode.commands.registerCommand('gongjubao.commit', async () => {
+    vscode.commands.registerCommand('gongjubao.commit', () => commitInOrder(vscode.l10n.t('Commit'), async () => {
       if (!(await rewrite.amendModify())) await runner.commit({ push: false });
-    }),
-    vscode.commands.registerCommand('gongjubao.commitAndPush', () => runner.commit({ push: true })),
-    vscode.commands.registerCommand('gongjubao.commitEmpty', () => runner.commit({ push: false, allowEmpty: true })),
-    vscode.commands.registerCommand('gongjubao.commitNoVerify', () => runner.commit({ push: false, noVerify: true })),
-    vscode.commands.registerCommand('gongjubao.rollback', (given?: unknown, chosen?: unknown) => {
-      const [node, selected] = fromRow(given, chosen) as [TreeNode | vscode.Uri | undefined, TreeNode[] | undefined];
+    })),
+    vscode.commands.registerCommand('gongjubao.commitAndPush', () => commitInOrder(vscode.l10n.t('Commit and Push'), () => runner.commit({ push: true }))),
+    vscode.commands.registerCommand('gongjubao.commitEmpty', () => commitInOrder(vscode.l10n.t('Commit Empty'), () => runner.commit({ push: false, allowEmpty: true }))),
+    vscode.commands.registerCommand('gongjubao.commitNoVerify', () => commitInOrder(vscode.l10n.t('Commit without Running Hooks'), () => runner.commit({ push: false, noVerify: true }))),
+    // The question names files and sections, so it waits for the ones git has.
+    vscode.commands.registerCommand('gongjubao.rollback', (node?: unknown, selected?: unknown) => onRows(vscode.l10n.t('Rollback'), 'rollback', node, selected, async (rows) => {
       // REQ-EDT-040: from the editor's Git submenu the subject is the open file, which
       // arrives as a Uri and has no tree node to read a status from.
       if (node instanceof vscode.Uri) {
@@ -1556,7 +1666,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
         const onDisk = root !== undefined && existsSync(join(root, originalRepositoryPath));
         return { originalRepositoryPath, ...(onDisk ? { originalOnDisk: true } : {}) };
       };
-      const entries = rowsOf(node, Array.isArray(selected) ? selected : undefined)
+      const entries = rows
         .flatMap((item) => filesIn(item))
         .map((file) => file.entry)
         .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
@@ -1586,7 +1696,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
         }));
         return runner.rollback(targets);
       });
-    }),
+    })),
   );
 
   // REQ-CMT-030…032: stage part of a file from the editor's own selection.
@@ -1730,7 +1840,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     manager.onDidRefresh((roots) => { void comparisons.refresh(roots); }),
     vscode.commands.registerCommand('gongjubao.compare.viewAsList', () => setCompareFlat(true)),
     vscode.commands.registerCommand('gongjubao.compare.viewAsTree', () => setCompareFlat(false)),
-    ...registerComparisons({ manager, diffs, locate, logRepositoryRoot, compare: comparisons, comparePage, locateFolder, console: gitConsole }));
+    ...registerComparisons({ manager, diffs, locate, logRepositoryRoot, compare: comparisons, comparePage, locateFolder, console: gitConsole, changesRow: () => changesPage.rowOf(undefined) }));
 
   // REQ-SYN-001…003, REQ-SYN-010…011: fetch, auto-fetch and pull.
   const fetcher = new Fetcher(manager, output);
@@ -1784,6 +1894,50 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     // after it stopped.
     sequencer.releaseEnded((root) => manager.all.some((each) => each.root === root && existsSync(join(each.gitDir, 'rebase-merge'))))));
   const stash = new StashOperations(manager, output);
+  /** An apply that conflicts opens the Changes tab, which lists the conflicts. */
+  const applyStash = async (repository: Repository, sha: string, pop = false): Promise<void> => {
+    if (await stash.applyStash(repository, sha, pop)) changesPage.showTab('changes');
+  };
+  /** A command on a row of the Stashes tab: the clicked row, else the first selected. */
+  const onStashRow = (run: (repository: Repository, sha: string) => unknown) => (row?: unknown): unknown => {
+    const node = changesPage.stashes?.rowOf(row);
+    return node && 'entry' in node ? run(node.repository, node.entry.sha) : undefined;
+  };
+  /** REQ-SHV-011: the selected files, or the clicked one outside the selection; of one stash. */
+  const applyStashedFiles = async (row?: unknown): Promise<void> => {
+    const files = (changesPage.stashes?.rowsOf(row) ?? []).filter((node): node is StashFileNode => node.kind === 'file');
+    const [first] = files;
+    if (!first) return;
+    if (files.some((node) => node.entry.sha !== first.entry.sha || node.repository !== first.repository)) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('{0} was not started: the selected files are from more than one stash. Nothing was changed. Select files of one stash.', vscode.l10n.t('Apply Selected Files')));
+      return;
+    }
+    if (await stash.applyFiles(first.repository, first.entry.sha, first.content, files.map((node) => node.file))) changesPage.showTab('changes');
+  };
+  const onStashFile = (run: (node: StashFileNode) => unknown) => (row?: unknown): unknown => {
+    const node = changesPage.stashes?.rowOf(row);
+    return node?.kind === 'file' ? run(node) : undefined;
+  };
+  /** REQ-CMT-083: the files of these rows as one stash per repository. */
+  const stashNodes = (rows: readonly TreeNode[], title?: string): Promise<void> => {
+    const entries = [...new Map(rows.flatMap((row) => filesIn(row)).flatMap((file) => (file.entry ? [file.entry] : []))
+      .map((entry) => [`${entry.repository}\0${entry.path}`, entry])).values()];
+    const groups = [...new Set(entries.map((entry) => entry.repository))].flatMap((workspacePath) => {
+      const repository = manager.all.find((each) => each.workspacePath === workspacePath);
+      const mine = entries.filter((entry) => entry.repository === workspacePath);
+      if (!repository) return [];
+      const only = rows.length === 1 ? rows[0] : undefined;
+      const what = only?.kind === 'file' && mine.length === 1
+        ? { file: (mine[0] as (typeof mine)[number]).path }
+        : { count: mine.length, place: only?.kind === 'directory' ? only.path : basename(repository.root) };
+      return [{ repository, paths: [...new Set(mine.map((entry) => repositoryPathOf(entry)))], untracked: mine.some((entry) => entry.status === 'unversioned'), what }];
+    });
+    return stash.stashRows(groups, title);
+  };
+  /** Stash All; with a filter on (REQ-CMT-106), of the files the view shows, under a name that says so. */
+  const stashShown = () => manager.inOrder(vscode.l10n.t('Stash All'), 'stashAll', () => (changesView.narrowed
+    ? stashNodes(changesView.getChildren().flatMap(filesIn).filter((file) => file.section !== 'ignored'), vscode.l10n.t('Stash All (Filtered)'))
+    : stash.stashAll()));
   // REQ-SHV-020, REQ-SHV-023: Save Patch… and Copy Diff on a commit, from the Log (hash) or a
   // file's History (hash, file URI, and `whole` for its whole-commit rows, where the file only names the repository).
   const commitPatchCommand = (run: (repository: Repository, hash: string, path: string | null) => Promise<void>) =>
@@ -1798,7 +1952,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     };
   const mergeEditor = new MergeEditor(context, manager, (repository) => conflicts.paneTitlesFor(repository), tokens, output);
   // REQ-CNF-033: the walk's next file, in the Changes tree's order.
-  mergeEditor.nextToMerge = (repository) => mergeableConflicts(changesView.getChildren(), repository.workspacePath);
+  mergeEditor.nextToMerge = (repository) => mergeableConflicts(changesView.conflictRows, repository.workspacePath);
   mergeEditor.nothingToMerge = (repository) => conflicts.resolveConflicts(repository);
   mergeEditor.lastStaged = (repository, progress) => conflicts.continueOperation(repository, progress);
   /**
@@ -1862,10 +2016,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     registerRowCommand('gongjubao.push', (row?: unknown) => pushOn(row, false)),
     vscode.commands.registerCommand('gongjubao.forcePush', (row?: unknown) => pushOn(row, true)),
     // Commit, then Force Push with its own confirmation (REQ-SYN-034, REQ-SYN-035).
-    vscode.commands.registerCommand('gongjubao.commitAndForcePush', async () => {
+    vscode.commands.registerCommand('gongjubao.commitAndForcePush', () => commitInOrder(vscode.l10n.t('Commit and Force Push'), async () => {
       const repository = manager.all[0];
       if (await runner.commit({ push: false })) await pusher.push(repository, true);
-    }),
+    })),
     // REQ-SYN-038: the same push, with one commit's refspec in place of the branch's.
     registerMenuCommand('gongjubao.pushUpToCommit', (commit?: unknown) =>
       typeof commit === 'string' ? pusher.pushUpTo(commit) : pusher.push()),
@@ -2144,77 +2298,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
     registerMenuCommand('gongjubao.applyFileChanges', (hash?: unknown, path?: unknown) =>
       fileChangesAtCommit(manager, typeof hash === 'string' ? hash : '', typeof path === 'string' ? path : '',
         'apply', logRepositoryRoot())),
-    // REQ-HIS-020: browse the whole tree at a revision, read-only.
+    // REQ-HIS-020: the commit as a folder of its own, in a window of its own.
     registerMenuCommand('gongjubao.showRepositoryAtRevision', async (hash?: unknown) => {
-      // REQ-HIS-028: the repository the surface named, and the only one when there is only
-      // one. `manager.all[0]` was here, which is a guess in any multi-root workspace.
-      const roots = manager.all.map((each) => each.root);
-      const chosen = repositoryForCommand(logRepositoryRoot(), roots);
-      const repository = manager.all.find((each) => each.root === chosen);
-      const revision = typeof hash === 'string' ? hash : graph.selectedHash;
-      if (!repository || !revision) return;
-      const root = RevisionFileSystem.uriFor(repository.root, revision);
-      // Added as a workspace folder rather than opened as a document: the acceptance is
-      // that the user can *browse* the tree, which is the Explorer's job.
-      const name = browsedFolderName(repository.identity.label, revision);
-      vscode.workspace.updateWorkspaceFolders(
-        vscode.workspace.workspaceFolders?.length ?? 0, 0,
-        { uri: root, name },
-      );
-      // REQ-HIS-029: the folder that appears says what it is and offers the way back in the
-      // same breath.
-      //
-      // **Not awaited**, and that is a correctness point rather than a style one: a
-      // notification with a button resolves only when the user answers it, so awaiting it
-      // leaves the command running until they do — measured, as a tier-2 test that hung for
-      // its full sixty seconds and took the rest of the suite down with it.
-      const close = vscode.l10n.t('Close It');
-      void safeWindow.showInformationMessage(localise(browsedFolderAnnouncement(name)), close)
-        .then((choice) => {
-          if (choice === close) {
-            void vscode.commands.executeCommand('gongjubao.closeBrowsedRevision');
-          }
-        });
-    }),
-    /** REQ-HIS-029: the way back. */
-    vscode.commands.registerCommand('gongjubao.closeBrowsedRevision', async () => {
-      const folders = vscode.workspace.workspaceFolders ?? [];
-      const browsed = folders
-        .map((folder, index) => ({ folder, index }))
-        .filter(({ folder }) => folder.uri.scheme === RevisionFileSystem.scheme);
-      if (browsed.length === 0) {
-        void safeWindow.showInformationMessage(
-          vscode.l10n.t('No repository is open at a revision.'));
-        return;
-      }
-      // Removed from the end, so each removal cannot shift the index of one still to come —
-      // and the boolean is read, because `updateWorkspaceFolders` *returns false* rather than
-      // throwing when it refuses, and a silent false here is a folder the user cannot close.
-      //
-      // **The retry is not defensive padding.** The API refuses a second update until the
-      // event for the previous one has fired, and the previous one here is the *add* — the
-      // notification offering "Close It" appears the instant the folder does, so a user who
-      // takes it up hits exactly this. Measured: the first call returned `false` and the same
-      // call moments later returned `true`.
-      for (const { index, folder } of [...browsed].reverse()) {
-        if (vscode.workspace.updateWorkspaceFolders(index, 1)) continue;
-        await new Promise<void>((resolve) => {
-          const settled = vscode.workspace.onDidChangeWorkspaceFolders(() => {
-            settled.dispose();
-            resolve();
-          });
-          // A change that never comes must not hang a command: the retry below is worth
-          // making either way, and a wrong answer beats no answer.
-          setTimeout(() => {
-            settled.dispose();
-            resolve();
-          }, 2000);
-        });
-        if (!vscode.workspace.updateWorkspaceFolders(index, 1)) {
-          void safeWindow.showWarningMessage(
-            vscode.l10n.t('Could not close {0}. Remove it from the workspace instead.', folder.name));
-        }
-      }
+      const commit = typeof hash === 'string' ? hash : graph.selectedHash;
+      const repository = commit ? await repositoryOfCommit(manager, commit, logRepositoryRoot()) : undefined;
+      if (repository) await management.openCommit(repository, commit!);
     }),
     registerMenuCommand('gongjubao.getVersion', (hash?: unknown, path?: unknown) => {
       if (typeof hash !== 'string' || typeof path !== 'string') return Promise.resolve();
@@ -2996,25 +3084,30 @@ export async function activate(context: vscode.ExtensionContext): Promise<GongJu
       stash.stashChanges(invokedOn(row))),
     vscode.commands.registerCommand('gongjubao.stashSilently', () => stash.stashSilently()),
     // REQ-CMT-083: Stash on a Changes row (its files, per repository) and Stash All in its title bar.
-    vscode.commands.registerCommand('gongjubao.stashRow', (node?: unknown, selected?: unknown) => {
-      const rows = rowsOf(node, selected);
-      const entries = [...new Map(rows.flatMap((row) => filesIn(row)).flatMap((file) => (file.entry ? [file.entry] : []))
-        .map((entry) => [`${entry.repository}\0${entry.path}`, entry])).values()];
-      const groups = [...new Set(entries.map((entry) => entry.repository))].flatMap((workspacePath) => {
-        const repository = manager.all.find((each) => each.workspacePath === workspacePath);
-        const mine = entries.filter((entry) => entry.repository === workspacePath);
-        if (!repository) return [];
-        const only = rows.length === 1 ? rows[0] : undefined;
-        const what = only?.kind === 'file' && mine.length === 1
-          ? { file: (mine[0] as (typeof mine)[number]).path }
-          : { count: mine.length, place: only?.kind === 'directory' ? only.path : basename(repository.root) };
-        return [{ repository, paths: [...new Set(mine.map((entry) => repositoryPathOf(entry)))], untracked: mine.some((entry) => entry.status === 'unversioned'), what }];
-      });
-      return stash.stashRows(groups);
-    }),
-    vscode.commands.registerCommand('gongjubao.stashAll', () => stash.stashAll()),
+    vscode.commands.registerCommand('gongjubao.stashRow', (node?: unknown, selected?: unknown) =>
+      onRows(vscode.l10n.t('Stash'), 'stashRow', node, selected, (rows) => stashNodes(rows), true)),
+    vscode.commands.registerCommand('gongjubao.stashAll', () => stashShown()),
+    vscode.commands.registerCommand('gongjubao.stashAllFiltered', () => stashShown()),
     vscode.commands.registerCommand('gongjubao.showStash', (row?: unknown) =>
       stash.showStash(invokedOn(row))),
+    // REQ-SHV-009, REQ-SHV-011: the Stashes tab's menus and row actions.
+    vscode.commands.registerCommand('gongjubao.applyStash', onStashRow((repository, sha) => applyStash(repository, sha))),
+    vscode.commands.registerCommand('gongjubao.popStash', onStashRow((repository, sha) => applyStash(repository, sha, true))),
+    vscode.commands.registerCommand('gongjubao.dropStash', onStashRow((repository, sha) => stash.run('drop', repository, sha))),
+    vscode.commands.registerCommand('gongjubao.branchFromStash', onStashRow((repository, sha) => stash.run('branch', repository, sha))),
+    vscode.commands.registerCommand('gongjubao.showStashDiff', onStashRow((repository, sha) => stash.run('diff', repository, sha))),
+    vscode.commands.registerCommand('gongjubao.compareStashWithLocal', onStashRow((repository, sha) => stash.run('local', repository, sha))),
+    vscode.commands.registerCommand('gongjubao.clearStashes', onStashRow((repository) => stash.clearStashes(repository))),
+    vscode.commands.registerCommand('gongjubao.copyStashRevision', onStashRow((_repository, sha) => vscode.env.clipboard.writeText(sha))),
+    vscode.commands.registerCommand('gongjubao.applyStashedFiles', applyStashedFiles),
+    vscode.commands.registerCommand('gongjubao.applyStashedFile', applyStashedFiles),
+    vscode.commands.registerCommand('gongjubao.openStashedFile', onStashFile((node) => diffs.openDiff(stashedWithLocal(node)))),
+    vscode.commands.registerCommand('gongjubao.showStashedChange', (row?: unknown) => (changesPage.stashes?.rowOf(row)?.kind === 'stash'
+      // REQ-SHV-009: one key for both: on a stash row, its Show Diff.
+      ? onStashRow((repository, sha) => stash.run('diff', repository, sha))(row) : onStashFile((node) => diffs.openDiff(stashedChange(node)))(row))),
+    vscode.commands.registerCommand('gongjubao.showStashedVersion', onStashFile(async (node) => {
+      await vscode.window.showTextDocument(RevisionFileSystem.uriFor(node.repository.root, stashedChange(node).right.rev, node.file.path), { preview: true });
+    })),
     registerMenuCommand('gongjubao.createPatch', (commit?: unknown) =>
       stash.createPatch({
         toClipboard: false,
@@ -3321,11 +3414,7 @@ async function showOperationActions(
 /**
  * Before an Abort or Skip, say what it discards and keep a copy.
  *
- * - The files: what `reset --merge` resets, the conflicted ones and those staged (the operation
- *   stages what it merged cleanly, and a resolution is staged by hand). An unstaged edit to a file
- *   the operation did not touch is kept by git and not named (`HEAD..MERGE_HEAD` would
- *   name files only our side changed). Each one on disk is saved once confirmed (`keepCopy`: a blob held
- *   by a ref).
+ * - The files (`discardedBy`), each regular one saved once confirmed (`keepDiscarded`: a blob held by a ref).
  * - The commits, for an abort: a cherry-pick or revert sequence goes back to `sequencer/head`, so
  *   `<head>..HEAD` are undone; a rebase goes back to `orig-head`, and what it undoes is what it
  *   has replayed, `<onto>..HEAD` (`orig-head..HEAD` would name the base's own commits).
@@ -3341,10 +3430,6 @@ async function confirmDiscard(
 ): Promise<boolean> {
   const git = getExecutor();
   const cwd = repository.root;
-  const names = async (args: string[]) => {
-    const listed = await git.textOrNull(['diff', '--name-only', '--no-renames', '-z', ...args], { cwd });
-    return listed === null ? null : listed.split('\0').filter(Boolean);
-  };
   const stateFile = (relative: string) => {
     const path = join(repository.gitDir, relative);
     return existsSync(path) ? readFileSync(path, 'utf8').trim() : undefined;
@@ -3371,6 +3456,7 @@ async function confirmDiscard(
   };
 
   let since: string | undefined;
+  let back: string | undefined;
   if (action === 'abort') {
     const starts = operation === 'rebase'
       ? ['rebase-merge', 'rebase-apply'].flatMap((dir) => [`${dir}/orig-head`, `${dir}/onto`])
@@ -3379,44 +3465,38 @@ async function confirmDiscard(
       const ids = await commitsIn(relative);
       if (ids === null) return refuse(relative);
       if (ids !== undefined && (relative === 'sequencer/head' || relative.endsWith('/onto'))) since ??= ids[0];
+      if (ids !== undefined && !relative.endsWith('/onto')) back ??= ids[0];
     }
   }
-  const dirty = await names(['HEAD']);
-  const conflicted = await names(['--diff-filter=U']);
-  const staged = await names(['--cached', 'HEAD']);
-  if (dirty === null || conflicted === null || staged === null) {
+  const found = await discardedBy(git, cwd, operation === 'rebase', back);
+  if (found === null) {
     void safeWindow.showErrorMessage(vscode.l10n.t('Could not read what {0} would discard; nothing was done.', label));
     return false;
   }
-  const ours = new Set([...conflicted, ...staged]);
-  const files = [...new Set(dirty.filter((path) => ours.has(path)))];
+  const { files, copied, uncopied } = found;
   const commits = since === undefined ? []
-    : ((await git.textOrNull(['log', '--format=%h %s', '--end-of-options', `${since}..HEAD`], { cwd })) ?? '').split('\n').filter(Boolean);
+    : ((await git.textOrNull(['log', '--format=%h %s', '--end-of-options', `${since}..HEAD`, '--'], { cwd })) ?? '').split('\n').filter(Boolean);
   if (files.length === 0 && commits.length === 0) return true;
   const parts = [
-    ...(files.length > 0 ? [message('discard the changes to {0} {0,choice,1#file|2#files}: {1}', files.length, files.slice(0, 20))] : []),
+    ...(files.length > 0 ? [message('discard the changes to {0} {0,choice,1#file|2#files}: {1}', files.length, files.slice(0, 20).map(printable))] : []),
     ...(commits.length > 0 ? [message('undo {0} {0,choice,1#commit|2#commits} made since it started', commits.length)] : []),
   ];
   const picked = await safeWindow.showWarningMessage(
     localise(stashed.length > 0
       ? message('{0} will {1}. Your changes in the stash {2} stay there.', label, parts, [...stashed])
       : message('{0} will {1}.', label, parts)),
-    { modal: true, detail: [...commits, files.length > 0 ? vscode.l10n.t('A copy of each file is kept in git\'s object store; the GongJuBao log names it.') : ''].filter(Boolean).join('\n') },
+    { modal: true, detail: [
+      ...commits,
+      copied.length > 0 ? vscode.l10n.t('A copy of each regular file on disk is kept in git\'s object store; the GongJuBao log names it.') : '',
+      uncopied.length > 0 ? localise(message('No copy is kept of {0} (a link, a folder, or a name that is not UTF-8).', uncopied.slice(0, 20).map(printable))) : '',
+    ].filter(Boolean).join('\n') },
     label);
   if (picked !== label) return false;
   // The kept copies, once the user has said go ahead, so a Cancel leaves no ref behind.
-  for (const path of files) {
-    let regular = false;
-    try {
-      regular = lstatSync(join(cwd, path)).isFile();
-    } catch {
-      regular = false;
-    }
-    if (!regular) continue;
-    if (!(await keepCopy(git, cwd, path, `Before ${label}`, output))) {
-      void safeWindow.showErrorMessage(vscode.l10n.t('Could not keep a copy of {0}; nothing was done.', path));
-      return false;
-    }
+  const failedAt = await keepDiscarded(git, cwd, found, `Before ${label}`, output);
+  if (failedAt !== null) {
+    void safeWindow.showErrorMessage(vscode.l10n.t('Could not keep a copy of {0}; nothing was done.', failedAt));
+    return false;
   }
   return true;
 }

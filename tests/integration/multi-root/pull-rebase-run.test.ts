@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { api } from '../support/harness';
+import { api, waitFor } from '../support/harness';
 
 interface Row { label: string; root: string; error?: string; conflicted?: boolean; skipped?: unknown }
 
@@ -481,5 +481,178 @@ describe('IT-SYN-014 — a pull-with-rebase run never takes what it did not make
     const autostash = readFileSync(join(folder('app'), '.git', 'rebase-merge', 'autostash'), 'utf8').trim();
     const cancelled = await cancel();
     assert.ok(cancelled.left.find((each) => each.label === 'app')?.reason.includes(autostash.slice(0, 12)), JSON.stringify(cancelled));
+  });
+
+  it('leaves a finished repository where the pull put it when its tip cannot be kept', async () => {
+    cleanRebase('app');
+    conflict('sdk');
+    await rescan();
+    await vscode.commands.executeCommand('gongjubao.pullAll');
+    const cwd = folder('app');
+    const tip = git(cwd, 'rev-parse', 'HEAD').trim();
+    for (const ref of git(cwd, 'for-each-ref', '--format=%(refname)', 'refs/gongjubao/').split('\n').filter(Boolean)) git(cwd, 'update-ref', '-d', ref);
+    // A ref with the name of the folder: no ref below it can be written.
+    git(cwd, 'update-ref', 'refs/gongjubao', 'HEAD');
+    try {
+      const cancelled = await cancel();
+      assert.match(cancelled.left.find((each) => each.label === 'app')?.reason ?? '', /a kept ref could not be written/, JSON.stringify(cancelled));
+      assert.equal(git(cwd, 'rev-parse', 'HEAD').trim(), tip, 'the branch did not move');
+    } finally {
+      git(cwd, 'update-ref', '-d', 'refs/gongjubao');
+    }
+  });
+
+  const held = (name: string): string[] => git(folder(name), 'for-each-ref', '--format=%(objectname)', 'refs/gongjubao/backup/').split('\n').filter(Boolean);
+  const idOf = (text: string): string => execFileSync('git', ['hash-object', '--stdin'], { input: text, encoding: 'utf8', env: ENV }).trim();
+  /** The pull does not wait for its stop message, which reads the conflicts first: wait for it, then forget it. */
+  async function stopSaid(): Promise<void> {
+    await waitFor(() => warnings.some((text) => text.endsWith('Cancel Pull puts every repository back where it was.')), 'the message that the pull stopped');
+    warnings = [];
+  }
+  /** `sdk` and `docs` stopped, with uncommitted work in `sdk` from before the pull. */
+  async function stopBoth(): Promise<void> {
+    for (const file of ['early240.txt', 'late240.txt', 'twice240.txt']) tracked('sdk', file, `committed ${round}\n`);
+    conflict('sdk');
+    conflict('docs');
+    write('sdk', 'early240.txt', `before the pull ${round}\n`);
+    await rescan();
+    await vscode.commands.executeCommand('gongjubao.pullAll');
+    assert.ok(rebasing('sdk') && rebasing('docs'), 'the control: both stopped');
+    await stopSaid();
+  }
+
+  it('Cancel keeps a copy of each edit made at the stop, and says where edits were discarded', async () => {
+    await stopBoth();
+    write('sdk', 'late240.txt', `at the stop ${round}\n`);
+    write('sdk', 'twice240.txt', `staged at the stop ${round}\n`);
+    git(folder('sdk'), 'add', 'twice240.txt');
+    write('sdk', 'twice240.txt', `on disk at the stop ${round}\n`);
+    write('sdk', 'conflict.txt', `half resolved ${round}\n`);
+    const docs = held('docs');
+    const cancelled = await cancel();
+    assert.deepEqual(cancelled.left, []);
+    assert.equal(read('sdk', 'late240.txt'), `committed ${round}\n`, 'the control: git discarded the edit');
+    assert.equal(read('sdk', 'early240.txt'), `before the pull ${round}\n`, 'the work from before the pull is back');
+    for (const text of ['at the stop', 'staged at the stop', 'on disk at the stop', 'half resolved']) assert.ok(held('sdk').includes(idOf(`${text} ${round}\n`)), `a copy of "${text}"`);
+    assert.ok(!held('sdk').includes(idOf(`before the pull ${round}\n`)), 'the work from before the pull is not among the lost');
+    assert.equal(warnings.length, 1, JSON.stringify(warnings));
+    assert.match(warnings[0] ?? '', /Edits made after it stopped were discarded in sdk; the GongJuBao log names/);
+    assert.deepEqual(held('docs'), docs, 'docs was as git left it: nothing copied');
+  });
+
+  for (const [command, rewrite] of [
+    ['stash pop', (cwd: string) => {
+      write('sdk', 'late240.txt', `stashed ${round}\n`);
+      git(cwd, 'stash', 'push', '-q', '--', 'late240.txt');
+      git(cwd, 'stash', 'pop', '-q');
+    }],
+    ['cherry-pick -n', (cwd: string) => {
+      // Another commit on top of HEAD, made without the index or the files: it adds one file.
+      const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, input: 'picked\n', encoding: 'utf8', env: ENV }).trim();
+      const listed = execFileSync('git', ['ls-tree', '-z', 'HEAD'], { cwd, encoding: 'utf8', env: ENV });
+      const tree = execFileSync('git', ['mktree', '-z'], { cwd, input: `${listed}100644 blob ${blob}\tpicked240.txt\0`, encoding: 'utf8', env: ENV }).trim();
+      git(cwd, 'cherry-pick', '-n', git(cwd, 'commit-tree', tree, '-p', 'HEAD', '-m', 'picked').trim());
+    }],
+  ] as const) {
+    it(`Cancel keeps a copy of the staged edits after a ${command} at the stop`, async () => {
+      await stopBoth();
+      const cwd = folder('sdk');
+      write('sdk', 'conflict.txt', `resolved ${round}\n`);
+      write('sdk', 'twice240.txt', `staged ${round}\n`);
+      git(cwd, 'add', 'conflict.txt', 'twice240.txt');
+      const before = git(cwd, 'rev-parse', 'AUTO_MERGE');
+      rewrite(cwd);
+      assert.notEqual(git(cwd, 'rev-parse', 'AUTO_MERGE'), before, 'the control: the command wrote AUTO_MERGE again');
+      const cancelled = await cancel();
+      assert.deepEqual(cancelled.left, []);
+      assert.equal(read('sdk', 'twice240.txt'), `committed ${round}\n`, 'the control: git discarded the edit');
+      for (const text of ['resolved', 'staged']) assert.ok(held('sdk').includes(idOf(`${text} ${round}\n`)), `a copy of "${text}"`);
+      assert.match(warnings[0] ?? '', /Edits made after it stopped were discarded in sdk;/);
+    });
+  }
+
+  it('an AUTO_MERGE from before the pull is not taken for the one of the stop', async () => {
+    const cwd = folder('docs');
+    tracked('docs', 'old240.txt', `committed ${round}\n`);
+    write('docs', 'old240.txt', `popped ${round}\n`);
+    git(cwd, 'stash', 'push', '-q');
+    git(cwd, 'stash', 'pop', '-q');
+    const old = git(cwd, 'rev-parse', 'AUTO_MERGE');
+    git(cwd, 'checkout', '-q', '--', 'old240.txt');
+    await stopBoth();
+    assert.notEqual(git(cwd, 'rev-parse', 'AUTO_MERGE'), old, 'the control: the stop wrote its own');
+    // The text the old tree holds, written again at the stop.
+    write('docs', 'old240.txt', `popped ${round}\n`);
+    const cancelled = await cancel();
+    assert.deepEqual(cancelled.left, []);
+    assert.ok(held('docs').includes(idOf(`popped ${round}\n`)), 'a copy of the edit');
+    assert.match(warnings[0] ?? '', /Edits made after it stopped were discarded in docs;/);
+  });
+
+  it('Cancel keeps a copy of edits staged after a Continue in a terminal, while another repository still pulls', async () => {
+    const cwd = folder('sdk');
+    for (const file of ['late240.txt', 'second240.txt']) tracked('sdk', file, `committed ${round}\n`);
+    conflict('sdk');
+    write('sdk', 'second240.txt', `local ${round}\n`);
+    git(cwd, 'commit', '-q', '--no-gpg-sign', '-am', `second ${round}`);
+    elsewhere('sdk', (clone) => { writeFileSync(join(clone, 'second240.txt'), `remote ${round}\n`); git(clone, 'add', '.'); });
+    // One pull at a time: docs fetches only after the pull of sdk has ended for the run, and waits there.
+    const dir = mkdtempSync(join(tmpdir(), 'gongjubao-240-'));
+    const wrapper = join(dir, 'upload-pack.sh');
+    writeFileSync(wrapper, ['#!/bin/sh', `dir='${dir}'`, 'touch "$dir/started"', 'n=0',
+      'while [ ! -e "$dir/go" ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done', 'exec git upload-pack "$@"', ''].join('\n'), { mode: 0o755 });
+    git(folder('docs'), 'config', 'remote.origin.uploadpack', wrapper);
+    await settings().update('parallelSyncJobs', 1, vscode.ConfigurationTarget.Global);
+    try {
+      await rescan();
+      const pulling = vscode.commands.executeCommand('gongjubao.pullAll');
+      try {
+        await waitFor(() => existsSync(join(dir, 'started')), 'the pull of docs to start');
+        assert.ok(rebasing('sdk'), 'the control: sdk has stopped');
+        write('sdk', 'conflict.txt', `first resolved ${round}\n`);
+        git(cwd, 'add', 'conflict.txt');
+        // The test host's GIT_EDITOR is `false`, and it wins over core.editor.
+        try { execFileSync('git', ['-c', 'commit.gpgSign=false', 'rebase', '--continue'], { cwd, env: { ...ENV, GIT_EDITOR: 'true' } }); } catch { /* the second conflict */ }
+        assert.match(git(cwd, 'status', '--porcelain'), /^UU second240\.txt$/m, 'the control: stopped at the second commit');
+        const stopped = git(cwd, 'rev-parse', 'AUTO_MERGE');
+        write('sdk', 'second240.txt', `second resolved ${round}\n`);
+        git(cwd, 'add', 'second240.txt');
+        write('sdk', 'late240.txt', `stashed ${round}\n`);
+        git(cwd, 'stash', 'push', '-q', '--', 'late240.txt');
+        git(cwd, 'stash', 'pop', '-q');
+        assert.notEqual(git(cwd, 'rev-parse', 'AUTO_MERGE'), stopped, 'the control: AUTO_MERGE was written again');
+        assert.ok(!existsSync(join(dir, 'go')), 'the control: docs is still pulling');
+      } finally {
+        writeFileSync(join(dir, 'go'), '');
+        await pulling;
+      }
+      await stopSaid();
+      const cancelled = await cancel();
+      assert.deepEqual(cancelled.left, []);
+      for (const text of ['second resolved', 'stashed']) assert.ok(held('sdk').includes(idOf(`${text} ${round}\n`)), `a copy of "${text}"`);
+      assert.equal(warnings.length, 1, JSON.stringify(warnings));
+      assert.match(warnings[0] ?? '', /Edits made after it stopped were discarded in sdk;/);
+    } finally {
+      tryGit(folder('docs'), 'config', '--unset', 'remote.origin.uploadpack');
+      await settings().update('parallelSyncJobs', undefined, vscode.ConfigurationTarget.Global);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Cancel leaves a stopped repository as it is when a copy of an edit cannot be kept', async () => {
+    await stopBoth();
+    write('sdk', 'late240.txt', `at the stop ${round}\n`);
+    const cwd = folder('sdk');
+    for (const ref of git(cwd, 'for-each-ref', '--format=%(refname)', 'refs/gongjubao/').split('\n').filter(Boolean)) git(cwd, 'update-ref', '-d', ref);
+    git(cwd, 'update-ref', 'refs/gongjubao', 'HEAD');
+    try {
+      const cancelled = await cancel();
+      assert.match(cancelled.left.find((each) => each.label === 'sdk')?.reason ?? '', /a copy of late240\.txt could not be kept/, JSON.stringify(cancelled));
+      assert.ok(rebasing('sdk'), 'still stopped');
+      assert.equal(read('sdk', 'late240.txt'), `at the stop ${round}\n`, 'the edit is there');
+      assert.ok(cancelled.restored.includes('docs'), 'the other one is back');
+    } finally {
+      git(cwd, 'update-ref', '-d', 'refs/gongjubao');
+    }
   });
 });

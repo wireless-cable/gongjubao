@@ -2,7 +2,7 @@
 
 **Requirements:** REQ-HIS-001, REQ-HIS-002, REQ-HIS-003, REQ-HIS-004, REQ-HIS-005, REQ-HIS-006, REQ-HIS-007, REQ-HIS-010, REQ-HIS-011, REQ-HIS-012, REQ-HIS-013, REQ-HIS-020, REQ-HIS-021, REQ-HIS-022, REQ-HIS-023, REQ-HIS-024, REQ-HIS-025, REQ-HIS-026, REQ-HIS-027, REQ-HIS-028, REQ-HIS-029, REQ-HIS-030, REQ-HIS-031, REQ-HIS-032, REQ-HIS-033, REQ-HIS-034, REQ-HIS-035
 
-**Tests:** UT-HIS-002, IT-HIS-002, UT-HIS-003, UT-HIS-006, UT-HIS-010, UT-HIS-020, UT-HIS-022, IT-HIS-022, UT-HIS-023, E2E-HIS-023, UT-HIS-024, UT-HIS-025, IT-HIS-025, UT-HIS-026, IT-HIS-026, IT-HIS-027, UT-HIS-028, IT-HIS-028, IT-HIS-029, IT-HIS-030, UT-HIS-032, IT-HIS-032, E2E-HIS-032, IT-HIS-033, UT-HIS-034, IT-HIS-035, UT-PERF-012, IT-HIS-005, IT-HIS-003, IT-HIS-004
+**Tests:** UT-HIS-002, IT-HIS-002, UT-HIS-003, UT-HIS-006, UT-HIS-010, UT-HIS-020, UT-HIS-022, IT-HIS-022, UT-HIS-023, E2E-HIS-023, UT-HIS-024, UT-HIS-025, IT-HIS-025, UT-HIS-026, IT-HIS-026, IT-HIS-027, UT-HIS-028, IT-HIS-028, IT-HIS-020, IT-HIS-029, UT-HIS-029, IT-HIS-030, UT-HIS-032, IT-HIS-032, E2E-HIS-032, IT-HIS-033, UT-HIS-034, IT-HIS-035, UT-PERF-012, IT-HIS-005, IT-HIS-003, IT-HIS-004
 
 The History view answers "what happened to this file, directory or block of lines". It lives in the Commit container, next to Changes, and is a webview rather than a tree: each revision is a row that expands its own diff in place. The same area also covers browsing a whole repository as it was at a commit, and writing a file's old content back into the working tree.
 
@@ -100,21 +100,22 @@ flowchart TD
 
 **Show All Affected Files** lists every path a commit touched in a Quick Pick titled "Paths Affected by Commit <hash>"; picking one opens that path's history. Palette title, or Alt+Shift+A while the History view is focused. The commit is the argument if one is given, otherwise the Log's selected commit.
 
-### Browsing a repository at a revision
+### A commit in its own window
 
-- **Show Repository at Revision** (from the Log's commit menu, Browse group, or the palette with the Log's selected commit) adds a read-only workspace folder named "<repository> @ <8-char hash>" to the Explorer, backed by the `gongjubao-rev:` file system. All writes, deletes and renames are refused (`NoPermissions`). A notification explains "<name> is a read-only view of the repository at that commit. Close it when you are done." with a **Close It** button.
-- **Close Repository at Revision** removes every such folder again. With none open it says "No repository is open at a revision." If VS Code refuses a second workspace change while the first is still settling, the command waits for the change event (up to 2 s) and retries once; a second refusal says "Could not close <name>. Remove it from the workspace instead."
+- **Open This Commit in New Window** (from the Log's commit menu, Browse group, or the palette with the Log's selected commit) makes a detached git worktree at the commit and opens it in a new window. The folder stands beside the main checkout and is named `<repository>-<first 8 of the commit>`, for example `myrepo-1a2b3c4d`. It is a normal folder: you can edit it, and **Delete Worktree…** in the Worktrees view removes it. The submodules that you have initialised are filled in it at the state of that commit, nested submodules too, with the addresses from your own repository. This can use the network. The notification shows the progress and has **Cancel**, which removes the new folder again and opens nothing. A submodule that cannot be filled stays empty: the window opens, and a message names the submodule and the reason. Nested repositories that are not submodules are not checked out in it. **Delete Worktree…** deletes the submodules with the folder, but refuses while one of them has a change or a commit that is on no remote. The folder is locked with the reason `initializing` while its submodules are filled. When the window ends before that is done, **Delete Worktree…** still deletes the folder: its question says that it is not finished, and that edits in a submodule whose checkout did not end are deleted too. It refuses when a file in a submodule was edited or added since. When the folder cannot be unlocked after the fill, a message says it and gives the command. VS Code trusts the new folder when you trusted its parent folder. Then the tasks and settings of that commit apply in the new window.
+- A worktree that the command made before is opened again, with its edits, while its HEAD is the commit. When it stands on another commit by now, git has not finished its checkout, or the name belongs to something else, that folder is left alone and the next name is used (`-2`, `-3`, …). When git cannot make the worktree, an error gives the reason and no window opens.
 - **Show File at Revision** and **Open File at This Revision** open one file's content at a revision in a read-only editor. Both are the same function and take a hash and a path from the surface that invokes them (the Log's changed-files menu and the History's row menu offer Show File at Revision); invoked bare from the palette they do nothing.
 - The repository is encoded in the URI authority as hex, because authorities are lower-cased by VS Code; the earlier base64url encoding made every revision URI fail with "Unable to resolve nonexistent file".
 
 ```mermaid
 flowchart LR
-  A["Show Repository at Revision"] --> B["Pick the repository for the surface"]
-  B --> C["Add read-only workspace folder, name includes the hash"]
-  C --> D["Notification with Close It"]
-  D -->|"Close It"| E["Close Repository at Revision"]
-  F["Command Palette: Close Repository at Revision"] --> E
-  E --> G["Remove every gongjubao-rev folder"]
+  A["Open This Commit in New Window"] --> B["Find the repository that has the commit"]
+  B --> C{"A finished worktree under this name with HEAD at the commit?"}
+  C -->|"yes"| F["Open it in a new window"]
+  C -->|"no"| D["git worktree add --detach, first free name"]
+  D -->|"made"| G["Fill the initialised submodules, name those that stay empty"]
+  G --> F
+  D -->|"refused"| E["Error with git's reason"]
 ```
 
 ### Get Version

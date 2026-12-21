@@ -15,6 +15,7 @@
 
 import { choose, keptPlace, pinAt, pinParents, rowContext, type FromTreePage, type RowAction, type PickMode, type ToTreePage, type TreeRow } from '../core/tree-page';
 import { icon } from './icons';
+import { reportFocus } from './page-focus';
 import { repositoryPin } from '../core/workspace/identity';
 import { liveRegion } from './waiting';
 
@@ -50,6 +51,10 @@ export interface TreeHooks<R extends TreeRow> {
    * go on to the next row. Without it, it always does.
    */
   asked?(gone: R): boolean;
+  /** The selected rows, in row order, after each change of the selection or the rows. */
+  selection?(rows: R[]): void;
+  /** Each time a row's element takes its selection; `together`: it is one of several selected rows. */
+  marked?(item: HTMLDivElement, together: boolean): void;
 }
 
 export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -71,6 +76,7 @@ const PIN_FROM = 5 * ROW;
 
 export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElement, hooks: TreeHooks<R> = {}): TreeApi {
   const vscode = acquireVsCodeApi();
+  reportFocus((message) => vscode.postMessage(message));
   const post = (message: FromTreePage | Record<string, unknown>) => vscode.postMessage(message);
 
   let rows: R[] = [];
@@ -219,6 +225,8 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
 
   /** The selection and the focus, on the rows' elements as they are: a key or a click redraws no row. */
   function restyle(): void {
+    // First: what the page draws for a selection can take height from the rows, and the focused row is to be in view then.
+    hooks.selection?.(rows.filter((row) => selected.has(row.id)));
     const at = indexOf(focused);
     if (at >= 0 && tree.clientHeight > 0) {
       const top = at * ROW;
@@ -237,7 +245,9 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
   function mark(item: HTMLDivElement, row: R): void {
     item.setAttribute('aria-selected', String(selected.has(row.id)));
     // `listMultiSelection` as a tree sets it, for the menus' `when` clauses: several chosen, this row among them.
-    item.dataset.vscodeContext = JSON.stringify({ ...rowContext(row.id, row.viewItem), listMultiSelection: selected.size > 1 && selected.has(row.id) });
+    const together = selected.size > 1 && selected.has(row.id);
+    item.dataset.vscodeContext = JSON.stringify({ ...row.context, ...rowContext(row.id, row.viewItem), listMultiSelection: together });
+    hooks.marked?.(item, together);
     item.classList.toggle('selected', selected.has(row.id));
     item.classList.toggle('focused', row.id === focused);
   }
@@ -484,7 +494,7 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
     hooks.received?.(message);
     tree.setAttribute('aria-label', message.filtered ? `${message.label}, ${message.filtered}` : message.label);
     filterStrip.hidden = message.filtered === null;
-    filterStrip.textContent = message.filtered ?? '';
+    filterStrip.textContent = filterStrip.title = message.filtered ?? '';
     if (filterShown !== undefined && filterShown !== message.filtered) liveRegion().textContent = message.filtered ?? 'Not filtered';
     filterShown = message.filtered;
     // What is still there stays selected and focused, as a tree keeps it by id across a refresh; the host's own
@@ -515,7 +525,7 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
         button.addEventListener('click', () => post({ type: 'link', command: link.command }));
         return button;
       });
-      empty.replaceChildren(text, ...links);
+      empty.replaceChildren(text, ...(message.empty.detail ? [element('p', 'detail', message.empty.detail)] : []), ...links);
     }
     draw();
     if (kept && !tree.hidden) {

@@ -7,6 +7,7 @@
  */
 
 import { message, type Message } from '../l10n/message';
+import type { ExpectedChange } from '../changes/expected';
 
 import type { ChangeStatus } from '../changes/decoration';
 
@@ -42,6 +43,10 @@ export interface RollbackTarget {
    */
   originalOnDisk?: boolean;
 }
+
+/** What a rollback resets of a tracked file (REQ-CMT-023): the working tree to the index, the index to HEAD, or both. */
+const partOf = ({ side, stagedOnly }: RollbackTarget): 'worktree' | 'index' | 'whole' =>
+  side === 'unstaged' ? 'worktree' : stagedOnly === true ? 'index' : 'whole';
 
 interface RollbackPlan {
   /** Tracked files whose changes are reverted. */
@@ -92,8 +97,8 @@ export function confirmationMessage(plan: RollbackPlan, deleteUntracked: boolean
   const parts: Message[] = [];
 
   // REQ-CMT-023: what is reset, by section, so "cannot be undone" names exactly what goes.
-  const worktree = plan.revert.filter((target) => target.side === 'unstaged').length;
-  const index = plan.revert.filter((target) => target.side === 'staged' && target.stagedOnly === true).length;
+  const worktree = plan.revert.filter((target) => partOf(target) === 'worktree').length;
+  const index = plan.revert.filter((target) => partOf(target) === 'index').length;
   const whole = plan.revert.length - worktree - index;
   if (whole > 0) {
     parts.push(message('discard changes to {0} {0,choice,1#file|2#files}', whole));
@@ -105,7 +110,7 @@ export function confirmationMessage(plan: RollbackPlan, deleteUntracked: boolean
     parts.push(message('reset the staged changes to {0} {0,choice,1#file|2#files} to HEAD, keeping the working tree', index));
   }
   // A rename's old path that is a file on disk again is overwritten by HEAD's.
-  const overwritten = plan.revert.filter((target) => target.originalOnDisk === true && target.stagedOnly !== true && target.side !== 'unstaged')
+  const overwritten = plan.revert.filter((target) => target.originalOnDisk === true && partOf(target) === 'whole')
     .map((target) => target.originalRepositoryPath as string);
   if (overwritten.length > 0) {
     parts.push(message('overwrite {0} on disk with the committed version', overwritten));
@@ -129,10 +134,22 @@ export function affectedPaths(plan: RollbackPlan, deleteUntracked: boolean): str
   return [
     ...plan.revert.map((target) => target.path),
     // The file the restore would overwrite is listed too.
-    ...plan.revert.filter((target) => target.originalOnDisk === true && target.stagedOnly !== true && target.side !== 'unstaged')
+    ...plan.revert.filter((target) => target.originalOnDisk === true && partOf(target) === 'whole')
       .map((target) => target.originalRepositoryPath as string),
     ...(deleteUntracked ? plan.deleteUntracked.map((target) => target.path) : []),
   ].sort();
+}
+
+/** What `rollbackSteps` leaves of the files, for their rows while git works. */
+export function rollbackChanges(plan: RollbackPlan, deleteUntracked: boolean): ExpectedChange[] {
+  const paths = (kind: ExpectedChange['kind'], targets: readonly RollbackTarget[]): ExpectedChange => ({ kind, paths: targets.map((target) => target.repositoryPath) });
+  const added = new Set(plan.unstageFirst);
+  const part = (kind: ReturnType<typeof partOf>) => plan.revert.filter((target) => !added.has(target) && partOf(target) === kind);
+  return [
+    paths('unstage', [...part('index'), ...(deleteUntracked ? [] : plan.unstageFirst)]),
+    paths('revert', part('worktree')),
+    paths('remove', [...part('whole'), ...(deleteUntracked ? [...plan.unstageFirst, ...plan.deleteUntracked] : [])]),
+  ];
 }
 
 /**
@@ -147,16 +164,16 @@ export function rollbackSteps(plan: RollbackPlan, deleteUntracked: boolean): str
 
   const tracked = plan.revert.filter((target) => target.status !== 'added' || target.stagedOnly === true);
   // REQ-CMT-023: an Unstaged row's working tree back to the index; the staged change stays.
-  const worktreeOnly = tracked.filter((target) => target.side === 'unstaged').map((t) => t.repositoryPath);
+  const worktreeOnly = tracked.filter((target) => partOf(target) === 'worktree').map((t) => t.repositoryPath);
   if (worktreeOnly.length > 0) steps.push(['restore', '--worktree', '--', ...worktreeOnly]);
   // REQ-CMT-023: the Staged row of an `MM` file, the index back to HEAD and the working tree kept.
   // A rename's old path with it, or `D old` stays staged (`RM`).
-  const indexOnly = tracked.filter((target) => target.side === 'staged' && target.stagedOnly === true)
+  const indexOnly = tracked.filter((target) => partOf(target) === 'index')
     .flatMap((t) => (t.originalRepositoryPath === undefined ? [t.repositoryPath] : [t.repositoryPath, t.originalRepositoryPath]));
   if (indexOnly.length > 0) steps.push(['restore', '--staged', '--', ...indexOnly]);
   // Index and working tree back to HEAD; a rename's old path with it, so `git mv` is undone
   // whole (the new path is not in HEAD and goes, the old one comes back).
-  const both = tracked.filter((target) => target.side !== 'unstaged' && target.stagedOnly !== true)
+  const both = tracked.filter((target) => partOf(target) === 'whole')
     .flatMap((t) => (t.originalRepositoryPath === undefined ? [t.repositoryPath] : [t.repositoryPath, t.originalRepositoryPath]));
   if (both.length > 0) steps.push(['restore', '--staged', '--worktree', '--', ...both]);
 

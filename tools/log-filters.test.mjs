@@ -354,7 +354,7 @@ describe('UT-LOG-082 — Ctrl+L focuses the text filter', () => {
     // Scoped to the Log, or it would steal Ctrl+L from every editor in the window: REQ-CMD-031
     // allows a VS Code key only inside this extension's own views. No keymap profile
     // gates it (REQ-CMD-030 withdrawn).
-    expect(binding.when).toBe('focusedView == gongjubao.graph');
+    expect(binding.when).toBe('focusedView == gongjubao.graph || gongjubao.focusedPage == gongjubao.graph');
   });
 
   it('binds parent and child to Right and Left, as the default keymap does', () => {
@@ -534,7 +534,7 @@ describe('UT-LOG-136 — the agent checkpoint refs are no tips, unless asked for
     const { isHiddenRef } = await import('../src/core/log/filters.ts');
     for (const hidden of ['refs/agents/s/checkpoints/turn/1', 'refs/agents/chats/0123/checkpoints/turn/2',
       'refs/sessions/abc/checkpoints/turn/0', 'refs/sessions/a/b/checkpoints/turn/1']) expect(isHiddenRef(hidden), hidden).toBe(true);
-    for (const shown of ['refs/heads/main', 'refs/stash', 'refs/sessions/x', 'refs/sessions/abc/other',
+    for (const shown of ['refs/heads/main', 'refs/heads/stash', 'refs/stash/x', 'refs/sessions/x', 'refs/sessions/abc/other',
       'refs/sessions/checkpoints', 'refs/heads/refs/agents/x']) expect(isHiddenRef(shown), shown).toBe(false);
   });
 
@@ -544,8 +544,22 @@ describe('UT-LOG-136 — the agent checkpoint refs are no tips, unless asked for
     expect(isHiddenRef('refs/gongjubao/run/1700000000000-1', true)).toBe(true);
     expect(isHiddenRef('refs/agents/s/checkpoints/turn/1', true)).toBe(false);
     expect(isHiddenRef('refs/gongjubao/backup/1700000000000-1')).toBe(false);
-    expect(hiddenRefArgs(true)).toEqual(['--exclude=refs/gongjubao/run/*']);
+    expect(hiddenRefArgs(true)).toContain('--exclude=refs/gongjubao/run/*');
     expect(hiddenRefArgs(false)).toContain('--exclude=refs/gongjubao/run/*');
+  });
+});
+
+/** @covers REQ-LOG-141 */
+describe('UT-LOG-141 — a stash is no tip of the Log', () => {
+  it('excludes refs/stash directly before --all, whatever the agent setting says, and from the tips', async () => {
+    const { hiddenRefArgs, isHiddenRef } = await import('../src/core/log/filters.ts');
+    for (const show of [false, true]) {
+      const args = filterArgs(NO_FILTERS, show);
+      expect(args.indexOf('--exclude=refs/stash')).toBeGreaterThanOrEqual(0);
+      expect(args.slice(args.indexOf('--exclude=refs/stash'), args.indexOf('--all')).every((arg) => arg.startsWith('--exclude='))).toBe(true);
+      expect(hiddenRefArgs(show)).toContain('--exclude=refs/stash');
+      expect(isHiddenRef('refs/stash', show)).toBe(true);
+    }
   });
 });
 

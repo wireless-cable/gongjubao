@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { blameTextElement } from '../blame/toggle-text';
 import { findHistoryElement, receiveFindHistory } from './find-history';
+import { receiveOpenLink } from './open-link';
 import { gitReason } from '../core/git/delimited';
 import { MessageLog } from '../diagnostics';
 import { existsSync } from 'node:fs';
@@ -8,9 +9,11 @@ import { documents, liveDocument, localText, reloaded, saveAsVsCode, sizeOnDisk 
 import { join, relative } from 'node:path';
 import { containedOnDisk } from '../git/working-tree';
 import { createNonce, webviewDocument, scriptPayload, inlineScript } from '../core/log/csp';
-import { diffTitle, diffTooltip, INDEX, type Revision } from '../core/diff/revision';
+import { diffTitle, diffTooltip, HEAD, INDEX, WORKING, type Revision } from '../core/diff/revision';
 import { twoWayData, joinLines, textProblem, paneHeading, overLimit, type PaneRole, type StageData, type StageMode, type TwoWayData } from '../core/diff/two-way';
 import { splitLines } from '../core/diff/three-way-view';
+import { boxState, stageBlocks } from '../core/diff/stage-boxes';
+import { filesFrom, keepOrder, type WalkFile } from '../core/changes/walk';
 import { chatAttachArgs, chatRange, workingLines, type PaneSelection } from '../core/diff/chat';
 import { localise } from '../l10n';
 import { DiffProvider, nativeKey } from './content';
@@ -43,6 +46,8 @@ type FromSideBySide =
   | { kind: 'setIndex'; text: string }
   | { kind: 'dirty'; dirty: boolean }
   | { kind: 'diffAnyway' }
+  /** Ctrl+click on a link in a column's text; `receiveOpenLink` checks the address. */
+  | { kind: 'openLink'; url: unknown }
   /** REQ-DIF-104: the page's answer to a switch, its unsaved working column (null when saved) and first visible line. */
   | { kind: 'handover'; text: unknown; line: unknown }
   /** REQ-DIF-121: the page's answer to Open File, the first visible line of its working-tree column (1-based). */
@@ -59,7 +64,17 @@ type FromSideBySide =
   | { kind: 'stageMode'; unstaged: unknown }
   /** REQ-DIF-106: the selection's lines in a column (0-based, both ends included), and the toolbar's chat button. */
   | { kind: 'selection'; pane: unknown; from: unknown; to: unknown }
-  | { kind: 'addToChat' };
+  | { kind: 'addToChat' }
+  /** REQ-DIF-127: past the last or first change, the next or previous file; `stage` for Space, which looks for what is not staged. */
+  | { kind: 'walk'; direction: unknown; stage: unknown; pane: unknown };
+
+/** Both sides as read: their texts, or too large to read, or not text (the words say so). */
+type Sides = { readonly texts: [string, string] } | { readonly large: TwoWayData } | { readonly problem: string | null };
+
+/** REQ-DIF-127: where the next file opens in the page. */
+interface Place { readonly pane: 0 | 1; readonly at: 'first' | 'last' | 'unstaged' }
+/** What a step along the list ended with when no other file opened; `drop`: the keys pressed meanwhile are dropped. */
+interface Stayed { readonly text: string; readonly drop?: true }
 
 interface Comparison {
   readonly repositoryRoot: string;
@@ -69,6 +84,8 @@ interface Comparison {
   readonly right: Revision;
   /** REQ-DIF-103: HEAD ↔ working tree from the Commit view, staged by checkbox. */
   readonly stage?: boolean;
+  /** REQ-DIF-127: from a row of the Changes view, whose files it goes through. */
+  readonly list?: boolean;
   /** The working-tree line (0-based) to open at instead of the first change. */
   readonly line?: number;
 }
@@ -129,11 +146,16 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     return this.sent;
   }
   private dirty = false;
-  /** The comparison on screen was over `diffEditor.maxFileSize` and was not read. */
-  private oversized = false;
+  /** The notice on screen, when the comparison was over `diffEditor.maxFileSize` and was not read. */
+  private large: TwoWayData | undefined;
+  private get oversized(): boolean {
+    return this.large !== undefined;
+  }
   private watcher: vscode.Disposable | undefined;
   /** Told what the tab now shows: a file's HEAD ↔ Staged comparison, or something else (undefined). */
   onShow: ((staged: { root: string; path: string } | undefined) => void) | undefined;
+  /** REQ-DIF-127: told which file a step along the Changes list shows, for its row to follow. */
+  onWalk: ((root: string, path: string) => void) | undefined;
   /** Told when the tab is closed. */
   onClose: (() => void) | undefined;
   /** For tier 2: how a save opens the file's document (shared by the merge view's save). */
@@ -272,7 +294,11 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
   private lockFor(lock: Lock): Lock {
     const shown = this.current;
     if (!shown || this.writeRoot() === null) return null;
-    return shown.index === null && !shown.stage && lock === 'index' ? null : lock;
+    if (lock !== 'index') return lock;
+    // The boxes of the files left on the way through the list are written one after the other. Such a write changes
+    // no index entry but its own file's, so the boxes of the file shown stay on.
+    const leftOnly = shown.stage !== undefined && this.writes.size > 0 && !this.writes.has(indexFile(shown.stage));
+    return leftOnly || (shown.index === null && !shown.stage) ? null : lock;
   }
 
   /** The lock now, for the tab's repository. */
@@ -324,8 +350,27 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
    */
   private unstagedOnly = false;
 
+  /** REQ-DIF-127: the files of the Changes view in display order, under its filter; set by the extension. */
+  list: (() => readonly WalkFile[]) | undefined;
+  /** The list as it was when the user opened the comparison: staging a file moves its row, and not its place here. */
+  private order: readonly WalkFile[] = [];
+  /** A step along the list runs; and how many comparisons were asked for, so a step ends when the user opens another. */
+  private walking = false;
+  private opened = 0;
+  /** The Save under way: a step along the list waits for it, and then finds no unsaved edits. */
+  private saving: Promise<unknown> | undefined;
+
   /** Two revisions of a file. False when it cannot be shown as text, and the caller opens `vscode.diff`. */
-  show(asked: Comparison): Promise<boolean> {
+  async show(asked: Comparison): Promise<boolean> {
+    const next = this.comparison(asked);
+    const order = asked.list ? this.list?.() ?? [] : [];
+    const answered = await this.display(next);
+    // The user can keep the comparison before, with its unsaved edits.
+    if (this.current === next) this.order = order;
+    return answered;
+  }
+
+  private comparison(asked: Comparison): Shown {
     const unstaged = asked.stage === true && this.unstagedOnly;
     const comparison: Comparison = unstaged ? { ...asked, left: INDEX, leftPath: asked.path, stage: false } : asked;
     const stageMode: StageMode | undefined = asked.stage ? {
@@ -334,6 +379,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
         aria: vscode.l10n.t('Unstaged Changes Only'),
         only: vscode.l10n.t('Show only the changes not staged yet (Staged ↔ Local)'),
         all: vscode.l10n.t('Show all changes since HEAD, with the checkboxes (HEAD ↔ Local)'),
+        save: vscode.l10n.t('Save your edits first: Space stages only what is saved.'),
       },
     } : undefined;
     const working = comparison.right.kind === 'working' ? 1 : comparison.left.kind === 'working' ? 0 : null;
@@ -348,14 +394,16 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     const size = (path: string, revision: Revision): Promise<number | null> => (revision.kind === 'working'
       ? sizeOnDisk(join(comparison.repositoryRoot, path))
       : this.diffs.sizeOf({ repositoryRoot: comparison.repositoryRoot, path, revision }));
-    return this.display({
+    return {
       title: diffTitle(comparison.path, comparison.left, comparison.right, comparison.leftPath),
       read: async () => [await read(comparison.leftPath, comparison.left), await read(comparison.path, comparison.right)],
       sizes: async () => [await size(comparison.leftPath, comparison.left), await size(comparison.path, comparison.right)],
       data: ([left, right]) => {
         const [leftDetail, rightDetail] = diffTooltip(comparison.path, comparison.left, comparison.right, comparison.leftPath).split('\n');
+        // REQ-DIF-127: the read-only column's keys.
+        const keys = !stageMode ? undefined : unstaged ? vscode.l10n.t('Space stages the change') : vscode.l10n.t('Space stages the change, Ctrl+Space the line');
         const data = twoWayData(
-          { title: paneHeading(comparison.leftPath, comparison.left), detail: leftDetail ?? comparison.leftPath, text: left, role: roleOf(comparison.left) },
+          { title: paneHeading(comparison.leftPath, comparison.left), detail: [leftDetail ?? comparison.leftPath, keys].filter(Boolean).join('\n'), text: left, role: roleOf(comparison.left) },
           { title: paneHeading(comparison.path, comparison.right), detail: rightDetail ?? comparison.path, text: right, role: roleOf(comparison.right) },
         );
         const shown = stageMode ? { ...data, stageMode } : data;
@@ -395,7 +443,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
           };
         },
       } : undefined,
-    });
+    };
   }
 
   /**
@@ -450,48 +498,64 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
    * is and offers "Diff Anyway", which comes back here with `anyway`.
    */
   private async display(shown: Shown, anyway = false): Promise<boolean> {
+    this.opened++;
     // REQ-DIF-103: boxes still pending are written as the tab shows something else. Only the same file
     // waits for that write (and the rescan after it), as its boxes are read from the index; another file opens at once,
-    // its own index entry untouched by the write. It also waits for a write of it
-    // started earlier and still running (shown e, then f, then e again; or e's write on focus loss, then e again),
-    // or its boxes were drawn from the index before that write and the next box ticked undid it.
+    // its own index entry untouched by the write.
     void this.writeStage();
-    const own = shown.file && this.writes.get(shown.file.fsPath);
-    if (own) {
-      this.waiting++;
-      try {
-        await own;
-      } finally {
-        this.waiting--;
-      }
-    }
+    await this.written(shown);
     // REQ-DIF-072: the tab is reused (a Compared row, a Changes row), and putting another file
     // on it would drop the Local column's unsaved edits without a word. Only the page holds that
     // text, so the choice is to discard it or keep editing; keeping answers "shown" so nothing
     // else opens in its place.
-    if (this.dirty && this.panel && !anyway) {
-      const discardEdits = vscode.l10n.t('Discard Edits');
-      const picked = await safeWindow.showWarningMessage(
-        vscode.l10n.t('The comparison has unsaved edits ({0}). Discard them to show {1}?', this.panel.title, shown.title),
-        { modal: true }, discardEdits);
-      if (picked !== discardEdits) {
-        this.panel.reveal();
-        return true;
-      }
+    if (!anyway && !(await this.mayDiscard(shown))) return true;
+    // A document that cannot be read as text — VS Code refuses a binary one — is left to the
+    // editor that was going to show it.
+    const sides = await this.sides(shown, anyway);
+    if ('problem' in sides) {
+      if (sides.problem !== null) void safeWindow.showInformationMessage(sides.problem);
+      return false;
     }
+    await this.put(shown, sides);
+    return true;
+  }
+
+  /**
+   * The write of this file's boxes started earlier and still running (shown e, then f, then e again; or e's write on
+   * focus loss, then e again), awaited: its boxes were else drawn from the index before that write, and the next box
+   * ticked undid it.
+   */
+  private async written(shown: Shown): Promise<void> {
+    const own = shown.file && this.writes.get(shown.file.fsPath);
+    if (!own) return;
+    this.waiting++;
+    try {
+      await own;
+    } finally {
+      this.waiting--;
+    }
+  }
+
+  /** Whether `shown` may take the tab: always without unsaved edits, else as the user answers. */
+  private async mayDiscard(shown: Shown): Promise<boolean> {
+    if (!this.dirty || !this.panel) return true;
+    const discardEdits = vscode.l10n.t('Discard Edits');
+    const picked = await safeWindow.showWarningMessage(
+      vscode.l10n.t('The comparison has unsaved edits ({0}). Discard them to show {1}?', this.panel.title, shown.title),
+      { modal: true }, discardEdits);
+    if (picked === discardEdits) return true;
+    this.panel?.reveal();
+    return false;
+  }
+
+  /** Both sides read now; over `diffEditor.maxFileSize` only with `anyway`. */
+  private async sides(shown: Shown, anyway = false): Promise<Sides> {
     if (!anyway) {
       const limitMb = vscode.workspace.getConfiguration('diffEditor').get<number>('maxFileSize') ?? 50;
       const sizes = await shown.sizes().catch((): [null, null] => [null, null]);
       if (overLimit(sizes, limitMb)) {
         const largest = Math.max(...sizes.map((size) => size ?? 0));
-        this.current = shown;
-        this.texts = [];
-        this.dirty = false;
-        this.oversized = true;
-        // Nothing to watch: a reload would read the very file this declined to read.
-        this.watcher?.dispose();
-        this.watcher = undefined;
-        this.present(shown, {
+        return { large: {
           ...shown.data(['', '']),
           tooLarge: {
             message: vscode.l10n.t(
@@ -502,27 +566,137 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
             waiting: vscode.l10n.t('Loading both sides…'),
             failed: vscode.l10n.t('Loading both sides failed. Diff Anyway tries again.'),
           },
-        });
-        return true;
+        } };
       }
     }
-    // A document that cannot be read as text — VS Code refuses a binary one — is left to the
-    // editor that was going to show it.
     const texts = await shown.read().catch(() => null);
-    if (texts === null) return false;
+    if (texts === null) return { problem: null };
     const problem = textProblem(texts);
-    if (problem) {
-      void safeWindow.showInformationMessage(localise(problem));
-      return false;
-    }
+    return problem ? { problem: localise(problem) } : { texts };
+  }
+
+  /** `shown` on the tab, with the sides read for it: a new page, or with `walk` in the page that is there. */
+  private async put(shown: Shown, sides: Exclude<Sides, { problem: unknown }>, walk?: { place: Place; note: string }, given?: TwoWayData): Promise<void> {
+    const built = 'large' in sides ? sides.large : given ?? await this.withStage(shown, shown.data(sides.texts));
     this.current = shown;
-    this.texts = texts;
     this.dirty = false;
-    this.oversized = false;
-    if (shown.workingSide !== null) this.workingText = texts[shown.workingSide];
-    this.watch(shown);
-    this.present(shown, { ...await this.withStage(shown, shown.data(texts)), revision: ++this.sent });
-    return true;
+    if ('large' in sides) {
+      this.texts = [];
+      this.large = sides.large;
+      // Nothing to watch: a reload would read the very file this declined to read.
+      this.watcher?.dispose();
+      this.watcher = undefined;
+    } else {
+      this.texts = sides.texts;
+      this.large = undefined;
+      if (shown.workingSide !== null) this.workingText = sides.texts[shown.workingSide];
+      this.watch(shown);
+    }
+    const data = this.large ?? { ...built, revision: ++this.sent };
+    if (walk && this.panel) this.swap(this.panel, shown, data, walk);
+    else this.present(shown, data);
+  }
+
+  /**
+   * REQ-DIF-127: another file in the page that is open. The page is not loaded again, so the focus, the column and the
+   * keys pressed meanwhile stay; what a new page asks for when it is ready is sent here.
+   */
+  private swap(panel: vscode.WebviewPanel, shown: Shown, data: TwoWayData, walk: { place: Place; note: string }): void {
+    this.selection = undefined;
+    panel.title = shown.title;
+    this.generation++;
+    this.shownLine = undefined;
+    // Before the file: the page runs the keys pressed meanwhile as it arrives, and the lock it still shows is the one of
+    // the file before, whose write would refuse them.
+    this.guard.lock(this.lockNow());
+    this.postBusy(this.guard.state);
+    this.post(data, walk);
+    if (shown.asked) this.onWalk?.(shown.asked.repositoryRoot, shown.asked.path);
+    void this.wordWrap?.send(this);
+    void this.editorKeys?.send(this);
+    if (!this.oversized) void this.postBlame(shown, this.texts);
+    this.onShow?.(shown.staged);
+    this.publishWorkingFile(shown);
+    this.fileShown.fire();
+  }
+
+  /** REQ-DIF-127: one step along the list; the page waits for the next file or for `stay`. */
+  private async walk(shown: Shown, direction: 1 | -1, stage: boolean, pane: 0 | 1): Promise<void> {
+    // One step at a time; the page that asked again stops waiting.
+    if (this.walking) {
+      void this.panel?.webview.postMessage({ kind: 'stay', generation: this.generation, text: '' });
+      return;
+    }
+    this.walking = true;
+    const { generation } = this;
+    let stayed: Stayed | undefined;
+    try {
+      stayed = await this.step(shown, direction, stage, pane);
+    } catch (error) {
+      stayed = { text: vscode.l10n.t('The next file did not open: {0}.', error instanceof Error ? error.message : String(error)) };
+    } finally {
+      this.walking = false;
+    }
+    if (this.generation === generation) void this.panel?.webview.postMessage({ kind: 'stay', generation, ...stayed });
+  }
+
+  /** Undefined when another file is shown, here or by the user meanwhile. */
+  private async step(shown: Shown, direction: 1 | -1, stage: boolean, pane: 0 | 1): Promise<Stayed | undefined> {
+    const { opened } = this;
+    await this.saving;
+    const now = this.list?.() ?? [];
+    const from = shown.asked?.list && { repository: this.repositories.atRoot(shown.asked.repositoryRoot)?.workspacePath ?? '', path: shown.asked.path };
+    const order = keepOrder(this.order, now);
+    if (!from || !order.some((each) => each.repository === from.repository && each.path === from.path)) {
+      return { text: stage ? vscode.l10n.t('There is nothing left to stage below.') : direction === 1 ? vscode.l10n.t('This is the last change.') : vscode.l10n.t('This is the first change.') };
+    }
+    const held: Stayed = { text: vscode.l10n.t('Save your edits first: Space stages only what is saved.') };
+    if (stage && this.dirty) return held;
+    const skipped: string[] = [];
+    for (const file of filesFrom(order, now, from, direction)) {
+      const root = this.repositories.absoluteRoot(file.repository);
+      if (file.skip !== undefined || root === undefined) {
+        skipped.push(file.skip === 'conflict' ? vscode.l10n.t('{0} (conflict)', file.label)
+          : file.skip === 'submodule' ? vscode.l10n.t('{0} (submodule)', file.label)
+            : file.skip === 'ignored' ? vscode.l10n.t('{0} (ignored)', file.label) : vscode.l10n.t('{0} (no repository)', file.label));
+        continue;
+      }
+      // Nothing to stop at, and nothing to say: it is staged, as asked.
+      if (file.staged && (stage || this.unstagedOnly)) continue;
+      const next = this.comparison({ repositoryRoot: root, path: file.path, leftPath: file.path, left: HEAD, right: WORKING, stage: true, list: true });
+      await this.written(next);
+      const sides = await this.sides(next);
+      if (this.opened !== opened) return undefined;
+      if ('problem' in sides) {
+        skipped.push(sides.problem === null ? vscode.l10n.t('{0} (cannot be read)', file.label) : vscode.l10n.t('{0} (not text)', file.label));
+        continue;
+      }
+      const built = 'texts' in sides ? await this.withStage(next, next.data(sides.texts)) : undefined;
+      if (built && 'texts' in sides) {
+        if (built.chunks.length === 0) {
+          skipped.push(vscode.l10n.t('{0} (no change in the text)', file.label));
+          continue;
+        }
+        // Its boxes were written a moment ago, and the list does not say so yet.
+        if (stage && built.stage) {
+          const [head, work] = sides.texts.map(splitLines) as [string[], string[]];
+          if (stageBlocks(head, splitLines(built.stage.index), work, built.chunks).every((block) => boxState(block) === 'on')) continue;
+        }
+      }
+      // Edits typed and saved while the files were read.
+      await this.saving;
+      if (stage && this.dirty) return held;
+      if (!(await this.mayDiscard(next))) return { text: '', drop: true };
+      if (this.opened !== opened || !this.panel) return undefined;
+      // The write of the file that is left is started before the next one is shown, and reports a failure by name.
+      void this.writeStage(true);
+      this.order = order;
+      await this.put(next, sides, { place: { pane, at: stage ? 'unstaged' : direction === 1 ? 'first' : 'last' }, note: skippedText(skipped) }, built);
+      return undefined;
+    }
+    const end = stage ? vscode.l10n.t('There is nothing left to stage below.')
+      : direction === 1 ? vscode.l10n.t('This is the last change of the Changes list.') : vscode.l10n.t('This is the first change of the Changes list.');
+    return { text: [end, skippedText(skipped)].filter(Boolean).join(' ') };
   }
 
   /** Open or reuse the tab and put `data` on it. */
@@ -649,8 +823,12 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
    */
   async refresh(onlyIfChanged = false): Promise<void> {
     const shown = this.current;
-    // An oversized comparison stays unread until the user says Diff Anyway.
-    if (!shown || !this.panel || this.oversized) return;
+    if (!shown || !this.panel) return;
+    // An oversized comparison stays unread until the user says Diff Anyway; a page loaded again can hold an older file.
+    if (this.large) {
+      if (!onlyIfChanged) this.post(this.large);
+      return;
+    }
     const texts = await shown.read();
     // Another file shown meanwhile (opened while this one's boxes were written) keeps its own texts.
     if (this.current !== shown) return;
@@ -674,14 +852,19 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     const built = stage ? { ...shown.data(texts), stage } : await this.withStage(shown, shown.data(texts));
     if (this.current !== shown) return;
     const data = { ...built, revision: ++this.sent };
+    this.post(data);
+    await this.postBlame(shown, texts);
+  }
+
+  /** `data` to the page that is open; `walk`: the place to open the next file of the list at, and what was skipped. */
+  private post(data: TwoWayData, walk?: { place: Place; note: string }): void {
     this.messages.sent({ kind: 'data' });
     this.chunks = data.chunks;
     this.stageIndex = data.stage?.index;
     void this.panel?.webview.postMessage({
-      kind: 'data', data, keys: this.keys(),
-      chat: { available: this.chatAvailable, key: this.keyLabel('gongjubao.diffView.addSelectionToChat') },
+      kind: 'data', data, generation: this.generation, keys: this.keys(),
+      chat: { available: this.chatAvailable, key: this.keyLabel('gongjubao.diffView.addSelectionToChat') }, ...walk,
     });
-    await this.postBlame(shown, texts);
   }
 
   /** REQ-DIF-072: the file changed elsewhere — reloaded, unless there are edits to lose. */
@@ -728,10 +911,15 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
    */
   async receive(raw: unknown): Promise<{ pane: 0 | 1; answer: TokenAnswer } | undefined> {
     this.messages.received(raw);
-    if (typeof raw !== 'object' || raw === null || receiveFindHistory(raw)) return;
+    if (typeof raw !== 'object' || raw === null || receiveFindHistory(raw) || receiveOpenLink(raw)) return;
     const message = raw as FromSideBySide;
     const shown = this.current;
     if (!shown) return;
+    // A message about the file that was shown before must not act on this one: its text would go into the wrong file.
+    const { generation } = raw as { generation?: unknown };
+    // A write or a step names its comparison always.
+    const strict = ['save', 'stagePending', 'setIndex', 'stageNow', 'walk'].includes(message.kind);
+    if ((strict || generation !== undefined) && generation !== this.generation && message.kind !== 'ready') return;
     switch (message.kind) {
       case 'ready': {
         // The page starts idle; it follows the host from here (a write running, another command's lock).
@@ -775,8 +963,12 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
         // A plain file write: only a command that can change the working tree stops it, not an add or a commit.
         // A save built on texts the host has replaced since (typed in the file's editor, drawn 250 ms later) did
         // not see that text: it is not taken as shown, so saveAsVsCode asks before it replaces it. A test's save names none.
-        await this.guard.press(writeWord('saving'), () => this.save(shown, message.text,
+        this.saving = this.guard.press(writeWord('saving'), () => this.save(shown, message.text,
           message.revision === undefined || message.revision === this.sent), { file: true });
+        await this.saving;
+        return;
+      case 'walk':
+        await this.walk(shown, message.direction === -1 ? -1 : 1, message.stage === true, message.pane === 0 ? 0 : 1);
         return;
       case 'requestTokens':
         return this.answerTokens(shown, message);
@@ -800,7 +992,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
         // REQ-DIF-122: shown again in the other mode; display writes what the boxes hold first.
         if (!shown.asked) return;
         this.unstagedOnly = message.unstaged === true;
-        await this.show(shown.asked);
+        await this.display(this.comparison(shown.asked));
         return;
       case 'stageNow':
         await this.writeStage();
@@ -814,7 +1006,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
           if (typeof message.text !== 'string' || index === null || this.oversized) return;
           await this.writeIndex(index, message.text);
           this.guard.say(writeWord('refreshing'));
-          await this.repositories.rescan();
+          await this.repositories.refresh(index.root);
           await this.refresh();
         });
         return;
@@ -900,17 +1092,18 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
    * REQ-DIF-103: the boxes' choice into the index, on focus loss or close. Through
    * the same write as an arrow into the index (`writeIndex`, the entry it replaces kept first). A
    * file HEAD or the working tree does not have, with nothing left of it, loses its index entry.
+   * `left`: the page goes on to another file (REQ-DIF-127), whose controls this write does not turn off.
    */
-  private writeStage(): Promise<void> {
+  private writeStage(left = false): Promise<void> {
     const pending = this.pendingStage;
     const target = pending?.shown.stage;
     if (!pending || !target) return Promise.resolve();
     this.pendingStage = undefined;
-    const file = vscode.Uri.file(join(target.root, target.path)).fsPath;
+    const file = indexFile(target);
     // One file's writes run in turn, so the last one registered is the one to wait for.
     const before = this.writes.get(file);
     // The boxes' write waits for the one before it (not refused: it is the user's choice, not a press).
-    const done = this.guard.hold(writeWord('staging'), async () => {
+    const write = async (): Promise<void> => {
       await before;
       try {
         if (pending.remove) await this.removeIndex(target);
@@ -918,17 +1111,18 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
       } catch (error) {
         // Callers do not await this (a new comparison of another file, focus loss, close), so a throw
         // is reported here, as a failed git call is, and not left an unhandled rejection.
-        void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage the block: {0}.', error instanceof Error ? error.message : String(error)));
+        void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: {1}.', target.path, error instanceof Error ? error.message : String(error)));
       }
       try {
-        await this.repositories.rescan();
+        await this.repositories.refresh(target.root);
         // By file, not by comparison: the same file shown again meanwhile is a new comparison of it.
         const now = this.current?.stage;
         if (now?.root === target.root && now.path === target.path) await this.refresh();
       } catch {
         // A rescan or a read that failed: the next one (focus, a file change) draws the page again.
       }
-    });
+    };
+    const done = left ? write() : this.guard.hold(writeWord('staging'), write);
     this.writes.set(file, done);
     this.staging = done;
     void done.then(() => {
@@ -941,7 +1135,9 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
   private async removeIndex(index: { root: string; path: string }): Promise<void> {
     const { git } = this.repositories;
     const cwd = index.root;
-    const previous = (await git.text(['ls-files', '-s', '--', index.path], { cwd })).trim().split(/\s+/)[1];
+    const entry = await this.plainEntry(index);
+    if (entry === undefined) return;
+    const previous = entry[1];
     if (!previous) return;
     if (this.log && !(await keepBlob(git, cwd, previous, `Before staging from the comparison: the index entry of ${index.path} was blob`, this.log))) {
       void safeWindow.showErrorMessage(vscode.l10n.t('Could not keep a copy of {0}; nothing was done.', index.path));
@@ -949,8 +1145,20 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     }
     const removed = await git.run(['update-index', '--force-remove', '--', index.path], { cwd, intent: 'mutate' });
     if (!removed.cancelled && removed.exitCode !== 0) {
-      void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage the block: {0}.', gitReason(removed)));
+      void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: {1}.', index.path, gitReason(removed)));
     }
+  }
+
+  /**
+   * The file's one index entry as `[mode, blob]` (empty for none), or undefined with a message when git holds a conflict
+   * (stages 1 to 3) or a submodule there: a write of one entry would end the conflict, or put a blob where a commit is.
+   */
+  private async plainEntry(index: { root: string; path: string }): Promise<string[] | undefined> {
+    const lines = (await this.repositories.git.text(['ls-files', '-s', '--', index.path], { cwd: index.root })).split('\n').filter((line) => line !== '');
+    const entry = (lines[0] ?? '').split(/\s+/);
+    if (lines.length <= 1 && entry[0] !== '160000') return entry;
+    void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: git shows a conflict or a submodule there. Nothing was done.', index.path));
+    return undefined;
   }
 
   /** REQ-DIF-073: the index side as `text`, by blob and mode, so nothing else is touched. */
@@ -962,10 +1170,13 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     // Cancel on a review page ran nothing and is not an error.
     if (hashed.cancelled) return;
     if (hashed.exitCode !== 0) {
-      void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage the block: {0}.', gitReason(hashed)));
+      void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: {1}.', index.path, gitReason(hashed)));
       return;
     }
-    const [staged, previous] = (await git.text(['ls-files', '-s', '--', index.path], { cwd })).trim().split(/\s+/);
+    // Read after the queued `hash-object`, so that a git command queued before it (a merge) has ended.
+    const entry = await this.plainEntry(index);
+    if (entry === undefined) return;
+    const [staged, previous] = entry;
     const mode = staged && /^1[0-7]{5}$/.test(staged) ? staged : '100644';
     // The entry being replaced is a blob already; a ref holds it (no copy).
     if (previous && this.log && !(await keepBlob(git, cwd, previous, `Before staging from the comparison: the index entry of ${index.path} was blob`, this.log))) {
@@ -975,7 +1186,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     const updated = await git.run(['update-index', '--add', '--cacheinfo', `${mode},${blob.trim()},${index.path}`], { cwd, intent: 'mutate' });
     if (updated.cancelled) return;
     if (updated.exitCode !== 0) {
-      void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage the block: {0}.', gitReason(updated)));
+      void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: {1}.', index.path, gitReason(updated)));
     }
   }
 
@@ -999,6 +1210,16 @@ ${inlineScript(nonce, asset('side-by-side.js'))}`);
     this.fileShown.dispose();
     this.panel?.dispose();
   }
+}
+
+/** The absolute path of the file whose index entry the boxes write, the key of its running write. */
+const indexFile = (target: { readonly root: string; readonly path: string }): string => vscode.Uri.file(join(target.root, target.path)).fsPath;
+
+/** REQ-DIF-127: the files a step went past, by name; the first three of a long row. */
+function skippedText(files: readonly string[]): string {
+  if (files.length === 0) return '';
+  const named = files.slice(0, 3).join(', ');
+  return files.length > 3 ? vscode.l10n.t('Skipped {0} and {1} more.', named, files.length - 3) : vscode.l10n.t('Skipped {0}.', named);
 }
 
 /**

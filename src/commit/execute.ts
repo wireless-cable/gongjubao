@@ -10,7 +10,7 @@ import { commitArgsFor, amendWarning, isProtected } from '../core/commit/amend';
 import { shouldReviewPush, upstreamPushArgs, PUSH_TARGET_FORMAT, type PushDialog } from '../core/sync/push';
 import { pushDialog } from '../core/renamed-settings';
 import {
-  planRollback, confirmationMessage, affectedPaths, rollbackSteps, type RollbackTarget,
+  planRollback, confirmationMessage, affectedPaths, rollbackChanges, rollbackSteps, type RollbackTarget,
 } from '../core/commit/rollback';
 import {
   affectedRepositories, describeIntent, commitLabel, summarise, amendRefusal, rollbackFailed,
@@ -652,10 +652,13 @@ export class CommitRunner {
       const repository = this.repositories.all.find((candidate) => candidate.workspacePath === root);
       return repository ? [{ repository, owned }] : [];
     });
-    for (const [index, { repository, owned }] of owners.entries()) {
+    const each = owners.map(({ repository, owned }) => {
       const plan = planRollback(owned);
+      return { repository, owned, root: repository.root, plan, changes: rollbackChanges(plan, deleteUntracked) };
+    });
+    await this.repositories.expected.inTurn(each, async ({ repository, owned, plan }, index, approved) => {
       const steps = rollbackSteps(plan, deleteUntracked);
-      if (steps.length === 0) continue;
+      if (steps.length === 0) return 'done';
       // Review mode: one page per repository ("Repository 2 of 3"), the confirmation first.
       const ticket = await this.repositories.git.review({
         id: createNonce(),
@@ -670,20 +673,20 @@ export class CommitRunner {
         // Cancel stops the rest; the repositories before it are rolled back, and said to be.
         const rest = owners.slice(index).map((each) => each.repository.identity.label);
         if (index > 0) void safeWindow.showInformationMessage(vscode.l10n.t('Rollback was cancelled; not rolled back: {0}.', rest.join(', ')));
-        break;
+        return 'stop';
       }
 
+      approved();
       for (const [step, args] of steps.entries()) {
         const result = await this.repositories.git.run(args, { cwd: repository.root, intent: 'mutate', review: { ticket, step } });
         // A failure in one repository does not stop the others (REQ-CMT-072's principle).
         if (result.exitCode !== 0) {
           failures.push(`${repository.identity.label}: ${result.stderr.trim()}`);
-          break;
+          return 'failed';
         }
       }
-    }
-
-    await this.repositories.rescan();
+      return 'done';
+    }, this.repositories.git.reviewing());
     if (failures.length > 0) {
       void safeWindow.showErrorMessage(localise(rollbackFailed(failures)));
     }

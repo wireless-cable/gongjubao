@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { appendFileSync, existsSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { api, reset, git, root, waitFor, withBranchName } from '../support/harness';
 
 /**
@@ -533,7 +533,7 @@ describe('the branch-area commands, through their dialogs', function () {
   /** @covers REQ-BRN-061 */
   it('IT-BRN-061: New Worktree opens the Create Worktree page, and closing it makes nothing', async () => {
     git('branch', 'wt-cmd');
-    const title = 'Create a worktree of scratch';
+    const title = `Create a worktree of ${basename(root())}`;
     const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs).filter((tab) => tab.label === title);
     const opened = vscode.commands.executeCommand('gongjubao.createWorktree', 'wt-cmd');
     await waitFor(() => tabs().length === 1, 'the page did not open');

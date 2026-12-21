@@ -7,9 +7,12 @@
 
 import { HASH_LIKE } from '../git/object-id';
 
+/** A git revision; `label` names it in titles instead of its hash (a stash, by its message). */
+export interface CommitRevision { kind: 'commit'; rev: string; label?: string }
+
 /** A side of a comparison: a git revision, the index, or the file on disk. */
 export type Revision =
-  | { kind: 'commit'; rev: string }
+  | CommitRevision
   | { kind: 'index' }
   | { kind: 'working' };
 
@@ -82,7 +85,7 @@ export function showSpec(revision: Revision, path: string): string | null {
 export function shortRev(revision: Revision): string {
   switch (revision.kind) {
     case 'commit':
-      return HASH_LIKE.test(revision.rev) ? revision.rev.slice(0, 7) : revision.rev;
+      return revision.label ?? (HASH_LIKE.test(revision.rev) ? revision.rev.slice(0, 7) : revision.rev);
     case 'index':
       return 'Staged';
     case 'working':

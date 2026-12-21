@@ -40,6 +40,19 @@ import { readsSignatures, type SignatureConfig } from '../core/log/signature-tru
  */
 export type ReviewOption = { readonly exempt: Exemption } | { readonly ticket: Ticket; readonly step: number };
 
+export type PlannedOptions = Pick<RunOptions, 'env' | 'indexFile'> & { stdin?: string };
+
+/** These three alone, whatever else the caller's object holds: an intent or a ticket is never the caller's to give. */
+const plannedOptions = ({ env, indexFile, stdin }: PlannedOptions): PlannedOptions =>
+  ({ ...(env !== undefined ? { env } : {}), ...(indexFile !== undefined ? { indexFile } : {}), ...(stdin !== undefined ? { stdin } : {}) });
+
+/** The environment a review page shows and a spawn is checked against: an index of the caller's own is part of it. */
+const reviewedEnv = (options: RunOptions): Record<string, string> =>
+  ({ ...options.env, ...(options.indexFile ? { GIT_INDEX_FILE: options.indexFile } : {}) });
+
+/** A read of a planned job: stdout, or null when git failed. */
+export type PlannedRead = (args: readonly string[], options?: PlannedOptions) => Promise<string | null>;
+
 interface RunOptions {
   cwd: string;
   intent?: Intent;
@@ -85,6 +98,11 @@ interface RunOptions {
   waitedMs?: number;
   env?: Record<string, string>;
   /**
+   * An index of the caller's own, in place of the repository's. `buildEnvironment` drops `GIT_INDEX_FILE` from `env`
+   * whoever sets it, so that the index git works on is never an accident; this option is the one way to say it.
+   */
+  indexFile?: string;
+  /**
    * REQ-LOG-137: the second pass of a signature read, over the commits the user's own keyring
    * answered `E` for: git gets the private keyring (`GNUPGHOME`). Without it a signature read uses
    * the user's own keyring. No effect on any other read.
@@ -94,6 +112,11 @@ interface RunOptions {
   withoutSignatureKeys?: boolean;
   /** Written to the child's stdin, for `--pathspec-from-file=-` and `apply`. */
   stdin?: string | Buffer;
+  /**
+   * Called once when nothing more is asked for this mutation: at once, or after Continue on its review page, and before
+   * any wait in the queue. Not called when the page was cancelled, or when the page ran the command itself.
+   */
+  onApproved?: () => void;
   /**
    * REQ-CNF-053: called when git's process has started, after any review page and any wait in the
    * queue; again for a retry after another program's `index.lock`.
@@ -403,6 +426,11 @@ export class GitExecutor {
     return this.trusted() && this.reviewer !== undefined && this.reviewer.level() !== 'none';
   }
 
+  /** Whether `run` would open a review page for this mutation now. */
+  asks(args: readonly string[]): boolean {
+    return this.needsReview(args, { cwd: '' }, 'mutate');
+  }
+
   async review(plan: Plan, signal?: AbortSignal): Promise<Ticket | 'cancel'> {
     // REQ-CMT-095: a commit whose hooks run on the page's Resume runs them on a ticket the executor issues.
     const answer = await this.ask(plan, signal, plan.hookGate !== undefined);
@@ -545,7 +573,7 @@ export class GitExecutor {
       executable: this.executable.split(/[\\/]/).pop()?.toLowerCase().startsWith('scalar') ? 'scalar' : 'git',
       argv: args,
       cwd: options.cwd,
-      ...(options.env ? { env: options.env } : {}),
+      ...(options.env || options.indexFile ? { env: reviewedEnv(options) } : {}),
       ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
       repository: { root: options.cwd, label: options.cwd.split(/[\\/]/).filter(Boolean).pop() ?? options.cwd },
     }), options.signal, gate);
@@ -562,14 +590,14 @@ export class GitExecutor {
    */
   private reviewRefusal(args: readonly string[], options: RunOptions, intent: Intent): string | null {
     const review = options.review;
-    if (review && 'exempt' in review && review.exempt === 'dry-run-sandbox' && !this.sandboxSetup(args, options.cwd, options.env ?? {})) {
+    if (review && 'exempt' in review && review.exempt === 'dry-run-sandbox' && !this.sandboxSetup(args, options.cwd, reviewedEnv(options))) {
       return 'Refused: the dry-run sandbox exemption is for a dry run\'s own sandbox only.';
     }
     if (review && 'ticket' in review) {
       const ledger = this.issued.get(review.ticket);
       if (!ledger) return 'Refused: this command carries a review ticket the review page did not issue.';
       const reason = verifySpawn(review.ticket.spawns[review.step], {
-        executable: this.executable, argv: args, cwd: options.cwd, env: options.env ?? {}, stdin: options.stdin,
+        executable: this.executable, argv: args, cwd: options.cwd, env: reviewedEnv(options), stdin: options.stdin,
       }) ?? claim(ledger, review.ticket, review.step);
       return reason ? `Refused: ${renderMessage(reason, (pattern) => pattern, 'en')}` : null;
     }
@@ -688,7 +716,10 @@ export class GitExecutor {
       });
     }
 
-    if (intent === 'mutate') return this.queued(args, options);
+    if (intent === 'mutate') {
+      options.onApproved?.();
+      return this.queued(args, options);
+    }
     const keys = this.signatureTrust.pending;
     if (keys && !options.withoutSignatureKeys && readsSignatures(args)) {
       return this.keysReady(keys, options.signal).then((ready) => this.run(args, ready ? options : { ...options, withoutSignatureKeys: true }));
@@ -747,37 +778,52 @@ export class GitExecutor {
    * answers the one mutation to run, or a result to report instead. A stash's position found by
    * its commit and then dropped in two separate calls left room for another of our own mutations
    * in between; here nothing of ours can run between the read and the write. `after`:
-   * what follows the mutation in the same slot, with the same `read` and a `mutate` (another unreviewed mutation, its
-   * lock waited out), so a status read after a `stash pop` is the pop's and not a later mutation's.
+   * what follows the mutation in the same slot, with the same `read` and a `mutate` (another mutation, on a page of its
+   * own when it is reviewed, its lock waited out), so a status read after a `stash pop` is the pop's and not a later mutation's.
+   * A `plan` that answers a result may use that `mutate` itself; one that answers a mutation must not, as a lock runs it again.
+   * `PlannedOptions`: what a command of the job is given on stdin and in its environment, such as an index of its own.
    */
   runPlanned(
     cwd: string,
     label: string,
-    plan: (read: (args: readonly string[]) => Promise<string | null>) => Promise<{ args: readonly string[]; stdin?: string } | RunResult>,
+    plan: (
+      read: PlannedRead,
+      mutate: (args: readonly string[], options?: PlannedOptions) => Promise<RunResult>,
+    ) => Promise<({ args: readonly string[] } & PlannedOptions) | RunResult>,
     after?: (
       result: RunResult,
-      read: (args: readonly string[]) => Promise<string | null>,
-      mutate: (args: readonly string[]) => Promise<RunResult>,
+      read: PlannedRead,
+      mutate: (args: readonly string[], options?: PlannedOptions) => Promise<RunResult>,
     ) => Promise<RunResult>,
   ): Promise<RunResult> {
     if (!this.trusted()) return Promise.resolve(this.refusal([label], UNTRUSTED_REFUSAL));
     return this.queue.run(cwd, async () => {
-      const read = async (args: readonly string[]): Promise<string | null> => {
+      const read: PlannedRead = async (args, given = {}) => {
         // A planned read runs inside the repository's queue slot, where a wait for a signature-key
         // build would hold every other command of that repository; a signature read goes through `run`.
         if (readsSignatures(args)) throw new Error(`runPlanned: a signature read (${args.slice(0, 2).join(' ')}) goes through run, not a plan`);
+        if (subcommandOf(args) === 'update-index' && !given.indexFile) throw new Error('runPlanned: update-index as a read is for an index of the caller\'s own (indexFile)');
         let out = '';
-        const result = await this.execute(args, { cwd, onStdout: (chunk) => (out += chunk) }, 'read');
+        const result = await this.execute(args, { ...plannedOptions(given), cwd, onStdout: (chunk) => (out += chunk) }, 'read');
         return result.exitCode === 0 ? out : null;
+      };
+      const mutate = async (args: readonly string[], given: PlannedOptions = {}): Promise<RunResult> => {
+        const follows: RunOptions = { ...plannedOptions(given), cwd, intent: 'mutate' };
+        if (this.needsReview(args, follows, 'mutate')) {
+          const answer = await this.reviewOne(args, follows);
+          if (answer === 'cancel' || 'applied' in answer) return this.declined(args);
+          follows.review = { ticket: answer, step: 0 };
+        }
+        return throughLock(args, () => this.execute(args, follows, 'mutate'));
       };
       // Another program's index.lock is waited out as `throughLock`
       // does for a plain mutation, but by running the **whole plan** again, so what it read is read
       // again and a changed index is refused rather than written over; never the mutation alone.
       let approved: { args: readonly string[]; ticket: Ticket } | undefined;
       for (const wait of [...LOCK_RETRY_MS, -1]) {
-        const planned = await plan(read);
+        const planned = await plan(read, mutate);
         if (!('args' in planned)) return planned;
-        const options: RunOptions = { cwd, intent: 'mutate', ...(planned.stdin !== undefined ? { stdin: planned.stdin } : {}) };
+        const options: RunOptions = { ...plannedOptions(planned), cwd, intent: 'mutate' };
         // Review mode: the command is known only now, inside the queue slot, so a reviewed one is
         // asked here, once: a lock retry that planned the same command reuses the approval.
         // ponytail: the repository's queue waits while the page is open. Of today's planned
@@ -794,7 +840,7 @@ export class GitExecutor {
         }
         const result = await this.execute(planned.args, options, 'mutate');
         if (wait < 0 || !refusedOnLock(planned.args, result.exitCode, result.stderr)) {
-          return after ? after(result, read, (args) => throughLock(args, () => this.execute(args, { cwd, intent: 'mutate' }, 'mutate'))) : result;
+          return after ? after(result, read, mutate) : result;
         }
         await new Promise<void>((resolve) => { setTimeout(resolve, wait); });
       }
@@ -1126,7 +1172,10 @@ export class GitExecutor {
       try {
         child = this.spawn(this.executable, argv, {
           cwd: options.cwd,
-          env: buildEnvironment(process.env, intent, { ...pathspecEnvFor(args), ...(options.privateKeyring ? keys?.env : undefined), ...options.env, ...(trusted ? {} : UNTRUSTED_ENV) }),
+          env: {
+            ...buildEnvironment(process.env, intent, { ...pathspecEnvFor(args), ...(options.privateKeyring ? keys?.env : undefined), ...options.env, ...(trusted ? {} : UNTRUSTED_ENV) }),
+            ...(options.indexFile ? { GIT_INDEX_FILE: options.indexFile } : {}),
+          },
           windowsHide: true,
           // Own process group, so cancellation can signal the helpers git spawns.
           detached: process.platform !== 'win32',

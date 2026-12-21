@@ -1,7 +1,8 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { api, reset, write, git, root, waitFor } from '../support/harness';
 import { sweepKeptRefs } from '../../../src/conflicts/operations';
@@ -326,5 +327,183 @@ describe('IT-GIT-013 — in-progress operations: Abort and Skip ask first, and N
     await waitFor(() => !hasRef('CHERRY_PICK_HEAD') && !existsSync(join(gitDir(), 'sequencer')), 'the sequence to finish');
     assert.equal(git('log', '-1', '--format=%s').trim(), 'after the empty one', 'the rest was applied');
     assert.deepEqual(errors, []);
+  });
+
+  /** `side` (one commit that applies, one that conflicts, one more) stopped on the second commit of a rebase onto the start branch. */
+  const stoppedRebase = (args: readonly string[] = []): void => {
+    const main = git('rev-parse', '--abbrev-ref', 'HEAD').trim();
+    commitFile('seq.txt', 'base\n', 'base');
+    commitFile('untouched.txt', 'untouched\n', 'a file neither side changes');
+    commitFile('both-versions.txt', 'committed\n', 'another');
+    commitFile('was-tracked.txt', 'tracked on side\n', 'a file the base removes');
+    git('checkout', '-q', '-B', 'side');
+    commitFile('replayed.txt', 'replayed\n', 'side clean');
+    commitFile('seq.txt', 'side\n', 'side conflicting');
+    commitFile('later.txt', 'later\n', 'side later');
+    git('checkout', '-q', main);
+    git('rm', '-q', 'was-tracked.txt');
+    commitFile('seq.txt', 'main\n', 'main');
+    git('checkout', '-q', 'side');
+    try { git('rebase', '--no-autostash', ...args, main); } catch { /* the second commit conflicts */ }
+    assert.match(git('status', '--porcelain'), /^AA|^UU seq\.txt$/m, 'the control: the rebase stopped on seq.txt');
+  };
+  const backups = (): string[] => git('for-each-ref', '--format=%(objectname)', 'refs/gongjubao/backup/').split('\n').filter(Boolean);
+  const idOf = (text: string): string => execFileSync('git', ['hash-object', '--stdin'], { cwd: root(), input: text, encoding: 'utf8' }).trim();
+  const onDisk = (path: string): string => readFileSync(join(root(), path), 'utf8');
+
+  for (const [action, label, args] of [
+    ['abort', 'Abort Rebase', ['--merge']], ['abort', 'Abort Rebase', ['--apply']], ['skip', 'Skip Commit', ['--merge']], ['skip', 'Skip Commit', ['--apply']],
+  ] as const) {
+    it(`${label} (${args[0]}) names and copies each unstaged edit, in files the rebase did not touch too`, async () => {
+      stoppedRebase(args);
+      write('untouched.txt', 'edit in an untouched file\n');
+      write('replayed.txt', 'edit in a replayed file\n');
+      write('both-versions.txt', 'the staged version\n');
+      git('add', 'both-versions.txt');
+      write('both-versions.txt', 'the version on disk\n');
+      write('untracked.txt', 'untracked\n');
+      const asked = await operation(action, label);
+      // git's own answer first: it discarded the edits and kept the untracked file.
+      assert.equal(onDisk('untouched.txt'), 'untouched\n', 'the control: git discarded the unstaged edit');
+      assert.equal(onDisk('replayed.txt'), 'replayed\n');
+      assert.equal(onDisk('untracked.txt'), 'untracked\n', 'the control: git kept the untracked file');
+      for (const path of ['seq.txt', 'untouched.txt', 'replayed.txt', 'both-versions.txt']) assert.ok((asked[0] ?? '').includes(path), `${path} is named: ${JSON.stringify(asked)}`);
+      assert.doesNotMatch(asked[0] ?? '', /untracked|later|was-tracked/, 'a file git keeps is not named');
+      for (const text of ['edit in an untouched file\n', 'edit in a replayed file\n', 'the staged version\n', 'the version on disk\n']) {
+        assert.ok(backups().includes(idOf(text)), `a backup ref holds ${JSON.stringify(text)}`);
+      }
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  it('Abort Rebase copies every file, past the 20 it names and whatever the name, and not after a Cancel', async () => {
+    const odd = process.platform === 'win32' ? ['sp ace.txt'] : ['sp ace.txt', '"quoted" \\t.txt', 'new\nline.txt', 'cr\r', '-dash.txt'];
+    const paths = [...odd, ...Array.from({ length: 30 }, (_, i) => `many-${i}.txt`)];
+    for (const path of paths) write(path, 'committed\n');
+    git('add', '--', ...paths);
+    git('commit', '-q', '--no-gpg-sign', '-m', 'many');
+    stoppedRebase();
+    for (const [i, path] of paths.entries()) write(path, `edit ${i}\n`);
+    const before = backups();
+    assert.match((await operation('abort', undefined))[0] ?? '', new RegExp(`changes to ${paths.length + 1} files`));
+    assert.deepEqual(backups(), before, 'declined: no backup ref');
+    assert.equal(onDisk('many-29.txt'), `edit ${paths.length - 1}\n`, 'declined: the edit is there');
+    await operation('abort', 'Abort Rebase');
+    assert.equal(onDisk('many-29.txt'), 'committed\n', 'the control: git discarded the edits');
+    const held = backups();
+    assert.deepEqual(paths.filter((_, i) => !held.includes(idOf(`edit ${i}\n`))), [], 'each edit has a copy');
+  });
+
+  it('Abort Rebase names and copies an ignored file where the branch has a tracked one', async () => {
+    stoppedRebase();
+    write('was-tracked.txt', 'mine, ignored\n');
+    write('other-ignored.txt', 'kept\n');
+    const exclude = join(gitDir(), 'info', 'exclude');
+    const excluded = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
+    mkdirSync(join(gitDir(), 'info'), { recursive: true });
+    writeFileSync(exclude, 'was-tracked.txt\nother-ignored.txt\n');
+    try {
+      const asked = await operation('abort', 'Abort Rebase');
+      assert.equal(onDisk('was-tracked.txt'), 'tracked on side\n', 'the control: git replaced the ignored file');
+      assert.equal(onDisk('other-ignored.txt'), 'kept\n');
+      assert.match(asked[0] ?? '', /was-tracked\.txt/);
+      assert.doesNotMatch(asked[0] ?? '', /other-ignored/);
+      assert.ok(backups().includes(idOf('mine, ignored\n')), 'a backup ref holds it');
+    } finally {
+      writeFileSync(exclude, excluded);
+      rmSync(join(root(), 'other-ignored.txt'), { force: true });
+    }
+  });
+
+  it('Abort Rebase does not name a submodule, whose changes git keeps', async () => {
+    const sub = join(root(), 'sub');
+    mkdirSync(sub);
+    const inSub = (...args: string[]) => execFileSync('git', ['-C', sub, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgSign=false', ...args], { encoding: 'utf8' });
+    try {
+      inSub('init', '-q');
+      write('sub/f.txt', 'f\n');
+      inSub('add', 'f.txt');
+      inSub('commit', '-q', '-m', 'f');
+      git('add', 'sub');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'a gitlink');
+      stoppedRebase();
+      write('sub/f.txt', 'edit in the submodule\n');
+      assert.match(git('diff', '--name-only'), /^sub$/m, 'the control: git diff lists the submodule');
+      const asked = await operation('abort', 'Abort Rebase');
+      assert.equal(existsSync(join(gitDir(), 'rebase-merge')), false, 'aborted');
+      assert.equal(onDisk('sub/f.txt'), 'edit in the submodule\n', 'the control: git kept the edit');
+      assert.match(asked[0] ?? '', /changes to 1 file: seq\.txt and undo/, JSON.stringify(asked));
+    } finally {
+      rmSync(sub, { recursive: true, force: true });
+    }
+  });
+
+  const posix = process.platform === 'win32' ? it.skip : it;
+  posix('Abort Rebase goes ahead where the base has a link in the place of a tracked folder', async () => {
+    commitFile('dir/f', 'in the folder\n', 'a folder');
+    commitFile('real/f', 'behind the link\n', 'another folder');
+    const main = git('rev-parse', '--abbrev-ref', 'HEAD').trim();
+    git('checkout', '-q', '-B', 'side');
+    commitFile('seq.txt', 'side\n', 'side conflicting');
+    git('checkout', '-q', main);
+    git('rm', '-q', '-r', 'dir');
+    symlinkSync('real', join(root(), 'dir'));
+    git('add', 'dir');
+    commitFile('seq.txt', 'main\n', 'a link for the folder');
+    git('checkout', '-q', 'side');
+    try { git('rebase', '--no-autostash', main); } catch { /* the conflict */ }
+    assert.ok(existsSync(join(gitDir(), 'rebase-merge')), 'the control: stopped');
+    const asked = await operation('abort', 'Abort Rebase');
+    assert.deepEqual(errors, []);
+    assert.equal(existsSync(join(gitDir(), 'rebase-merge')), false, 'aborted');
+    assert.doesNotMatch(asked[0] ?? '', /dir\/f|real/);
+    assert.equal(onDisk('dir/f'), 'in the folder\n');
+  });
+
+  posix('Abort Rebase copies nothing from behind a link that the user put in the place of a tracked folder', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'gongjubao-outside-'));
+    try {
+      commitFile('folder/f', 'tracked\n', 'a folder');
+      stoppedRebase();
+      writeFileSync(join(outside, 'f'), 'a secret outside the repository\n');
+      rmSync(join(root(), 'folder'), { recursive: true });
+      symlinkSync(outside, join(root(), 'folder'));
+      const asked = await operation('abort', 'Abort Rebase');
+      assert.equal(inObjectStore('a secret outside the repository\n'), false, 'the outside file is not in the object store');
+      assert.match(asked[0] ?? '', /No copy is kept of folder\/f /, JSON.stringify(asked));
+      assert.equal(readFileSync(join(outside, 'f'), 'utf8'), 'a secret outside the repository\n');
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  posix('Abort Rebase reads past a file named HEAD, names what has no copy, and keeps an odd name on its line', async () => {
+    commitFile('linked.txt', 'tracked\n', 'to be a link');
+    commitFile('a\nname.txt', 'tracked\n', 'a newline in the name');
+    commitFile('removed.txt', 'tracked\n', 'to be deleted');
+    const raw = Buffer.concat([Buffer.from(`${root()}/`), Buffer.from([0x62, 0xe9]), Buffer.from('.txt')]);
+    try {
+      writeFileSync(raw, 'tracked\n');
+      git('add', '--', '.');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'a name that is not UTF-8');
+      stoppedRebase();
+      write('HEAD', 'a file\n');
+      rmSync(join(root(), 'linked.txt'));
+      symlinkSync('nowhere', join(root(), 'linked.txt'));
+      write('a\nname.txt', 'edited\n');
+      rmSync(join(root(), 'removed.txt'));
+      writeFileSync(raw, 'edited too\n');
+      const asked = await operation('abort', 'Abort Rebase');
+      assert.deepEqual(errors, []);
+      const [question = '', ...detail] = (asked[0] ?? '').split('\n');
+      assert.ok(question.includes('a\\nname.txt') && question.includes('undo 1 commit'), `one line: ${JSON.stringify(asked)}`);
+      const without = detail.find((line) => line.startsWith('No copy is kept of')) ?? '';
+      assert.ok(without.includes('linked.txt') && without.includes('b\ufffd.txt'), JSON.stringify(asked));
+      assert.doesNotMatch(without, /removed|name\.txt|seq/);
+      assert.ok(backups().includes(idOf('edited\n')), 'the regular file has its copy');
+    } finally {
+      // Not left on disk for a later reader of the workspace: not every tool can open such a name.
+      for (const path of [raw, join(root(), 'HEAD'), join(root(), 'a\nname.txt')]) rmSync(path, { force: true });
+    }
   });
 });

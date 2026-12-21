@@ -7,7 +7,8 @@ import {
   UPDATE_METHODS, UPDATE_TITLES, PULL_ALL_TITLES, type UpdateMethod, type UpdateResult, type SummaryTitles,
 } from '../core/sync/update';
 import { pullAllArgs, PULL_DEFAULTS, type PullDefault } from '../core/sync/pull';
-import { abortOn, stashAll, popStash, offerKeptStash, resolveRef } from '../git/operations';
+import { abortOn, stashAll, popStash, keptWhileStopped, openOperation, rebasing, offerKeptStash, resolveRef, stashesBefore, takeStranded } from '../git/operations';
+import { incomingMarksOf, markedInTheWay, sayTaken } from '../git/incoming';
 import { HEAD, type Revision } from '../core/diff/revision';
 import { present } from '../notify/present';
 import { ACTIONS } from '../core/notify/notification';
@@ -28,6 +29,7 @@ import type { Message } from '../core/l10n/message';
 import { conflictedEntries } from '../core/repository/status';
 import { continueArgs, CONTINUE_ENV } from '../core/repository/operation';
 import { keepBlob } from '../conflicts/operations';
+import { autoMerge, discardedBy, editedSinceStop, keepDiscarded } from '../conflicts/discarded';
 
 /** One repository of a pull-with-rebase run (REQ-SYN-014): where it was, and where its pull left it. */
 interface RunEntry {
@@ -43,15 +45,18 @@ interface RunEntry {
   /** Head and trees when its pull ended; null when it stopped, or when they could not be read (`unreadable` says why). */
   finished: { head: string; trees: string } | null;
   unreadable?: string;
+  /** `autoMerge` before the pull, or before the last Continue: the same tree after it is not the stop's. */
+  merged: string | null;
+  /** The step it stopped at, and the tree git wrote there; null when that cannot be told. */
+  stop?: { step: string; tree: string | null };
 }
 
-const rebasing = (gitDir: string): boolean => existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'));
 /** A rebase git stopped in, as opposed to a state directory it made and could not finish making (no `head-name`). */
 const stoppedRebase = (gitDir: string): boolean => existsSync(join(gitDir, 'rebase-merge', 'head-name')) || existsSync(join(gitDir, 'rebase-apply', 'head-name'));
 let holds = 0;
 
-/** What Cancel did: the repositories put back, and the ones left alone with the reason. */
-export interface CancelledRun { restored: string[]; left: { label: string; reason: string }[] }
+/** What Cancel did: the repositories put back, the ones left alone with the reason, and those where edits made at the stop were discarded. */
+export interface CancelledRun { restored: string[]; left: { label: string; reason: string }[]; discarded: string[] }
 
 /**
  * Update Project (REQ-SYN-020…023).
@@ -117,12 +122,16 @@ export class Updater {
     if (pull) {
       const skipped = pullSkipReason(repository.state);
       if (skipped) return { label, root: repository.root, changed: [], skipped };
+    } else if (!args) {
+      // Its uncommitted changes can be the resolution of an operation the user has open: never stashed from under it.
+      const open = await openOperation(this.repositories, repository.root);
+      if (open) return { label, root: repository.root, changed: [], skipped: message('skipped: a {0} is in progress', open) };
     }
     const before = await resolveRef(this.repositories.git, repository.root, 'HEAD');
     // REQ-SYN-014: an update that rebases autostashes, as a rebasing pull does, so a Cancel finds the work where git put it.
     // An ignored entry (`--ignored=matching`, for Show Ignored Files) is no change: `stash push` has nothing to take.
     const dirty = !pull && !args && repository.state.status.entries.some((entry) => entry.unstaged !== 'ignored');
-    const stashed = dirty ? await this.stash(repository) : null;
+    let stashed = dirty ? await this.stash(repository) : null;
 
     if (typeof stashed === 'string') {
       return { label, root: repository.root, changed: [], error: stashed };
@@ -131,36 +140,41 @@ export class Updater {
     // REQ-SYN-022 for a pull with `--autostash` (Update Project in rebase mode, Pull All Repositories): git's own
     // autostash, when it could not apply it, is reported as the stash Update Project could not pop was.
     const autostashed = (pull ?? args ?? []).includes('--autostash');
-    const stashesBefore = autostashed ? (await this.repositories.git.textOrNull(RECORD_ARGS.stashes, { cwd: repository.root })) ?? '' : '';
-    const result = await this.repositories.git.run(pull ?? args ?? updateArgs(this.method(repository)), {
+    const marks = incomingMarksOf(repository);
+    const listBefore = autostashed || marks.length > 0 ? (await this.repositories.git.textOrNull(RECORD_ARGS.stashes, { cwd: repository.root })) ?? '' : '';
+    const run = () => this.repositories.git.run(pull ?? args ?? updateArgs(this.method(repository)), {
       cwd: repository.root,
       intent: 'mutate',
       signal,
     });
-    const autostash = autostashed
-      ? strandedAutostash(stashesBefore, (await this.repositories.git.textOrNull(RECORD_ARGS.stashes, { cwd: repository.root })) ?? stashesBefore)
+    let result = await run();
+    // REQ-SYN-043: git refused only because of marked files, so they are set aside, without a question.
+    if (!stashed && result.exitCode !== 0 && !result.cancelled && await markedInTheWay(this.repositories.git, repository, result.stderr)
+      && await openOperation(this.repositories, repository.root) === null) {
+      stashed = await this.stash(repository);
+      if (typeof stashed === 'string') return { label, root: repository.root, changed: [], error: stashed };
+      result = await run();
+    }
+    const autostash = (autostashed || marks.length > 0) && !(await takeStranded(this.repositories.git, repository, listBefore))
+      ? strandedAutostash(listBefore, (await this.repositories.git.textOrNull(RECORD_ARGS.stashes, { cwd: repository.root })) ?? listBefore)
       : null;
-    const stranded = autostash ? { strandedStash: autostash } : {};
+    let stranded: Pick<UpdateResult, 'strandedStash' | 'uncommitted'> = autostash ? { strandedStash: autostash } : {};
 
-    if (stashed) {
-      const popped = await popStash(this.repositories.git, repository, stashed.ref);
+    // The work is not lost, and saying exactly where it is is the difference between a
+    // recoverable state and a frightening one.
+    // `branch.<name>.mergeOptions` can hold `--no-commit`: the update then ends with its merge open.
+    if (stashed && await keptWhileStopped(this.repositories, { root: repository.root, sha: stashed.ref, operation: vscode.l10n.t('the update') }, result.exitCode === 0)) {
+      const merging = this.repositories.atRoot(repository.root)?.state.operation === 'merge';
+      stranded = { strandedStash: stashed.ref, ...(result.exitCode === 0 && merging ? { uncommitted: true as const } : {}) };
+    } else if (stashed) {
+      const popped = await popStash(this.repositories.git, repository, stashed.ref, marks);
+      if (popped.taken?.length) void sayTaken(repository, popped.taken);
       // The stash came back, but not all of it; the entry is kept and the user told what is missing.
       if (popped.kept) void offerKeptStash(this.repositories.git, repository, stashed.ref, popped.kept);
-      else if (popped.exitCode !== 0) {
-        // The work is not lost, and saying exactly where it is is the difference between a
-        // recoverable state and a frightening one.
-        return {
-          label,
-          root: repository.root,
-          changed: await this.arrived(
-            repository, before, await resolveRef(this.repositories.git, repository.root, 'HEAD'),
-          ),
-          strandedStash: stashed.ref,
-        };
-      }
+      else if (popped.exitCode !== 0) stranded = { strandedStash: stashed.ref };
     }
 
-    if (result.cancelled) return { label, root: repository.root, changed: [], cancelled: true };
+    if (result.cancelled && !(stashed && stranded.strandedStash)) return { label, root: repository.root, changed: [], cancelled: true };
     if (result.exitCode !== 0) {
       // REQ-SYN-014: stopped in its rebase, not failed before it began (a half-made rebase is no stop).
       const conflicted = stoppedRebase(repository.gitDir);
@@ -236,10 +250,14 @@ export class Updater {
           const skipped = refused.get(repository.root);
           if (skipped) return { label: repository.identity.label, root: repository.root, changed: [], skipped };
           // One repository's throw is its own failed row, not the loss of every other one's summary.
-          return this.updateOne(repository, signal, pull?.(repository), argsOf(repository)).catch((error: unknown): UpdateResult => {
+          const result = await this.updateOne(repository, signal, pull?.(repository), argsOf(repository)).catch((error: unknown): UpdateResult => {
             this.output.error(`Update threw for ${repository.identity.label}: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
             return { label: repository.identity.label, root: repository.root, changed: [], error: error instanceof Error ? error.message : String(error) };
           });
+          // Now, not when the last pull ends: the user can work in this one meanwhile.
+          const entry = run.find((each) => each.root === repository.root);
+          if (entry) await this.noteStop(entry);
+          return result;
         }, (repository) => pull
           // REQ-SYN-012: the ones Cancel stopped are listed, not left out of the summary.
           ? { label: repository.identity.label, root: repository.root, changed: [], cancelled: true }
@@ -272,6 +290,21 @@ export class Updater {
   private ours(entry: RunEntry): boolean {
     const repository = this.repositoryOf(entry);
     return entry.outcome === 'stopped' && repository !== undefined && stoppedRebase(repository.gitDir);
+  }
+
+  /**
+   * The tree git wrote at the step the rebase is stopped at, read once for each step: after a
+   * Continue that did not get further, `AUTO_MERGE` can be from the user's own command. Called only when
+   * the pull or Continue of this repository ends; later, at `settle`, the step can be the user's own too.
+   */
+  private async noteStop(entry: RunEntry): Promise<void> {
+    const repository = this.repositoryOf(entry);
+    if (!repository || !stoppedRebase(repository.gitDir)) return;
+    const at = ['rebase-merge/msgnum', 'rebase-apply/next'].map((file) => join(repository.gitDir, file)).find((file) => existsSync(file));
+    const step = at === undefined ? '' : readFileSync(at, 'utf8').trim();
+    if (entry.stop?.step === step) return;
+    const tree = await autoMerge(this.repositories.git, entry.root);
+    entry.stop = { step, tree: tree === entry.merged ? null : tree };
   }
 
   /** Where one repository's pull, or its Continue, left it. */
@@ -322,7 +355,7 @@ export class Updater {
     }
     // The record, for the user: what Cancel goes back to.
     this.output.info(`${repository.identity.label}: before the pull ${start.ref ?? 'HEAD'} at ${start.head}, upstream ${upstream || '(none)'}, work ${start.snapshot || '(clean)'}${hold ? ` held by ${hold}` : ''}.`);
-    return { root: repository.root, label: repository.identity.label, start, upstream, stashes, hold, outcome: 'running', finished: null };
+    return { root: repository.root, label: repository.identity.label, start, upstream, stashes, hold, outcome: 'running', finished: null, merged: await autoMerge(git, repository.root) };
   }
 
   /** Lets go of the refs that held the start snapshots, each only if it still names its snapshot. */
@@ -388,13 +421,19 @@ export class Updater {
     await eachBounded(stopped, syncJobs(read<number>('parallelSyncJobs')), new AbortController().signal, async (entry) => {
       // git writes some refusals of a Continue to stdout, not stderr (measured), so both are kept.
       let stdout = '';
+      entry.merged = await autoMerge(this.repositories.git, entry.root);
+      const repository = this.repositoryOf(entry);
+      const before = repository ? await stashesBefore(this.repositories.git, repository) : null;
       const result = await this.repositories.git.run(args, { cwd: entry.root, intent: 'mutate', env: { ...CONTINUE_ENV }, onStdout: (chunk) => (stdout += chunk) });
+      // The Continue that ends the rebase is where git puts its autostash back.
+      if (repository) await takeStranded(this.repositories.git, repository, before);
       if (result.cancelled) failed.push(`${entry.label}: ${vscode.l10n.t('declined on its review page')}`);
       else if (result.exitCode !== 0) {
         const said = `${result.stderr.trim()}\n${stdout.trim()}`.trim();
         this.output.warn(`${entry.label}: ${said}`);
         failed.push(`${entry.label}: ${(said || `git exited with ${result.exitCode}`).split('\n').filter((line) => line.trim() !== '').slice(-2).join(' ')}`);
       }
+      await this.noteStop(entry);
     }, () => undefined, (entry) => this.repositoryOf(entry)?.store ?? entry.root);
     await this.repositories.rescan();
     for (const entry of stopped) await this.settle(entry);
@@ -424,7 +463,7 @@ export class Updater {
   async cancelRun(): Promise<CancelledRun> {
     const run = this.run;
     this.run = null;
-    const done: CancelledRun = { restored: [], left: [] };
+    const done: CancelledRun = { restored: [], left: [], discarded: [] };
     if (!run) return done;
     const git = this.repositories.git;
     const restored: RunEntry[] = [];
@@ -438,6 +477,12 @@ export class Updater {
       if (rebasing(repository.gitDir)) {
         // Only a rebase this run's pull stopped in (or half made) is aborted.
         if (entry.outcome !== 'stopped' && entry.outcome !== 'broken') { leave(vscode.l10n.t('a rebase this pull did not start is in progress')); continue; }
+        // The abort discards what was edited since the stop; the work from before the pull is in git's autostash, not here.
+        const found = await discardedBy(git, entry.root, true, entry.start.head);
+        if (found === null) { leave(vscode.l10n.t('the edits made since it stopped cannot be read')); continue; }
+        const edits = await editedSinceStop(git, entry.root, found, entry.stop?.tree ?? null);
+        const failedAt = await keepDiscarded(git, entry.root, edits, `${entry.label}: before Cancel of the pull`, this.output);
+        if (failedAt !== null) { leave(vscode.l10n.t('a copy of {0} could not be kept, so its rebase was not aborted', failedAt)); continue; }
         // `rebase --abort` puts the branch back and applies git's own autostash.
         const autostashFile = join(repository.gitDir, 'rebase-merge', 'autostash');
         const autostash = existsSync(autostashFile) ? readFileSync(autostashFile, 'utf8').trim() : '';
@@ -450,6 +495,7 @@ export class Updater {
             : vscode.l10n.t('git rebase --abort failed ({0})', why));
           continue;
         }
+        if (edits.files.length > 0) done.discarded.push(entry.label);
       } else if (entry.outcome === 'finished' && entry.finished === null) {
         leave(entry.unreadable ?? vscode.l10n.t('its state after the pull cannot be read'));
         continue;
@@ -477,7 +523,7 @@ export class Updater {
       }
       let ok = true;
       for (const oid of plan.keep) {
-        if ((await keepBlob(git, entry.root, oid, `${entry.label}: Cancel of the pull keeps`, this.output)) === null) { ok = false; break; }
+        if (!(await keepBlob(git, entry.root, oid, `${entry.label}: Cancel of the pull keeps`, this.output))) { ok = false; break; }
       }
       if (!ok) { leave(vscode.l10n.t('a kept ref could not be written, so nothing was moved')); continue; }
       for (const step of plan.steps) {
@@ -493,11 +539,14 @@ export class Updater {
     }
     await this.release(restored);
     await this.repositories.rescan();
-    if (done.left.length === 0) void safeWindow.showInformationMessage(vscode.l10n.t('The pull was cancelled: every repository is back where it was.'));
-    else {
-      void safeWindow.showWarningMessage(vscode.l10n.t('The pull was cancelled, but these repositories were left as they are: {0}.',
-        done.left.map((each) => `${each.label} (${each.reason})`).join('; ')));
-    }
+    const left = done.left.map((each) => `${each.label} (${each.reason})`).join('; ');
+    const discarded = done.discarded.join(', ');
+    if (discarded !== '') {
+      void safeWindow.showWarningMessage(left === ''
+        ? vscode.l10n.t('The pull was cancelled: every repository is back where it was. Edits made after it stopped were discarded in {0}; the GongJuBao log names each copy, and each file of which no copy is kept.', discarded)
+        : vscode.l10n.t('The pull was cancelled, but these repositories were left as they are: {0}. Edits made after it stopped were discarded in {1}; the GongJuBao log names each copy, and each file of which no copy is kept.', left, discarded));
+    } else if (left === '') void safeWindow.showInformationMessage(vscode.l10n.t('The pull was cancelled: every repository is back where it was.'));
+    else void safeWindow.showWarningMessage(vscode.l10n.t('The pull was cancelled, but these repositories were left as they are: {0}.', left));
     return done;
   }
 

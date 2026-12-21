@@ -134,6 +134,12 @@ The lenses a working-tree diff carries (REQ-DIF-047, REQ-DIF-049).
 
 Requirements: REQ-CMT-023, REQ-DIF-047, REQ-DIF-049, REQ-EDT-007
 
+## links.ts
+
+The web link at a place in a line of a compared file, as VS Code's editor finds links in text: the page asks for the one under the pointer, and the host checks the address again before it opens it.
+
+- `linkAt(text: string, column: number): string | null` — The http or https link that covers the character at `column`, or `null`.
+
 ## options.ts
 
 Diff options (REQ-DIF-020, REQ-DIF-021, REQ-DIF-022).
@@ -156,6 +162,7 @@ Requirements: REQ-DIF-020, REQ-DIF-021, REQ-DIF-022, REQ-DIF-031, REQ-DIF-057
 
 Revisions, their URIs and their titles (REQ-DIF-002, REQ-DIF-004, REQ-DIF-012).
 
+- `interface CommitRevision` — A git revision; `label` names it in titles instead of its hash (a stash, by its message).
 - `type Revision` — A side of a comparison: a git revision, the index, or the file on disk.
 - `HEAD: Revision`
 - `INDEX: Revision`
@@ -242,6 +249,7 @@ The three-pane comparison's model (REQ-DIF-050…055): everything the page draws
 - `gapLines(data: ThreeWayData, pane: PaneIndex): { line: number; kind: Chunk['kind'] }[]` — Insertion points (REQ-DIF-051): where a block is empty on this pane's side, the side-by-side view draws a line across the pane at the place the other side's lines would go.
 - `changeStops(data: ThreeWayData): number[]` — Where Next and Previous Change stop (REQ-DIF-055): the first line of every changed block, in the middle pane's numbering, once each and in order.
 - `nextStop(stops: readonly number[], line: number, direction: 1 | -1): number | null` — The next stop after `line` going `direction`, or `null` at the end (no silent wrap).
+- `nextChange(stops: readonly number[], line: number, at: number | undefined, direction: 1 | -1): number | null` — The index of the change a step goes to, or `null` past the last or first: from change `at` when the last step went there and the caret has not moved since, else from the caret's line.
 - `syncedLines(data: ThreeWayData, from: PaneIndex, line: number): [number, number, number]` — Scroll the others to match one pane (REQ-DIF-053): `line` is the pane's sync point (the line at the middle of its view, fractional), and the answer is that point in all three panes.
 - `bandPath(chunk: Chunk, yLeft: (line: number) => number, yRight: (line: number) => number, width: number): string` — One link band (REQ-DIF-052): the SVG path joining a block's lines in the left pane to its lines in the right, curved as the side-by-side view's link map draws them.
 - `bandBetween([l0, l1]: [number, number], [r0, r1]: [number, number], width: number): string` — The same band from the y coordinates of its two ranges' edges, for a view that measures its lines rather than assuming one height (the side-by-side view, whose editor knows each line's top).
@@ -295,4 +303,4 @@ REQ-DIF-118: a diff or merge view's writes, one at a time, and none while anothe
 - `interface WriteState` — What the page shows.
 - `class WriteGuard { state, busy, press, hold, say, lock }`
 
-Requirements: REQ-DIF-118, REQ-DIF-119
+Requirements: REQ-DIF-118, REQ-DIF-119, REQ-DIF-127

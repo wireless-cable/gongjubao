@@ -37,6 +37,9 @@ export const REF_CUE: Readonly<Record<RefKind, { readonly glyph: string; readonl
   tag: { glyph: '◇', label: 'tag' },
 };
 
+/** The ref that names the newest stash, and its name on a chip. */
+export const STASH_REF = 'refs/stash';
+
 /**
  * Parse one commit's decoration.
  *

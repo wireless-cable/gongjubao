@@ -28,7 +28,7 @@ Pull, its options, and the dirty working tree (REQ-SYN-010, REQ-SYN-011).
 
 Settings read: `pullDefault`
 
-Requirements: REQ-A11Y-020, REQ-BRN-021, REQ-CNF-030, REQ-SYN-010, REQ-SYN-011, REQ-SYN-012, REQ-SYN-022, REQ-SYN-042
+Requirements: REQ-A11Y-020, REQ-BRN-021, REQ-CNF-030, REQ-SYN-010, REQ-SYN-011, REQ-SYN-012, REQ-SYN-022, REQ-SYN-042, REQ-SYN-043
 
 ## push.ts
 
@@ -44,9 +44,9 @@ Requirements: REQ-SYN-030, REQ-SYN-032, REQ-SYN-033, REQ-SYN-035, REQ-SYN-036, R
 
 One repository of a pull-with-rebase run (REQ-SYN-014): where it was, and where its pull left it.
 
-- `interface CancelledRun` — What Cancel did: the repositories put back, and the ones left alone with the reason.
+- `interface CancelledRun` — What Cancel did: the repositories put back, the ones left alone with the reason, and those where edits made at the stop were discarded.
 - `class Updater { pullAll, update, continueRun, cancelRun }` — Update Project (REQ-SYN-020…023).
 
 Settings read: `parallelSyncJobs`, `pullDefault`, `updateMethod`
 
-Requirements: REQ-SYN-012, REQ-SYN-013, REQ-SYN-014, REQ-SYN-020, REQ-SYN-022, REQ-SYN-023, REQ-TW-016
+Requirements: REQ-SYN-012, REQ-SYN-013, REQ-SYN-014, REQ-SYN-020, REQ-SYN-022, REQ-SYN-023, REQ-SYN-043, REQ-TW-016

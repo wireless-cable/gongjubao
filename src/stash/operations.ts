@@ -2,10 +2,10 @@ import * as vscode from 'vscode';
 import { expandChoices } from '../core/l10n/plural';
 import { localise } from '../l10n';
 import { message } from '../core/l10n/message';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   stashListArgs, parseStashList, stashPushArgs, stashApplyArgs, stashBranchArgs,
-  stashDropArgs, stashClearArgs, stashDiffArgs, silentMessage, refOfStash,
+  stashDropArgs, stashClearArgs, stashDiffArgs, trackedStatusArgs, unmerged, keptInTheWay, silentMessage, refOfStash,
   dropConfirmation, dropDetail, keptAfterConflict, DROP_BUTTON, CLEAR_TITLE, clearDetail, CLEAR_BUTTON,
   UNSTASH_TITLE, unstashTitleFor, type StashEntry, type StashDiffBase,
 } from '../core/stash/stash';
@@ -15,13 +15,16 @@ import {
   failureReport, ABORT_OR_SKIP, OFFER_ROLLBACK, ROLLBACK, SKIP,
 } from '../core/patch/apply';
 import { gitReason } from '../core/git/delimited';
+import type { StashContent, StashFile } from '../core/stash/files';
+import { pathsOf } from '../core/stash/partial';
+import { applyStashedFiles, over } from './partial';
 import { stashPathsArgs, stashedRow, stashedAll, localStashMessage, UNTRACKED_CHOICE, TRACKED_CHOICE } from '../core/stash/rows';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { hiddenOf, hiddenChangesOf } from '../commit/hidden';
 import { isHidden, notStashed } from '../core/changes/hidden';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import type { RunResult } from '../git/executor';
-import { resolveRepository, noteConflictSource } from '../git/operations';
+import { resolveRepository, noteConflictSource, offerKeptStash, UNTRACKED_IN_THE_WAY } from '../git/operations';
 import { safeWindow } from '../notify/messages';
 
 /**
@@ -81,17 +84,20 @@ export class StashOperations {
    * REQ-CMT-083: the files of a Changes row, per repository, as one stash each. A row holding an
    * untracked file stashes with `--include-untracked`, or git would refuse that path.
    */
-  async stashRows(groups: readonly { repository: Repository; paths: readonly string[]; untracked: boolean; what: { file: string } | { count: number; place: string } }[]): Promise<void> {
-    if (groups.length === 0) return;
-    const first = groups[0] as (typeof groups)[number];
-    const typed = await this.askMessage(first.repository);
-    if (typed === undefined) return;
-    for (const group of groups) {
-      const pushed = await this.pushPaths(group.repository, { message: typed || localStashMessage(group.repository.state.branch, new Date()), paths: group.paths, includeUntracked: group.untracked });
-      if (!pushed) return;
-      void safeWindow.showInformationMessage(localise(stashedRow(group.what, 'stash@{0}')));
+  async stashRows(groups: readonly { repository: Repository; paths: readonly string[]; untracked: boolean; what: { file: string } | { count: number; place: string } }[], title?: string): Promise<void> {
+    if (groups.length === 0) {
+      void safeWindow.showInformationMessage(vscode.l10n.t('There are no changes to stash.'));
+      return;
     }
-    await this.repositories.rescan();
+    const first = groups[0] as (typeof groups)[number];
+    const typed = await this.askMessage(first.repository, title);
+    if (typed === undefined) return;
+    const each = groups.map((group) => ({ ...group, root: group.repository.root, changes: [{ kind: 'remove' as const, paths: group.paths }] }));
+    await this.repositories.expected.inTurn(each, async (group) => {
+      const pushed = await this.pushPaths(group.repository, { message: typed || localStashMessage(group.repository.state.branch, new Date()), paths: group.paths, includeUntracked: group.untracked });
+      if (pushed) void safeWindow.showInformationMessage(localise(stashedRow(group.what, 'stash@{0}')));
+      return pushed ? 'done' : 'stop';
+    });
   }
 
   /** REQ-CMT-083: Stash All, every changed repository, with `--include-untracked` offered and named. */
@@ -108,7 +114,7 @@ export class StashOperations {
       void safeWindow.showInformationMessage(vscode.l10n.t('There are no changes to stash.'));
       return;
     }
-    const typed = await this.askMessage(changed[0] as Repository);
+    const typed = await this.askMessage(changed[0] as Repository, vscode.l10n.t('Stash All'));
     if (typed === undefined) return;
     const choice = await vscode.window.showQuickPick(
       [TRACKED_CHOICE, UNTRACKED_CHOICE].map((item) => ({ label: localise(item.label), description: item.description })),
@@ -116,26 +122,31 @@ export class StashOperations {
     );
     if (!choice) return;
     const includeUntracked = choice.description === UNTRACKED_CHOICE.description;
-    const targets = changed.filter((repository) => includeUntracked
+    if (!(await this.repositories.settled(vscode.l10n.t('Stash All')))) return;
+    const targets = changed.map((repository) => this.repositories.atRoot(repository.root) ?? repository).filter((repository) => includeUntracked
       || shown(repository).some((entry) => entry.unstaged !== 'untracked'));
     const done: string[] = [];
     let left = 0;
-    for (const repository of targets) {
+    const each = targets.map((repository) => ({
+      repository, root: repository.root,
+      changes: [{ kind: 'remove' as const, paths: shown(repository).filter((entry) => includeUntracked || entry.unstaged !== 'untracked').map((entry) => entry.path) }],
+    }));
+    await this.repositories.expected.inTurn(each, async ({ repository }) => {
       const message = typed || localStashMessage(repository.state.branch, new Date());
-      if (!await this.pushPaths(repository, { message, paths: [], includeUntracked, exclude: hiddenOf(repository) })) break;
+      if (!await this.pushPaths(repository, { message, paths: [], includeUntracked, exclude: hiddenOf(repository) })) return 'stop';
       done.push(basename(repository.root));
       left += hiddenChangesOf(repository).length;
-    }
+      return 'done';
+    });
     if (done.length > 0) {
       void safeWindow.showInformationMessage(localise(left === 0 ? stashedAll(done) : message('{0} {1}', stashedAll(done), notStashed(left))));
     }
-    await this.repositories.rescan();
   }
 
   /** The message box of REQ-CMT-083's stashes: empty takes the default, Escape cancels. */
-  private askMessage(repository: Repository): Thenable<string | undefined> {
+  private askMessage(repository: Repository, title = vscode.l10n.t('Stash')): Thenable<string | undefined> {
     return vscode.window.showInputBox({
-      title: vscode.l10n.t('Stash'),
+      title,
       prompt: vscode.l10n.t('Stash message (leave empty for the default)'),
       placeHolder: localStashMessage(repository.state.branch, new Date()),
     });
@@ -154,22 +165,33 @@ export class StashOperations {
   async stashSilently(repository?: Repository): Promise<void> {
     const target = await this.target(repository);
     if (!target) return;
-    await this.push(target, { message: silentMessage(target.state.branch, new Date()) });
+    await this.push(target, { message: silentMessage(target.state.branch, new Date()) }, 'silent');
   }
 
   private async push(
     target: Repository,
     options: { message?: string; keepIndex?: boolean; includeUntracked?: boolean },
+    /** What makes it the same press again while it waits; the silent message has the time in it. */
+    press = JSON.stringify(options),
   ): Promise<void> {
-    const result = await this.repositories.git.run(
-      stashPushArgs(options),
-      { cwd: target.root, intent: 'mutate' },
-    );
-    if (result.exitCode !== 0) {
-      void safeWindow.showWarningMessage(vscode.l10n.t('Could not stash: {0}.', gitReason(result)));
-      return;
-    }
-    await this.repositories.rescan();
+    await this.repositories.inOrder(vscode.l10n.t('Stash'), JSON.stringify(['push', target.root, press]), async () => {
+      const { entries } = (this.repositories.atRoot(target.root) ?? target).state.status;
+      const pathsWhere = (untracked: boolean) => entries.filter((entry) => (entry.unstaged === 'untracked') === untracked).map((entry) => entry.path);
+      // Keep index: the tracked files are then as the index has them. An untracked file goes only when it is stashed too.
+      const changes = [
+        { kind: options.keepIndex === true ? 'revert' as const : 'remove' as const, paths: pathsWhere(false) },
+        { kind: 'remove' as const, paths: options.includeUntracked === true ? pathsWhere(true) : [] },
+      ];
+      await this.repositories.expected.inTurn([{ root: target.root, changes }], async () => {
+        const result = await this.repositories.git.run(
+          stashPushArgs(options),
+          { cwd: target.root, intent: 'mutate' },
+        );
+        if (result.exitCode === 0) return 'done';
+        void safeWindow.showWarningMessage(vscode.l10n.t('Could not stash: {0}.', gitReason(result)));
+        return 'failed';
+      });
+    });
   }
 
   /** REQ-SHV-003, REQ-SHV-004: the list, and everything that can be done from it. */
@@ -230,27 +252,129 @@ export class StashOperations {
       case 'clear':
         await this.clear(target, all);
         return;
-      case 'branch': {
-        const name = await vscode.window.showInputBox({ title: vscode.l10n.t('As new branch'), prompt: vscode.l10n.t('Branch name') });
-        if (name === undefined || name === '') return;
-        // Measured: `git stash branch` applies the stash *and drops it*, so nothing here
-        // drops it again and Pop is not offered alongside.
-        await this.reportFailure(await this.onStash(target, entry, (ref) => stashBranchArgs(name, ref)), vscode.l10n.t('make a branch from the stash {0}', entry.sha.slice(0, 12)));
-        await this.repositories.rescan();
+      case 'branch':
+        await this.branch(target, entry);
         return;
-      }
       default: {
-        const reinstate = await vscode.window.showQuickPick(
-          [
-            { label: 'Working tree only', index: false },
-            { label: 'Reinstate index', detail: 'Attempt to reinstate index as well as working tree changes', index: true },
-          ],
-          { title: action.label },
-        );
-        if (!reinstate) return;
-        await this.apply(target, entry, action.id === 'pop', reinstate.index);
+        const reinstate = await this.askIndex(action.label);
+        if (reinstate !== undefined) await this.apply(target, entry, action.id === 'pop', reinstate);
       }
     }
+  }
+
+  /** REQ-SHV-004's question: whether to put back what was staged too; undefined when cancelled. */
+  private async askIndex(title: string): Promise<boolean | undefined> {
+    return (await vscode.window.showQuickPick(
+      [
+        { label: 'Working tree only', index: false },
+        { label: 'Reinstate index', detail: 'Attempt to reinstate index as well as working tree changes', index: true },
+      ],
+      { title },
+    ))?.index;
+  }
+
+  private async branch(target: Repository, entry: StashEntry): Promise<void> {
+    const name = await vscode.window.showInputBox({ title: vscode.l10n.t('New Branch from Stash'), prompt: vscode.l10n.t('Branch name') });
+    if (name === undefined || name === '') return;
+    // Measured: `git stash branch` applies the stash *and drops it*, so nothing here
+    // drops it again and Pop is not offered alongside.
+    await this.reportFailure(await this.onStash(target, entry, (ref) => stashBranchArgs(name, ref)), vscode.l10n.t('make a branch from the stash {0}', entry.sha.slice(0, 12)));
+    await this.repositories.rescan();
+  }
+
+  /** The listed stash with commit `sha`; null, said, when it is no longer there. */
+  private async entryOf(target: Repository, sha: string): Promise<StashEntry | null> {
+    const entry = (await this.list(target)).find((each) => each.sha === sha);
+    if (!entry) this.sayGone(sha);
+    return entry ?? null;
+  }
+
+  /** REQ-SHV-009: a stash row's other actions, each on the stash with commit `sha`, with the questions of `unstash`. */
+  async run(action: 'drop' | 'branch' | 'diff' | 'local', target: Repository, sha: string): Promise<void> {
+    const entry = await this.entryOf(target, sha);
+    if (!entry) return;
+    if (action === 'drop') await this.drop(target, entry);
+    else if (action === 'branch') await this.branch(target, entry);
+    else await this.view(target, entry, action === 'diff' ? 'parent' : 'local');
+  }
+
+  async clearStashes(target: Repository): Promise<void> {
+    await this.clear(target, await this.list(target));
+  }
+
+  /**
+   * REQ-SHV-009: the stash with commit `sha`, applied or popped from its row; the index is asked about only
+   * when the stash holds staged files. True when it stopped on a conflict.
+   */
+  async applyStash(target: Repository, sha: string, pop = false): Promise<boolean> {
+    const entry = await this.entryOf(target, sha);
+    if (!entry) return false;
+    const staged = await this.repositories.git.run(
+      ['diff', '--quiet', '--end-of-options', `${sha}^1`, `${sha}^2`], { cwd: target.root, probe: true });
+    const reinstate = staged.exitCode === 0 ? false : await this.askIndex(pop ? 'Pop Stash' : 'Apply Stash');
+    return reinstate !== undefined && this.apply(target, entry, pop, reinstate);
+  }
+
+  /**
+   * REQ-SHV-011: Apply Selected Files. The files of the stash merged into the local ones (`applyStashedFiles`); the stash
+   * stays. True when there is a conflict to resolve.
+   */
+  async applyFiles(target: Repository, sha: string, content: StashContent, files: readonly StashFile[]): Promise<boolean> {
+    const { git } = this.repositories;
+    if (files.length === 0 || !await this.entryOf(target, sha)) return false;
+    // A conflict takes the file's place in the index, so a version that is only there would go without a word. A file that has
+    // a conflict now is not asked about: it is refused.
+    const action = files.length === 1 ? vscode.l10n.t('Apply File') : vscode.l10n.t('Apply Selected Files');
+    const paths = pathsOf(files);
+    const names = async (...args: string[]): Promise<string[]> => {
+      const diff = ['diff', '--name-only', '--no-renames', '-z', ...args, '--'];
+      return ((await over((each) => git.text(each, { cwd: target.root }), diff, paths)) ?? '').split('\0').filter(Boolean);
+    };
+    const [unstaged, staged, removed] = [new Set(await names()), await names('--cached', '--diff-filter=u'), await names('--cached', '--diff-filter=D')];
+    // Staged as deleted and still on disk: to git that file is not tracked, so it is not among the unstaged ones.
+    const partly = staged.filter((path) => unstaged.has(path) || (removed.includes(path) && existsSync(join(target.root, path))));
+    if (partly.length > 0) {
+      const answer = await safeWindow.showWarningMessage(
+        vscode.l10n.t('Merge the stash into partly staged files?'),
+        { modal: true, detail: vscode.l10n.t('Staged and unstaged changes are in: {0}. If the stash conflicts with a file, its staged version is lost from the index. The file on disk keeps your changes, with conflict markers.', partly.join(', ')) }, action);
+      if (answer !== action) return false;
+    }
+    const short = sha.slice(0, 12);
+    const result = await applyStashedFiles(git, target.root, sha, content, files);
+    await this.repositories.rescan();
+    const warn = (text: string): false => {
+      void safeWindow.showWarningMessage(text);
+      return false;
+    };
+    switch (result.kind) {
+      case 'applied':
+        void vscode.window.setStatusBarMessage(expandChoices(
+          vscode.l10n.t('Applied {0} {0,choice,1#file|2#files} of the stash {1}. The stash stays in the list.', files.length, short), [files.length, short]), 5000);
+        return false;
+      case 'conflict':
+        noteConflictSource(this.repositories, target.root, { kind: 'unstash', stash: short });
+        void safeWindow.showWarningMessage(localise(keptAfterConflict(short)));
+        return true;
+      case 'unindexed':
+        return warn(result.conflicts.length > 0
+          ? vscode.l10n.t('{0} left conflict markers in {1}, but could not list them as conflicts: {2}. The stash was kept.', action, result.conflicts.join(', '), gitReason(result.result))
+          : vscode.l10n.t('{0} changed the files, but could not update the index: {1}. The stash was kept.', action, gitReason(result.result)));
+      case 'unfinished':
+        return warn(vscode.l10n.t('{0} did not finish: {1}. These files changed: {2}. The stash was kept.', action,
+          result.result.cancelled ? vscode.l10n.t('it was stopped') : gitReason(result.result), result.paths.join(', ')));
+      case 'unmerged':
+        return warn(vscode.l10n.t('{0} was not started: {1} has a conflict. Nothing was changed. Resolve it first.', action, result.path));
+      case 'submodule':
+        return warn(vscode.l10n.t('{0} was not started: {1} is a submodule. Nothing was changed. Select files without it, or use Apply Stash.', action, result.path));
+      case 'in-the-way':
+        return warn(vscode.l10n.t('{0} was not started: {1} is in the way of a stashed file. Nothing was changed. Move it first.', action, result.path));
+      case 'failed':
+        return result.result.cancelled ? false : warn(vscode.l10n.t('Could not apply the stash {0}: {1}. The stash was kept.', short, gitReason(result.result)));
+    }
+  }
+
+  private sayGone(sha: string): void {
+    void safeWindow.showWarningMessage(vscode.l10n.t('The stash {0} is no longer in the list, so nothing was done.', sha.slice(0, 12)));
   }
 
   /**
@@ -259,26 +383,38 @@ export class StashOperations {
    * Measured, and git already behaves: a conflicting `git stash pop` exits 1 and leaves the
    * entry in `git stash list`. What was missing is saying so — from the outside a failed pop
    * looks exactly like a lost stash, which is why the notification names the survival rather
-   * than only the failure.
+   * than only the failure. A refusal (local changes in the way) leaves the entry too, and no
+   * conflict: it is said with git's reason, which names the files. True when it conflicted.
    */
-  private async apply(target: Repository, entry: StashEntry, pop: boolean, reinstateIndex: boolean): Promise<void> {
+  private async apply(target: Repository, entry: StashEntry, pop: boolean, reinstateIndex: boolean): Promise<boolean> {
+    const before = await this.text(target, trackedStatusArgs());
     // Apply takes the commit itself; Pop drops by position, found again by the commit.
     const result = pop
       ? await this.onStash(target, entry, (ref) => stashApplyArgs(ref, { pop, reinstateIndex }))
       : await this.repositories.git.run(stashApplyArgs(entry.sha, { pop, reinstateIndex }), { cwd: target.root, intent: 'mutate' });
     await this.repositories.rescan();
 
-    if (result === null || result.exitCode === 0) return;
+    if (result === null || result.exitCode === 0) return false;
 
     const survived = (await this.list(target)).some((candidate) => candidate.sha === entry.sha);
-    if (survived) {
+    const after = await this.text(target, trackedStatusArgs());
+    // Unmerged entries this apply left; git refuses to apply over those that were there before.
+    if (survived && unmerged(after ?? '') && !unmerged(before ?? '')) {
       // REQ-CNF-030: git records nothing for a conflicting apply, so Resolve Conflicts would
       // otherwise open with the generic sentence the requirement forbids.
       noteConflictSource(this.repositories, target.root, { kind: 'unstash', stash: entry.sha.slice(0, 12) });
       void safeWindow.showWarningMessage(localise(keptAfterConflict(entry.sha.slice(0, 12))));
-      return;
+      return true;
     }
-    void safeWindow.showWarningMessage(vscode.l10n.t('Could not apply {0}: {1}.', entry.ref, gitReason(result)));
+    const kept = survived && UNTRACKED_IN_THE_WAY.test(result.stderr) ? keptInTheWay(before, after, 'untracked') : undefined;
+    if (kept) {
+      void offerKeptStash(this.repositories.git, target, entry.sha, kept);
+      return false;
+    }
+    void safeWindow.showWarningMessage(survived
+      ? vscode.l10n.t('Could not apply the stash {0}: {1}. The stash was kept.', entry.sha.slice(0, 12), gitReason(result))
+      : vscode.l10n.t('Could not apply {0}: {1}.', entry.ref, gitReason(result)));
+    return false;
   }
 
   /** REQ-SHV-005: naming the stash and its message. */
@@ -317,7 +453,7 @@ export class StashOperations {
       return { args: build(ref) };
     });
     if (missing) {
-      void safeWindow.showWarningMessage(vscode.l10n.t('The stash {0} is no longer in the list, so nothing was done.', entry.sha.slice(0, 12)));
+      this.sayGone(entry.sha);
       return null;
     }
     return result;

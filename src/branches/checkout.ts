@@ -17,7 +17,7 @@ import {
 import type { SwitchPage } from './switch-page';
 import type { FileEntry } from '../core/repository/status';
 import { failed, gitReason } from '../core/git/delimited';
-import { stashAll, stashAllArgs, popStash, offerKeptStash, resolveRef, noteConflictSource, stashPushFailed } from '../git/operations';
+import { stashAll, stashAllArgs, popStash, openOperation, offerKeptStash, resolveRef, noteConflictSource, stashPushFailed } from '../git/operations';
 import { stashMessage } from '../core/sync/update';
 import { describeCheckout } from '../core/review/describe';
 import { touchesOf, putBackStep, type PlanStep, type Ticket } from '../core/review/plan';
@@ -366,6 +366,18 @@ export class Checkout {
   }
 
   /**
+   * True, and said, while an operation is open: git checks out a tag or a commit then, and the changes in the way can be
+   * the operation's resolution, so none is set aside. Asked again after the dialogs, which can stay open for long. A
+   * bisect has no resolution, and checking out another commit is part of it.
+   */
+  private async refusedWhileOpen(repository: Repository, request: Parameters<typeof checkoutArgs>[0]): Promise<boolean> {
+    const open = await openOperation(this.repositories, repository.root);
+    if (open === null || open === 'bisect') return false;
+    void safeWindow.showErrorMessage(vscode.l10n.t('Could not check out {0}: a {1} is in progress, and local changes are in the way. Finish or abort it first. Nothing was set aside.', request.ref, open));
+    return true;
+  }
+
+  /**
    * REQ-BRN-021 and REQ-BRN-022: the three-way question, and a recoverable stash.
    *
    * The prompt comes from `core/sync/pull.ts`, which is where REQ-SYN-011 pointed when it
@@ -376,6 +388,7 @@ export class Checkout {
     request: Parameters<typeof checkoutArgs>[0],
     stderr: string,
   ): Promise<void> {
+    if (await this.refusedWhileOpen(repository, request)) return;
     const files = overwrittenPaths(stderr);
     // The dialog shows what Smart runs, exactly, before anything runs.
     const named = stashMessage(repository.identity.label);
@@ -420,7 +433,7 @@ export class Checkout {
         ...(ignoredInTheWay.length > 0 ? [{ title: message('Set aside the ignored files the checkout would overwrite'), executable: 'git' as const, argv: forceIgnoredArgs, cwd: repository.root, network: false }] : []),
         this.checkoutStep(repository, request, true),
       ], 'force');
-      if (approved === 'cancel') return;
+      if (approved === 'cancel' || await this.refusedWhileOpen(repository, request)) return;
       const backup = await stashAll(this.repositories.git, repository, backupMessage, { ticket: approved, step: 0 });
       if (backup.pushed.exitCode !== 0 || (backup.ref === null && ignoredInTheWay.length === 0)) {
         const reason = gitReason(backup.pushed).replace(/^git exited \d+$/, 'nothing was stashed');
@@ -466,7 +479,7 @@ export class Checkout {
       this.checkoutStep(repository, request, true),
       putBack,
     ], 'smart');
-    if (approved === 'cancel') return;
+    if (approved === 'cancel' || await this.refusedWhileOpen(repository, request)) return;
     let ignoredBackup: string | null = null;
     if (ignoring) {
       const aside = await stashAll(this.repositories.git, repository, undefined, { ticket: approved, step: 0 }, ignoredArgs);
@@ -587,7 +600,7 @@ export class Checkout {
     });
     const setAside = choices.includes('smart') ? 'smart' : choices.includes('force') ? 'force' : undefined;
     const approved = await this.approve(repository, request, steps, setAside);
-    if (approved === 'cancel') return;
+    if (approved === 'cancel' || await this.refusedWhileOpen(repository, request)) return;
     const git = this.repositories.git;
     /** The backups made so far (the ignored files', Force's); Smart's is restored, so it is apart. */
     const backups: string[] = [];

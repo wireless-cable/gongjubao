@@ -25,6 +25,7 @@ import { lineToPaint, requestWindow } from '../core/theme/paint';
 import { linesInView, NO_WRAP, pageWrap, sameWrap, type Wrap } from '../core/diff/word-wrap';
 import { TokenColours } from './token-colours';
 import { guardSelection } from './selection';
+import { openLinks } from './links';
 import { keepSelectAllInFields } from './select-all';
 import { isKey, keysOf, selectAllOf } from './editor-keys';
 import { setSelectAllKeys } from './select-all';
@@ -148,6 +149,14 @@ data.panes.forEach((pane, index) => {
     const row = body.children[Math.min(gap.line, lines.length - 1)] as HTMLElement | undefined;
     row?.classList.add(gap.line >= lines.length ? 'tw-gap-below' : 'tw-gap-above', gapClass(gap));
   }
+  openLinks(body, (node, offset) => {
+    const cell = node.parentElement?.closest('.tw-text');
+    if (!cell) return null;
+    const before = document.createRange();
+    before.setStart(cell, 0);
+    before.setEnd(node, offset);
+    return { text: cell.textContent ?? '', column: before.toString().length };
+  }, (url) => vscode.postMessage({ type: 'openLink', url }));
   scroller.append(body);
   column.append(heading, scroller);
   grid.append(column);

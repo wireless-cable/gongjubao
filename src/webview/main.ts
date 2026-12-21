@@ -26,8 +26,10 @@ import {
   type FromWebview, type GraphRow, type GraphSettings, type ToWebview,
 } from '../core/log/protocol';
 import { REF_CUE, compactRefs, withTagsHidden } from '../core/log/refs';
+import { RefsHover, RefsOpening } from '../core/log/refs-hover';
 import { CompactGraph, COMPACT_COLUMNS, bundleLinks, unpackEdges, type CompactArrow, type CompactRow } from '../core/log/order';
 import { commitContext, refContext } from '../core/log/menu';
+import { STASH_REF } from '../core/log/refs';
 import { rowLabel } from '../core/a11y/announce';
 import { mailtoHref } from '../core/git/containment';
 import { COLUMNS, columnContext, normaliseLayout, visibleColumns, formatDate, dateTooltip, authorDiffers, authorTooltip, isMergeCommit, AUTHOR_MARKER } from '../core/log/columns';
@@ -37,10 +39,12 @@ const people = new Map<string, string>();
 import { groupFiles, fileContext, onlyAffected, fileBadge } from '../core/log/files';
 import type { CommitDetails } from '../core/log/protocol';
 import { comparePair, selectionMode, collapseContained, signatureCopy, type SignatureBadge } from '../core/log/details';
-import { icon, menuKeys, presentMenu, setPressed } from './icons';
+import { fitMenu, icon, menuKeys, presentMenu, setPressed } from './icons';
 import { guardSelection } from './selection';
 import { textOn } from '../core/theme/contrast';
 import { keepSelectAllInFields } from './select-all';
+import { reportFocus } from './page-focus';
+import type { PageFocus } from '../core/page-focus';
 import { continuesRun, repositoryColourVar, repositoryPin } from '../core/workspace/identity';
 
 keepSelectAllInFields();
@@ -54,7 +58,7 @@ guardSelection((themeColour) => {
 });
 
 interface VsCodeApi {
-  postMessage(message: FromWebview): void;
+  postMessage(message: FromWebview | PageFocus): void;
   getState(): PersistedState | undefined;
   setState(state: PersistedState): void;
 }
@@ -70,6 +74,7 @@ interface PersistedState {
 declare function acquireVsCodeApi(): VsCodeApi;
 
 const vscode = acquireVsCodeApi();
+reportFocus((message) => vscode.postMessage(message));
 const ROW_HEIGHT = 22;
 /** Rows drawn beyond the viewport, so a fast scroll does not reveal blank space. */
 const OVERSCAN = 8;
@@ -486,15 +491,14 @@ function buildRow(row: GraphRow): HTMLDivElement {
     chips.append(rest);
   }
   /*
-   * Every ref in full, drawn over the neighbouring cells while the pointer is on the chips or the
-   * keyboard is on the row; not a tooltip, and the `+n` chip's list is in it too. Hidden from screen
-   * readers, which have every name in the row's label and in the chips' own.
+   * Each drawn ref in full, over the neighbouring cells while the pointer is on its chip; not a tooltip. Hidden from
+   * screen readers, which have every name in the row's label and in the chips' own.
    */
-  if (visible.length > 0) {
+  if (shown.length > 0) {
     const full = document.createElement('span');
     full.className = 'refs-full';
     full.setAttribute('aria-hidden', 'true');
-    for (const ref of visible) {
+    for (const ref of shown) {
       const whole = chipElement(ref.kind, ref.name);
       whole.className = 'chip-full';
       whole.removeAttribute('aria-label');
@@ -978,6 +982,7 @@ function render(): void {
       live.delete(hash);
     }
   }
+  keepRefsPopup();
 
   paint(first, last);
   requestMoreIfNeeded();
@@ -1277,17 +1282,15 @@ scroller.addEventListener('keydown', (event) => {
 });
 
 /**
- * Place a row's whole ref names (`.refs-full`) before they show, so they stay inside the row. The
- * strip is laid out while hidden; the stylesheet shows it while the pointer is on the chips. The keyboard does not
+ * Place a chip's whole name (`.refs-full`) before it shows, so it stays inside the row. The strip is laid out while
+ * hidden; the stylesheet shows it while the pointer is on the chips and a name is marked `on`. The keyboard does not
  * open it: the row's label has every name. One row, on a pointer event: nothing on the scroll path.
  */
-function placeFullRefs(row: Element | null | undefined, only?: HTMLElement): void {
+function placeFullRefs(row: Element | null | undefined, only: HTMLElement | null): void {
   const full = row?.querySelector<HTMLElement>('.refs-full');
   if (!row || !full?.parentElement) return;
-  // The pointer on one chip shows that chip whole; on `+n`, every chip.
   for (const whole of full.querySelectorAll<HTMLElement>('.chip-full')) {
-    whole.classList.toggle('off', only !== undefined
-      && (whole.dataset.name !== only.dataset.name || whole.dataset.kind !== only.dataset.kind));
+    whole.classList.toggle('on', whole.dataset.name === only?.dataset.name && whole.dataset.kind === only?.dataset.kind);
   }
   const box = row.getBoundingClientRect();
   const style = getComputedStyle(row);
@@ -1298,17 +1301,131 @@ function placeFullRefs(row: Element | null | undefined, only?: HTMLElement): voi
     box.left + parseFloat(style.paddingLeft), box.right - parseFloat(style.paddingRight));
   full.style.left = `${place.left + chipLeft - cellLeft}px`;
   full.style.maxWidth = `${place.maxWidth}px`;
+  // A long name lies over `+N`, which stays on top, not drawn, so that the pointer can still reach it.
+  const more = full.parentElement.querySelector('.chip.overflow');
+  more?.classList.toggle('covered', full.getBoundingClientRect().right > more.getBoundingClientRect().left + 1);
 }
 
 scroller.addEventListener('pointerover', (event) => {
   const target = event.target as HTMLElement;
   const cell = target.closest('.refs-inline');
-  // Inside the strip nothing changes: it lies under the pointer once shown, and a whole name there is not the
-  // chip the pointer came for (`+N` showed them all).
+  // Inside the strip nothing changes: it lies under the pointer once shown, and its name is the chip's.
   if (!cell || target.closest('.refs-full')) return;
-  const chip = target.closest<HTMLElement>('.chip[data-name], .chip-full');
-  placeFullRefs(cell.closest('.row'), chip ?? undefined);
+  placeFullRefs(cell.closest('.row'), target.closest<HTMLElement>('.chip[data-name]'));
 });
+
+// --- The popup of a commit's refs (REQ-LOG-004) ------------------------------------------
+
+interface RefsPopup {
+  readonly element: HTMLElement;
+  readonly hover: RefsHover;
+  readonly hash: string;
+  /** The refs it lists, to tell a row drawn again from a row that changed. */
+  readonly refs: string;
+  /** The `+N` it belongs to, and where that was. */
+  readonly top: number;
+  anchor: HTMLElement;
+}
+let refsPopup: RefsPopup | null = null;
+
+const refsOf = (hash: string): GraphRow['refs'] =>
+  withTagsHidden(rows[compact.indexOf(hash)]?.refs ?? [], settings.showTagNames);
+
+function closeRefsPopup(): void {
+  refsPopup?.hover.stop();
+  refsPopup?.element.remove();
+  refsPopup = null;
+}
+
+/**
+ * Every ref of the commit, one on each line, beside its `+N`. Only the pointer opens it and nothing in it takes the
+ * focus: the row's label has every name. `RefsHover` says when it closes.
+ */
+function openRefsPopup(anchor: HTMLElement): void {
+  const hash = anchor.closest<HTMLElement>('.row')?.dataset.hash;
+  // A row drawn again while the popup waited has another chip, which the pointer enters anew.
+  if (hash === undefined || !anchor.isConnected) return;
+  closeRefsPopup();
+  const refs = refsOf(hash);
+  const element = document.createElement('div');
+  element.className = 'menu ij-menu refs-popup';
+  element.setAttribute('role', 'list');
+  element.setAttribute('aria-label', 'Branches and tags');
+  for (const ref of refs) {
+    const chip = chipElement(ref.kind, ref.name);
+    chip.setAttribute('role', 'listitem');
+    // The glyph, the text's first node, is drawn by the stylesheet here, so that a name is selected and copied alone.
+    const text = chip.querySelector<HTMLElement>('.chip-text');
+    if (text) text.dataset.glyph = text.firstChild?.textContent ?? '';
+    text?.firstChild?.remove();
+    element.append(chip);
+  }
+  element.addEventListener('click', (event) => {
+    // As on the chip in the row: the commit is selected. Not at the end of selecting text.
+    if (!(event.target as Element).closest('.chip') || getSelection()?.isCollapsed === false) return;
+    activate(hash, { toggle: event.ctrlKey || event.metaKey, extend: event.shiftKey });
+    live.get(hash)?.focus({ preventScroll: true });
+  });
+  element.addEventListener('contextmenu', (event) => {
+    if (markRefContext(event.target as Element)) refsPopup?.hover.menuOpened();
+    // Between the names there is no ref to act on.
+    else event.preventDefault();
+  });
+  document.body.append(element);
+  const box = anchor.getBoundingClientRect();
+  fitMenu(element, { x: box.left, y: box.bottom }, box.top);
+  refsPopup = { element, hash, anchor, refs: JSON.stringify(refs), top: box.top, hover: new RefsHover(closeRefsPopup) };
+}
+
+/**
+ * After a render: a row that was only drawn again (its signature arrived) keeps its popup; a commit that moved, went
+ * away or has other refs closes it.
+ */
+function keepRefsPopup(): void {
+  if (!refsPopup) return;
+  const anchor = live.get(refsPopup.hash)?.querySelector<HTMLElement>('.chip.overflow');
+  if (anchor && anchor.getBoundingClientRect().top === refsPopup.top
+    && JSON.stringify(refsOf(refsPopup.hash)) === refsPopup.refs) refsPopup.anchor = anchor;
+  else closeRefsPopup();
+}
+
+const refsOpening = new RefsOpening<HTMLElement>(openRefsPopup);
+document.addEventListener('pointerover', (event) => {
+  const target = event.target as Element;
+  const more = target.closest<HTMLElement>('.row .chip.overflow');
+  refsOpening.over(more === refsPopup?.anchor ? null : more);
+  refsPopup?.hover.over(more === refsPopup.anchor || refsPopup.element.contains(target));
+});
+document.documentElement.addEventListener('pointerleave', () => {
+  refsOpening.over(null);
+  refsPopup?.hover.leftPage();
+});
+window.addEventListener('blur', () => refsPopup?.hover.focused(false));
+window.addEventListener('focus', () => refsPopup?.hover.focused(true));
+window.addEventListener('resize', closeRefsPopup);
+scroller.addEventListener('scroll', () => {
+  refsOpening.over(null);
+  closeRefsPopup();
+});
+window.addEventListener('pointerdown', (event) => {
+  const target = event.target as Node;
+  if (refsPopup && !refsPopup.element.contains(target) && !refsPopup.anchor.contains(target)) closeRefsPopup();
+}, true);
+window.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !refsPopup) return;
+  // This Escape is the popup's: the selection stays (REQ-LOG-110).
+  event.stopPropagation();
+  closeRefsPopup();
+}, true);
+
+/** REQ-LOG-092: a ref chip offers that ref's actions, not the commit's. False when `target` is not on one. */
+function markRefContext(target: Element): boolean {
+  const chip = target.closest<HTMLElement>('.chip, .chip-full');
+  // The stash is no branch, so its chip has the row's menu.
+  if (!chip?.dataset.kind || !chip.dataset.name || chip.dataset.name === STASH_REF) return false;
+  chip.dataset.vscodeContext = JSON.stringify(refContext(chip.dataset.name, chip.dataset.kind));
+  return true;
+}
 
 /**
  * VS Code's own menu: this listener runs before VS Code's, on the way up, and writes the context its
@@ -1320,12 +1437,8 @@ scroller.addEventListener('contextmenu', (event) => {
   const row = target.closest('.row') as HTMLDivElement | null;
   if (!row?.dataset.hash) return;
 
-  // REQ-LOG-092: a ref chip offers that ref's actions, not the commit's. Its context is the nearer, so it wins.
-  const chip = target.closest('.chip, .chip-full') as HTMLElement | null;
-  if (chip?.dataset.kind && chip.dataset.name) {
-    chip.dataset.vscodeContext = JSON.stringify(refContext(chip.dataset.name, chip.dataset.kind));
-    return;
-  }
+  // The chip's context is the nearer, so it wins over the row's.
+  if (markRefContext(target)) return;
 
   // **Keeps a selection the row is part of**, which is what makes "select two, right-click
   // either one, Compare Versions" work. Replacing it here would put the menu's own count

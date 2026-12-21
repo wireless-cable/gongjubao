@@ -162,7 +162,7 @@ npm run build && tools/offscreen.sh npx vscode-test --label default --grep 'IT-S
 ```
 
 Each label opens a different workspace: `default`, `companion`, `sha256Reftable`, `insiders`, `minimum`,
-`untrusted`, `parentFolder`, `containing`, `multiRoot`, `nestedRepos`, `browsedRevision`, `perf`, `large`
+`untrusted`, `parentFolder`, `containing`, `multiRoot`, `nestedRepos`, `perf`, `large`
 and `stress`. `.vscode-test.mjs` defines them. `large` and `stress` build big repositories in
 `~/.cache/gongjubao/workspaces/` the first time.
 

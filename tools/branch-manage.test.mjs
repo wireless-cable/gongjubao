@@ -412,6 +412,9 @@ describe('UT-BRN-062 — the worktree this window has open is never deleted', ()
 
   it('refuses a locked one and says how to proceed', () => {
     expect(render(worktreeRemovalProblem(worktree({ locked: true }), '/w/here'))).toMatch(/locked/);
+    expect(render(worktreeRemovalProblem(worktree({ locked: true, lockReason: 'mine' }), '/w/here'))).toMatch(/locked/);
+    // What a window that ended during the fill leaves; nothing else in the window could take it away.
+    expect(worktreeRemovalProblem(worktree({ locked: true, lockReason: 'initializing' }), '/w/here')).toBe(null);
   });
 
   it('allows any other', () => {
@@ -589,6 +592,9 @@ describe('UT-BRN-040 — the tag and worktree parsers on awkward input', () => {
 
   it('reads a locked worktree with and without a reason', () => {
     expect(parseWorktrees(['worktree /w/a', 'HEAD a', 'locked'].join('\n'))[0].locked).toBe(true);
+    // git's own lock while it checks the files out (`worktree list --porcelain`, git 2.56).
+    expect(parseWorktrees(['worktree /w/c', 'HEAD c', 'detached', 'locked initializing', '', ''].join('\0'))[0])
+      .toMatchObject({ locked: true, lockReason: 'initializing' });
     expect(parseWorktrees(['worktree /w/b', 'HEAD b', 'locked in use elsewhere'].join('\n'))[0].locked)
       .toBe(true);
   });

@@ -92,7 +92,7 @@
  {
   "action": "Stash and Continue",
   "command": null,
-  "access": "Button in the modal shown when a rewrite is refused for a dirty working tree",
+  "access": "Button in the modal shown when a rewrite is refused for a dirty working tree; the changes go back when the action ends, also by a later Continue or Abort",
   "git": true
  },
  {

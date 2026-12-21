@@ -267,7 +267,7 @@ describe('E2E-CMT-012 — a folder\'s + and − apply to every file under it', f
     assert.ok(window < 300, `the file rows disagreed with their folder for ${window} ms`);
   });
 
-  it('draws the files of a never-opened folder as asked when it is opened while a slow git works', async () => {
+  it('moves a never-opened folder to Staged while git is held, its files as asked when it is opened', async () => {
     // More than 100 files, so the folder starts folded (REQ-CMT-080); three of them filtered by a clean filter that
     // waits while HOLD exists, so git is still running when the rows are read however slow the machine is
     // (a fixed 1.5 s sleep can finish before the rows are read on a busy machine).
@@ -282,15 +282,18 @@ describe('E2E-CMT-012 — a folder\'s + and − apply to every file under it', f
     await driver().wait(async () => (await rowIn('Unversioned', 'shut'))?.expanded === 'false', 20_000,
       'shut under Unversioned, folded (101 files, REQ-CMT-080)');
     writeFileSync(HOLD, '');
-    let under, stillUntracked;
+    let under, left, stillUntracked;
     try {
       await toggleStaged('Unversioned', 'shut');
-      // Opened while git is held: the rows asked for now are drawn checked.
-      under = await filesUnder('Unversioned', 'shut');
+      // Opened while git is held: the folder is under Staged, and its rows are drawn checked.
+      await driver().wait(async () => (await rowIn('Staged', 'shut')) !== undefined, 20_000, 'shut under Staged while git is held');
+      under = await filesUnder('Staged', 'shut');
+      left = await rowIn('Unversioned', 'shut');
       stillUntracked = status('shut').every((line) => line.startsWith('??'));
     } finally {
       rmSync(HOLD, { force: true });
     }
+    assert.equal(left, undefined, 'shut is no longer under Unversioned');
     assert.ok(stillUntracked, `the control: git had not finished when the rows were read: ${JSON.stringify(status('shut'))}`);
     // The tree draws the rows in view, not all 101.
     assert.ok(under.length > 0 && under.every((row) => row.checked === 'true'), `the opened rows show the click: ${JSON.stringify(under)}`);

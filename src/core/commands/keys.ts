@@ -81,10 +81,11 @@ type Context = Readonly<Record<string, string | boolean>>;
  * The context a binding of ours is active in, read from its own `when`: each `key == value`
  * and each bare `key` it requires. Every other context key is taken as unset, which is what it
  * is while focus is in one of this extension's views (no text editor, no terminal, no input box).
+ * The sides of an `||` are the same view by two keys (`focusedView`, `gongjubao.focusedPage`), so both are set.
  */
 export function contextOf(when: string | undefined): Context {
   const context: Record<string, string | boolean> = {};
-  for (const term of (when ?? '').split('&&').map((each) => each.trim())) {
+  for (const term of (when ?? '').split(/&&|\|\|/).map((each) => each.trim())) {
     const equal = /^([\w.]+)\s*==\s*'?([^']*?)'?$/.exec(term);
     if (equal) context[equal[1]!] = equal[2]!;
     else if (/^[\w.]+$/.test(term)) context[term] = true;

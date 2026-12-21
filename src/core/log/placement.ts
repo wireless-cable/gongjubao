@@ -88,8 +88,8 @@ export type DismissEvent = (typeof DISMISS_EVENTS)[number];
  *
  * Measured in a running window without it. The log's context menu offers 22 items;
  * in the panel the menu becomes a sheet shorter than its contents, and focus walked
- * *Copy Revision Number, Create Patch, Compare with Local, Checkout Revision, Show
- * Repository at Revision* and then landed on `BODY`. Sixteen of the twenty-two entries could
+ * *Copy Revision Number, Create Patch, Compare with Local, Checkout Revision* and one more,
+ * and then landed on `BODY`. Sixteen of the twenty-two entries could
  * not be reached by keyboard at all.
  *
  * `inside` is the caller's answer because each event type asks about a different node: the

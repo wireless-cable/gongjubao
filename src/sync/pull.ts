@@ -10,7 +10,8 @@ import { localise } from '../l10n';
 import { optionLikeOperand, optionLikeRefusal } from '../core/sync/operands';
 import { message } from '../core/l10n/message';
 import { askLocalChanges } from '../git/local-changes';
-import { abortOn, stashAll, stashAllArgs, popStash, offerKeptStash, resolveRepository, noteConflictSource, stashPushFailed } from '../git/operations';
+import { abortOn, stashAll, stashAllArgs, popStash, keptWhileStopped, openOperation, offerKeptStash, resolveRepository, noteConflictSource, stashPushFailed, stashesBefore, takeStranded } from '../git/operations';
+import { incomingMarksOf, markedInTheWay, sayTaken } from '../git/incoming';
 import { stashMessage } from '../core/sync/update';
 import { describePull } from '../core/review/describe';
 import { touchesOf, putBackStep, type Plan, type PlanStep, type Ticket } from '../core/review/plan';
@@ -170,6 +171,7 @@ export class Puller {
     return gitProgress(
       { title: vscode.l10n.t('Pulling {0} from {1}', request.branch, request.remote), cancellable: true },
       async (progress, token) => {
+        const before = await stashesBefore(this.repositories.git, repository);
         const result = await this.repositories.git.run(args, {
           cwd: repository.root,
           intent: 'mutate',
@@ -177,6 +179,7 @@ export class Puller {
           signal: abortOn(token),
           onStderr: progressLines((line) => progress.report({ message: line })),
         });
+        await takeStranded(this.repositories.git, repository, before);
         await this.repositories.rescan();
 
         if (result.cancelled) return { outcome: 'cancelled', stderr: result.stderr };
@@ -184,7 +187,7 @@ export class Puller {
 
         // REQ-SYN-011: git's refusal over local changes is not an error to report, it is a
         // question to ask.
-        if (overwrittenPaths(result.stderr).length > 0) return { outcome: 'blocked', stderr: result.stderr };
+        if (overwrittenPaths(result.stderr).length > 0 || await markedInTheWay(this.repositories.git, repository, result.stderr)) return { outcome: 'blocked', stderr: result.stderr };
 
         void safeWindow.showErrorMessage(vscode.l10n.t('Could not pull: {0}.', gitReason(result)));
         return { outcome: 'failed', stderr: result.stderr };
@@ -233,6 +236,16 @@ export class Puller {
   }
 
   /**
+   * True, and said, while an operation is open: the changes in the pull's way can be its resolution, so neither Smart
+   * nor Force may set them aside. Asked again after the dialogs, which can stay open for long.
+   */
+  private async refusedWhileOpen(repository: Repository): Promise<boolean> {
+    const open = await openOperation(this.repositories, repository.root);
+    if (open) void safeWindow.showErrorMessage(vscode.l10n.t('Could not pull: a {0} is in progress, and local changes are in the way. Finish or abort it first. Nothing was set aside.', open));
+    return open !== null;
+  }
+
+  /**
    * REQ-SYN-011: the same three choices Smart Checkout offers.
    *
    * Not git's raw message, which names the files and then tells the user to commit or
@@ -243,10 +256,13 @@ export class Puller {
     request: { remote: string; branch: string; options: readonly string[] },
     stderr: string,
   ): Promise<void> {
+    if (await this.refusedWhileOpen(repository)) return;
     const files = overwrittenPaths(stderr);
     const prompt = localChangePrompt('Pull', files);
 
-    const choice = await askLocalChanges('Pull', prompt, files, repository.root, `${request.remote}/${request.branch}`);
+    // REQ-SYN-043: only marked files in the way are no question.
+    const choice = await markedInTheWay(this.repositories.git, repository, stderr) ? 'smart'
+      : await askLocalChanges('Pull', prompt, files, repository.root, `${request.remote}/${request.branch}`);
     if (choice === 'cancel') return;
 
     if (choice === 'force') {
@@ -277,7 +293,7 @@ export class Puller {
         { title: message('Set the files in the way aside'), executable: 'git', argv: setAside, cwd: repository.root, network: false },
         this.pullStep(repository, request, args, true),
       ], 'force', files);
-      if (approved === 'cancel') return;
+      if (approved === 'cancel' || await this.refusedWhileOpen(repository)) return;
       const stashOf = async () => (await this.repositories.git.text(['rev-parse', '--verify', '--quiet', 'refs/stash'], { cwd: repository.root })).trim();
       const before = await stashOf();
       const set = await this.repositories.git.run(setAside, { cwd: repository.root, intent: 'mutate', review: approved });
@@ -295,6 +311,8 @@ export class Puller {
         return;
       }
       const pulled = await this.run(repository, request, { ticket: approved.ticket, step: 1 });
+      // `--no-commit` leaves the merge open: an apply now would go into it.
+      if (pulled.outcome === 'ok' && await keptWhileStopped(this.repositories, { root: repository.root, sha: stash, operation: vscode.l10n.t('the pull') }, true)) return;
       // The second run's result is said, whatever it is (it failed in silence before).
       if (pulled.outcome === 'ok') {
         void safeWindow.showInformationMessage(vscode.l10n.t('Pulled {0}. Your discarded changes are in the stash {1}; `git stash apply {1}` brings them back.', `${request.remote}/${request.branch}`, stash));
@@ -316,7 +334,7 @@ export class Puller {
       this.pullStep(repository, request, args, true),
       putBackStep(repository.root, 'pull'),
     ], 'smart', repository.state.status.entries.filter((entry) => entry.unstaged !== 'ignored').map((entry) => entry.path));
-    if (approved === 'cancel') return;
+    if (approved === 'cancel' || await this.refusedWhileOpen(repository)) return;
     const { pushed, ref } = await stashAll(this.repositories.git, repository, named, approved);
     if (pushed.exitCode !== 0) {
       // Old git can fail after it has made the entry.
@@ -327,8 +345,10 @@ export class Puller {
     }
 
     const pulled = await this.run(repository, request, { ticket: approved.ticket, step: 1 });
-    const popped = await popStash(this.repositories.git, repository, ref);
+    if (ref && await keptWhileStopped(this.repositories, { root: repository.root, sha: ref, operation: vscode.l10n.t('the pull') }, pulled.outcome === 'ok')) return;
+    const popped = await popStash(this.repositories.git, repository, ref, incomingMarksOf(repository));
     await this.repositories.rescan();
+    if (popped.taken?.length) void sayTaken(repository, popped.taken);
 
     if (popped.kept && ref) {
       // The stash came back, but not all of it; the entry is kept and the user told what is missing.
