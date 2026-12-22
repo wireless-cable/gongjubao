@@ -27,7 +27,7 @@ import { iconButton, openMenu, setPressed } from './icons';
 import { editorChangeMap } from './change-map';
 import { chunkBlocks } from '../core/diff/change-map';
 import { lineClass } from '../core/diff/kinds';
-import { marks, setMarks, decorationsFor } from './side-by-side-marks';
+import { marks, setMarks, decorationsFor, currentLines, setCurrentLines } from './side-by-side-marks';
 import { markShapes } from './mark-shapes';
 import { BlameColumns } from './blame-gutter';
 import type { BlameColumn } from '../core/blame/columns';
@@ -35,7 +35,7 @@ import { drawStrip, type StripSide } from './blame-strip';
 import { WaitingIndicator, announce, hush } from './waiting';
 import { BLAME_TEXT } from './blame-cells';
 import { caretCommit } from '../core/blame/strip';
-import { stageBlocks, stagedIndex, boxState, unitsOf, savedChoices, type StageBlock } from '../core/diff/stage-boxes';
+import { stageBlocks, stagedIndex, boxState, unitsOf, savedChoices, spaceTag, type SpaceTag, type StageBlock } from '../core/diff/stage-boxes';
 import { keepSelectAllInFields } from './select-all';
 import { WriteBusy } from './write-busy';
 import { WRITE_TEXT_ID, writeText } from '../core/diff/write-guard';
@@ -144,8 +144,10 @@ function realign(): void {
 /** What the last step along the list says (a file it skipped, the end of the list), until the next one or an edit. */
 let note = '';
 function showStatus(): void {
-  const count = chunks.length === 0 ? 'No changes' : `${chunks.length} change${chunks.length === 1 ? '' : 's'}`;
-  status.textContent = [data.tooLarge ? '' : count, note].filter(Boolean).join(' · ');
+  const now = currentChange();
+  const count = now ? changeOf(now.at)
+    : chunks.length === 0 ? 'No changes' : `${chunks.length} change${chunks.length === 1 ? '' : 's'}`;
+  status.textContent = [data.tooLarge ? '' : count, now && currentTag(now)?.word, note].filter(Boolean).join(' · ');
   status.title = note;
 }
 function say(text: string): void {
@@ -299,6 +301,9 @@ function choose(at: number, choice: boolean[]): void {
   if (first && pending.size > 0 && data.stage) {
     hush(data.stage.text.pending);
     announce(data.stage.text.pending, true);
+    // The current change's read-out in this task says it too (`showCurrent`).
+    saidByBox = data.stage.text.pending;
+    queueMicrotask(() => { saidByBox = ''; });
   }
   sendPending();
   drawLinks();
@@ -466,6 +471,162 @@ function stageKey(view: EditorView, whole: boolean): boolean {
   if (sideOf(view) !== 'a' || !(data.stage || (whole && data.stageMode))) return false;
   if (!repeated) press(() => (whole ? stageChange : stageLine)(view), true);
   return true;
+}
+
+// --- The current change (REQ-DIF-128) ------------------------------------------------------
+
+/** A column narrower than this has no tag: it would cover most of a line. */
+const TAG_MIN_WIDTH = 360;
+/** The tag's height, so a block at the column's top still shows it. */
+const TAG_HEIGHT = 18;
+/** Each column's layer over its editor, for the frame and the tag; made with the columns. */
+let currentLayers: HTMLElement[] = [];
+/** What the current change was when it was last shown: its place, its state and the column. */
+let shownCurrent = '';
+/** Its place and column when it was last read out, and its state. */
+let spokenCurrent = '';
+let spokenWord = '';
+/**
+ * What the boxes said in this task (REQ-DIF-103's sentence, `choose`): a read-out of the current change in the same task
+ * would replace it before a screen reader speaks it, so it says both.
+ */
+let saidByBox = '';
+
+/** *Change 2 of 3*, in the host's words where it sent them. */
+function changeOf(at: number): string {
+  const template = data.stageMode?.text.space.change ?? 'Change {0} of {1}';
+  return template.replace('{0}', String(at + 1)).replace('{1}', String(chunks.length));
+}
+
+/** The change that Next Change, Previous Change and Space act on: the block under the caret of the column last used. */
+function currentChange(): { readonly at: number; readonly view: EditorView } | undefined {
+  const view = views.find((each) => each.hasFocus) ?? lastFocused ?? views[1];
+  if (data.tooLarge || !view) return undefined;
+  const at = blockAt(view);
+  return at < 0 ? undefined : { at, view };
+}
+
+/**
+ * The state of the current change and what Space does on it, in the staging view only: its box as drawn (the pending
+ * choice before the index's), or with no box in *Unstaged Changes Only*.
+ */
+function currentTag(now: { readonly at: number }): (SpaceTag & { readonly why?: string }) | undefined {
+  const space = data.stageMode?.text.space;
+  const chunk = chunks[now.at];
+  if (!space || !chunk) return undefined;
+  const read = stageRead[now.at];
+  const tag = !data.stage ? (data.stageMode?.unstaged ? spaceTag(undefined, space) : undefined)
+    : read && spaceTag(pending.has(blockKey(chunk)) ? { staged: choiceOf(now.at), differently: false } : read, space);
+  if (!tag) return undefined;
+  // What Space says instead of staging: a write runs or git is locked, or unsaved edits where only saved text is staged.
+  // A short action in the tag and the read-out; the full sentence in the tag's tooltip.
+  if (busy.off) return { ...tag, action: space.wait, why: busy.why };
+  if (!data.stage && dirty && data.stageMode) return { ...tag, action: space.saveFirst, why: data.stageMode.text.save };
+  return tag;
+}
+
+/** The tag on the frame's top edge, at the right of the read-only column: the box's glyph, the word, Space and the action. */
+function tagElement(tag: SpaceTag & { readonly why?: string }, top: number, bottom: number, view: EditorView): HTMLElement | undefined {
+  // The block scrolled away above: no tag. Too near the column's top for the edge above it: on the bottom edge.
+  if (bottom <= 0) return undefined;
+  const below = top < TAG_HEIGHT;
+  const element = document.createElement('div');
+  element.className = below ? 'side-by-side-current-tag side-by-side-current-tag-below' : 'side-by-side-current-tag';
+  element.style.top = `${below ? bottom : top}px`;
+  element.style.right = `${view.dom.clientWidth - view.scrollDOM.clientWidth + 6}px`;
+  // Ctrl+Space only where it stages: the boxes' view.
+  if (tag.why) element.title = tag.why;
+  else if (data.stage) element.title = data.stageMode?.text.space.line ?? '';
+  if (tag.glyph) {
+    const glyph = document.createElement('span');
+    glyph.className = 'side-by-side-current-glyph';
+    glyph.dataset['state'] = tag.glyph;
+    const mark = document.createElementNS(SVG, 'svg');
+    mark.setAttribute('viewBox', '0 0 16 16');
+    for (const [name, d] of [['tick', 'M4 8.5l2.5 2.5 5.5-5.5'], ['dash', 'M4.5 8h7']] as const) {
+      const path = document.createElementNS(SVG, 'path');
+      path.setAttribute('class', name);
+      path.setAttribute('d', d);
+      mark.append(path);
+    }
+    glyph.append(mark);
+    element.append(glyph);
+  }
+  const word = document.createElement('span');
+  word.className = 'side-by-side-current-word';
+  word.textContent = tag.word;
+  const dot = document.createElement('span');
+  dot.className = 'side-by-side-current-dot';
+  dot.textContent = '·';
+  const key = document.createElement('kbd');
+  key.textContent = 'Space';
+  const action = document.createElement('span');
+  action.className = 'side-by-side-current-action';
+  action.textContent = tag.action;
+  element.append(word, dot, key, action);
+  return element;
+}
+
+/**
+ * The frame round the current change in each column, the gutter included, and the tag in the read-only column while
+ * its caret is there and Space acts: `at` is a line's top against `origin`. An empty side has a 2 px line where its
+ * lines would be.
+ */
+function drawCurrent(at: (view: EditorView, line: number) => number, origin: number): void {
+  const now = currentChange();
+  const chunk = now && chunks[now.at];
+  views.forEach((view, index) => {
+    const layer = currentLayers[index];
+    if (!layer) return;
+    layer.replaceChildren();
+    if (!now || !chunk) return;
+    const side = sideOf(view);
+    const [from, to] = chunk[side];
+    const shift = origin - layer.getBoundingClientRect().top;
+    const top = at(view, from) + shift;
+    const frame = document.createElement('div');
+    frame.className = from === to ? 'side-by-side-current-frame side-by-side-current-empty' : 'side-by-side-current-frame';
+    const bottom = from === to ? top : at(view, to) + shift;
+    frame.style.top = `${from === to ? top - 1 : top}px`;
+    frame.style.height = `${bottom - top}px`;
+    frame.style.width = `${view.scrollDOM.clientWidth}px`;
+    layer.append(frame);
+    const tag = side === 'a' && sideOf(now.view) === 'a' ? currentTag(now) : undefined;
+    const element = tag && view.dom.clientWidth >= TAG_MIN_WIDTH ? tagElement(tag, top, bottom, view) : undefined;
+    if (element) layer.append(element);
+  });
+}
+
+/**
+ * The current change moved or changed its state: the status, the bold line numbers and the frames follow. With the page
+ * focused, a screen reader hears it through the page's one live region (DESIGN §8.1): when it moves, what the tag shows;
+ * when only its state changes, the new state. What the boxes said in the same task comes first.
+ */
+function showCurrent(): void {
+  const now = currentChange();
+  const chunk = now && chunks[now.at];
+  const tag = now && currentTag(now);
+  const spaceActs = tag !== undefined && now !== undefined && sideOf(now.view) === 'a';
+  const place = now && chunk ? `${now.at}/${chunks.length}/${blockKey(chunk)}/${sideOf(now.view)}` : '';
+  const key = place && `${place}/${tag?.word}/${tag?.action}`;
+  if (key === shownCurrent) return;
+  shownCurrent = key;
+  showStatus();
+  // Not inside the editor update that called this.
+  queueMicrotask(() => {
+    const later = currentChange();
+    const block = later && chunks[later.at];
+    for (const view of views) view.dispatch({ effects: setCurrentLines.of(block ? block[sideOf(view)] : null) });
+  });
+  drawLinks();
+  if (!now || !document.hasFocus()) return;
+  const moved = place !== spokenCurrent;
+  if (!moved && (tag?.word ?? '') === spokenWord) return;
+  spokenCurrent = place;
+  spokenWord = tag?.word ?? '';
+  const says = spaceActs && data.stageMode ? data.stageMode.text.space.says.replace('{0}', tag.action) : '';
+  const words = [saidByBox, moved ? changeOf(now.at) : '', tag?.word, says];
+  announce(words.filter(Boolean).join(' · '), true);
 }
 
 function hover(view: EditorView, event: MouseEvent): void {
@@ -647,10 +808,12 @@ function drawLinks(): void {
   const columns = `minmax(0, 1fr) ${wl + LINK_WIDTH + wr + 2}px minmax(0, 1fr)`;
   if (grid.style.gridTemplateColumns !== columns) grid.style.gridTemplateColumns = columns;
   band.style.left = `${wl}px`;
+  const now = currentChange();
+  const current = now && chunks[now.at];
   for (const chunk of chunks) {
     const path = document.createElementNS(SVG, 'path');
     path.setAttribute('d', bandBetween([at(left, chunk.a[0]), at(left, chunk.a[1])], [at(right, chunk.b[0]), at(right, chunk.b[1])], LINK_WIDTH));
-    path.setAttribute('class', `tw-band ${lineClass(chunk)}`);
+    path.setAttribute('class', `tw-band ${lineClass(chunk)}${chunk === current ? ' tw-current' : ''}`);
     link.append(path);
     const arrow = (from: 'a' | 'b') => {
       const top = arrowTop(chunk, from);
@@ -686,6 +849,8 @@ function drawLinks(): void {
     if (!data.stage) arrow('b');
   }
   drawBoxes(at, height, lineHeight);
+  drawCurrent(at, box.top);
+  showCurrent();
 }
 
 function openCopyMenu(chunk: Chunk, from: 'a' | 'b', x: number, y: number): void {
@@ -782,6 +947,9 @@ function editor(index: 0 | 1): EditorView {
     EditorView.updateListener.of((update) => { if (update.geometryChanged || update.heightChanged) drawLinks(); }),
     // The strip's outline follows the caret, and shows only while this editor has focus.
     EditorView.updateListener.of((update) => { if (blamePanes && (update.selectionSet || update.focusChanged)) drawLinks(); }),
+    // REQ-DIF-128: the current change follows the caret and the column with the focus.
+    EditorView.updateListener.of((update) => { if (update.selectionSet || update.focusChanged) showCurrent(); }),
+    currentLines,
     // REQ-DIF-106: the selection's lines, for Add Selection to Chat (the host maps them to the working tree's).
     EditorView.updateListener.of((update) => { if ((update.selectionSet || update.focusChanged) && update.view.hasFocus) postSelection(index, update.view); }),
     // REQ-DIF-107: the word wrap, set by the host.
@@ -975,6 +1143,18 @@ function showKeys(keys: Record<string, string | undefined> | undefined): void {
   busy.markAll();
 }
 views.push(editor(0), editor(1));
+currentLayers = views.map((view) => {
+  const layer = document.createElement('div');
+  layer.className = 'side-by-side-current';
+  layer.setAttribute('aria-hidden', 'true');
+  view.dom.append(layer);
+  return layer;
+});
+// REQ-DIF-128: the current change at half strength while the comparison does not have the focus.
+const showFocus = () => root.classList.toggle('side-by-side-unfocused', !document.hasFocus());
+window.addEventListener('focus', showFocus);
+window.addEventListener('blur', showFocus);
+showFocus();
 // The badge right after the Local column's title, not in the toolbar.
 headings[1]?.append(pendingNote);
 /** REQ-DIF-059: the change map at the right column's edge, its scrollbar; a pick places the left column too. */

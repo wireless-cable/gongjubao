@@ -12,6 +12,7 @@ import { splitLines } from './three-way-view';
 import { message, type Message } from '../l10n/message';
 import type { Revision } from './revision';
 import { HASH_LIKE } from '../git/object-id';
+import type { SpaceText } from './stage-boxes';
 
 /**
  * What a column holds, which decides what may change it. `document` is a version some other
@@ -47,7 +48,7 @@ export interface TwoWayData {
 export interface StageMode {
   /** True: Staged ↔ Local, the changes not staged yet; false: HEAD ↔ Local with the boxes. */
   readonly unstaged: boolean;
-  readonly text: { readonly aria: string; readonly only: string; readonly all: string; readonly save: string };
+  readonly text: { readonly aria: string; readonly only: string; readonly all: string; readonly save: string; readonly space: SpaceText };
 }
 
 const ARROW_MODIFIERS = ' · Shift: delete this block · Ctrl: copy above or below';

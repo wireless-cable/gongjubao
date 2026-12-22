@@ -373,21 +373,31 @@ describe('E2E-DIF-103 — staging by checkbox', function () {
       const region = document.querySelector('.waiting-status');
       window.__said = [];
       new MutationObserver(() => window.__said.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });`);
-    const said = async () => (await evaluate('return window.__said;')).filter((text) => /stage/i.test(text));
+    const all = () => evaluate('return window.__said;');
+    const SENTENCE = 'Staged when you leave this window';
     await clickLine(0, 'old 6');
     await driver().actions().sendKeys(Key.HOME).perform();
     await ctrlSpace();
-    await driver().wait(async () => (await said()).length > 0, TIMEOUT, 'the first change to be announced');
+    await driver().wait(async () => (await all()).some((text) => text.includes(SENTENCE)), TIMEOUT, 'the first change to be announced');
+    const first = (await all()).length;
+    // REQ-DIF-128: the toggle's task reads the current change's new state too, after the sentence, so the sentence is
+    // still the first words heard.
+    assert.match((await all()).at(-1), new RegExp(`^${SENTENCE} · \\d+ of \\d+ lines staged`), 'the sentence and the state, in one read-out');
     await driver().actions().sendKeys(Key.DOWN).perform();
     await ctrlSpace();
     await driver().wait(async () => (await boxes()).filter((b) => b.pending).length >= 2, TIMEOUT, `the second toggle: ${JSON.stringify(await boxes())}`);
+    await driver().wait(async () => (await all()).length > first, TIMEOUT, 'the second toggle\'s state to be read');
+    const second = (await all()).slice(first);
+    assert.ok(second.every((text) => !text.includes(SENTENCE)) && second.some((text) => /lines staged/.test(text)),
+      `a later toggle says its state and not the sentence: ${JSON.stringify(second)}`);
+    const toggled = (await all()).length;
     const staged = index();
     await leave();
     await driver().wait(() => index() !== staged, TIMEOUT, 'the two lines to be staged');
     await switchToWebviewWith('#side-by-side .side-by-side-box');
     await driver().wait(async () => (await note()) === '', TIMEOUT, 'the badge to go once staged');
-    assert.deepEqual((await said()).map((text) => text.includes('Staged when you leave this window')), [true],
-      `said once, and nothing about the staging: ${JSON.stringify(await evaluate('return window.__said;'))}`);
+    const after = (await all()).slice(toggled);
+    assert.deepEqual(after.filter((text) => /stage/i.test(text)), [], `nothing about the staging: ${JSON.stringify(await all())}`);
   });
   it('screenshots three states in three themes (when E2E_SHOTS names a folder)', async function () {
     const shots = process.env.E2E_SHOTS;

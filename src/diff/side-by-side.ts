@@ -340,6 +340,11 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
   get shownGeneration(): number {
     return this.generation;
   }
+  /**
+   * The data last given to the page that is open, none once it closes; read by a tier-2 test, which cannot see the page.
+   * A field like `shownLine`: a getter only a test calls is an orphan (`check:orphans`).
+   */
+  shownData: TwoWayData | undefined;
   /** The line the page on screen was told to open at; read by a tier-2 test. */
   shownLine: number | undefined;
 
@@ -380,6 +385,21 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
         only: vscode.l10n.t('Show only the changes not staged yet (Staged ↔ Local)'),
         all: vscode.l10n.t('Show all changes since HEAD, with the checkboxes (HEAD ↔ Local)'),
         save: vscode.l10n.t('Save your edits first: Space stages only what is saved.'),
+        // REQ-DIF-128: the current change's tag and status.
+        space: {
+          notStaged: vscode.l10n.t('Not staged'),
+          staged: vscode.l10n.t('Staged'),
+          linesStaged: vscode.l10n.t('{0} of {1} lines staged'),
+          differently: vscode.l10n.t('Staged differently'),
+          stage: vscode.l10n.t('Stage, then next change'),
+          unstage: vscode.l10n.t('Unstage'),
+          stageRest: vscode.l10n.t('Stage the rest, then next change'),
+          line: vscode.l10n.t('Ctrl+Space stages or unstages one line'),
+          change: vscode.l10n.t('Change {0} of {1}'),
+          says: vscode.l10n.t('Space: {0}'),
+          saveFirst: vscode.l10n.t('Save first'),
+          wait: vscode.l10n.t('Wait'),
+        },
       },
     } : undefined;
     const working = comparison.right.kind === 'working' ? 1 : comparison.left.kind === 'working' ? 0 : null;
@@ -719,6 +739,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
         // REQ-DIF-103: closing writes what is pending.
         void this.writeStage();
         this.panel = undefined;
+        this.shownData = undefined;
         this.unstagedOnly = false;
         this.watcher?.dispose();
         this.onClose?.();
@@ -734,6 +755,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     panel.title = shown.title;
     this.generation++;
     this.shownLine = data.line;
+    this.shownData = data;
     panel.webview.html = this.html(panel.webview, data);
     if (placement === undefined) panel.reveal();
     this.onShow?.(shown.staged);
@@ -859,6 +881,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
   /** `data` to the page that is open; `walk`: the place to open the next file of the list at, and what was skipped. */
   private post(data: TwoWayData, walk?: { place: Place; note: string }): void {
     this.messages.sent({ kind: 'data' });
+    this.shownData = data;
     this.chunks = data.chunks;
     this.stageIndex = data.stage?.index;
     void this.panel?.webview.postMessage({

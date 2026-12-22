@@ -168,7 +168,8 @@ describe('E2E-DIF-070 — too large to compare until Diff Anyway', function () {
         lines: [...document.querySelectorAll('#side-by-side .cm-content')].map((c) => c.querySelectorAll('.cm-line').length > 0),
       };`);
     assert.equal(shape.notice, 0, 'the notice is gone');
-    assert.equal(shape.status, '1 change', 'the one added line is compared');
+    // The caret is put on the first change (REQ-DIF-128): the status names it and its state.
+    assert.equal(shape.status, 'Change 1 of 1 · Not staged', 'the one added line is compared');
     assert.deepEqual(shape.lines, [true, true], 'both columns hold the file');
   });
 });

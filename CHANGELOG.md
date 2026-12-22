@@ -6,6 +6,14 @@ All notable changes to this extension are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-22
+
+- The comparison marks the current change, the one that Alt+Up, Alt+Down, Space and Ctrl+Space act on: a frame round it
+  in both columns in the theme's focus colour, the band between them outlined, and its line numbers bold. In the
+  read-only column a tag on the frame says whether the change is staged and what Space does, and the toolbar says
+  *Change 2 of 3 · Not staged*. Without the focus the marker is at half strength.
+- Ships together with **GongJuBao Companion 1.2.2**, unchanged.
+
 ## [1.2.0] - 2026-12-21
 
 - The Changes view reacts at once: Stage, Unstage, Stage All, Stash, Rollback and Delete move the rows as soon as you

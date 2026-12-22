@@ -3338,6 +3338,45 @@ a setting selects.
 > Alt+Down asks, Cancel stays with the edit and the focus, and Space stays without a question.
 > **Tests:** `UT-DIF-127`, `IT-DIF-127`, `E2E-DIF-127`
 
+> **REQ-DIF-128 (SHOULD)** — The current change is marked
+> **Observed:** *"I need more visual feedback for which change is currently selected for review/staging when going
+> through a file."* Only the caret marked the change that Next Change, Previous Change, Space and Ctrl+Space act on.
+> **Approved:** the mockup's variant A, answer given in the session, all defaults, 2026-12-21.
+> **Amends:** REQ-DIF-123 keeps the line highlight off a block. The frame is not a line highlight and is drawn over it.
+> **Requirement:** In the two-column comparison, the current change is the block under the caret of the column that
+> has the focus, or that had it last. The view MUST mark it so:
+> 1. A 2 px solid frame with 4 px corners, the gutter included, round the block in each column, in `focusBorder`
+>    (high contrast: `contrastActiveBorder`). A side with no lines of the block has a 2 px line where they would be.
+>    The other blocks have no frame. In high contrast they keep the 1 px dashed outline of REQ-DIF-123.
+> 2. The band between the columns outlined 2 px at full strength in the same colour. The other bands keep 1 px at 60 %.
+> 3. The block's line numbers bold in `editorLineNumber.activeForeground`, in both columns.
+> 4. A tag on the frame's top edge at the right of the read-only column, while the caret is in that column and Space
+>    acts there. The tag holds the glyph of the block's box (empty, tick or dash) and the state (*Not staged*,
+>    *Staged*, *{n} of {m} lines staged*, *Staged differently*). Then it holds the key *Space* in `keybindingLabel`
+>    colours and what Space does (*Stage, then next change*, *Unstage*, *Stage the rest, then next change*). Its
+>    background is `editorWidget.background`, its border the frame colour. In *Unstaged Changes Only* the tag has no glyph and says *Not staged* and *Stage, then next change*.
+>    While unsaved edits keep Space from staging in *Unstaged Changes Only*, the action is *Save first* and the tooltip
+>    is *Save your edits first: Space stages only what is saved.*; while a write runs or git is locked, the action is
+>    *Wait* and the tooltip is the reason that Space reads out.
+>    Where Space does nothing or types, there is no tag. The tag MUST NOT show in a column narrower than 360 px. Near
+>    the column's top it hangs from the frame's bottom edge, and it MUST NOT show while the block is above the column.
+>    Its tooltip names Ctrl+Space (*Ctrl+Space stages or unstages one line*) where Ctrl+Space stages.
+> 5. The toolbar status *Change {n} of {m} · {state}* (without the state where nothing is staged). When the caret moves
+>    to another change, a screen reader MUST hear the same as the tag shows, through the page's one live region. When
+>    only the state changes, it MUST hear the new state. The sentence of REQ-DIF-103 said in the same task comes first
+>    in the same read-out, and it is still said once.
+> 6. While the comparison does not have the focus, the frame, the tag and the band outline at 50 %.
+>
+> The marker uses no new colour, no hue for the state and no animation. The merge view has no current change that Space
+> acts on and keeps its marks.
+> **Acceptance:** with three changes, the caret on the second in HEAD's column: one frame in each column round that
+> block and its gutter, the band between them 2 px, its line numbers bold, the tag *Not staged · Space Stage, then
+> next change* on the frame's top edge, and *Change 2 of 3 · Not staged* in the status. Ctrl+Space shows *1 of 2 lines
+> staged*; Space goes to the third change, a removed line, with a 2 px line in the working tree's column; Alt+Up shows
+> *Staged* and *Unstage*. The caret in the working tree's column, or a column of less than 360 px, shows no tag. Focus
+> elsewhere in VS Code shows the marker at 50 %. The colours are the theme's in dark, light and high contrast.
+> **Tests:** `UT-DIF-128`, `IT-DIF-128`, `E2E-DIF-128`
+
 ### 8.8 GongJuBao's views everywhere in VS Code
 
 Requested by the user on 2026-10-10: *"use our diff in whole vscode for diff and our merge in
@@ -7983,6 +8022,7 @@ The count column is the scheduled load; [REQ-DEL-002](#281-rules) caps it at 20.
 | `WP-5.146` | Always Take Incoming on a file, folder or pattern of the Changes view: an update, pull, merge or rebase takes the incoming version of a marked file that git cannot combine, and a copy of the local one is kept | CMT-110, SYN-043, SYN-044 | 3 |
 | `WP-5.147` | The stash entries are not in the Log | LOG-141 | 1 |
 | `WP-5.148` | The changes of all files as one list: in a diff from the Changes view, Next Change, Previous Change and Space go on to the next or previous file | DIF-127 | 1 |
+| `WP-5.149` | The current change is marked in the two-column comparison: a frame in both columns, the band outlined, bold line numbers, a tag with the state and what Space does | DIF-128 | 1 |
 
 **Safety-critical in that group:** the settings writes (REQ-SET-032, REQ-SET-033), the sparse apply (REQ-GIT-083, REQ-GIT-084) and the Unshallow fetch (REQ-GIT-070) and the SHA-256 upgrade swap (REQ-GIT-056) change a user's repository; each git operation they run is proven against real repositories before it ships, in `WP-5.60` and `WP-5.61` too.
 

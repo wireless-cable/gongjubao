@@ -221,6 +221,7 @@ A row a decision settled names it (**D***n*); a codicon marked *(new)* is decide
 | secondary text | `--vscode-descriptionForeground` |
 | disabled text | `--vscode-disabledForeground` |
 | focus | `--vscode-focusBorder` |
+| current change of a comparison (REQ-DIF-128) | a 2 px frame with 4 px corners round the block in each column, the gutter included, and its band's outline 2 px at full strength, in `--vscode-focusBorder` (high contrast `--vscode-contrastActiveBorder`); the block's line numbers bold in `--vscode-editorLineNumber-activeForeground`; in the read-only column a tag on the frame's top edge, `--vscode-editorWidget-background`, the box's glyph, the state, a `keybindingLabel` *Space* and what Space does, none in a column under 360 px; 50 % without the focus. No hue for the state, no animation |
 | read-only column (text and gutter) | `--vscode-gongjubao-readOnlyBackground`, contributed (dark `#ffffff08`, light `#00000008`, high contrast transparent), as a gradient layer over `--vscode-editor-background`; high contrast: a 1 px dashed `--vscode-contrastBorder` outline, the focus ring in its place while focused (REQ-DIF-117) |
 
 - **Diff blocks** (REQ-DIF-123, amending REQ-DIF-100, REQ-DIF-105 and REQ-DIF-108): each line of a block is painted

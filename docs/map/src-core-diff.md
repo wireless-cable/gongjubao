@@ -218,8 +218,11 @@ REQ-DIF-103: staging blocks and lines by checkbox in the diff opened from the Co
 - `stageBlocks(head: readonly string[], index: readonly string[], work: readonly string[], chunks: readonly Chunk[]): StageBlock[]` — REQ-DIF-103: each block's boxes as the index has them.
 - `stagedIndex(head: readonly string[], index: readonly string[], work: readonly string[], chunks: readonly Chunk[], chosen: ReadonlyMap<number, readonly boolean[]>): string[]` — REQ-DIF-103: the index's lines with the chosen blocks' boxes written in.
 - `savedChoices(head: readonly string[], shown: readonly string[], saved: readonly string[], chunks: readonly Chunk[], pending: ReadonlyMap<number, readonly boolean[]>): { chosen: Map<number, readonly boolean[]>; chunks: Chunk[]; held: number }` — The working tree column can hold unsaved edits, and only saved text is staged.
+- `interface SpaceText` — REQ-DIF-128: the words of the current change's tag and status, translated by the host.
+- `interface SpaceTag` — REQ-DIF-128: the current change's state as its box draws it, its word, and what Space does to it.
+- `spaceTag(block: StageBlock | undefined, text: SpaceText): SpaceTag | undefined` — REQ-DIF-128: the tag of the current change, from what its box shows (`block`, the pending choice before the index's), or with no box (`block` undefined: *Unstaged Changes Only*, every change shown is not staged and Space stages it).
 
-Requirements: REQ-DIF-103
+Requirements: REQ-DIF-103, REQ-DIF-127, REQ-DIF-128
 
 ## target.ts
 

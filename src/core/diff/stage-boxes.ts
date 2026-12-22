@@ -198,3 +198,51 @@ export function savedChoices(
   }
   return { chosen, chunks: onDisk, held };
 }
+
+/** REQ-DIF-128: the words of the current change's tag and status, translated by the host. */
+export interface SpaceText {
+  readonly notStaged: string;
+  readonly staged: string;
+  /** `{0}` the staged lines of the block, `{1}` all its lines. */
+  readonly linesStaged: string;
+  readonly differently: string;
+  /** What Space does: stage, then go to the next change not staged. */
+  readonly stage: string;
+  readonly unstage: string;
+  readonly stageRest: string;
+  /** The tag's tooltip: what Ctrl+Space does. */
+  readonly line: string;
+  /** The status and the read-out: `{0}` the current change, `{1}` all changes. */
+  readonly change: string;
+  /** The read-out of what Space does: `{0}` the action. */
+  readonly says: string;
+  /** The action while unsaved edits keep Space from staging; the full sentence is the tooltip. */
+  readonly saveFirst: string;
+  /** The action while a write runs or git is locked; the reason is the tooltip. */
+  readonly wait: string;
+}
+
+/** REQ-DIF-128: the current change's state as its box draws it, its word, and what Space does to it. */
+export interface SpaceTag {
+  /** The box's glyph; null in *Unstaged Changes Only*, which has no boxes. */
+  readonly glyph: 'on' | 'off' | 'mixed' | null;
+  readonly word: string;
+  readonly action: string;
+}
+
+/**
+ * REQ-DIF-128: the tag of the current change, from what its box shows (`block`, the pending choice before the index's),
+ * or with no box (`block` undefined: *Unstaged Changes Only*, every change shown is not staged and Space stages it).
+ * Space on a block whose box is ticked unstages it; on any other it stages the whole block, then goes on (REQ-DIF-127).
+ */
+export function spaceTag(block: StageBlock | undefined, text: SpaceText): SpaceTag | undefined {
+  if (!block) return { glyph: null, word: text.notStaged, action: text.stage };
+  // A block of no lines has nothing to stage: every() of nothing would read as staged.
+  if (block.staged.length === 0) return undefined;
+  const glyph = boxState(block);
+  if (block.differently) return { glyph, word: text.differently, action: text.stage };
+  if (glyph === 'on') return { glyph, word: text.staged, action: text.unstage };
+  if (glyph === 'off') return { glyph, word: text.notStaged, action: text.stage };
+  const on = block.staged.filter(Boolean).length;
+  return { glyph, word: text.linesStaged.replace('{0}', String(on)).replace('{1}', String(block.staged.length)), action: text.stageRest };
+}

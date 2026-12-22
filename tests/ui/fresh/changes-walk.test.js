@@ -145,9 +145,9 @@ describe('E2E-DIF-127 — the changes of all files are one list', function () {
     assert.deepEqual([second.file, second.column, second.caret], ['a.txt', 0, 'last'], 'the caret as near to the lines added at the end as it can be');
     await press(Key.SPACE);
     const next = await until((now) => now.file === 'd.txt', 'd.txt after the last change of a.txt');
-    assert.deepEqual([next.column, next.caret, next.status, next.boxes], [0, 'd3', '1 change · Skipped wlk/wlk-b.bin (not text).', [false]]);
+    assert.deepEqual([next.column, next.caret, next.status, next.boxes], [0, 'd3', 'Change 1 of 1 · Not staged · Skipped wlk/wlk-b.bin (not text).', [false]]);
     assert.match(next.name, /wlk-d\.txt @ HEAD/, 'the focused column is named after the file now shown');
-    assert.match(next.said, /wlk-d\.txt — Local, 1 change · Skipped/, 'and read out');
+    assert.match(next.said, /wlk-d\.txt — Local, Change 1 of 1 · Not staged · Skipped/, 'and read out');
     await driver().wait(() => index('a.txt') === WORK['a.txt'], TIMEOUT, () => `a.txt staged: ${JSON.stringify(index('a.txt'))}`);
     // The row of the file shown is selected; the focus stays in the comparison.
     await leaveWebview();
@@ -157,10 +157,10 @@ describe('E2E-DIF-127 — the changes of all files are one list', function () {
     assert.equal((await state()).column, 0, 'the focus is still in the read-only column');
     await press(Key.SPACE);
     const added = await until((now) => now.file === 'n.txt', 'the new file');
-    assert.deepEqual([added.column, added.status], [0, '1 change'], 'the empty HEAD column of a new file keeps the focus');
+    assert.deepEqual([added.column, added.status], [0, 'Change 1 of 1 · Not staged'], 'the empty HEAD column of a new file keeps the focus');
     await press(Key.SPACE);
     const end = await until((now) => now.status.includes('nothing left to stage'), 'the end of the list');
-    assert.deepEqual([end.file, end.column, end.status, end.boxes], ['n.txt', 0, '1 change · There is nothing left to stage below.', [true]]);
+    assert.deepEqual([end.file, end.column, end.status, end.boxes], ['n.txt', 0, 'Change 1 of 1 · Staged · There is nothing left to stage below.', [true]]);
     assert.equal(end.said, 'There is nothing left to stage below.');
     await leave();
     await driver().wait(() => index('d.txt') === WORK['d.txt'] && index('n.txt') === WORK['n.txt'], TIMEOUT, 'd.txt and n.txt staged');
@@ -192,14 +192,14 @@ describe('E2E-DIF-127 — the changes of all files are one list', function () {
     assert.deepEqual(steps, [[1, 2], [1, 2], [1, 1]]);
     await alt(Key.UP);
     const first = await until((now) => now.status.includes('first change'), 'the start of the list');
-    assert.deepEqual([first.file, first.column, first.status], ['s.txt', 1, '1 change · This is the first change of the Changes list.']);
+    assert.deepEqual([first.file, first.column, first.status], ['s.txt', 1, 'Change 1 of 1 · Staged · This is the first change of the Changes list.']);
     for (const [file, caret] of [['a.txt', 'A2'], ['a.txt', 'added 5'], ['d.txt', 'D3'], ['n.txt', 'n1']]) {
       await alt(Key.DOWN);
       await until((now) => now.file === file && now.caret === caret && now.column === 1, `${file} at ${caret}`);
     }
     await alt(Key.DOWN);
     const last = await until((now) => now.status.includes('last change'), 'the end of the list');
-    assert.deepEqual([last.file, last.column, last.status], ['n.txt', 1, '1 change · This is the last change of the Changes list.']);
+    assert.deepEqual([last.file, last.column, last.status], ['n.txt', 1, 'Change 1 of 1 · Not staged · This is the last change of the Changes list.']);
     // The control: the moves staged nothing, and typing still goes to the file.
     await leave();
     assert.equal(index('a.txt'), HEAD['a.txt']);
@@ -236,7 +236,7 @@ describe('E2E-DIF-127 — the changes of all files are one list', function () {
     await clickLine(0, 'd3');
     await press(Key.SPACE);
     const held = await until((now) => now.status.includes('Save your edits first'), 'Space says to save');
-    assert.deepEqual([held.file, held.column, held.status], ['d.txt', 0, '1 change · Save your edits first: Space stages only what is saved.']);
+    assert.deepEqual([held.file, held.column, held.status], ['d.txt', 0, 'Change 1 of 1 · Staged · Save your edits first: Space stages only what is saved.']);
     await clickLine(1, 'D3 x');
     await alt(Key.UP);
     await until((now) => now.opening === 'Opening the file before…', 'the toolbar says which file opens');
@@ -332,7 +332,7 @@ describe('E2E-DIF-127 — the changes of all files are one list', function () {
     await clickLine(0, 'a2');
     await press(Key.SPACE, Key.SPACE);
     const next = await until((now) => now.file === 'd.txt', 'd.txt after both changes of a.txt');
-    assert.deepEqual([next.column, next.caret, next.status], [0, 'd3', '1 change · Skipped wlk/wlk-b.bin (not text).']);
+    assert.deepEqual([next.column, next.caret, next.status], [0, 'd3', 'Change 1 of 1 · Not staged · Skipped wlk/wlk-b.bin (not text).']);
     assert.equal(index('a.txt'), WORK['a.txt']);
   });
 

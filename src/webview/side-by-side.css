@@ -312,3 +312,131 @@ body {
   position: fixed;
   z-index: 10;
 }
+
+/*
+ * REQ-DIF-128: the current change, the block Next Change, Previous Change and Space act on. A 2 px frame round it in
+ * each column, the gutter included, with the blocks' 4 px corners, in the focus colour (high contrast: the active
+ * contrast border, where the other blocks keep REQ-DIF-123's 1 px dashed outline); the band between them outlined in
+ * the same colour at full strength; its line numbers bold in the active line-number colour; and in the read-only
+ * column a tag on the frame's top edge. No hue for the state: the tag's glyph and words carry it.
+ */
+#side-by-side {
+  --tw-current: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder));
+}
+
+.side-by-side-current {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.side-by-side-current-frame {
+  position: absolute;
+  left: 0;
+  box-sizing: border-box;
+  border: 2px solid var(--tw-current);
+  border-radius: 4px;
+}
+
+/* No line on this side (lines added or removed on the other): a 2 px line where they would be. */
+.side-by-side-current-empty {
+  border-width: 2px 0 0;
+  border-radius: 0;
+}
+
+.side-by-side-current-tag {
+  position: absolute;
+  height: 18px;
+  transform: translateY(-100%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  font: 12px/18px var(--vscode-font-family);
+  color: var(--vscode-foreground);
+  white-space: nowrap;
+  background: var(--vscode-editorWidget-background);
+  border: 2px solid var(--tw-current);
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  /* For its tooltip. */
+  pointer-events: auto;
+}
+
+/* A block at the column's top: the tag hangs from the frame's bottom edge instead. */
+.side-by-side-current-tag.side-by-side-current-tag-below {
+  transform: none;
+  border-top: 0;
+  border-bottom: 2px solid var(--tw-current);
+  border-radius: 0 0 4px 4px;
+}
+
+.side-by-side-current-dot {
+  color: var(--vscode-descriptionForeground);
+}
+
+/* VS Code's keybinding label. */
+.side-by-side-current-tag kbd {
+  font: 11px/14px var(--vscode-font-family);
+  padding: 0 4px;
+  border-radius: 3px;
+  color: var(--vscode-keybindingLabel-foreground);
+  background: var(--vscode-keybindingLabel-background);
+  border: 1px solid var(--vscode-keybindingLabel-border);
+  border-bottom-color: var(--vscode-keybindingLabel-bottomBorder);
+  box-shadow: inset 0 -1px 0 var(--vscode-widget-shadow, transparent);
+}
+
+/* The block's box, small: empty, ticked or a dash, as the box on the band. */
+.side-by-side-current-glyph {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--vscode-checkbox-border);
+  border-radius: 2px;
+  background: var(--vscode-checkbox-background);
+}
+
+.side-by-side-current-glyph svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--vscode-checkbox-foreground);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.side-by-side-current-glyph path {
+  display: none;
+}
+
+.side-by-side-current-glyph[data-state='on'] .tick,
+.side-by-side-current-glyph[data-state='mixed'] .dash {
+  display: inline;
+}
+
+.side-by-side-column .cm-lineNumbers .side-by-side-current-line {
+  color: var(--vscode-editorLineNumber-activeForeground);
+  font-weight: 700;
+}
+
+.side-by-side-band .tw-band.tw-current {
+  stroke: var(--tw-current);
+  stroke-width: 2px;
+  stroke-opacity: 1;
+}
+
+/* The comparison without the focus: the marker at half strength. */
+.side-by-side-unfocused .side-by-side-current {
+  opacity: 0.5;
+}
+
+.side-by-side-unfocused .side-by-side-band .tw-band.tw-current {
+  stroke-opacity: 0.5;
+}

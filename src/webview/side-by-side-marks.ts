@@ -3,8 +3,8 @@
  * as `merge-marks.ts` is for the merge view: a field the alignment replaces, and each side's lines.
  */
 
-import { RangeSetBuilder, StateEffect, StateField, type Text } from '@codemirror/state';
-import { EditorView, Decoration, type DecorationSet } from '@codemirror/view';
+import { RangeSet, RangeSetBuilder, StateEffect, StateField, type Text } from '@codemirror/state';
+import { EditorView, Decoration, GutterMarker, gutterLineClass, type DecorationSet } from '@codemirror/view';
 import type { Chunk } from '../core/diff/align';
 import { gapClass, blockMarks, sideClass, edgeClass, classNames } from '../core/diff/kinds';
 
@@ -53,3 +53,25 @@ export function decorationsFor(doc: Text, side: 'a' | 'b', chunks: readonly Chun
   }
   return builder.finish();
 }
+
+/** REQ-DIF-128: the current change's lines in a column, `[from, to)` 0-based; null for none. */
+export const setCurrentLines = StateEffect.define<readonly [number, number] | null>();
+const CURRENT_LINE = new (class extends GutterMarker {
+  override elementClass = 'side-by-side-current-line';
+})();
+/** The class on the gutter of the current change's lines, so their numbers are drawn bold in the active colour. */
+export const currentLines = StateField.define<RangeSet<GutterMarker>>({
+  create: () => RangeSet.empty,
+  update: (value, transaction) => {
+    for (const effect of transaction.effects) {
+      if (!effect.is(setCurrentLines)) continue;
+      const doc = transaction.state.doc;
+      const [from, to] = effect.value ?? [0, 0];
+      const lines: number[] = [];
+      for (let line = from; line < Math.min(to, doc.lines); line++) lines.push(line);
+      return RangeSet.of(lines.map((line) => CURRENT_LINE.range(doc.line(line + 1).from)));
+    }
+    return value.map(transaction.changes);
+  },
+  provide: (field) => gutterLineClass.from(field),
+});

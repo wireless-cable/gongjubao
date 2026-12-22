@@ -53,7 +53,8 @@ const PAINTED = `
   const colour = (variable) => root.getPropertyValue(variable).trim() === '' ? 'unset' : probe('var(' + variable + ')', 'color');
   const line = (column, text) => [...document.querySelectorAll('#side-by-side .cm-content')[column].querySelectorAll('.cm-line')].find((l) => l.textContent === text);
   const paint = (element) => element ? { background: getComputedStyle(element).backgroundColor, shadow: getComputedStyle(element).boxShadow } : null;
-  const bands = [...document.querySelectorAll('#side-by-side .tw-link path')].map((p) => ({ fill: getComputedStyle(p).fill, stroke: getComputedStyle(p).stroke }));
+  const bands = [...document.querySelectorAll('#side-by-side .tw-link path')].map((p) => ({ kind: [...p.classList].find((c) => /^tw-(delete|insert|replace)$/.test(c)),
+    current: p.classList.contains('tw-current'), fill: getComputedStyle(p).fill, stroke: getComputedStyle(p).stroke }));
   const word = (column) => {
     const mark = line(column, column === 0 ? 'port = 8080;' : 'port = 9090;')?.querySelector('.tw-text-removed, .tw-text-inserted');
     return mark ? { text: mark.textContent, background: getComputedStyle(mark).backgroundColor } : null;
@@ -75,6 +76,8 @@ const PAINTED = `
       removedText: probe('var(--vscode-diffEditor-removedTextBackground, transparent)'),
       addedText: probe('var(--vscode-diffEditor-insertedTextBackground, transparent)'),
       removedBar: colour('--vscode-editorGutter-deletedBackground'),
+      // The frame colour, as side-by-side.css picks it.
+      current: colour('--vscode-contrastActiveBorder') !== 'unset' ? colour('--vscode-contrastActiveBorder') : colour('--vscode-focusBorder'),
       addedBar: colour('--vscode-editorGutter-addedBackground'),
       changedBar: colour('--vscode-editorGutter-modifiedBackground'),
       // The ruler's colour at full opacity, computed as the page computes the marks' own.
@@ -111,7 +114,12 @@ function byKind(seen) {
   assert.ok(bar(seen.added, want.addedBar), `an added line: the added gutter bar: ${seen.added?.shadow}`);
   assert.ok(gap(seen.gaps[0], want.removedBar, '1px'), `the right's insertion line for the removed line, in the deleted colour: ${seen.gaps[0]?.shadow}`);
   assert.ok(gap(seen.gaps[1], want.addedBar, '1px'), `the left's insertion line for the added line, in the added colour: ${seen.gaps[1]?.shadow}`);
-  assert.deepEqual(seen.bands.map((b) => b.stroke).sort(), [want.addedBar, want.changedBar, want.removedBar].sort(), `each band outlined in its kind's colour: ${JSON.stringify(seen.bands)}`);
+  // The current change's band takes the frame colour (REQ-DIF-128); every other band its kind's (REQ-DIF-105).
+  const kinds = { 'tw-delete': want.removedBar, 'tw-insert': want.addedBar, 'tw-replace': want.changedBar };
+  assert.deepEqual(seen.bands.map((b) => b.kind).sort(), ['tw-delete', 'tw-insert', 'tw-replace'], `a band of each kind: ${JSON.stringify(seen.bands)}`);
+  assert.equal(seen.bands.filter((b) => b.current).length, 1, `one current band: ${JSON.stringify(seen.bands)}`);
+  assert.deepEqual(seen.bands.map((b) => b.stroke), seen.bands.map((b) => (b.current ? want.current : kinds[b.kind])),
+    `each band outlined in its kind's colour, the current one in the frame colour: ${JSON.stringify(seen.bands)} ${JSON.stringify(want)}`);
   assert.ok(seen.map.some((m) => m.startsWith('cmap-delete') && (want.removedMap === 'unset' || m.endsWith(want.removedMap))), `a removed mark on the change map: ${JSON.stringify(seen.map)}`);
 }
 

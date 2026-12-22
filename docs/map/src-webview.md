@@ -257,14 +257,16 @@ The side-by-side diff's line colours (REQ-DIF-071), out of `side-by-side.ts` to 
 - `setMarks`
 - `marks`
 - `decorationsFor(doc: Text, side: 'a' | 'b', chunks: readonly Chunk[], other: readonly string[] = []): DecorationSet` — One side's decorations by kind (REQ-DIF-105, REQ-DIF-123): removed, changed or added lines, a changed line in its side's colour, each block's first and last line named for its corners, the insertion line in the kind of the lines this side l
+- `setCurrentLines` — REQ-DIF-128: the current change's lines in a column, `[from, to)` 0-based; null for none.
+- `currentLines` — The class on the gutter of the current change's lines, so their numbers are drawn bold in the active colour.
 
-Requirements: REQ-DIF-071, REQ-DIF-100, REQ-DIF-105, REQ-DIF-108, REQ-DIF-123
+Requirements: REQ-DIF-071, REQ-DIF-100, REQ-DIF-105, REQ-DIF-108, REQ-DIF-123, REQ-DIF-128
 
 ## side-by-side.ts
 
 The side-by-side two-column comparison (REQ-DIF-070…075).
 
-Requirements: REQ-BLM-030, REQ-BLM-032, REQ-CMD-012, REQ-DIF-053, REQ-DIF-055, REQ-DIF-058, REQ-DIF-059, REQ-DIF-070, REQ-DIF-073, REQ-DIF-102, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117, REQ-DIF-118, REQ-DIF-119, REQ-DIF-121, REQ-DIF-122, REQ-DIF-123, REQ-DIF-127
+Requirements: REQ-BLM-030, REQ-BLM-032, REQ-CMD-012, REQ-DIF-053, REQ-DIF-055, REQ-DIF-058, REQ-DIF-059, REQ-DIF-070, REQ-DIF-073, REQ-DIF-102, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117, REQ-DIF-118, REQ-DIF-119, REQ-DIF-121, REQ-DIF-122, REQ-DIF-123, REQ-DIF-127, REQ-DIF-128
 
 ## switch-page.ts
 

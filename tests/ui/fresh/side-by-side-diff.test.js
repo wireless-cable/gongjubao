@@ -112,7 +112,7 @@ describe('E2E-DIF-071 — two columns, as the side-by-side view draws them', fun
         .sendKeys('five')
         .perform();
       await driver().wait(async () => (await evaluate(
-        `return document.querySelector('#side-by-side .tw-status').textContent;`)) === '2 changes',
+        `return document.querySelector('#side-by-side .tw-status').textContent;`)) === 'Change 2 of 2',
       TIMEOUT, 'the typed line to be compared as a second change');
       assert.equal(disk(), 'one\nTWO\nthree\nfour\n', 'nothing written before Save');
       await driver().actions().keyDown(Key.CONTROL).sendKeys('s').keyUp(Key.CONTROL).perform();

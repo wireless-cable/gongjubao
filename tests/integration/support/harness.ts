@@ -378,6 +378,8 @@ export interface GongJuBaoApi {
     readonly shownGeneration: number;
     /** The working-tree line the page was told to open at (Show Diff for This Change). */
     readonly shownLine: number | undefined;
+    /** REQ-DIF-128: the data last given to the page. */
+    readonly shownData: import('../../../src/core/diff/two-way').TwoWayData | undefined;
     /** REQ-DIF-107: what the tab is told about word wrap; a test wraps it to see each post. */
     postWrap(wrap: { mode: string; column: number }): void;
     /** The last write of the boxes a new comparison did not wait for. */
