@@ -155,19 +155,25 @@ export function choose(chosen: readonly string[], id: string, mode: Exclude<Pick
  * by: the first row in view that is still there and moved as the next such row did (a staged file leaves its place for
  * Staged, above, and must not be followed); scrolled by it, they stay where they were on screen. `focus` is the focused
  * row, or, when it is gone (a staged file's row is another row under Staged), the next row that is still there
- * (at the list's end, the one before).
+ * (at the list's end, the one before). `anchor` is a row the user opened or closed: when it was in view and is still
+ * there, it stays where it was on screen, and the rows around it follow it. `follow` is true when the focused row was in
+ * view before and no such row holds the place: only then does the page scroll to keep the focus in view.
  */
-export function keptPlace(before: readonly string[], at: ReadonlyMap<string, number>, first: number, last: number, focused: string | null): { shift: number; focus: string | null } {
+export function keptPlace(before: readonly string[], at: ReadonlyMap<string, number>, first: number, last: number, focused: string | null, anchor: string | null = null): { shift: number; focus: string | null; follow: boolean } {
   const shifts: number[] = [];
   for (let index = Math.max(0, first); index <= Math.min(last, before.length - 1); index++) {
     const now = at.get(before[index]!);
     if (now !== undefined) shifts.push(now - index);
   }
-  const shift = shifts.find((each, index) => each === shifts[index + 1]) ?? shifts[0] ?? 0;
-  if (focused === null || at.has(focused)) return { shift, focus: focused };
-  const was = before.indexOf(focused);
+  const held = anchor === null ? -1 : before.indexOf(anchor);
+  // `held`: the anchor's index before the redraw; `anchored`: its index after, only when it was in view and is still there.
+  const anchored = held >= first && held <= last ? at.get(anchor!) : undefined;
+  const shift = anchored !== undefined ? anchored - held : shifts.find((each, index) => each === shifts[index + 1]) ?? shifts[0] ?? 0;
+  const was = focused === null ? -1 : before.indexOf(focused);
+  const follow = anchored === undefined && was >= first && was <= last;
+  if (focused === null || at.has(focused)) return { shift, focus: focused, follow };
   const next = before.slice(was + 1).find((id) => at.has(id)) ?? before.slice(0, Math.max(was, 0)).reverse().find((id) => at.has(id));
-  return { shift, focus: was < 0 ? null : next ?? null };
+  return { shift, focus: was < 0 ? null : next ?? null, follow };
 }
 
 /** What `rowArguments` asks of a page. */

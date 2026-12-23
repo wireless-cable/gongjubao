@@ -537,6 +537,7 @@ describe('E2E-CMT-097 — staging keeps the rows in view where they are', functi
     await leaveWebview();
     git('reset', '-q', '--hard', start);
     rmSync(join(REPO, 's97'), { recursive: true, force: true });
+    rmSync(join(REPO, 't97'), { recursive: true, force: true });
     await closeEditors();
   });
 
@@ -620,6 +621,72 @@ describe('E2E-CMT-097 — staging keeps the rows in view where they are', functi
     await driver().wait(async () => (await rowIn('Unstaged', target)) === undefined, 20_000, `${target} gone from Unstaged`);
     await driver().sleep(500);
     assert.deepEqual(await selectedLabels(), [], 'the selection moved to another row');
+  });
+
+  it('keeps the rows in view in place when a folder is closed, opened, or the rows redrawn, the selected row out of view', async () => {
+    // A second folder after s97, its last file selected; then s97's folder row near the top of the view.
+    const T97 = Array.from({ length: 25 }, (_, at) => `t97/g${String(at).padStart(2, '0')}.txt`);
+    mkdirSync(join(REPO, 't97'), { recursive: true });
+    for (const file of T97) writeFileSync(join(REPO, file), 'base\n');
+    git('add', '--', 't97');
+    git('commit', '-qm', 't97 base', '--', 't97');
+    for (const file of T97) writeFileSync(join(REPO, file), 'changed\n');
+    await driver().wait(async () => (await rowIn('Unstaged', 'g24.txt').catch(() => undefined)) !== undefined, 30_000, 'the t97 rows');
+    await driver().actions().keyDown(Key.CONTROL).sendKeys('1').keyUp(Key.CONTROL).perform();
+    await nearTheEnd();
+    await clickRow('g24.txt');
+    await driver().wait(async () => (await selectedLabels()).join() === 'g24.txt', 10_000, 'g24.txt selected');
+    // Unstaged's s97 (Staged has one too, above it).
+    const FOLDER = `[...document.querySelectorAll('${PAGE} .row')].filter((row) => row.querySelector('.label')?.textContent === 's97' && row.hasAttribute('aria-expanded')).at(-1)`;
+    const place = () => inPage(`
+      const tree = document.querySelector('${PAGE}');
+      const box = tree.getBoundingClientRect();
+      const folder = ${FOLDER};
+      const selected = tree.querySelector('.row.selected');
+      return { scrollTop: tree.scrollTop, height: Math.round(box.height), open: folder?.getAttribute('aria-expanded') ?? null,
+        folder: folder ? Math.round(folder.getBoundingClientRect().top - box.top) : null,
+        selected: selected ? Math.round(selected.getBoundingClientRect().top - box.top) : null };`);
+    await inPage(`
+      const tree = document.querySelector('${PAGE}');
+      tree.scrollTop = Math.max(0, ([...tree.querySelectorAll('.row')].indexOf(${FOLDER}) - 4) * 22);
+      return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));`);
+    const before = await place();
+    assert.equal(before.open, 'true', `the control: s97 is open (${JSON.stringify(before)})`);
+    assert.ok(before.selected === null || before.selected >= before.height, `the control: the selected row is out of view below (${JSON.stringify(before)})`);
+    const twistie = () => inPage(`${FOLDER}.querySelector('.twistie').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));`);
+
+    await twistie();
+    await driver().wait(async () => (await place()).open === 'false', 10_000, 's97 closed');
+    const closed = await place();
+    assert.deepEqual({ folder: closed.folder, scrollTop: closed.scrollTop }, { folder: before.folder, scrollTop: before.scrollTop },
+      `closing s97 moved the view: before ${JSON.stringify(before)}, after ${JSON.stringify(closed)}`);
+
+    await twistie();
+    await driver().wait(async () => (await place()).open === 'true', 10_000, 's97 open again');
+    const opened = await place();
+    assert.deepEqual({ folder: opened.folder, scrollTop: opened.scrollTop }, { folder: before.folder, scrollTop: before.scrollTop },
+      `opening s97 moved the view: before ${JSON.stringify(before)}, after ${JSON.stringify(opened)}`);
+
+    // A redraw nobody asked for, below the view: g00 back to its committed content.
+    writeFileSync(join(REPO, 't97', 'g00.txt'), 'base\n');
+    await driver().wait(async () => (await rowIn('Unstaged', 'g00.txt')) === undefined, 20_000, 'g00.txt gone from Unstaged');
+    const redrawn = await place();
+    assert.deepEqual({ folder: redrawn.folder, scrollTop: redrawn.scrollTop }, { folder: before.folder, scrollTop: before.scrollTop },
+      `the redraw moved the view: before ${JSON.stringify(before)}, after ${JSON.stringify(redrawn)}`);
+    assert.deepEqual(await selectedLabels(), ['g24.txt'], 'g24.txt is still the selection');
+
+    // After the toggles, a key still scrolls to the row it focuses: Up from g24.txt, out of view below.
+    await switchToWebviewWith(PAGE);
+    try {
+      await driver().executeScript(`document.querySelector('${PAGE}').focus();`);
+      await driver().actions().sendKeys(Key.UP).perform();
+    } finally {
+      await leaveWebview();
+    }
+    await driver().wait(async () => (await selectedLabels()).join() === 'g23.txt', 10_000, 'Up selects g23.txt');
+    const keyed = await place();
+    assert.ok(keyed.selected !== null && keyed.selected >= 0 && keyed.selected + 22 <= keyed.height,
+      `Up did not bring g23.txt into view: ${JSON.stringify(keyed)}`);
   });
 });
 

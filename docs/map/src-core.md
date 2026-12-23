@@ -67,7 +67,7 @@ A tree drawn as a webview page, shared by the Changes view and the Branches and 
 - `type FromTreePage`
 - `isFromTreePage(value: unknown): value is FromTreePage` — The messages every tree page sends, checked at the boundary (REQ-ARC-031): anything else is not one of them.
 - `choose(chosen: readonly string[], id: string, mode: Exclude<PickMode, 'select'>, add: boolean): string[]` — The chosen rows after a click, Space or Enter on `id` in `choose` or `single` mode.
-- `keptPlace(before: readonly string[], at: ReadonlyMap<string, number>, first: number, last: number, focused: string | null): { shift: number; focus: string | null }` — REQ-CMT-097: what a redraw keeps of the place the user was at.
+- `keptPlace(before: readonly string[], at: ReadonlyMap<string, number>, first: number, last: number, focused: string | null, anchor: string | null = null): { shift: number; focus: string | null; follow: boolean }` — REQ-CMT-097: what a redraw keeps of the place the user was at.
 - `interface RowOwner` — What `rowArguments` asks of a page.
 - `rowArguments(pages: readonly RowOwner[], args: readonly unknown[]): unknown[]` — A command's arguments from a Branches or Worktrees row: the page's menu hands over the row's context, which becomes the row and the rows it acts on, as the tree handed its node and selection.
 - `interface RootedRow` — A row as a tree page has it: enough to find the rows above it (REQ-CMT-104, REQ-CMT-105).

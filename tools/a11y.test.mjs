@@ -80,7 +80,8 @@ describe('UT-A11Y-003 — what a screen reader is told', () => {
     const source = read('src/webview/merge.ts');
     expect(source).toContain("setAttribute('role', 'region')");
     // The counter is read out through the page's one live region (waiting.ts), not a second one.
-    expect(source).toMatch(/function say\(text: string, force = false\): void \{\n  status\.textContent = text;\n  announce\(text, force\);/);
+    // What the status shows is what is read out: `say` ends by announcing the status's own text.
+    expect(source).toMatch(/function say\(text: string, force = false\): void \{[^}]*\n  announce\(status\.textContent, force\);\n\}/);
     expect(source).not.toContain("setAttribute('role', 'status')");
     // The regions carry the columns' headings; the base column's is the verified pane title.
     expect(MERGE_PANES.base).toBe('Base version');

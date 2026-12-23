@@ -3377,6 +3377,21 @@ a setting selects.
 > elsewhere in VS Code shows the marker at 50 %. The colours are the theme's in dark, light and high contrast.
 > **Tests:** `UT-DIF-128`, `IT-DIF-128`, `E2E-DIF-128`
 
+> **REQ-DIF-129 (MUST)** — A long line does not stop the comparison
+> **Observed:** *"We have a problem with big diffs. We need a cutoff or partial diff, some way to work around that
+> problem"*. A changed file of one line of 1 140 607 characters froze the comparison, and the extension host ran out of
+> memory, again on each diff after a restart.
+> **Approved:** the limit 10 000 characters, answer given in the session, 2026-12-22.
+> **Requirement:** A changed line longer than 10 000 characters MUST NOT be compared within itself in any view (the
+> side-by-side comparison, the merge view). Such a line MUST be marked as one changed line on both sides, and the view
+> MUST say so once per file in its status line (*Line {n} is too long to compare within it: shown as one changed
+> line.*). The line diff of the file, the stage boxes, Space, the arrows and Save MUST still work on that line as a
+> whole. No work on a single line may grow faster than linearly with its length.
+> **Acceptance:** a file of one line of about 1 million characters, changed in a few places, opens in the comparison
+> within the time of a short file plus its transfer; the extension host's heap grows by less than 300 MB; the page
+> answers at once.
+> **Tests:** `UT-DIF-129`, `IT-DIF-129`, `E2E-DIF-129`
+
 ### 8.8 GongJuBao's views everywhere in VS Code
 
 Requested by the user on 2026-10-10: *"use our diff in whole vscode for diff and our merge in
@@ -4460,6 +4475,8 @@ Worktree UI is present in the reference implementation — verified actions `Git
 > failing with git's raw message.
 > If the pull stops before its end, the extension MUST NOT restore the stash into the open
 > operation, and MUST name the stash.
+> After Force Pull, the extension MUST NOT put the discarded changes back by itself, also when
+> the pull leaves an operation open. It MUST name the stash.
 > **Acceptance:** Pull with an uncommitted change in a file the incoming commit also changes
 > offers Smart Pull (stash, pull, restore), Force Pull (discard; REQ-BRN-021's second
 > confirmation naming the loss applies) and Don't Pull, not git's raw "would be overwritten"
@@ -8023,6 +8040,7 @@ The count column is the scheduled load; [REQ-DEL-002](#281-rules) caps it at 20.
 | `WP-5.147` | The stash entries are not in the Log | LOG-141 | 1 |
 | `WP-5.148` | The changes of all files as one list: in a diff from the Changes view, Next Change, Previous Change and Space go on to the next or previous file | DIF-127 | 1 |
 | `WP-5.149` | The current change is marked in the two-column comparison: a frame in both columns, the band outlined, bold line numbers, a tag with the state and what Space does | DIF-128 | 1 |
+| `WP-5.150` | A long line does not stop the comparison: a changed line over 10 000 characters is marked whole, not compared within, and the status says so | DIF-129 | 1 |
 
 **Safety-critical in that group:** the settings writes (REQ-SET-032, REQ-SET-033), the sparse apply (REQ-GIT-083, REQ-GIT-084) and the Unshallow fetch (REQ-GIT-070) and the SHA-256 upgrade swap (REQ-GIT-056) change a user's repository; each git operation they run is proven against real repositories before it ships, in `WP-5.60` and `WP-5.61` too.
 

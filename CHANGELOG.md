@@ -6,6 +6,26 @@ All notable changes to this extension are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-23
+
+- The commit message is saved completely again when you type while a save is still writing. Before, VS Code could then
+  refuse each later save with *The content of the file is newer*, and the file kept only the first part of the message.
+  The same refusal could follow when you opened the message after a window reload with unsaved text.
+- Force Pull never puts the changes that it discarded back into your files. Before, it could do so when its interactive
+  rebase stopped at an `edit` step and you selected Continue or Abort. Each message of a Force Pull that stops, fails or
+  is cancelled now names the stash that holds these changes, and **Copy Restore Command** gives the command that
+  restores them.
+- After a pull or an update that stops in a merge or a squash, the message about your stashed changes also says to move
+  a file away first when a file of the stash exists again.
+- A changed line longer than 10 000 characters, such as a minified file, is no longer compared within itself: the
+  comparison and the merge view mark it as one changed line and say so in the status line. Before, the comparison
+  froze on such a line, which could also stop VS Code.
+- The Changes view no longer jumps to the selected row when you close or open a folder, or when the list refreshes:
+  the folder stays where it is on screen. The same holds for Stashes, Branches, Worktrees and Compare.
+- Branches and Worktrees no longer show an older list when two refreshes run at the same time, for example a new branch
+  that is missing until the next refresh.
+- Ships together with **GongJuBao Companion 1.2.2**, unchanged.
+
 ## [1.2.1] - 2026-12-22
 
 - The comparison marks the current change, the one that Alt+Up, Alt+Down, Space and Ctrl+Space act on: a frame round it

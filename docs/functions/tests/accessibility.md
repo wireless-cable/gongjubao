@@ -5,7 +5,7 @@ Back to [the reference](../REFERENCE.md#accessibility-theming-and-localisation).
 <a id="ut-a11y-002"></a>
 ## UT-A11Y-002 — the webview scripts are operable, and their code is real
 
-**Where:** `tools/a11y.test.mjs:180` · **Covers:** REQ-A11Y-002
+**Where:** `tools/a11y.test.mjs:181` · **Covers:** REQ-A11Y-002
 
 Static checks on the script blocks embedded in `src/conflicts/merge-editor.ts` and `src/rewrite/rebase-editor.ts`. Those scripts live inside template literals, so TypeScript never checks them. The tests assert that:
 
@@ -34,7 +34,7 @@ flowchart LR
 <a id="ut-a11y-004"></a>
 ## UT-A11Y-004 — nothing is carried by colour alone
 
-**Where:** `tools/a11y.test.mjs:133` · **Covers:** REQ-A11Y-004
+**Where:** `tools/a11y.test.mjs:134` · **Covers:** REQ-A11Y-004
 
 Every required file status in the decoration table has a non-empty badge and label (unversioned `?`, conflicted `U`). Every entry in the `NON_COLOUR_CUES` list names a non-empty non-colour carrier. The graph script gives ref chips an `aria-label` and a glyph.
 
@@ -48,7 +48,7 @@ Tier 3, design package DP1 (DESIGN.md §7.2). The window's theme is set to Defau
 <a id="ut-a11y-005"></a>
 ## UT-A11Y-005 — contrast follows the theme, because nothing is fixed
 
-**Where:** `tools/a11y.test.mjs:241` · **Covers:** REQ-A11Y-005
+**Where:** `tools/a11y.test.mjs:242` · **Covers:** REQ-A11Y-005
 
 A second describe measures, from a fixture of measured theme colours: `tests/fixtures/theme-colours-vscode-1.141.json` holds every built-in theme's resolved colours, read from a VS Code 1.141 window. Each blame author colour (`gongjubao.blameAuthorN`, a theme colour per kind) composited over its band (`gongjubao.blameBandN`) over the editor background must clear 4.5:1 for all six hues in all four theme kinds, each kind taken at its worst theme. The control: the Log's lane colours it replaced fail, orange below 2:1 on the light themes. The first describe does not measure contrast; measuring needs a rendered page in four themes. It checks the mechanism instead: `src/webview/graph.css` contains no hex, `rgb(` or `hsl(` literal, and has more than 20 `var(--vscode-` references (the control, since an empty stylesheet would also pass the first check). The canvas painter reads `--vscode-editorLineNumber-foreground` after `getComputedStyle` and never assigns a literal to `fillStyle` or `strokeStyle`.
 
@@ -57,7 +57,7 @@ A third describe checks the selected text's colour (`selectedTextColour`, `src/w
 <a id="ut-a11y-006"></a>
 ## UT-A11Y-006 — motion is suppressed when the user asks
 
-**Where:** `tools/a11y.test.mjs:162` · **Covers:** REQ-A11Y-006
+**Where:** `tools/a11y.test.mjs:163` · **Covers:** REQ-A11Y-006
 
 The graph stylesheet contains the `prefers-reduced-motion` media query, and within it sets `animation-duration`, `transition-duration` and `scroll-behavior`.
 

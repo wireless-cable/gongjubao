@@ -2709,6 +2709,9 @@ therefore keeps the published artifact clean by construction rather than by trus
 > package and range as the reason. When `node_modules` does not match the lockfile, the report MUST say so in one
 > line that tells to run `npm ci`, report nothing else and exit 1. Otherwise it MUST exit 0 whatever it finds;
 > `--json` gives the same data as JSON.
+> The report MUST give the `npm audit` findings of `tools/dev-env` from its lockfile, also when `tools/dev-env` is
+> not installed. When `npm outdated` or `npm audit` fails, the report MUST say that the check did not run, with the
+> reason, and MUST NOT give a count of 0.
 > **Acceptance:** fixtures give an in-range update and a major update apart; an `@types/vscode` above the minimum
 > is held and is no update, one at or below it is an update; audit counts and the high and critical list with
 > their fixes; a SHA pin with a tag comment is read, a tag-only pin is not; a companion with no dependencies, one
@@ -4554,11 +4557,13 @@ Ctrl+Enter continues.
 > focused row, when its row is gone, MUST become the next row still there (at the end, the one before), selected if
 > the gone one was, so that Space goes on down the list. Focusing the page with no focused row (a click into it, Tab)
 > MUST take the first row in view, never scroll. A reveal the host asks for (the host's own selection) still scrolls to
-> its row.
+> its row. When the user closes or opens a folder (a click on its arrow, Left or Right), that folder MUST stay where it
+> is on screen. A redraw MUST NOT scroll to the selected row unless that row was in view before the redraw.
 > **Acceptance:** forty changed files, the page scrolled near the end: + on a row in view stages it into a new Staged
 > section above; the rows in view above it stay where they were, those below move up one row. Space on the fourth row
 > in view does the same and the focus is then on the row after it. A row clicked, its + clicked, the focus taken to the
-> editor and a row of the page clicked: nothing in view moves and the page does not scroll.
+> editor and a row of the page clicked: nothing in view moves and the page does not scroll. With the selected row out
+> of view, closing and opening a folder in view, and a refresh, do not change the folder's place or the scroll position.
 > **Tests:** `UT-CMT-097`, `E2E-CMT-097`
 
 ### 29.26 Agent checkpoints are hidden in the Log

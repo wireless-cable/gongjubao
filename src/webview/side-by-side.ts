@@ -26,7 +26,7 @@ import { guardSelection } from './selection';
 import { iconButton, openMenu, setPressed } from './icons';
 import { editorChangeMap } from './change-map';
 import { chunkBlocks } from '../core/diff/change-map';
-import { lineClass } from '../core/diff/kinds';
+import { lineClass, longChangedLine } from '../core/diff/kinds';
 import { marks, setMarks, decorationsFor, currentLines, setCurrentLines } from './side-by-side-marks';
 import { markShapes } from './mark-shapes';
 import { BlameColumns } from './blame-gutter';
@@ -128,8 +128,13 @@ function setText(view: EditorView, text: string): void {
   view.dispatch({ changes: { from: start, to: old.length - end, insert: text.slice(start, text.length - end) } });
 }
 
+/** REQ-DIF-129: the status's sentence for a changed line too long to compare within itself, or empty; kept by `realign`. */
+let longLine = '';
 function realign(): void {
-  chunks = lineChunks(linesOf(views[0]), linesOf(views[1]));
+  const [left, right] = [linesOf(views[0]), linesOf(views[1])];
+  chunks = lineChunks(left, right);
+  const long = longChangedLine(chunks, left, right);
+  longLine = long === null || !data.longLine ? '' : data.longLine.replace('{0}', String(long));
   for (const view of views) view.dispatch({ effects: setMarks.of(decorationsFor(view.state.doc, sideOf(view), chunks, linesOf(views[sideOf(view) === 'a' ? 1 : 0]))) });
   changeMap.setBlocks(chunkBlocks(chunks, 'b'), views[1]?.state.doc.lines ?? 0);
   leftMap.setBlocks(chunkBlocks(chunks, 'a'), views[0]?.state.doc.lines ?? 0);
@@ -147,8 +152,8 @@ function showStatus(): void {
   const now = currentChange();
   const count = now ? changeOf(now.at)
     : chunks.length === 0 ? 'No changes' : `${chunks.length} change${chunks.length === 1 ? '' : 's'}`;
-  status.textContent = [data.tooLarge ? '' : count, now && currentTag(now)?.word, note].filter(Boolean).join(' · ');
-  status.title = note;
+  status.textContent = [data.tooLarge ? '' : count, now && currentTag(now)?.word, note, longLine].filter(Boolean).join(' · ');
+  status.title = [note, longLine].filter(Boolean).join('\n');
 }
 function say(text: string): void {
   note = text;

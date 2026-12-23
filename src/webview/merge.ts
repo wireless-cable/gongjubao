@@ -22,7 +22,7 @@ import { lineChunks, mapLine, type Chunk } from '../core/diff/align';
 import { middleLine } from '../core/diff/scroll-sync';
 import { editorGeometry, ownScroll, leads, lead, placeLine, placeColumns, trackLeader } from './column-geometry';
 import { splitLines, bandBetween } from '../core/diff/three-way-view';
-import { lineClass, mergeKind } from '../core/diff/kinds';
+import { lineClass, longChangedLine, mergeKind } from '../core/diff/kinds';
 import { CodeMirrorColours, selectionTheme } from './cm-colours';
 import { openEditorLinks } from './links';
 import { guardSelection } from './selection';
@@ -226,11 +226,21 @@ function conflictLines(side: Side): Set<number> {
 }
 
 let mergedLines: readonly string[] = [];
+/** REQ-DIF-129: the status's sentence for a changed line too long to compare within itself, or empty. */
+let longLine = '';
 function realign(): void {
   if (!ready) return;
   mergedLines = linesOf(merged);
-  chunksLeft = lineChunks(linesOf(left.view), mergedLines);
-  chunksRight = lineChunks(linesOf(right.view), mergedLines);
+  const [leftLines, rightLines] = [linesOf(left.view), linesOf(right.view)];
+  chunksLeft = lineChunks(leftLines, mergedLines);
+  chunksRight = lineChunks(rightLines, mergedLines);
+  // REQ-DIF-129: a changed line too long to compare within is marked whole; the status says so.
+  const long = longChangedLine(chunksLeft, leftLines, mergedLines) ?? longChangedLine(chunksRight, rightLines, mergedLines);
+  const sentence = long === null || !data.longLine ? '' : data.longLine.replace('{0}', String(long));
+  if (sentence !== longLine) {
+    longLine = sentence;
+    say(conflictsLeft(merged.state));
+  }
   paintSides();
   const open = openBoxLines(merged.state);
   const conflicts = (side: Side) => merged.state.field(boxes).flatMap((box) => { const range = infos[box.n]?.range[side]; return range ? [{ range, resolved: box.resolved }] : []; });
@@ -371,8 +381,10 @@ function placeOthers(view: EditorView, line: number): void {
 let current: number | null = null;
 /** The toolbar's status, read out through the page's live region: at once after a key or a click (`force`), else at most every 5 s. */
 function say(text: string, force = false): void {
-  status.textContent = text;
-  announce(text, force);
+  // REQ-DIF-129: a line too long to compare within is named after the count.
+  status.textContent = [text, longLine].filter(Boolean).join(' · ');
+  status.title = longLine;
+  announce(status.textContent, force);
 }
 
 

@@ -280,6 +280,43 @@ describe('IT-BRN-080…083 — the Branches view', function () {
     assert.equal(local(), before, 'the push changed a local ref, the index or the working tree');
   });
 
+  it('IT-BRN-080 — a slower older read never puts its list over a newer one', async () => {
+    const { extension, section, rows } = await view();
+    await extension.branchList.refresh();
+    const source = extension.repositories.git as unknown as { records(...args: [readonly string[], unknown]): Promise<unknown> };
+    const records = source.records;
+    let holds = false;
+    let kept = 0;
+    let answered = () => {};
+    let release = () => {};
+    const first = new Promise<void>((resolve) => { answered = resolve; });
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    source.records = async (...args) => {
+      if (args[0][0] !== 'for-each-ref') return records.apply(source, args);
+      const hold = holds;
+      const answer = await records.apply(source, args);
+      if (hold) { kept += 1; answered(); await held; }
+      return answer;
+    };
+    try {
+      // Only the calls that this refresh makes at once are held, not those of another reader.
+      holds = true;
+      const older = extension.branchList.refresh();
+      holds = false;
+      await Promise.race([first, older]);
+      assert.ok(kept > 0, 'the control: the older read is held');
+      git('branch', 'feature/a');
+      await extension.branchList.refresh();
+      release();
+      await older;
+      assert.ok(rows(section('local')).some((node) => node.label === 'feature/a'),
+        `the older read's list stayed: ${rows(section('local')).map((node) => node.label).join(', ')}`);
+    } finally {
+      release();
+      source.records = records;
+    }
+  });
+
   it('IT-BRN-084 — Search Branches finds a branch in a folded folder and in a closed section; asks no server', async () => {
     git('branch', 'feature/a');
     git('branch', 'feature/b');

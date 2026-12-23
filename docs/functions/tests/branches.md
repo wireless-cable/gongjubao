@@ -467,6 +467,8 @@ flowchart LR
 
 REQ-BRN-060's acceptance (1), in the one-folder `default` workspace: with linked worktrees `wtpath1` (`feature/ASDF-000`) and `wtpath2` (`bugfix/FDAS-1234`) the view's top level is exactly three rows and no heading, `scratch` / `main · this window`, `wtpath1` / `feature/ASDF-000`, `wtpath2` / `bugfix/FDAS-1234`. Watched failing on 54e3cb7a (the view before the change), whose rows were labelled by branch with the path as the description.
 
+A second case: a refresh whose `git worktree list` answer is held back, `wtpath2` removed after that answer, and a second refresh. After both, `wtpath2` has no row. Red first: the reads ran side by side, and the older one put its list over the newer one's.
+
 <a id="ut-brn-069"></a>
 ## UT-BRN-069 — Change Sparse Folders: the commands from the ticked folders, and the guard on what leaves the disk
 
@@ -699,6 +701,8 @@ Tier 2 over the default repository and its bare remote. With one repository the 
 
 A second case: with the scope set to the repository's workspace path, as a selection in Repositories sets it, Local is still listed. Red first: the view matched the scope's workspace paths against filesystem roots and listed nothing.
 
+A third case: a refresh whose `for-each-ref` answer is held back, `feature/a` made after that answer, and a second refresh. After both, Local lists `feature/a`. Red first: the reads ran side by side, and the older one put its list over the newer one's.
+
 <a id="it-brn-081"></a>
 ## IT-BRN-081 — opening Remote asks the server once; a failure retries
 
@@ -753,21 +757,21 @@ Reads `package.json`: the view's title bar (`navigation`) holds exactly Fetch an
 <a id="it-brn-084"></a>
 ## IT-BRN-084 — Search Branches; Group by Prefix; Ask the Server Again from the title
 
-**Where:** `tests/integration/default/branch-list.test.ts:283`, `tests/integration/default/branch-list.test.ts:317` · **Covers:** REQ-BRN-084
+**Where:** `tests/integration/default/branch-list.test.ts:320`, `tests/integration/default/branch-list.test.ts:354` · **Covers:** REQ-BRN-084
 
 With `feature/a` and `feature/b` folded and every section collapsed, `gongjubao.branchList.search` (the quick pick stubbed to choose `feature/b`) offers `feature/b` and `origin/main`, selects the folded row (label `b`), filters the Log to `refs/heads/feature/b`, and runs no `ls-remote`. Do Not Group by Prefix sets the setting to `false` and Local lists `feature/a` flat; Group by Prefix brings the folder back (the setting reset after). `gongjubao.branchList.refreshRemote` with no row runs exactly `ls-remote --heads --end-of-options origin`.
 
 <a id="it-brn-085"></a>
 ## IT-BRN-085 — a detached HEAD row, drawn when HEAD moves
 
-**Where:** `tests/integration/default/branch-list.test.ts:348` · **Covers:** REQ-BRN-085
+**Where:** `tests/integration/default/branch-list.test.ts:385` · **Covers:** REQ-BRN-085
 
 The control: on a branch, Local starts with no detached row. After `git checkout --detach` and a rescan, with no Refresh of the view, Local starts with a row labelled with the short hash, `git-commit` icon, accessible name *detached HEAD at <hash>, checked out here*, and no row has the `check` icon. IT-BRN-080 checks the *gone* decoration: the pruned branch's row has a `resourceUri` whose decoration is `list.warningForeground` with *gone* in its tooltip, its icon is `git-branch`, and the checked-out branch's row has none.
 
 <a id="it-brn-086"></a>
 ## IT-BRN-086 — Fetch This Branch and Update act on the whole selection
 
-**Where:** `tests/integration/default/branch-list.test.ts:366` · **Covers:** REQ-BRN-086
+**Where:** `tests/integration/default/branch-list.test.ts:403` · **Covers:** REQ-BRN-086
 
 Fetch This Branch invoked on the second of two selected server branches (`x1`, `x2`, never fetched) runs one `git fetch` and makes both remote-tracking refs at the server's hashes. `u1` and `u2` track `origin/u1` and `origin/u2`, which the server moved one commit ahead; Update invoked on the first of the two selected fast-forwards both. Red before the change: only `x2` was fetched.
 
@@ -776,7 +780,7 @@ A second case: `it-brn-a` at `main` and `it-brn-b` one commit ahead of it, both 
 <a id="it-brn-087"></a>
 ## IT-BRN-087 — Copy Branch Name on a Repositories row and a Log branch chip
 
-**Where:** `tests/integration/default/branch-list.test.ts:495` · **Covers:** REQ-BRN-087
+**Where:** `tests/integration/default/branch-list.test.ts:532` · **Covers:** REQ-BRN-087
 
 With `it-brn-a` checked out and the clipboard set to *before* (the control), `gongjubao.copyBranchName` handed the repository, as the Repositories tree hands its element, copies `it-brn-a`; handed a chip's `{ name: 'origin/main', kind: 'remoteBranch' }` it copies `origin/main`; a tag chip leaves the clipboard alone. Red on dde0c476: the command was not registered.
 

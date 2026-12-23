@@ -23,6 +23,7 @@ import type { Repository, RepositoryManager } from '../repository/manager';
 import { siblingDocuments, type TokenService } from '../theme/tokens';
 import { DiffProvider } from '../diff/content';
 import { saveAsVsCode } from '../diff/local-files';
+import { longLineText } from '../diff/side-by-side';
 import type { WordWrap, WrapTab } from '../diff/word-wrap';
 import type { EditorKeys } from '../diff/editor-keys';
 import type { CommentTokens } from '../core/commands/keys';
@@ -189,6 +190,7 @@ export class MergeEditor implements WrapTab {
       showBlame: read<boolean>('diff.showBlame') === true,
       diff3: opened.diff3,
       markerSize: opened.markerSize,
+      longLine: longLineText(),
       ...(opened.resume === undefined ? {} : { resume: opened.resume }),
     };
     this.lastData = data;

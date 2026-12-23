@@ -622,7 +622,7 @@ Pure, `changedSpan` in `src/core/diff/kinds.ts`: the stretch between the two lin
 <a id="ut-dif-108"></a>
 ## UT-DIF-108 — a changed block's lines paired by likeness, only what changed marked
 
-**Where:** `tools/diff-colours.test.mjs:66` · **Covers:** REQ-DIF-108
+**Where:** `tools/diff-colours.test.mjs:124` · **Covers:** REQ-DIF-108
 
 Pure, on `src/core/diff/kinds.ts`. A sample block, ` // add each price` above three lines shifted two columns left with `item` renamed `entry`: `pairLines` pairs the three with the lines they became and the deleted one with none (red with the offset pairing restored: `[0, 0]`, `[1, 1]`, `[2, 2]`); `blockMarks` marks the indentation and the renamed variable on each, the deleted line `'whole'` (drawn as a whole line, REQ-DIF-123). `changedRanges`: a word replaced by one word narrowed to its differing characters (`808` in `8080` → `9090`, as REQ-DIF-100's), a whitespace run whole, two edits apart two marks with the text between unmarked. Lines alike at their offsets keep the offset pairing; lines with nothing alike pair with nothing and are `'whole'`. The merge view's `wordMarks` (`src/webview/merge-marks.ts`) marks a side holding the old block against merged text holding the new one the same way (red on b220f853: nothing, a block of unequal lengths was not marked).
 
@@ -1025,7 +1025,7 @@ The fresh window. `stage-mode.txt` with lines 6–7 staged and 8–10 not (the i
 <a id="ut-dif-123"></a>
 ## UT-DIF-123 — continuous, rounded blocks in the diff editor's colours
 
-**Where:** `tools/diff-colours.test.mjs:110` · **Covers:** REQ-DIF-123
+**Where:** `tools/diff-colours.test.mjs:168` · **Covers:** REQ-DIF-123
 
 Pure, on `src/webview/side-by-side-marks.ts` and `src/webview/merge-marks.ts` over a CodeMirror `Text`. The reference case: a changed block of one paired line (`total = 0;` → `total = 1;`) and three lines in no pair, and an added block of three lines. On the newer side `decorationsFor` gives the changed lines `tw-replace tw-new`, the three lines in no pair the whole-line class `tw-text-inserted` and no mark, the paired line a mark on `1` only, and each block's first and last line `tw-first` and `tw-last`; on the older side the changed line is `tw-replace tw-old` with both corner classes and a mark on `0`. A merge view side does the same against the merged text (`sideMarks`, `wordMarks`), an open conflict's line included. `shapeOutlines` (`src/core/diff/shapes.ts`) draws boxes as shapes: a box alone as a closed path with four corners cut by 4 and bent through the corner; two boxes of one width on two lines as one shape with straight sides; a narrow box over a wide one as one closed outline whose step bends outward at the inner corner and is rounded at the outer one; a box touching nothing below beside a shape as a second shape; rows that do not meet apart, and empty boxes as nothing. Red on 8019efc5: `decorationsFor` took an editor view, and no line had a side or corner class; red on 85f1f8cd: the module does not exist.
 
@@ -1149,3 +1149,24 @@ Real VS Code; the test reads the data the host gives the page. The staging view 
 **Where:** `tests/ui/fresh/current-change.test.js:157` · **Covers:** REQ-DIF-128, REQ-A11Y-001
 
 The fresh window, a file with three changes: a changed line, a line that became two, a removed line. With the caret on the second change in HEAD's column there is one frame in each column, round the block and its gutter, 2 px solid with 4 px corners in the frame colour; the current band is 2 px at full strength and the others 1 px at 60 %; the block's line numbers are bold in the active colour; the tag on the frame's top edge at the right says *Not staged · Space Stage, then next change*, its tooltip names Ctrl+Space; the status says *Change 2 of 3 · Not staged* and the live region reads the tag. The first Space goes to the removed line, where the working tree's frame is a 2 px line, and its read-out starts with *Staged when you leave this window*; Alt+Up shows *Staged* with a tick and *Unstage*; Ctrl+Space shows *1 of 2 lines staged* with a dash and reads the new state, and the sentence is said once. The caret in the working tree's column shows the frames and no tag. A column of less than 360 px has no tag (the control: a column of 360 px or more has it). At the column's top the tag hangs from the frame's bottom edge, and with the block above the column there is none. With the focus elsewhere in VS Code the marker is at 50 %. The colours are checked in dark, light and high contrast, with a screenshot in each, one at the column's top and one without the focus. In *Unstaged Changes Only* the tag has no glyph, and with an unsaved edit its action is *Save first*, with *Save your edits first: Space stages only what is saved.* as the tooltip.
+
+<a id="ut-dif-129"></a>
+## UT-DIF-129 — a changed line too long to compare within itself
+
+**Where:** `tools/diff-colours.test.mjs:66` · **Covers:** REQ-DIF-129
+
+Pure, `src/core/diff/kinds.ts`. A changed line of 40 000 characters is marked whole in less than 200 ms (the control: the code before took seconds and marked a stretch inside it); a line of `MAX_MARKED_LINE` + 1 characters is marked whole, one of exactly `MAX_MARKED_LINE` is still compared within and not named. `offsetsOf` gives 50 000 tokens' offsets in less than 50 ms (before: 9.5 s). A block of 30 lines of 9 999 characters a side, over `PAIR_CHARS`, is paired by offset in less than 200 ms; a short block is still paired by likeness. One line of 1.2 million characters changed in three places is marked whole, paired by offset and named, in less than 1 s; a long line in a block of added lines only is not named.
+
+<a id="it-dif-129"></a>
+## IT-DIF-129 — a minified line: the page is drawn and ready, with the sentence
+
+**Where:** `tests/integration/default/side-by-side-long-line.test.ts:21` · **Covers:** REQ-DIF-129
+
+Real VS Code with the real page in the tab. A committed file of one line of 900 000 characters, changed in three places, opened as the staging view: the page says `ready` within 30 s (it draws the columns and their marks first; the control: on the code before REQ-DIF-129 the wait times out), the data carries the translated sentence *Line {0} is too long to compare within it: shown as one changed line.*, and its chunks name line 1. The extension host's heap, sampled on each poll of the wait and each page message, grows by less than 300 MB: REQ-DIF-129's acceptance bound, not the control (the diff runs in the page, so the bound holds on the code before too); the control is the ready wait.
+
+<a id="e2e-dif-129"></a>
+## E2E-DIF-129 — a minified line is marked whole, and the comparison opens at once
+
+**Where:** `tests/ui/fresh/side-by-side-long-line.test.js:35` · **Covers:** REQ-DIF-129
+
+The fresh window, a file of one line of 900 000 characters changed in three places (under the window's 1 MB `diffEditor.maxFileSize`). Show Diff opens it in less than 20 s; the status says *Line 1 is too long to compare within it: shown as one changed line.*; the line has the whole-line class on both sides and no character marks; a script round trip to the page comes back in less than 2 s.

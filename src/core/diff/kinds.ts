@@ -37,7 +37,20 @@ export function changedSpan(a: string, b: string): { a: [number, number]; b: [nu
 /** A line's tokens (REQ-DIF-108): a run of letters, digits and `_`, a run of whitespace, or one other character. */
 const TOKEN = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu;
 const tokensOf = (text: string): string[] => text.match(TOKEN) ?? [];
-const offsetsOf = (tokens: readonly string[]): number[] => tokens.reduce((out, token) => [...out, out[out.length - 1]! + token.length], [0]);
+/** Where each token starts, and the line's length last; linear (a copy per token was quadratic on a long line). */
+export function offsetsOf(tokens: readonly string[]): number[] {
+  const out = [0];
+  for (const token of tokens) out.push(out[out.length - 1]! + token.length);
+  return out;
+}
+
+/**
+ * Past this many characters a line is not compared within itself (REQ-DIF-100, REQ-DIF-108): its changed characters
+ * are not marked, it is marked whole, and it is paired by offset. A minified file is one line of a million characters,
+ * and the token diff of two such lines froze the page and filled its memory.
+ */
+export const MAX_MARKED_LINE = 10_000;
+const tooLong = (line: string): boolean => line.length > MAX_MARKED_LINE;
 
 /**
  * REQ-DIF-108: what changed between two versions of a line, `[from, to)` ranges on each side, by token:
@@ -47,6 +60,7 @@ const offsetsOf = (tokens: readonly string[]): number[] => tokens.reduce((out, t
 export function changedRanges(a: string, b: string): { a: [number, number][]; b: [number, number][] } {
   const out: { a: [number, number][]; b: [number, number][] } = { a: [], b: [] };
   if (a === b) return out;
+  if (tooLong(a) || tooLong(b)) return { a: a === '' ? [] : [[0, a.length]], b: b === '' ? [] : [[0, b.length]] };
   const [ta, tb] = [tokensOf(a), tokensOf(b)];
   const [oa, ob] = [offsetsOf(ta), offsetsOf(tb)];
   for (const chunk of lineChunks(ta, tb)) {
@@ -78,15 +92,19 @@ function likeness(a: string, b: string): number {
 const ALIKE = 0.5;
 /** Past this many line pairs a block is paired by offset, as before (REQ-DIF-108's bound). */
 const PAIR_CELLS = 2500;
+/** REQ-DIF-129: past this many characters in a block (both sides) its lines are paired by offset, not by likeness. */
+export const PAIR_CHARS = 200_000;
+const charsOf = (lines: readonly string[]): number => lines.reduce((sum, line) => sum + line.length, 0);
 
 /**
  * REQ-DIF-108: the lines of a replaced block paired by likeness, in order (the pairing with the most
  * likeness, each pair at least `ALIKE`), so a line deleted at the top does not shift every line after it onto its
  * neighbour. `[i, j]`: line `i` of `a` became line `j` of `b`; a line in no pair was deleted or added.
- * ponytail: O(n·m) likeness; a block over `PAIR_CELLS` pairs keeps the offset pairing.
+ * ponytail: O(n·m) likeness; a block over `PAIR_CELLS` pairs or `PAIR_CHARS` characters, or with a line over
+ * `MAX_MARKED_LINE`, keeps the offset pairing.
  */
 export function pairLines(a: readonly string[], b: readonly string[]): [number, number][] {
-  if (a.length * b.length > PAIR_CELLS) return Array.from({ length: Math.min(a.length, b.length) }, (_, i) => [i, i] as [number, number]);
+  if (a.length * b.length > PAIR_CELLS || a.some(tooLong) || b.some(tooLong) || charsOf(a) + charsOf(b) > PAIR_CHARS) return Array.from({ length: Math.min(a.length, b.length) }, (_, i) => [i, i] as [number, number]);
   const like = a.map((x) => b.map((y) => likeness(x, y)));
   const best = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--) {
@@ -115,6 +133,8 @@ export type LineMarks = [number, number][] | 'whole';
 export function blockMarks(a: readonly string[], b: readonly string[]): { a: LineMarks[]; b: LineMarks[] } {
   const out = { a: a.map((): LineMarks => 'whole'), b: b.map((): LineMarks => 'whole') };
   for (const [i, j] of pairLines(a, b)) {
+    // A line too long to compare within stays marked whole.
+    if (tooLong(a[i]!) || tooLong(b[j]!)) continue;
     const ranges = changedRanges(a[i]!, b[j]!);
     out.a[i] = ranges.a;
     out.b[j] = ranges.b;
@@ -134,3 +154,17 @@ export const classNames = (...names: readonly (string | false | undefined)[]): s
 
 /** REQ-DIF-123: the corner classes of a block's line: `tw-first` on its first line, `tw-last` on its last. */
 export const edgeClass = (first: boolean, last: boolean): string => classNames(first && 'tw-first', last && 'tw-last');
+
+/**
+ * The first line (1-based, on the side that has it, the new side first) of a changed block that is too long to compare
+ * within itself, or null: the comparison says once that it is marked as one changed line.
+ */
+export function longChangedLine(chunks: readonly Chunk[], a: readonly string[], b: readonly string[]): number | null {
+  for (const chunk of chunks) {
+    if (chunk.kind !== 'replace') continue;
+    for (const [side, lines] of [['b', b], ['a', a]] as const) {
+      for (let at = chunk[side][0]; at < chunk[side][1]; at++) if (tooLong(lines[at] ?? '')) return at + 1;
+    }
+  }
+  return null;
+}

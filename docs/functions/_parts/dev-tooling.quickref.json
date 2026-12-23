@@ -336,7 +336,7 @@
     "git": false
   },
   {
-    "action": "Report dependency updates, audit findings and GitHub Actions pins behind their latest release, for the root and the companion",
+    "action": "Report dependency updates, audit findings and GitHub Actions pins behind their latest release, for the root and the companion, and audit findings for tools/dev-env",
     "command": null,
     "access": "npm run deps [-- --json]",
     "git": false

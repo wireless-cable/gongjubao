@@ -111,10 +111,11 @@ What the page sends: edits are its own until saved; the index changes at once, t
 - `SIDE_BY_SIDE_KEYS` — The actions a key reaches in the page; each is `gongjubao.diffView.<action>`.
 - `type SideBySideKey`
 - `class SideBySideDiff { revision, activeFile, addSelectionToChat, key, wrapActive, wrapScope, postWrap, postKeys, column, shownGeneration, show, showDocuments, close, requestHandover, requestOpenFile, refresh, receive, dispose }` — The side-by-side two-column comparison (REQ-DIF-070…076, REQ-DIF-090), in one reused editor tab.
+- `longLineText` — REQ-DIF-129: the sentence for a changed line too long to compare within itself, translated; the page puts the line in `{0}`.
 
 Settings read: `diffEditor`
 
-Requirements: REQ-ARC-031, REQ-ARC-041, REQ-BLM-010, REQ-BLM-030, REQ-BLM-031, REQ-BLM-034, REQ-DIF-055, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-090, REQ-DIF-092, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119, REQ-DIF-120, REQ-DIF-121, REQ-DIF-122, REQ-DIF-124, REQ-DIF-127, REQ-DIF-128, REQ-HIS-022
+Requirements: REQ-ARC-031, REQ-ARC-041, REQ-BLM-010, REQ-BLM-030, REQ-BLM-031, REQ-BLM-034, REQ-DIF-055, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-090, REQ-DIF-092, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119, REQ-DIF-120, REQ-DIF-121, REQ-DIF-122, REQ-DIF-124, REQ-DIF-127, REQ-DIF-128, REQ-DIF-129, REQ-HIS-022
 
 ## staged-follow.ts
 

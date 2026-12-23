@@ -753,12 +753,40 @@ describe('UT-TST-027 — the tier-3 runner still forces workspace trust (needs `
     ).toBe(true);
   });
 
+  // REQ-TST-027's obstacle is not the flag alone but that nothing can remove it. A config field for arguments is
+  // harmless only in the `runner` section, which the ExTester Runner extension reads and `extest` does not. What
+  // breaks that: such a field in the `setup` or `run` section, or code of the tester that reads one of them.
+  const argumentFields = (config, code) => {
+    const runner = /interface ExTesterRunnerConfig \{[\s\S]*?^\}/m;
+    // The name anywhere, in any spelling of the field; the bare words only as a field, as the comments use them too.
+    const names = (text) => [...new Set(text.match(/\w*Arg(?:s|uments)\w*|\b(?:args|arguments)\b(?=["']?\??\s*:)/g))];
+    return [...names(config.replace(runner, '')).map((name) => `${name} outside the runner section`),
+      ...names(runner.exec(config)?.[0] ?? '').filter((name) => new RegExp(`\\b${name}\\b`).test(code)).map((name) => `${name} is read`),
+      ...(/\b(?:cfg|config)\.runner\b/.test(code) ? ['the runner section is read'] : [])];
+  };
+
   it('still offers no way to reach that argument list from a caller', () => {
-    // REQ-TST-027's obstacle is not the flag alone but that nothing can remove it. If a
-    // launch-argument option ever appears in the run config, the flag stops mattering.
     const config = readFileSync(join(EXTESTER, 'config.d.ts'), 'utf8');
-    expect(config).toContain('ExTesterRunConfig');
-    expect(/launchArgs|launchArguments|extraArgs|additionalArgs/.test(config)).toBe(false);
+    // config.js only resolves the paths of each section; its own tests are no part of a run.
+    const code = readdirSync(EXTESTER, { recursive: true }).map(String)
+      .filter((file) => file.endsWith('.js') && file !== 'config.js' && !/^test[\\/]/.test(file))
+      .map((file) => readFileSync(join(EXTESTER, file), 'utf8')).join('\n');
+    expect(config).toContain('interface ExTesterRunConfig {');
+    expect(config).toContain('interface ExTesterRunnerConfig {');
+    expect(code).toContain('cfg.run');
+    expect(argumentFields(config, code)).toEqual([]);
+    // The controls: a field planted where a run reads it, and the runner's field read by the launcher.
+    for (const spelling of ['launchArgs?: string[];', 'readonly launchArgs?: string[];', '"launchArgs"?: string[];',
+      'vscode?: { launchArgs?: string[] };', 'launch?: Pick<LaunchOptions, "launchArgs">;']) {
+      const planted = config.replace('interface ExTesterRunConfig {', () => `interface ExTesterRunConfig {\n    ${spelling}`);
+      expect(argumentFields(planted, code), spelling).toEqual(['launchArgs outside the runner section']);
+    }
+    for (const name of ['launchArguments', 'extraArgs', 'additionalArgs', 'args', 'arguments']) {
+      const planted = config.replace('interface ExTesterRunConfig {', () => `interface ExTesterRunConfig {\n    ${name}?: string[];`);
+      expect(argumentFields(planted, code), name).toEqual([`${name} outside the runner section`]);
+    }
+    const field = config.replace('interface ExTesterRunnerConfig {', '$&\n    plantedArgs?: string[];');
+    expect(argumentFields(field, `${code}\nargs.push(...cfg.runner.plantedArgs);`)).toEqual(['plantedArgs is read', 'the runner section is read']);
   });
 });
 

@@ -95,6 +95,22 @@ export class CommitMessageEditor implements vscode.Disposable {
     return run;
   }
 
+  /** The saves of the message VS Code has reported, whoever started them. */
+  private saves = 0;
+
+  /**
+   * Whether VS Code holds no unsaved text in the document, asked of VS Code itself: a save does nothing there
+   * when the document is clean. `isDirty` alone does not say so. When a save ends, the extension host calls the
+   * document clean until its next change, also when keys typed while the save was writing are not saved yet. The
+   * file written then, beneath a dirty document, made VS Code refuse each later save as newer on disk.
+   * Such typing is saved by this call; its save event starts the repair and the refused edit's retry again.
+   */
+  private async cleanInVsCode(document: Pick<vscode.TextDocument, 'isClosed' | 'isDirty' | 'save'>): Promise<boolean> {
+    if (document.isClosed || document.isDirty) return false;
+    const saves = this.saves;
+    return await document.save() && this.saves === saves && !document.isClosed && !document.isDirty;
+  }
+
   /** The save `saveDocument` queued that has not started yet. */
   private queuedSave: Promise<void> | undefined;
 
@@ -120,6 +136,7 @@ export class CommitMessageEditor implements vscode.Disposable {
       }),
       vscode.workspace.onDidSaveTextDocument((document) => {
         if (document !== this.document) return;
+        this.saves += 1;
         void this.matchFile(document);
         this.retryUnapplied();
       }),
@@ -261,6 +278,10 @@ export class CommitMessageEditor implements vscode.Disposable {
     await this.unsignDraft(repository);
     const content = messageFor(this.amend, await this.seedText(repository));
     const file = this.fileFor(repository);
+    // After a window reload VS Code can hold the message with its unsaved typing before this editor knows the
+    // document. One that holds this text is taken as it is, and saved below, not written beneath.
+    const loaded = vscode.workspace.textDocuments.find((each) => each.isDirty && each.uri.toString() === file.toString() && each.getText() === content);
+    if (loaded && loaded !== this.document) [this.document, this.unapplied] = [loaded, undefined];
     // A document still loaded (its tab closed, the model kept) is edited rather than written under:
     // a file changed on disk beneath it refuses its next save ("File Modified Since"), which the
     // message view's debounced saves met first (REQ-CMT-084).
@@ -269,8 +290,8 @@ export class CommitMessageEditor implements vscode.Disposable {
       if (this.document.getText() !== content) {
         await this.saving;
         await this.edit(content);
-        await this.saveDocument();
       }
+      await this.saveDocument();
     } else {
       await vscode.workspace.fs.writeFile(file, new TextEncoder().encode(content));
       this.document = await vscode.workspace.openTextDocument(file);
@@ -561,12 +582,12 @@ export class CommitMessageEditor implements vscode.Disposable {
    * save that Ctrl+S or `files.autoSave` started left the document empty and clean and the file with the
    * consumed message, which the next reload put back.
    *
-   * It writes only when the document is clean and the bytes differ, which happens only in that state; after a
+   * It writes only when the bytes differ and VS Code confirms that the document is clean (`cleanInVsCode`); after a
    * normal save they are equal and nothing is written. Typing after the read makes the document dirty and
-   * nothing is written; the next save writes the new text. Typing in the moment between the last check and the
-   * write would meet VS Code's "file is newer" question on the next save, never lose the text.
+   * nothing is written; the next save writes the new text. A key typed in the moment between the last check and the
+   * write still meets VS Code's "file is newer" question on the next save; the editor and the draft keep the text.
    */
-  private matchFile(document: Pick<vscode.TextDocument, 'uri' | 'isClosed' | 'isDirty' | 'encoding' | 'getText'>): Promise<void> {
+  private matchFile(document: Pick<vscode.TextDocument, 'uri' | 'isClosed' | 'isDirty' | 'encoding' | 'getText' | 'save'>): Promise<void> {
     // In the queue of this editor's saves: run beside the next one, it read the file before that save wrote, found the
     // document clean after it, and wrote the file itself; a write VS Code did not make left a prefix of the typing in the
     // file, or the next save refused as newer on disk, and nothing typed after it was saved.
@@ -584,11 +605,11 @@ export class CommitMessageEditor implements vscode.Disposable {
   /** The `matchFile` queued that has not started yet. */
   private queuedMatch: { readonly document: object; readonly run: Promise<void> } | undefined;
 
-  private async matchFileNow(document: Pick<vscode.TextDocument, 'uri' | 'isClosed' | 'isDirty' | 'encoding' | 'getText'>): Promise<void> {
+  private async matchFileNow(document: Pick<vscode.TextDocument, 'uri' | 'isClosed' | 'isDirty' | 'encoding' | 'getText' | 'save'>): Promise<void> {
     const bytes = await vscode.workspace.fs.readFile(document.uri);
     if (document.isClosed || document.isDirty) return;
     const wanted = await vscode.workspace.encode(document.getText(), { encoding: document.encoding });
-    if (document.isClosed || document.isDirty || Buffer.from(bytes).equals(wanted)) return;
+    if (Buffer.from(bytes).equals(wanted) || !await this.cleanInVsCode(document)) return;
     await vscode.workspace.fs.writeFile(document.uri, wanted);
   }
 
@@ -642,7 +663,7 @@ export class CommitMessageEditor implements vscode.Disposable {
     }
     if (document.getText() === text) return;
     this.unapplied = text;
-    if (!document.isDirty) await vscode.workspace.fs.writeFile(document.uri, new TextEncoder().encode(text));
+    if (await this.cleanInVsCode(document)) await vscode.workspace.fs.writeFile(document.uri, new TextEncoder().encode(text));
   }
 
   dispose(): void {

@@ -206,6 +206,7 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
 
   describe('a pull that stops on a conflict puts nothing back in the middle of it (REQ-SYN-011, REQ-SYN-022)', () => {
     let said: string[] = [];
+    const RESTORE = 'then Copy Restore Command gives the command that restores them. If a file of the stash exists here by then, move it away first.';
 
     beforeEach(() => git('config', 'pull.rebase', 'false'));
     afterEach(() => {
@@ -265,7 +266,7 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
       await run('gongjubao.pull');
       const short = keptEntry();
       assert.equal(git('diff', '--name-only', '--diff-filter=U').trim(), 'a.txt', `the control: the pull stopped on its conflict ${JSON.stringify(said)}`);
-      assert.ok(said.some((text) => text.startsWith(`Your changes were set aside before the pull, which stopped before its end: they are in the stash ${short}. Commit or abort the merge first; then Copy Restore Command`)), JSON.stringify(said));
+      assert.ok(said.some((text) => text.startsWith(`Your changes were set aside before the pull, which stopped before its end: they are in the stash ${short}. Commit or abort the merge first; ${RESTORE}`)), JSON.stringify(said));
       assert.ok(!said.some((text) => text.includes('Uncommitted changes that were saved before')), JSON.stringify(said));
     });
 
@@ -323,7 +324,7 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
       assert.equal(git('diff', '--name-only', '--diff-filter=U').trim(), 'a.txt', `the control: the squash left a conflict ${JSON.stringify(said)}`);
       const short = keptEntry();
       assert.ok(seen.some((args) => args.includes('stash push')) && !seen.some((args) => args.includes('stash pop')), JSON.stringify(seen));
-      assert.ok(said.some((text) => text.startsWith(`Your changes were set aside before the pull, which stopped before its end: they are in the stash ${short}. Commit or discard the squashed changes first; then Copy Restore Command`)), JSON.stringify(said));
+      assert.ok(said.some((text) => text.startsWith(`Your changes were set aside before the pull, which stopped before its end: they are in the stash ${short}. Commit or discard the squashed changes first; ${RESTORE}`)), JSON.stringify(said));
     });
 
     /** Update Project stopped in its rebase, with a local change to f.txt that fits whichever way it ends. */
@@ -382,7 +383,7 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
       const short = keptEntry();
       assert.ok(existsSync(join(root(), '.git', 'MERGE_HEAD')), `the control: the merge is open ${JSON.stringify(said)}`);
       assert.equal(readFileSync(join(root(), 'f.txt'), 'utf8'), 'upstream\n', 'as the merge made it');
-      assert.ok(said.some((text) => text.startsWith(`Your changes were set aside before ${operation}, which left its merge uncommitted: they are in the stash ${short}. Commit or abort the merge first; then Copy Restore Command`)), JSON.stringify(said));
+      assert.ok(said.some((text) => text.startsWith(`Your changes were set aside before ${operation}, which left its merge uncommitted: they are in the stash ${short}. Commit or abort the merge first; ${RESTORE}`)), JSON.stringify(said));
     }
 
     it('Smart Pull with --no-commit puts nothing into the merge it leaves open', async () => {
@@ -396,6 +397,282 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
       await run('gongjubao.pull', { buttons: ['Force Pull', 'Discard and Pull'], ids: ['noCommit'] });
       mergeLeftOpen('the pull');
       assert.ok(!said.some((text) => text.includes('brings them back')), JSON.stringify(said));
+    });
+
+    /**
+     * Force Pull with `files` untracked here and added upstream, its interactive rebase stopped at an `edit`, where git
+     * exits 0. The new entry, which holds them, and what was said.
+     */
+    async function stoppedForce(files: readonly string[], buttons: string[] = []): Promise<{ entry: string; pulled: string[] }> {
+      upstreamAhead(() => {
+        for (const file of files) write(file, `upstream ${file}\n`);
+        git('add', '--', ...files);
+      });
+      write('g.txt', 'local\n');
+      git('add', '--', 'g.txt');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'g.txt');
+      for (const file of files) write(file, `mine ${file}\n`);
+      git('config', 'pull.rebase', 'interactive');
+      git('config', 'sequence.editor', 'sed -i s/^pick/edit/');
+      try {
+        await run('gongjubao.pull', { buttons: ['Force Pull', 'Discard and Pull', ...buttons] });
+      } finally {
+        git('config', '--unset', 'sequence.editor');
+      }
+      assert.ok(rebaseOpen(), `the control: the rebase is open ${JSON.stringify(said)}`);
+      assert.ok(!said.some((text) => text.startsWith('Could not pull')), `the control: git exited 0 ${JSON.stringify(said)}`);
+      const entry = git('rev-parse', 'refs/stash').trim();
+      for (const file of files) assert.equal(git('show', `${entry}^3:${file}`), `mine ${file}\n`, 'the control: the entry holds the discarded file');
+      return { entry, pulled: said };
+    }
+    const rebaseOpen = (): boolean => existsSync(join(root(), '.git', 'rebase-merge'));
+    const entries = (): string[] => git('stash', 'list', '--format=%H').trim().split('\n').filter(Boolean);
+
+    /** The stop names the entry and what to do first, and promises no put-back. */
+    function saidDiscarded(pulled: string[], entry: string): void {
+      const text = `Your changes were set aside before the pull, which stopped before its end: they are in the stash ${entry.slice(0, 12)}. Finish or abort the rebase first; ${RESTORE}`;
+      assert.ok(pulled.includes(`${text} ["Show Stash","Copy Restore Command"]`), JSON.stringify(pulled));
+      assert.ok(!pulled.some((each) => each.includes('They are put back') || each.startsWith('Pulled')), JSON.stringify(pulled));
+    }
+
+    it('Force Pull never puts the discarded changes back when its rebase stops at an edit and Continue ends it', async () => {
+      const { entry, pulled } = await stoppedForce(['n.txt']);
+      // Upstream's file gone, so that a put-back would succeed and show.
+      git('rm', '-q', '--', 'n.txt');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'no n.txt');
+      await run('gongjubao.continueOperation', { args: [root()] });
+      await waitFor(() => !rebaseOpen(), 'the rebase to end');
+      assert.deepEqual(entries(), [entry], `the entry is kept ${JSON.stringify(said)}`);
+      assert.ok(!existsSync(join(root(), 'n.txt')), `the discarded file is not put back ${JSON.stringify(said)}`);
+      saidDiscarded(pulled, entry);
+    });
+
+    it('Force Pull never puts the discarded changes back when Abort undoes its rebase, and leaves an older entry alone', async () => {
+      write('older.txt', 'older work\n');
+      git('stash', 'push', '--include-untracked', '-q', '-m', 'the user\'s older entry', '--', 'older.txt');
+      const older = git('rev-parse', 'refs/stash').trim();
+      const { entry, pulled } = await stoppedForce(['n.txt']);
+      const before = git('rev-parse', 'refs/heads/main').trim();
+      await run('gongjubao.abortOperation', { args: [root()], buttons: ['Abort Rebase'] });
+      await waitFor(() => !rebaseOpen(), 'the rebase to end');
+      assert.deepEqual(entries(), [entry, older], `both entries are kept ${JSON.stringify(said)}`);
+      assert.equal(git('status', '--porcelain=v1'), '', `the discarded file is not put back ${JSON.stringify(said)}`);
+      assert.equal(git('rev-parse', 'HEAD').trim(), before, 'the control: the branch is where it was');
+      assert.ok(![...pulled, ...said].some((text) => text.includes(older.slice(0, 12))), 'the older entry is not named');
+      saidDiscarded(pulled, entry);
+    });
+
+    /** Run the command that Copy Restore Command gave, as the user pastes it: from another folder. */
+    function paste(command: string): { status: number; stderr: string } {
+      try {
+        execFileSync('/bin/sh', ['-c', command], { cwd: tmpdir(), encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } });
+        return { status: 0, stderr: '' };
+      } catch (error) {
+        return error as { status: number; stderr: string };
+      }
+    }
+
+    for (const [end, command, button] of [['Abort', 'gongjubao.abortOperation', 'Abort Rebase'], ['Continue', 'gongjubao.continueOperation', '']] as const) {
+      it(`Copy Restore Command of a stopped Force Pull brings the discarded files back after ${end}`, async () => {
+        const files = ['-a \'q" file.txt', 'n.txt'];
+        const read = (): string[] => files.map((file) => readFileSync(join(root(), file), 'utf8'));
+        await vscode.env.clipboard.writeText('');
+        const { entry } = await stoppedForce(files, ['Copy Restore Command']);
+        await waitFor(async () => (await vscode.env.clipboard.readText()) !== '', 'the command on the clipboard');
+        const restore = await vscode.env.clipboard.readText();
+        await run(command, { args: [root()], buttons: [button] });
+        await waitFor(() => !rebaseOpen(), 'the rebase to end');
+        if (end === 'Continue') {
+          // Upstream's files are here: git refuses, and nothing is lost.
+          const refused = paste(restore);
+          assert.notEqual(refused.status, 0);
+          assert.match(refused.stderr, /already exists, no checkout/);
+          assert.deepEqual(read(), files.map((file) => `upstream ${file}\n`), 'upstream\'s files stay');
+          assert.deepEqual(entries(), [entry], 'the entry stays');
+          for (const file of files) rmSync(join(root(), file));
+        }
+        assert.ok(files.every((file) => !existsSync(join(root(), file))), 'the control: not back before the command');
+        assert.deepEqual(paste(restore), { status: 0, stderr: '' });
+        assert.deepEqual(read(), files.map((file) => `mine ${file}\n`));
+        assert.deepEqual(entries(), [entry], 'an apply keeps the entry');
+      });
+    }
+
+    /** Upstream and a local commit both change line 5 of a.txt; upstream adds n.txt, which is untracked here. */
+    function conflictPastUntracked(): void {
+      upstreamAhead(() => {
+        write('a.txt', lines('a', { 5: 'a line 5 UPSTREAM' }));
+        write('n.txt', 'upstream n\n');
+        git('add', '--', 'a.txt', 'n.txt');
+      });
+      write('a.txt', lines('a', { 5: 'a line 5 LOCAL' }));
+      git('commit', '-q', '--no-gpg-sign', '-am', 'local');
+      write('n.txt', 'mine\n');
+    }
+
+    /** The one entry, which holds the discarded n.txt. */
+    function discardedEntry(): string {
+      assert.equal(entries().length, 1, `the entry is kept: ${JSON.stringify(said)}`);
+      assert.equal(git('show', `${entries()[0]}^3:n.txt`), 'mine\n', 'and holds the discarded file');
+      return entries()[0] as string;
+    }
+
+    for (const [kind, rebase, first] of [['merge', 'false', 'Commit or abort the merge first'], ['rebase', 'true', 'Finish or abort the rebase first']] as const) {
+      for (const end of ['Continue', 'Abort'] as const) {
+        it(`Force Pull whose ${kind} stops on a conflict names the entry, and ${end} puts nothing back`, async () => {
+          conflictPastUntracked();
+          git('config', 'pull.rebase', rebase);
+          const start = git('rev-parse', 'HEAD').trim();
+          const open = (): boolean => existsSync(join(root(), '.git', kind === 'merge' ? 'MERGE_HEAD' : 'rebase-merge'));
+          await run('gongjubao.pull', { buttons: ['Force Pull', 'Discard and Pull'] });
+          assert.ok(open(), `the control: the ${kind} is open ${JSON.stringify(said)}`);
+          assert.equal(git('diff', '--name-only', '--diff-filter=U').trim(), 'a.txt', 'the control: on its conflict');
+          const entry = discardedEntry();
+          const naming = said.filter((text) => text.includes(entry.slice(0, 12)));
+          assert.equal(naming.length, 1, `the entry is named one time ${JSON.stringify(said)}`);
+          assert.ok(naming[0]?.startsWith(`Your changes were set aside before the pull, which stopped before its end: they are in the stash ${entry.slice(0, 12)}. ${first}; ${RESTORE}`), naming[0]);
+          assert.deepEqual(said.slice(2).map((text) => text.startsWith('Could not pull: ')), [true, false], `the reason one time, then the entry ${JSON.stringify(said)}`);
+
+          if (end === 'Continue') {
+            write('a.txt', lines('a', { 5: 'a line 5 RESOLVED' }));
+            git('add', '--', 'a.txt');
+            // Upstream's file gone, so that a put-back would succeed and show.
+            git('rm', '-q', '-f', '--', 'n.txt');
+          }
+          await run(end === 'Continue' ? 'gongjubao.continueOperation' : 'gongjubao.abortOperation', { args: [root()], buttons: [`Abort ${kind === 'merge' ? 'Merge' : 'Rebase'}`] });
+          await waitFor(() => !open(), `the ${kind} to end`);
+          assert.equal(git('rev-parse', 'HEAD').trim() === start, end === 'Abort', `the control: ${JSON.stringify(said)}`);
+          assert.equal(discardedEntry(), entry);
+          assert.equal(git('status', '--porcelain=v1'), '', `nothing is put back ${JSON.stringify(said)}`);
+        });
+      }
+    }
+
+    it('Force Pull whose squash stops on a conflict names the entry', async () => {
+      conflictPastUntracked();
+      await run('gongjubao.pull', { buttons: ['Force Pull', 'Discard and Pull'], ids: ['squash'] });
+      const short = discardedEntry().slice(0, 12);
+      assert.equal(git('diff', '--name-only', '--diff-filter=U').trim(), 'a.txt', `the control: a conflict ${JSON.stringify(said)}`);
+      assert.ok(said.some((text) => text.startsWith(`Your changes were set aside before the pull, which stopped before its end: they are in the stash ${short}. Commit or discard the squashed changes first; ${RESTORE}`)), JSON.stringify(said));
+    });
+
+    it('Force Pull that fails with nothing open names the entry in one message, and its command brings everything back', async () => {
+      for (const name of ['f.txt', 'x.txt']) write(name, 'base\n');
+      git('add', '--', 'f.txt', 'x.txt');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'f and x');
+      upstreamAhead(() => {
+        write('f.txt', 'upstream\n');
+        write('n.txt', 'upstream n\n');
+        git('add', '--', 'f.txt', 'n.txt');
+      });
+      write('f.txt', 'staged\n');
+      write('x.txt', 'not in the way\n');
+      git('add', '--', 'f.txt');
+      write('f.txt', 'staged\nand unstaged\n');
+      write('n.txt', 'mine\n');
+      const start = git('rev-parse', 'HEAD').trim();
+      const before = git('status', '--porcelain=v1');
+      assert.equal(before, 'MM f.txt\n M x.txt\n?? n.txt\n', 'the control: staged, changed again, untracked');
+      await vscode.env.clipboard.writeText('');
+      // The remote goes away between the refusal and the second pull.
+      await run('gongjubao.pull', { buttons: ['Force Pull', 'Copy Restore Command', 'Discard and Pull'], during: () => rmSync(join(scratch, 'up.git'), { recursive: true }) });
+      const entry = discardedEntry();
+      const after = said.slice(2);
+      assert.equal(after.length, 1, `one message ${JSON.stringify(said)}`);
+      assert.match(after[0] ?? '', /^Could not pull: .+\. The changes set aside are in the stash [0-9a-f]{12}\. \["Show Stash","Copy Restore Command"\]$/);
+      assert.ok(after[0]?.includes(entry.slice(0, 12)), after[0]);
+      assert.equal(git('rev-parse', 'HEAD').trim(), start);
+      assert.equal(git('status', '--porcelain=v1'), ' M x.txt\n', 'nothing is put back');
+      await waitFor(async () => (await vscode.env.clipboard.readText()) !== '', 'the command on the clipboard');
+      assert.deepEqual(paste(await vscode.env.clipboard.readText()), { status: 0, stderr: '' });
+      assert.equal(git('status', '--porcelain=v1'), before, 'every file back, the staging too');
+      assert.equal(readFileSync(join(root(), 'f.txt'), 'utf8'), 'staged\nand unstaged\n');
+      assert.equal(git('show', ':f.txt'), 'staged\n');
+      assert.equal(readFileSync(join(root(), 'n.txt'), 'utf8'), 'mine\n');
+    });
+
+    /** Upstream adds n.txt, untracked here; a local commit, so a pull makes a merge commit; `body` is its hook. */
+    async function forceWithHook(body: string, during?: () => void): Promise<string> {
+      upstreamAhead(() => {
+        write('n.txt', 'upstream n\n');
+        git('add', '--', 'n.txt');
+      });
+      write('g.txt', 'local\n');
+      git('add', '--', 'g.txt');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'g.txt');
+      write('n.txt', 'mine\n');
+      const hook = join(root(), '.git', 'hooks', 'pre-merge-commit');
+      mkdirSync(join(root(), '.git', 'hooks'), { recursive: true });
+      writeFileSync(hook, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      const window = vscode.window as unknown as Record<string, unknown>;
+      const saved = window.withProgress;
+      try {
+        await run('gongjubao.pull', { buttons: ['Force Pull', 'Discard and Pull'], ...(during ? { during } : {}) });
+      } finally {
+        window.withProgress = saved;
+        rmSync(hook, { force: true });
+      }
+      return discardedEntry();
+    }
+
+    it('Force Pull whose merge commit a hook refuses says the reason, then names the entry; Abort puts nothing back', async () => {
+      const entry = await forceWithHook('exit 1');
+      assert.ok(existsSync(join(root(), '.git', 'MERGE_HEAD')), `the control: the merge is open ${JSON.stringify(said)}`);
+      assert.equal(said.length, 4, JSON.stringify(said));
+      assert.ok(said[2]?.startsWith('Could not pull: '), said[2]);
+      assert.equal(said[3], `Your changes were set aside before the pull, which stopped before its end: they are in the stash ${entry.slice(0, 12)}. Commit or abort the merge first; ${RESTORE} ["Show Stash","Copy Restore Command"]`);
+      await run('gongjubao.abortOperation', { args: [root()], buttons: ['Abort Merge'] });
+      await waitFor(() => !existsSync(join(root(), '.git', 'MERGE_HEAD')), 'the merge to end');
+      assert.equal(discardedEntry(), entry);
+      assert.equal(git('status', '--porcelain=v1'), '', 'nothing is put back');
+    });
+
+    it('Force Pull cancelled in the hook of its merge commit says that files are left staged', async () => {
+      const reached = join(scratch, 'reached');
+      try {
+        const entry = await forceWithHook(`touch '${reached}'; exec sleep 60`, () => {
+          // Cancel, as the user's click, while the hook runs.
+          (vscode.window as unknown as Record<string, unknown>).withProgress = async (_options: unknown, task: (progress: unknown, token: unknown) => Promise<unknown>) => {
+            const token = new vscode.CancellationTokenSource();
+            const pulling = task({ report: () => {} }, token.token);
+            await waitFor(() => existsSync(reached), 'the hook to run');
+            token.cancel();
+            return pulling;
+          };
+        });
+        assert.ok(!existsSync(join(root(), '.git', 'MERGE_HEAD')), 'the control: git leaves no merge open');
+        assert.equal(git('status', '--porcelain=v1'), 'A  n.txt\n', 'the control: and its result staged');
+        assert.deepEqual(said.slice(2), [`The pull was cancelled. The changes set aside are in the stash ${entry.slice(0, 12)}. The pull left files staged: check them before you commit or restore the changes. ["Show Stash","Copy Restore Command"]`]);
+      } finally {
+        // A git stopped here can leave it, and each later command that writes the ref would fail.
+        rmSync(join(root(), '.git', 'ORIG_HEAD.lock'), { force: true });
+      }
+    });
+
+    it('Force Pull that is cancelled names the entry, and says nothing of a file that was staged before', async () => {
+      write('x.txt', 'base\n');
+      git('add', '--', 'x.txt');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'x');
+      upstreamAhead(() => {
+        write('n.txt', 'upstream n\n');
+        git('add', '--', 'n.txt');
+      });
+      write('n.txt', 'mine\n');
+      write('x.txt', 'staged\n');
+      git('add', '--', 'x.txt');
+      const window = vscode.window as unknown as Record<string, unknown>;
+      const saved = window.withProgress;
+      const cancelled = { isCancellationRequested: true, onCancellationRequested: (listener: () => void) => { listener(); return { dispose: () => {} }; } };
+      try {
+        await run('gongjubao.pull', { buttons: ['Force Pull', 'Discard and Pull'], during: () => {
+          window.withProgress = async (_options: unknown, task: (progress: unknown, token: unknown) => Promise<unknown>) => task({ report: () => {} }, cancelled);
+        } });
+      } finally {
+        window.withProgress = saved;
+      }
+      const short = discardedEntry().slice(0, 12);
+      assert.deepEqual(said.slice(2), [`The pull was cancelled. The changes set aside are in the stash ${short}. ["Show Stash","Copy Restore Command"]`]);
+      assert.equal(git('status', '--porcelain=v1'), 'M  x.txt\n', 'nothing is put back');
     });
 
     it('Update Project puts nothing into the merge that branch.<name>.mergeOptions leaves open', async () => {
@@ -583,7 +860,7 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
       assert.equal(git('branch', '--show-current').trim(), 'main', 'nothing was checked out');
     });
 
-    it('Smart Pull', async () => {
+    for (const [name, buttons, start] of [['Smart Pull', ['Smart Pull'], 'Could not stash your changes'], ['Force Pull', ['Force Pull', 'Discard and Pull'], 'Could not set your changes aside']] as const) it(name, async () => {
       // Committed and pushed here, then changed by somebody else, so the local change blocks the pull.
       write('f.txt', 'base\n');
       git('add', 'f.txt');
@@ -597,9 +874,9 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
       }
       write('f.txt', 'MY WORK\n');
       const head = git('rev-parse', 'HEAD').trim();
-      await answered(['Smart Pull'], 'gongjubao.pull');
+      await answered(buttons, 'gongjubao.pull');
       const short = made();
-      assert.ok(said.includes(`error: ${named(short, 'pull', 'Nothing was pulled.')}`), JSON.stringify(said));
+      assert.ok(said.includes(`error: ${named(short, 'pull', 'Nothing was pulled.').replace('Could not stash your changes', start)}`), JSON.stringify(said));
       assert.equal(git('rev-parse', 'HEAD').trim(), head, 'nothing was pulled');
     });
 

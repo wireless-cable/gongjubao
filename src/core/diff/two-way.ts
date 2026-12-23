@@ -42,6 +42,8 @@ export interface TwoWayData {
   readonly line?: number;
   /** REQ-DIF-122: set on the staging view, either mode: its toolbar toggle. */
   readonly stageMode?: StageMode;
+  /** REQ-DIF-129: what the page says when a changed line is too long to compare within itself, `{0}` its line; translated. */
+  readonly longLine?: string;
 }
 
 /** REQ-DIF-122: the staging view's two modes, all changes since HEAD or only those not staged yet; texts translated. */

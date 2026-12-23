@@ -429,24 +429,28 @@ export async function openOperation(repositories: RepositoryManager, root: strin
  * After a pull: true when it stopped part-way (an operation in progress, or a conflict a squash left) or, as
  * `--no-commit` asks, `ended` with its merge open, with the entry kept and said. A pop there fails, or mixes the changes into that operation. Only for an entry made
  * with no operation open (`openOperation`), so the one open now is the pull's. A rebase's Continue or Abort puts the
- * entry back (`restoreAside`); nothing does after a merge, so the message says when to.
+ * entry back (`restoreAside`); nothing does after a merge, or for `discarded` changes, so the message says when to.
+ * `first` runs before that message, for one that comes before it.
  */
-export async function keptWhileStopped(repositories: RepositoryManager, aside: SetAside, ended: boolean): Promise<boolean> {
+export async function keptWhileStopped(repositories: RepositoryManager, aside: SetAside, ended: boolean, first?: () => void): Promise<boolean> {
   await repositories.rescan();
   const state = repositories.atRoot(aside.root)?.state;
   if (!state || (state.operation === 'none' && conflictedEntries(state.status).length === 0)) return false;
-  if (state.operation !== 'none' && state.operation !== 'merge') {
+  if (state.operation !== 'none' && state.operation !== 'merge' && !aside.discarded) {
     void (await restoreAside(repositories, { ...aside, incoming: true })).said;
     return true;
   }
   const short = aside.sha.slice(0, 12);
   const target = repositories.atRoot(aside.root) as Repository;
+  first?.();
   void offerKeptStash(repositories.git, target, aside.sha, {
     text: state.operation === 'merge' && ended
-      ? vscode.l10n.t('Your changes were set aside before {0}, which left its merge uncommitted: they are in the stash {1}. Commit or abort the merge first; then Copy Restore Command gives the command that restores them.', aside.operation, short)
+      ? vscode.l10n.t('Your changes were set aside before {0}, which left its merge uncommitted: they are in the stash {1}. Commit or abort the merge first; then Copy Restore Command gives the command that restores them. If a file of the stash exists here by then, move it away first.', aside.operation, short)
       : state.operation === 'merge'
-      ? vscode.l10n.t('Your changes were set aside before {0}, which stopped before its end: they are in the stash {1}. Commit or abort the merge first; then Copy Restore Command gives the command that restores them.', aside.operation, short)
-      : vscode.l10n.t('Your changes were set aside before {0}, which stopped before its end: they are in the stash {1}. Commit or discard the squashed changes first; then Copy Restore Command gives the command that restores them.', aside.operation, short),
+      ? vscode.l10n.t('Your changes were set aside before {0}, which stopped before its end: they are in the stash {1}. Commit or abort the merge first; then Copy Restore Command gives the command that restores them. If a file of the stash exists here by then, move it away first.', aside.operation, short)
+      : state.operation !== 'none'
+      ? vscode.l10n.t('Your changes were set aside before {0}, which stopped before its end: they are in the stash {1}. Finish or abort the {2} first; then Copy Restore Command gives the command that restores them. If a file of the stash exists here by then, move it away first.', aside.operation, short, state.operation)
+      : vscode.l10n.t('Your changes were set aside before {0}, which stopped before its end: they are in the stash {1}. Commit or discard the squashed changes first; then Copy Restore Command gives the command that restores them. If a file of the stash exists here by then, move it away first.', aside.operation, short),
     copy: restoreAsideCommand(target.root, aside.sha),
     drop: false,
   });
@@ -457,9 +461,10 @@ export async function keptWhileStopped(repositories: RepositoryManager, aside: S
  * A Stash and Continue entry, by its commit; `branch`, when given, is where HEAD was when it was made. `ended`: the
  * rebase it was made for is over, so one in progress is another, whose end it does not wait for. `incoming`: the
  * operation brings changes in (a pull, update, merge or rebase, not a rewrite of the user's own commits), so the
- * put-back takes the marked files (REQ-SYN-043), also after a wait.
+ * put-back takes the marked files (REQ-SYN-043), also after a wait. `discarded`: the user chose to discard the changes,
+ * so nothing puts them back but the user (read by `keptWhileStopped`).
  */
-export interface SetAside { root: string; sha: string; operation: string; branch?: string | null; ended?: true; incoming?: true }
+export interface SetAside { root: string; sha: string; operation: string; branch?: string | null; ended?: true; incoming?: true; discarded?: true }
 
 /**
  * The files a stash entry holds: its tracked changes (worktree and index against its base) and its untracked commit's

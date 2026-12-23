@@ -80,7 +80,7 @@ The merge view's page data (REQ-CNF-040): shared by the host, which builds it, a
 - `type ToWebview` — REQ-ARC-031: what the host posts to the merge page.
 - `type FromWebview` — REQ-ARC-031: what the merge page posts to the host, which checks every field all the same.
 
-Requirements: REQ-ARC-031, REQ-BLM-031, REQ-CNF-033, REQ-CNF-040, REQ-CNF-042, REQ-CNF-044, REQ-CNF-047, REQ-DIF-055, REQ-DIF-102, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119
+Requirements: REQ-ARC-031, REQ-BLM-031, REQ-CNF-033, REQ-CNF-040, REQ-CNF-042, REQ-CNF-044, REQ-CNF-047, REQ-DIF-055, REQ-DIF-102, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119, REQ-DIF-129
 
 ## merge-session.ts
 

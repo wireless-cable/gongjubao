@@ -2,12 +2,12 @@
  * The dependency report sorts npm's and the workflows' data — UT-TST-064. Over fixtures; no npm, gh or network.
  */
 import { describe, it, expect } from 'vitest';
-import { actionPins, classifyOutdated, companionPlan, lowestEngine, peerRanges, report, staleInstall, summariseAudit } from './deps.mjs';
+import { actionPins, classifyOutdated, companionPlan, lowestEngine, npmResult, peerRanges, report, staleInstall, summariseAudit } from './deps.mjs';
 
 const row = (current, wanted, latest) => ({ current, wanted, latest });
 
 /** @covers REQ-TST-064 */
-describe('UT-TST-064 — the dependency report: updates, majors, the holds, a stale node_modules, audit, action pins, the companion', () => {
+describe('UT-TST-064 — the dependency report: updates, majors, the holds, a stale node_modules, audit, action pins, the companion, the dev environment', () => {
   it('lists an in-range update and a major update apart, and both for one package', () => {
     const r = classifyOutdated({
       eslint: row('10.13.0', '10.16.0', '10.16.0'),
@@ -105,7 +105,8 @@ describe('UT-TST-064 — the dependency report: updates, majors, the holds, a st
   });
 
   const engine = (v) => ({ engines: { vscode: v } });
-  const empty = { outdated: { updates: [], majors: [], held: [] }, audit: summariseAudit({}), pins: [] };
+  const clean = summariseAudit({ metadata: { vulnerabilities: { critical: 0, high: 0, moderate: 0, low: 0, info: 0 } }, vulnerabilities: {} });
+  const empty = { outdated: { updates: [], majors: [], held: [] }, audit: clean, devEnv: clean, pins: [] };
 
   it('says "no dependencies" for a companion with none, and no engines finding when both agree', () => {
     const engines = lowestEngine({ 'package.json': engine('^1.145.3'), 'companion/package.json': engine('^1.145.3') });
@@ -125,8 +126,52 @@ describe('UT-TST-064 — the dependency report: updates, majors, the holds, a st
     expect(report({ ...empty, engines, companion: companionPlan(pkg, false) })).toContain(
       '\nCompanion: 2 dependencies and no lockfile (finding): npm outdated and audit not run in companion/\n');
     const ran = report({ ...empty, engines, companion: { ...companionPlan(pkg, true),
-      outdated: { updates: [{ name: 'a', current: '1.0.0', wanted: '1.1.0' }], majors: [], held: [] }, audit: summariseAudit({}) } });
+      outdated: { updates: [{ name: 'a', current: '1.0.0', wanted: '1.1.0' }], majors: [], held: [] }, audit: clean } });
     expect(ran).toContain('\nCompanion: 2 dependencies\n  Updates in range (1):\n    a 1.0.0 -> 1.1.0\n');
+  });
+
+  it('gives the audit of the dev environment under its own line, apart from the audit of the root', () => {
+    const engines = lowestEngine({ 'package.json': engine('^1.145.3') });
+    const devEnv = summariseAudit({
+      metadata: { vulnerabilities: { high: 1, moderate: 2 } },
+      vulnerabilities: { tar: { name: 'tar', severity: 'high', isDirect: false, fixAvailable: true } },
+    });
+    const text = report({ ...empty, engines, companion: companionPlan({}, false), devEnv });
+    expect(text).toContain('\nAudit: 0 critical, 0 high, 0 moderate, 0 low, 0 info\n');
+    expect(text).toContain('\nDev environment (tools/dev-env):\n  Audit: 0 critical, 1 high, 2 moderate, 0 low, 0 info\n    high tar: npm audit fix\n');
+  });
+
+  it('says that an audit or an update check did not run, for each folder, and never gives it as 0 findings', () => {
+    // npm's own output with a registry that refuses the connection.
+    const refused = 'request to http://127.0.0.1:9/-/npm/v1/security/advisories/bulk failed, reason: connect ECONNREFUSED 127.0.0.1:9';
+    const audit = summariseAudit({ message: refused, error: { summary: '', detail: '' } });
+    const outdated = classifyOutdated({ error: { code: 'ECONNREFUSED', summary: 'FetchError: no connection', detail: 'a proxy' } }, '^1.145.3');
+    const engines = lowestEngine({ 'package.json': engine('^1.145.3') });
+    const companion = { ...companionPlan({ dependencies: { a: '^1.0.0' } }, true), outdated, audit };
+    const text = report({ ...empty, engines, outdated, audit, companion, devEnv: audit });
+    expect(text.split('\n').filter((line) => line.includes('Audit'))).toEqual(['', '  ', '  '].map((pre) => `${pre}Audit: did not run: ${refused}`));
+    expect(text.split('\n').filter((line) => line.includes('pdates'))).toEqual(['', '  '].map((pre) => `${pre}Updates: not checked: FetchError: no connection`));
+    expect(report({ ...empty, engines, companion: companionPlan({}, false), audit: summariseAudit({}) })).toContain('Audit: did not run: npm gave no result\n');
+  });
+
+  it('takes an empty result only from an npm that ended well, and gives the reason for every other one', () => {
+    const run = (over) => npmResult({ status: 0, signal: null, stdout: '', stderr: '', ...over });
+    const both = (result) => [classifyOutdated(result, '^1.145.3').failed, summariseAudit(result).failed];
+    // Nothing outdated: npm prints `{}` and exits 0. Something outdated: it exits 1.
+    expect(classifyOutdated(run({ stdout: '{}\n' }), '^1.145.3')).toEqual({ updates: [], majors: [], held: [] });
+    expect(classifyOutdated(run({ status: 1, stdout: JSON.stringify({ a: row('1.0.0', '1.1.0', '1.1.0') }) }), '^1.145.3').updates).toHaveLength(1);
+    const log = 'npm error Exit handler never called!\nnpm error\nnpm error A complete log of this run can be found in: /x.log\n';
+    for (const [over, reason] of [
+      [{ status: 134, stderr: log }, 'npm error Exit handler never called!'],
+      [{ status: 7 }, 'npm exited with status 7 and gave no result'],
+      [{}, 'npm exited with status 0 and gave no result'],
+      [{ status: null, signal: 'SIGKILL' }, 'npm was stopped by SIGKILL'],
+      [{ status: null, signal: 'SIGKILL', stdout: '{}' }, 'npm was stopped by SIGKILL'],
+      [{ status: 1, stdout: '{}' }, 'npm exited with status 1 and gave no result'],
+      [{ stdout: 'Segmentation fault' }, 'npm exited with status 0 and gave no result'],
+      [{ stdout: 'null' }, 'npm exited with status 0 and gave no result'],
+      [{ status: null, stdout: null, stderr: null, error: new Error('spawnSync npm ENOENT') }, 'spawnSync npm ENOENT'],
+    ]) expect(both(run(over)), JSON.stringify(over)).toEqual([reason, reason]);
   });
 
   it('takes the @types/vscode hold from the lower engines.vscode, names its manifest, and reports a difference', () => {

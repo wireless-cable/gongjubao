@@ -1,6 +1,6 @@
 /**
- * UT-DIF-105 and UT-DIF-100 — which kind a block's lines and its insertion line take, and which
- * characters of a changed line stand out.
+ * UT-DIF-105, UT-DIF-100 and UT-DIF-129 — which kind a block's lines and its insertion line take, which
+ * characters of a changed line stand out, and the line too long to compare within itself.
  *
  * @covers REQ-DIF-105, REQ-DIF-100, REQ-DIF-108, REQ-DIF-123
  *
@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { lineClass, gapClass, changedSpan, changedRanges, pairLines, blockMarks } from '../src/core/diff/kinds.ts';
+import { lineClass, gapClass, changedSpan, changedRanges, pairLines, blockMarks, longChangedLine, offsetsOf, MAX_MARKED_LINE, PAIR_CHARS } from '../src/core/diff/kinds.ts';
 
 describe('UT-DIF-105 — a block\'s lines and its insertion line, by kind', () => {
   const removed = { kind: 'delete', a: [1, 2], b: [1, 1] };
@@ -60,6 +60,64 @@ describe('UT-DIF-100 — the changed characters of a changed line', () => {
 
   it('does not let the common start and end overlap on a repeated character', () => {
     expect(changedSpan('aa', 'aaa')).toEqual({ a: [2, 2], b: [2, 3] });
+  });
+});
+
+describe('UT-DIF-129 — a changed line too long to compare within itself', () => {
+  it('marks a changed line of 40 000 characters whole at once (the control: main tokenised it, quadratic, for seconds)', () => {
+    const old = 'k1,'.repeat(13_334);
+    const edited = `${old.slice(0, 20_000)}X${old.slice(20_001)}`;
+    const started = performance.now();
+    expect(changedRanges(old, edited)).toEqual({ a: [[0, old.length]], b: [[0, edited.length]] });
+    expect(blockMarks([old], [edited])).toEqual({ a: ['whole'], b: ['whole'] });
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
+  it('cuts off at MAX_MARKED_LINE + 1 characters: that line is marked whole', () => {
+    const line = 'a'.repeat(MAX_MARKED_LINE - 3);
+    expect(changedRanges(`${line}8080`, `${line}9090`)).toEqual({ a: [[0, MAX_MARKED_LINE + 1]], b: [[0, MAX_MARKED_LINE + 1]] });
+    expect(blockMarks([`${line}8080`], [`${line}9090`])).toEqual({ a: ['whole'], b: ['whole'] });
+  });
+
+  it('finds the token offsets in linear time: 50 000 tokens at once (a copy per token took seconds)', () => {
+    const tokens = Array.from({ length: 50_000 }, (_, i) => (i % 2 ? ',' : 'k1'));
+    const started = performance.now();
+    const offsets = offsetsOf(tokens);
+    expect(performance.now() - started).toBeLessThan(50);
+    expect([offsets.length, offsets[1], offsets[2], offsets.at(-1)]).toEqual([50_001, 2, 3, 75_000]);
+  });
+
+  it('pairs a block over PAIR_CHARS characters by offset, its lines just under the cutoff, at once', () => {
+    // 30 lines of 9 999 characters a side: 600 000 characters, 900 likeness pairs of long lines before the budget.
+    const a = Array.from({ length: 30 }, (_, i) => `${i}`.padEnd(MAX_MARKED_LINE - 1, ' word'));
+    const b = a.map((line) => `X${line.slice(1)}`);
+    expect(30 * 2 * (MAX_MARKED_LINE - 1)).toBeGreaterThan(PAIR_CHARS);
+    const started = performance.now();
+    expect(pairLines(a, b)).toEqual(a.map((_, i) => [i, i]));
+    expect(performance.now() - started).toBeLessThan(200);
+    // Under the budget the block is still paired by likeness: the deleted first line pairs with none.
+    expect(pairLines(['gone away', 'kept line', 'also kept'], ['kept line', 'also kept'])).toEqual([[1, 0], [2, 1]]);
+  });
+
+  it('does not compare within a changed line over MAX_MARKED_LINE characters: the line is marked whole, at once', () => {
+    // A minified file: one line of 1.2 million characters, about 600 000 tokens, changed in three places.
+    const old = 'k1,'.repeat(400_000);
+    const edited = `${old.slice(0, 1000)}X${old.slice(1001, 600_000)}Y${old.slice(600_001, 1_199_000)}Z${old.slice(1_199_001)}`;
+    const started = performance.now();
+    expect(blockMarks([old], [edited])).toEqual({ a: ['whole'], b: ['whole'] });
+    expect(changedRanges(old, edited)).toEqual({ a: [[0, old.length]], b: [[0, edited.length]] });
+    expect(pairLines(['short', old], ['short', edited])).toEqual([[0, 0], [1, 1]]);
+    expect(longChangedLine([{ kind: 'replace', a: [0, 1], b: [0, 1] }], [old], [edited])).toBe(1);
+    // Linear work only: the token diff of these two lines did not end in minutes.
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('still compares within a line of exactly MAX_MARKED_LINE characters, and names no long line then', () => {
+    const line = 'a'.repeat(MAX_MARKED_LINE - 4);
+    expect(changedRanges(`${line}8080`, `${line}9090`)).toEqual({ a: [[MAX_MARKED_LINE - 4, MAX_MARKED_LINE - 1]], b: [[MAX_MARKED_LINE - 4, MAX_MARKED_LINE - 1]] });
+    expect(longChangedLine([{ kind: 'replace', a: [0, 1], b: [0, 1] }], [`${line}8080`], [`${line}9090`])).toBeNull();
+    // A long line in a block of only added lines is not compared within at all, and is not named.
+    expect(longChangedLine([{ kind: 'insert', a: [0, 0], b: [0, 1] }], [], ['x'.repeat(MAX_MARKED_LINE + 1)])).toBeNull();
   });
 });
 

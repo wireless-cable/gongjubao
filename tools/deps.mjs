@@ -2,10 +2,11 @@
 /**
  * The dependency report (REQ-TST-064): updates from `npm outdated`, findings from `npm audit`, and GitHub
  * Actions pins that are behind their action's latest release, for the root and the companion (`companion/`).
+ * `tools/dev-env` gets the audit only, from its lockfile, so it does not have to be installed.
  * Read-only: it changes no file and sends
  * nothing but read requests (the npm registry, `gh api` GETs). It exits 0 whatever it finds; it exits 1 when
  * `node_modules` does not match `package-lock.json` (npm then reports the installed versions, not the locked
- * ones), and a broken tool exits otherwise.
+ * ones). When npm fails, the report says that the check did not run.
  *
  * Usage: node tools/deps.mjs [--json]
  */
@@ -55,9 +56,11 @@ export function peerRanges(hidden) {
  * - an installed package's peer range (`peers`, from `peerRanges`) does not include it, unless that package is
  *   itself in `outdated` with a newer version of the same kind (wanted or latest), as `vitest` and
  *   `@vitest/coverage-v8` are, which pin each other's exact version and move together.
- * A held version is neither an update nor a major update.
+ * A held version is neither an update nor a major update. When npm gave an error, the result is `{ failed }`, the reason.
  */
 export function classifyOutdated(outdated, enginesVscode, from = 'package.json', { enginesNode = '', peers = {} } = {}) {
+  // npm's error object; a package with the name `error` has a latest version.
+  if (outdated.error && !outdated.error.latest) return { failed: failure(outdated) };
   const updates = [], majors = [], held = [];
   const [eMaj, eMin] = parts(enginesVscode);
   const nodeMaj = enginesNode ? semver.minVersion(enginesNode).major : 0;
@@ -84,9 +87,16 @@ export function classifyOutdated(outdated, enginesVscode, from = 'package.json',
   return { updates, majors, held };
 }
 
-/** `npm audit --json`: counts by severity, and the high and critical packages with their fix. */
+/** Why npm gave an error in place of a result, in one line. */
+const failure = ({ error, message }) => (error?.summary || message || 'npm gave no result').split('\n')[0];
+
+/**
+ * `npm audit --json`: counts by severity, and the high and critical packages with their fix; `{ failed }`, the
+ * reason, when npm gave no counts (it prints JSON also when the request failed).
+ */
 export function summariseAudit(audit) {
-  const counts = Object.fromEntries(SEVERITIES.map((s) => [s, audit.metadata?.vulnerabilities?.[s] ?? 0]));
+  if (!audit.metadata?.vulnerabilities) return { failed: failure(audit) };
+  const counts = Object.fromEntries(SEVERITIES.map((s) => [s, audit.metadata.vulnerabilities[s] ?? 0]));
   const fix = (f) => (f === true ? 'npm audit fix' : f && typeof f === 'object'
     ? `${f.name}@${f.version}${f.isSemVerMajor ? ' (major)' : ''}` : 'no fix available');
   const serious = Object.values(audit.vulnerabilities ?? {})
@@ -121,12 +131,25 @@ export function companionPlan(manifest, hasLockfile) {
   return { count, plan: count === 0 ? 'none' : hasLockfile ? 'run' : 'no-lockfile' };
 }
 
-/** npm's JSON from stdout; `npm outdated` and `npm audit` exit 1 when they find something. */
-function npmJson(args, cwd = ROOT) {
-  const run = spawnSync('npm', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20 });
-  if (run.error) throw run.error;
-  try { return JSON.parse(run.stdout || '{}'); } catch { throw new Error(`npm ${args.join(' ')}: no JSON (${run.stderr.trim().split('\n').pop()})`); }
+/**
+ * The JSON of one `npm --json` run (`spawnSync`'s result), or `{ error: { summary } }` with the reason when npm gave
+ * none. npm exits 0, or 1 when it found something; `{}` is a result only with exit 0 (nothing is outdated).
+ */
+export function npmResult({ status, signal, stdout, stderr, error }) {
+  if (!error && !signal && (status === 0 || status === 1)) {
+    try {
+      const json = JSON.parse(stdout);
+      if (json && typeof json === 'object' && (status === 0 || Object.keys(json).length > 0)) return json;
+    } catch { /* no JSON: the reason is below */ }
+  }
+  // npm's last line only names its log file.
+  const last = (stderr ?? '').split('\n').map((line) => line.trim())
+    .filter((line) => line && line !== 'npm error' && !line.includes('A complete log of this run')).pop();
+  return { error: { summary: error?.message ?? last
+    ?? (signal ? `npm was stopped by ${signal}` : `npm exited with status ${status} and gave no result`) } };
 }
+
+const npmJson = (args, cwd = ROOT) => npmResult(spawnSync('npm', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20 }));
 
 /** The pins of every workflow, one entry per action, each with the latest release tag or a note. */
 function actions() {
@@ -152,25 +175,31 @@ function actions() {
   return [...pins.values()];
 }
 
+/** The audit lines of one package folder, each prefixed with `pre`. */
+function auditLines(pre, { failed, counts, serious }) {
+  if (failed) return [`${pre}Audit: did not run: ${failed}`];
+  return [`${pre}Audit: ${SEVERITIES.map((s) => `${counts[s]} ${s}`).join(', ')}`,
+    ...serious.map((v) => `${pre}  ${v.severity} ${v.name}${v.direct ? ' (direct)' : ''}: ${v.fix}`)];
+}
+
 /** The outdated and audit lines of one package folder, each prefixed with `pre`. */
 function npmLines(pre, outdated, audit) {
+  if (outdated.failed) return [`${pre}Updates: not checked: ${outdated.failed}`, ...auditLines(pre, audit)];
   const out = [];
   out.push(`${pre}Updates in range (${outdated.updates.length}):`);
   for (const u of outdated.updates) out.push(`${pre}  ${u.name} ${u.current} -> ${u.wanted}`);
   out.push(`${pre}Major updates, one item each (${outdated.majors.length}):`);
   for (const m of outdated.majors) out.push(`${pre}  ${m.name} ${m.current} -> ${m.latest}`);
   for (const h of outdated.held) out.push(`${pre}Held: ${h.name} ${h.current} (latest ${h.latest}): ${h.reason}`);
-  const c = audit.counts;
-  out.push(`${pre}Audit: ${SEVERITIES.map((s) => `${c[s]} ${s}`).join(', ')}`);
-  for (const v of audit.serious) out.push(`${pre}  ${v.severity} ${v.name}${v.direct ? ' (direct)' : ''}: ${v.fix}`);
-  return out;
+  return [...out, ...auditLines(pre, audit)];
 }
 
-export function report({ engines, outdated, audit, companion, pins }) {
+export function report({ engines, outdated, audit, companion, devEnv, pins }) {
   const out = npmLines('', outdated, audit);
   if (companion.plan === 'none') out.push('Companion: no dependencies');
   else if (companion.plan === 'no-lockfile') out.push(`Companion: ${companion.count} dependencies and no lockfile (finding): npm outdated and audit not run in companion/`);
   else out.push(`Companion: ${companion.count} dependencies`, ...npmLines('  ', companion.outdated, companion.audit));
+  out.push('Dev environment (tools/dev-env):', ...auditLines('  ', devEnv));
   if (engines.differ) out.push(`Finding: engines.vscode differs: ${engines.differ.join(', ')}`);
   const behind = pins.filter((p) => p.latest && p.latest !== p.pinned);
   out.push(`Actions pins: ${pins.length} checked, ${behind.length} behind`);
@@ -208,6 +237,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         outdated: classifyOutdated(npmJson(['outdated', '--json']), engines.engines, engines.from, options('.')),
         audit: summariseAudit(npmJson(['audit', '--json'])),
         companion,
+        devEnv: summariseAudit(npmJson(['audit', '--package-lock-only', '--json'], join(ROOT, 'tools/dev-env'))),
         pins: actions(),
       };
       console.log(argv.includes('--json') ? JSON.stringify(result, null, 2) : report(result));

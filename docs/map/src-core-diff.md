@@ -110,15 +110,19 @@ REQ-DIF-105: removed red, changed blue, added green, each from the theme.
 - `gapClass` — The class of the insertion line on the side that lacks the lines: their kind's colour.
 - `mergeKind` — A merge view side against the merged text (REQ-DIF-105): lines only on the side are added, lines only in the merged text removed from the side's view, the opposite of a diff's old side.
 - `changedSpan(a: string, b: string): { a: [number, number]; b: [number, number] } | null`
+- `offsetsOf(tokens: readonly string[]): number[]` — Where each token starts, and the line's length last; linear (a copy per token was quadratic on a long line).
+- `MAX_MARKED_LINE` — Past this many characters a line is not compared within itself (REQ-DIF-100, REQ-DIF-108): its changed characters are not marked, it is marked whole, and it is paired by offset.
 - `changedRanges(a: string, b: string): { a: [number, number][]; b: [number, number][] }` — REQ-DIF-108: what changed between two versions of a line, `[from, to)` ranges on each side, by token: a changed whitespace run is marked whole (indentation counts), and a word replaced by one word is narrowed to the characters that differ (
+- `PAIR_CHARS` — REQ-DIF-129: past this many characters in a block (both sides) its lines are paired by offset, not by likeness.
 - `pairLines(a: readonly string[], b: readonly string[]): [number, number][]` — REQ-DIF-108: the lines of a replaced block paired by likeness, in order (the pairing with the most likeness, each pair at least `ALIKE`), so a line deleted at the top does not shift every line after it onto its neighbour.
 - `type LineMarks` — A line's marks in a replaced block: its changed `[from, to)` ranges, or `'whole'` for a line in no pair.
 - `blockMarks(a: readonly string[], b: readonly string[]): { a: LineMarks[]; b: LineMarks[] }` — REQ-DIF-108, REQ-DIF-123: what to mark in each line of a replaced block, `a` and `b` its lines on each side: a paired line its `changedRanges` against its pair, a line in no pair `'whole'`, drawn as a whole line so a run of them is one cont
 - `sideClass` — REQ-DIF-123: a line's class on one side of the two-column diff or a merge view side, which takes VS Code's diff colours: a changed line is `tw-old` (the removed colour) on the older side `a`, `tw-new` (the inserted colour) on `b`.
 - `classNames` — Class names joined with spaces, the empty ones left out.
 - `edgeClass` — REQ-DIF-123: the corner classes of a block's line: `tw-first` on its first line, `tw-last` on its last.
+- `longChangedLine(chunks: readonly Chunk[], a: readonly string[], b: readonly string[]): number | null` — The first line (1-based, on the side that has it, the new side first) of a changed block that is too long to compare within itself, or null: the comparison says once that it is marked as one changed line.
 
-Requirements: REQ-DIF-100, REQ-DIF-105, REQ-DIF-108, REQ-DIF-123
+Requirements: REQ-DIF-100, REQ-DIF-105, REQ-DIF-108, REQ-DIF-123, REQ-DIF-129
 
 ## lenses.ts
 
@@ -280,7 +284,7 @@ The side-by-side two-column comparison's model (REQ-DIF-070…075).
 - `joinLines(lines: readonly string[], like: string): string` — Lines back into text the way the original was written: its line ending, and a final newline only if it had one — so an action that touches one block changes nothing else in the file.
 - `textProblem(texts: readonly string[]): Message | null` — REQ-DIF-070: a comparison that cannot be shown as text goes to VS Code's own diff, and says why.
 
-Requirements: REQ-DIF-051, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-074, REQ-DIF-090, REQ-DIF-103, REQ-DIF-122
+Requirements: REQ-DIF-051, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-074, REQ-DIF-090, REQ-DIF-103, REQ-DIF-122, REQ-DIF-129
 
 ## word-wrap.ts
 

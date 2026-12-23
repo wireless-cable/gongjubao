@@ -132,9 +132,17 @@ export class BranchListView implements vscode.TreeDataProvider<BranchListNode>, 
     return vscode.l10n.t('Filtered: {0}', shown.map((repository) => repository.identity.label).join(', '));
   }
 
-  /** Re-read the refs of every repository (local; the server is asked only by `askServer`). */
+  /** The number of reads started, and for each root the number of the read whose list is shown. */
+  private reads = 0;
+  private readonly shownRead = new Map<string, number>();
+
+  /**
+   * Re-read the refs of every repository (local; the server is asked only by `askServer`). Reads can end in any
+   * order: a slower older one never puts its list over a newer one's.
+   */
   async refresh(only?: string): Promise<void> {
     const roots = typeof only === 'string' ? [only] : null;
+    const read = ++this.reads;
     await Promise.all(this.repositories.all.filter((each) => !roots || roots.includes(each.root)).map(async (repository) => {
       const cwd = repository.root;
       const head = headOf(repository);
@@ -145,6 +153,8 @@ export class BranchListView implements vscode.TreeDataProvider<BranchListNode>, 
         vscode.workspace.fs.stat(vscode.Uri.file(`${repository.gitDir}/FETCH_HEAD`)).then((stat) => new Date(stat.mtime), () => null),
         repository.state.detached ? this.repositories.git.text(['rev-parse', '--short', 'HEAD'], { cwd }).then((text) => text.trim() || null) : null,
       ]);
+      if (read < (this.shownRead.get(cwd) ?? 0)) return;
+      this.shownRead.set(cwd, read);
       const here = cwd.replace(/\/+$/, '');
       const others = worktrees.filter((worktree) => worktree.branch !== null && worktree.path.replace(/\/+$/, '') !== here);
       const branchOf = (worktree: { branch: string | null }) => worktree.branch!.replace(/^refs\/heads\//, '');

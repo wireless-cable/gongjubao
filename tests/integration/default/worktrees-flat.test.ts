@@ -49,4 +49,40 @@ describe('IT-BRN-068 — one workspace folder: the Worktrees view is a flat list
       [folder, `${branch} · this window`], ['wtpath1', 'feature/ASDF-000'], ['wtpath2', 'bugfix/FDAS-1234'],
     ]);
   });
+
+  it('a slower older read never puts its list over a newer one', async () => {
+    const { worktrees } = await api();
+    await worktrees.refresh();
+    const { management } = worktrees as unknown as { management: { worktreesOf(repository: unknown): Promise<unknown> } };
+    const worktreesOf = management.worktreesOf;
+    let holds = false;
+    let kept = 0;
+    let answered = () => {};
+    let release = () => {};
+    const first = new Promise<void>((resolve) => { answered = resolve; });
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    management.worktreesOf = async (repository) => {
+      const hold = holds;
+      const answer = await worktreesOf.call(management, repository);
+      if (hold) { kept += 1; answered(); await held; }
+      return answer;
+    };
+    const paths = () => (worktrees.getChildren() as { path?: string }[]).map((each) => each.path);
+    try {
+      // Only the calls that this refresh makes at once are held, not those of another reader.
+      holds = true;
+      const older = worktrees.refresh();
+      holds = false;
+      await Promise.race([first, older]);
+      assert.ok(kept > 0, 'the control: the older read is held');
+      git('worktree', 'remove', '--force', join(away, 'wtpath2'));
+      await worktrees.refresh();
+      release();
+      await older;
+      assert.deepEqual(paths(), [root(), join(away, 'wtpath1')], "the older read's list stayed");
+    } finally {
+      release();
+      management.worktreesOf = worktreesOf;
+    }
+  });
 });

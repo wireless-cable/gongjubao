@@ -193,11 +193,14 @@ export function descendants(...pids) {
   return found;
 }
 
-/** A process's start time, field 22 of `/proc/<pid>/stat`; null when there is no such process or it is a zombie. */
+/**
+ * A process's start time, field 22 of `/proc/<pid>/stat`; null when there is no such process or it has ended: a zombie
+ * with no other thread (field 20). While other threads of a zombie are ending, it still holds its files and memory.
+ */
 export function startTime(pid) {
   try {
     const fields = readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\) /s, '').split(' ');
-    return fields[0] === 'Z' ? null : fields[19];
+    return fields[0] === 'Z' && fields[17] === '1' ? null : fields[19];
   } catch {
     return null;
   }
@@ -259,6 +262,11 @@ export function runStep(command, args, { minutes = 20, stall, cwd = ROOT, env, o
           await new Promise((wake) => setTimeout(wake, 100));
         }
         for (const pid of living()) signalStarted(pid, stopped.get(pid), 'SIGKILL');
+        // SIGKILL ends a process later, not at once. One in uninterruptible sleep can stay for any time: after 10 s this
+        // wait ends and names it. The step then ends too, unless that process holds the output: `close` waits for it.
+        // The step has failed already, so nothing is published.
+        for (const end = Date.now() + 10_000; living().length > 0 && Date.now() < end;) await new Promise((wake) => setTimeout(wake, 20));
+        if (living().length > 0) err.write(`\n✗ still running 10 s after SIGKILL: ${living().join(', ')}\n`);
       })();
     };
     const listen = () => {

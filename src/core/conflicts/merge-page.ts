@@ -25,6 +25,8 @@ export interface MergePageData {
   readonly diff3: boolean;
   /** The file's `conflict-marker-size` (7 unless its attributes set one), which `resumeModel` reads at. */
   readonly markerSize: number;
+  /** REQ-DIF-129: the sentence for a changed line too long to compare within itself, `{0}` its line; translated. */
+  readonly longLine?: string;
 }
 
 /** REQ-ARC-031: what the host posts to the merge page. */

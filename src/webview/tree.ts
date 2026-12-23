@@ -199,11 +199,11 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
     return above * ROW;
   };
 
-  /** The rows again, from a rows message: the slice in view, then the focused row brought into it. */
-  function draw(): void {
+  /** The rows again, from a rows message: the slice in view, then, with `reveal`, the focused row brought into it. */
+  function draw(reveal: boolean): void {
     tree.dataset.mode = mode;
     slice();
-    restyle();
+    restyle(reveal);
   }
 
   function slice(view?: Pick<Measure, 'top' | 'height'>): void {
@@ -223,12 +223,15 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
     tree.replaceChildren(above, ...drawn, below);
   }
 
-  /** The selection and the focus, on the rows' elements as they are: a key or a click redraws no row. */
-  function restyle(): void {
+  /**
+   * The selection and the focus, on the rows' elements as they are: a key or a click redraws no row. `reveal` scrolls
+   * the focused row into view; a redraw the user did not move the focus in leaves the scroll position alone.
+   */
+  function restyle(reveal = true): void {
     // First: what the page draws for a selection can take height from the rows, and the focused row is to be in view then.
     hooks.selection?.(rows.filter((row) => selected.has(row.id)));
     const at = indexOf(focused);
-    if (at >= 0 && tree.clientHeight > 0) {
+    if (reveal && at >= 0 && tree.clientHeight > 0) {
       const top = at * ROW;
       if (top < tree.scrollTop + covered(at)) tree.scrollTop = Math.max(0, top - covered(at));
       else if (top + ROW > tree.scrollTop + tree.clientHeight) tree.scrollTop = top + ROW - tree.clientHeight;
@@ -272,7 +275,7 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
       twistie.classList.toggle('open', row.expanded);
       twistie.addEventListener('click', (event) => {
         event.stopPropagation();
-        post({ type: 'expand', id: row.id, open: !row.expanded });
+        expand(row, !row.expanded);
       });
     }
     item.append(twistie, ...(hooks.lead?.(row, api) ?? []));
@@ -343,9 +346,10 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
    * folder) opens or closes instead, or runs its own command (Retry).
    */
   function pick(row: R, add: boolean, extend: boolean): void {
+    toggled = null;
     focused = row.id;
     if (!row.choosable) {
-      if (row.expanded !== null) post({ type: 'expand', id: row.id, open: !row.expanded });
+      if (row.expanded !== null) expand(row, !row.expanded);
       else if (row.opens) post({ type: 'open', id: row.id });
       restyle();
       return;
@@ -367,6 +371,7 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
   }
 
   function focus(id: string, only: boolean): void {
+    toggled = null;
     focused = id;
     if (only) {
       selected = new Set([id]);
@@ -377,6 +382,7 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
   }
 
   function extendTo(id: string): void {
+    toggled = null;
     const from = indexOf(anchor ?? focused ?? id);
     const to = indexOf(id);
     const [low, high] = from <= to ? [from, to] : [to, from];
@@ -384,6 +390,16 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
     focused = id;
     restyle();
     sendSelection();
+  }
+
+  /**
+   * The row last opened or closed, until a redraw draws it so, or until the user moves the focus or the selection: that
+   * redraw keeps it where it is on screen.
+   */
+  let toggled: { id: string; open: boolean } | null = null;
+  function expand(row: R, open: boolean): void {
+    toggled = { id: row.id, open };
+    post({ type: 'expand', id: row.id, open });
   }
 
   const api: TreeApi = { post, focus };
@@ -395,6 +411,7 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
     const at = indexOf(focused);
     const row = rows[at];
     const move = (index: number) => {
+      toggled = null;
       const target = rows[Math.min(Math.max(index, 0), rows.length - 1)];
       if (!target) return;
       if (event.shiftKey && (!choosing() || mode === 'choose')) extendTo(target.id);
@@ -413,12 +430,12 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
       case 'PageUp': move(at - page); break;
       case 'ArrowRight':
         if (!row) return;
-        if (row.expanded === false) post({ type: 'expand', id: row.id, open: true });
+        if (row.expanded === false) expand(row, true);
         else if (row.expanded === true) move(at + 1);
         break;
       case 'ArrowLeft': {
         if (!row) return;
-        if (row.expanded === true) { post({ type: 'expand', id: row.id, open: false }); break; }
+        if (row.expanded === true) { expand(row, false); break; }
         const parent = rows.slice(0, at).reverse().find((each) => each.level < row.level);
         if (parent) {
           if (choosing()) {
@@ -508,7 +525,8 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
     // A staged file's row is gone from where it was (its staged row is another one, above): the rows in view stay where
     // they are on screen, and the focus, and with it the selection, is the row now in its place, not the top's.
     const kept = message.selected || before.length === 0 ? null
-      : keptPlace(before, ids, Math.floor(scrolled / ROW), Math.floor((scrolled + tree.clientHeight - 1) / ROW), focused);
+      : keptPlace(before, ids, Math.floor(scrolled / ROW), Math.floor((scrolled + tree.clientHeight - 1) / ROW), focused, toggled?.id ?? null);
+    if (toggled && rows.every((row) => row.id !== toggled!.id || row.expanded === toggled!.open)) toggled = null;
     const moved = kept !== null && kept.focus !== focused && wasSelected && kept.focus !== null && !choosing()
       && (hooks.asked === undefined || previous.some((row) => row.id === focused && hooks.asked!(row)));
     if (kept) focused = kept.focus;
@@ -527,11 +545,12 @@ export function treePage<R extends TreeRow>(tree: HTMLElement, empty: HTMLElemen
       });
       empty.replaceChildren(text, ...(message.empty.detail ? [element('p', 'detail', message.empty.detail)] : []), ...links);
     }
-    draw();
+    // A refresh, an open or a close keeps the scroll position; only a focused row that was in view stays in view.
+    draw(kept === null || kept.follow);
     if (kept && !tree.hidden) {
       tree.scrollTop = scrolled + kept.shift * ROW;
       if (rows.length > WHOLE) slice();
-      restyle();
+      restyle(kept.follow);
       if (moved) sendSelection();
     }
   });

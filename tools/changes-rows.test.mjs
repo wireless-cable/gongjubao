@@ -306,27 +306,42 @@ describe('UT-CMT-097 — staging keeps the place in the list', async () => {
   it('scrolls by the rows a new Staged section adds above, and follows neither the staged file nor its new row', () => {
     // f6 staged, rows 5…9 (f4…f8) in view: Staged, its folder and f6 come above; f6 leaves the Unstaged list.
     const after = ['section:staged', 'staged:d/', 'staged:f6', 'section:unstaged', ...unstaged.filter((id) => id !== 'unstaged:f6')];
-    expect(keptPlace(before, after, 5, 9, null)).toEqual({ shift: 3, focus: null });
+    expect(keptPlace(before, after, 5, 9, null)).toEqual({ shift: 3, focus: null, follow: false });
   });
 
   it('does so when the staged row is the first in view, and moves the focus to the next row, in place', () => {
     const after = ['section:staged', 'staged:f4', 'section:unstaged', ...unstaged.filter((id) => id !== 'unstaged:f4')];
     // f5…f8 stay where they were: Staged's two rows above, less f4's own; f3 comes into view in f4's place.
-    expect(keptPlace(before, after, 5, 9, 'unstaged:f4')).toEqual({ shift: 1, focus: 'unstaged:f5' });
+    expect(keptPlace(before, after, 5, 9, 'unstaged:f4')).toEqual({ shift: 1, focus: 'unstaged:f5', follow: true });
   });
 
   it('keeps the focus where it is when its row is still there, and moves it to the row above at the end of the list', () => {
     const after = ['section:staged', 'staged:f9', 'section:unstaged', ...unstaged.slice(0, 9)];
-    expect(keptPlace(before, after, 5, 10, 'unstaged:f2')).toEqual({ shift: 2, focus: 'unstaged:f2' });
+    expect(keptPlace(before, after, 5, 10, 'unstaged:f2')).toEqual({ shift: 2, focus: 'unstaged:f2', follow: false });
     expect(keptPlace(before, after, 5, 10, 'unstaged:f9').focus).toBe('unstaged:f8');
   });
 
   it('changes nothing when nothing in view moved, and nothing when nothing in view is left', () => {
-    expect(keptPlace(before, before, 2, 6, 'unstaged:f3')).toEqual({ shift: 0, focus: 'unstaged:f3' });
-    expect(keptPlace(before, ['section:staged'], 2, 6, null)).toEqual({ shift: 0, focus: null });
+    expect(keptPlace(before, before, 2, 6, 'unstaged:f3')).toEqual({ shift: 0, focus: 'unstaged:f3', follow: true });
+    expect(keptPlace(before, ['section:staged'], 2, 6, null)).toEqual({ shift: 0, focus: null, follow: false });
     // A focused row gone with no row left to take it, or one that was never a row here, leaves no focus.
-    expect(keptPlace(before, ['section:staged'], 2, 6, 'unstaged:f3')).toEqual({ shift: 0, focus: null });
-    expect(keptPlace(before, before.slice(1), 2, 6, 'staged:x')).toEqual({ shift: -1, focus: null });
+    expect(keptPlace(before, ['section:staged'], 2, 6, 'unstaged:f3')).toEqual({ shift: 0, focus: null, follow: true });
+    expect(keptPlace(before, before.slice(1), 2, 6, 'staged:x')).toEqual({ shift: -1, focus: null, follow: false });
+  });
+
+  it('keeps a folder the user closed or opened where it is on screen, and scrolls to the focus only when it was in view', () => {
+    const open = ['section:unstaged', 'unstaged:d/', 'unstaged:d/a', 'unstaged:d/b', 'unstaged:d/c', 'unstaged:x', 'unstaged:y', 'unstaged:z'];
+    const closed = ['section:unstaged', 'unstaged:d/', 'unstaged:x', 'unstaged:y', 'unstaged:z'];
+    // The folder is the first row in view; the rows under it follow it, up on a close and down on an open.
+    expect(keptPlace(open, closed, 1, 6, 'section:unstaged', 'unstaged:d/')).toEqual({ shift: 0, focus: 'section:unstaged', follow: false });
+    expect(keptPlace(closed, open, 1, 4, 'section:unstaged', 'unstaged:d/')).toEqual({ shift: 0, focus: 'section:unstaged', follow: false });
+    // The control: without the folder named, the rows below it keep their place and the folder moves.
+    expect(keptPlace(open, closed, 1, 6, null).shift).toBe(-3);
+    expect(keptPlace(closed, open, 1, 4, null).shift).toBe(3);
+    // The folder holds its place also when the focused row in view is pushed out below it by the open.
+    expect(keptPlace(closed, open, 1, 4, 'unstaged:z', 'unstaged:d/')).toEqual({ shift: 0, focus: 'unstaged:z', follow: false });
+    // A folder out of view does not hold the rows in view; a focused row in view stays followed.
+    expect(keptPlace(open, closed, 5, 7, 'unstaged:y', 'unstaged:d/')).toEqual({ shift: -3, focus: 'unstaged:y', follow: true });
   });
 
   it('tells a row the user staged or unstaged (its box flipped against its section) from one that went unasked', () => {

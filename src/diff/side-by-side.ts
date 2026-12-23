@@ -719,8 +719,14 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     return { text: [end, skippedText(skipped)].filter(Boolean).join(' ') };
   }
 
+  /** REQ-DIF-129: `data` with the translated sentence for a changed line too long to compare within itself, `{0}` its line. */
+  private noted(data: TwoWayData): TwoWayData {
+    return data.tooLarge ? data : { ...data, longLine: longLineText() };
+  }
+
   /** Open or reuse the tab and put `data` on it. */
-  private present(shown: Shown, data: TwoWayData): void {
+  private present(shown: Shown, given: TwoWayData): void {
+    const data = this.noted(given);
     // REQ-DIF-106: a new comparison has no selection yet; its chunks map the next one.
     this.chunks = data.chunks;
     this.stageIndex = data.stage?.index;
@@ -879,7 +885,8 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
   }
 
   /** `data` to the page that is open; `walk`: the place to open the next file of the list at, and what was skipped. */
-  private post(data: TwoWayData, walk?: { place: Place; note: string }): void {
+  private post(given: TwoWayData, walk?: { place: Place; note: string }): void {
+    const data = this.noted(given);
     this.messages.sent({ kind: 'data' });
     this.shownData = data;
     this.chunks = data.chunks;
@@ -1254,3 +1261,6 @@ async function held(uri: vscode.Uri): Promise<vscode.TextDocument | undefined> {
   if (uri.scheme === 'untitled') return vscode.workspace.textDocuments.find((each) => each.uri.toString() === uri.toString());
   return vscode.workspace.openTextDocument(uri).then((opened) => opened, () => undefined);
 }
+
+/** REQ-DIF-129: the sentence for a changed line too long to compare within itself, translated; the page puts the line in `{0}`. */
+export const longLineText = (): string => vscode.l10n.t('Line {0} is too long to compare within it: shown as one changed line.', '{0}');

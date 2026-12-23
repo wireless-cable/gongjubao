@@ -10,7 +10,7 @@ import { localise } from '../l10n';
 import { optionLikeOperand, optionLikeRefusal } from '../core/sync/operands';
 import { message } from '../core/l10n/message';
 import { askLocalChanges } from '../git/local-changes';
-import { abortOn, stashAll, stashAllArgs, popStash, keptWhileStopped, openOperation, offerKeptStash, resolveRepository, noteConflictSource, stashPushFailed, stashesBefore, takeStranded } from '../git/operations';
+import { abortOn, stashAll, stashAllArgs, popStash, keptWhileStopped, openOperation, offerKeptStash, resolveRepository, restoreAsideCommand, noteConflictSource, stashPushFailed, stashesBefore, takeStranded } from '../git/operations';
 import { incomingMarksOf, markedInTheWay, sayTaken } from '../git/incoming';
 import { stashMessage } from '../core/sync/update';
 import { describePull } from '../core/review/describe';
@@ -155,9 +155,12 @@ export class Puller {
   private async run(
     repository: Repository,
     request: PullRequestShape,
-    /** The approved plan's ticket and this pull's step in it; without one, the pull is its own plan. */
-    approved?: { ticket: Ticket; step: number },
-  ): Promise<{ outcome: 'ok' | 'failed' | 'blocked' | 'cancelled'; stderr: string }> {
+    /**
+     * The approved plan's ticket and this pull's step in it; without one, the pull is its own plan. `quiet`: the caller
+     * says a failure, with `reason`.
+     */
+    approved?: { ticket: Ticket; step: number; quiet?: true },
+  ): Promise<{ outcome: 'ok' | 'failed' | 'blocked' | 'cancelled'; stderr: string; reason?: string }> {
     const args = pullArgs(request);
     // A remote or branch git's internal fetch would read as an option is refused here.
     if (args === null) {
@@ -189,8 +192,9 @@ export class Puller {
         // question to ask.
         if (overwrittenPaths(result.stderr).length > 0 || await markedInTheWay(this.repositories.git, repository, result.stderr)) return { outcome: 'blocked', stderr: result.stderr };
 
-        void safeWindow.showErrorMessage(vscode.l10n.t('Could not pull: {0}.', gitReason(result)));
-        return { outcome: 'failed', stderr: result.stderr };
+        const reason = gitReason(result);
+        if (!approved?.quiet) void safeWindow.showErrorMessage(vscode.l10n.t('Could not pull: {0}.', reason));
+        return { outcome: 'failed', stderr: result.stderr, reason };
       },
     );
   }
@@ -296,28 +300,48 @@ export class Puller {
       if (approved === 'cancel' || await this.refusedWhileOpen(repository)) return;
       const stashOf = async () => (await this.repositories.git.text(['rev-parse', '--verify', '--quiet', 'refs/stash'], { cwd: repository.root })).trim();
       const before = await stashOf();
+      const staged = async () => ((await this.repositories.git.textOrNull(['diff', '--cached', '--name-only', '--no-renames', '-z'], { cwd: repository.root })) ?? '').split('\0').filter(Boolean);
       const set = await this.repositories.git.run(setAside, { cwd: repository.root, intent: 'mutate', review: approved });
+      // Named by its commit, not by `stash@{0}`, which the next stash renumbers.
+      const stash = await stashOf();
       if (set.exitCode !== 0) {
-        void safeWindow.showErrorMessage(vscode.l10n.t('Could not set the changes aside: {0}.', gitReason(set)));
+        // Old git can fail after it has made the entry.
+        if (stash !== '' && stash !== before) {
+          void stashPushFailed(repository, vscode.l10n.t('Could not set your changes aside: {0}. The stash {1} was made all the same and may hold your changes staged; check the stash and the staged files before you pull again. Nothing was pulled.', gitReason(set), stash.slice(0, 12)), stash);
+        } else void safeWindow.showErrorMessage(vscode.l10n.t('Could not set the changes aside: {0}.', gitReason(set)));
         return;
       }
-      // Named by its commit, not by `stash@{0}`, which the next stash renumbers (area (b)'s finding).
       // `stash push` exits 0 having saved nothing when no path matched (a name git printed in a way
       // that cannot be read back); then the newest stash is somebody's older one, and naming it as
       // where the changes went would send them to apply the wrong work. Nothing set aside, no pull.
-      const stash = await stashOf();
       if (stash === '' || stash === before) {
         void safeWindow.showErrorMessage(vscode.l10n.t('Nothing was set aside, so the pull was not run: git could not be given the names of the files in the way ({0}). Commit, stash or move them yourself.', files.join(', ')));
         return;
       }
-      const pulled = await this.run(repository, request, { ticket: approved.ticket, step: 1 });
-      // `--no-commit` leaves the merge open: an apply now would go into it.
-      if (pulled.outcome === 'ok' && await keptWhileStopped(this.repositories, { root: repository.root, sha: stash, operation: vscode.l10n.t('the pull') }, true)) return;
-      // The second run's result is said, whatever it is (it failed in silence before).
+      const stagedBefore = new Set(await staged());
+      const pulled = await this.run(repository, request, { ticket: approved.ticket, step: 1, quiet: true });
+      // From here each end names the entry. A pull that stopped leaves its operation open, and so can one that ended:
+      // `--no-commit` leaves the merge open, and git exits 0 when an interactive rebase stops at an `edit`. An apply now
+      // would go into it. `discarded`: the end of that rebase does not put the changes back.
+      if (pulled.outcome !== 'blocked' && await keptWhileStopped(this.repositories, { root: repository.root, sha: stash, operation: vscode.l10n.t('the pull'), discarded: true }, pulled.outcome === 'ok', () => {
+        if (pulled.outcome === 'failed') void safeWindow.showErrorMessage(vscode.l10n.t('Could not pull: {0}.', pulled.reason ?? ''));
+      })) return;
       if (pulled.outcome === 'ok') {
         void safeWindow.showInformationMessage(vscode.l10n.t('Pulled {0}. Your discarded changes are in the stash {1}; `git stash apply {1}` brings them back.', `${request.remote}/${request.branch}`, stash));
       } else if (pulled.outcome === 'blocked') {
         void safeWindow.showErrorMessage(vscode.l10n.t('Could not pull: local changes to {0} would still be overwritten. The changes set aside are in the stash {1}.', overwrittenPaths(pulled.stderr).join(', '), stash));
+      } else {
+        // No operation is open, but a git stopped in `pre-merge-commit` leaves the merge result staged with no
+        // `MERGE_HEAD`: the restore command can fail on it, and a commit would take it in as the user's own.
+        const left = (await staged()).some((path) => !stagedBefore.has(path));
+        const text = pulled.outcome === 'failed'
+          ? vscode.l10n.t('Could not pull: {0}. The changes set aside are in the stash {1}.', pulled.reason ?? '', stash.slice(0, 12))
+          : vscode.l10n.t('The pull was cancelled. The changes set aside are in the stash {0}.', stash.slice(0, 12));
+        void offerKeptStash(this.repositories.git, repository, stash, {
+          text: left ? `${text} ${vscode.l10n.t('The pull left files staged: check them before you commit or restore the changes.')}` : text,
+          copy: restoreAsideCommand(repository.root, stash),
+          drop: false,
+        });
       }
       return;
     }

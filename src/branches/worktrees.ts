@@ -63,12 +63,20 @@ export class WorktreesView implements vscode.TreeDataProvider<Element>, vscode.D
     await this.refresh();
   }
 
-  /** REQ-TW-014: the unconditional read, for the refresh button and the first paint. */
+  /** The number of reads started, and the number of the read whose list is shown. */
+  private reads = 0;
+  private shownRead = 0;
+
+  /**
+   * REQ-TW-014: the unconditional read, for the refresh button and the first paint. Reads can end in any order: a
+   * slower older one never puts its list over a newer one's.
+   */
   async refresh(): Promise<void> {
     // Recorded *before* the await, so a change arriving while git runs is not mistaken for
     // one this run already covered.
     const all = this.repositories.all;
     this.signals = worktreeSignals(all);
+    const read = ++this.reads;
     // Every top-level repository, not the first one; a nested repository, submodule or plain,
     // belongs to the worktree it is in and gets no rows, nor do its worktrees.
     // DESIGN §8.1: 532 ms over the stress workspace's 61 repositories (measured 2026-11-01).
@@ -82,6 +90,8 @@ export class WorktreesView implements vscode.TreeDataProvider<Element>, vscode.D
           .flat()] as const)));
       return { root: repository.root, label: repository.identity.label, worktrees, carried };
     }))));
+    if (read < this.shownRead) return;
+    this.shownRead = read;
     // A redraw only for a list that changed. Each one makes VS Code forget the element behind a
     // row's handle until the tree has fetched again, and a click in that gap arrives as an empty selection, the window
     // unscoped. ponytail: a click racing a real change still lands in the gap; re-reading `worktreesTree.selection`

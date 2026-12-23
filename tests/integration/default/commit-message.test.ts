@@ -225,7 +225,7 @@ describe('IT-CMT-050 — the message the refusal asked for', function () {
     // The repair after a save writes what VS Code would have saved: the document's encoding, as
     // `files.encoding` or the file's BOM set it, not UTF-8 regardless. Called on a stand-in document, so
     // nothing reloads the file between the read and the write.
-    type Repairs = { matchFile(document: Pick<vscode.TextDocument, 'uri' | 'isClosed' | 'isDirty' | 'encoding' | 'getText'>): Promise<void> };
+    type Repairs = { matchFile(document: Pick<vscode.TextDocument, 'uri' | 'isClosed' | 'isDirty' | 'encoding' | 'getText' | 'save'>): Promise<void> };
     const extension = await api();
     const message = (extension as unknown as { messageView: { message: Repairs } }).messageView.message;
     const file = resolve(root(), git('rev-parse', '--git-path', 'gongjubao-encoding-probe').trim());
@@ -237,7 +237,7 @@ describe('IT-CMT-050 — the message the refusal asked for', function () {
     for (const [encoding, expected] of cases) {
       writeFileSync(file, 'stale');
       await message.matchFile({
-        uri: vscode.Uri.file(file), isClosed: false, isDirty: false, encoding, getText: () => 'kept é',
+        uri: vscode.Uri.file(file), isClosed: false, isDirty: false, encoding, getText: () => 'kept é', save: async () => true,
       });
       assert.deepEqual([...readFileSync(file)], [...expected], `the file written as ${encoding}`);
     }
@@ -251,7 +251,7 @@ describe('IT-CMT-050 — the message the refusal asked for', function () {
     type Message = {
       save: { cancel(): void };
       saveDocument(): Promise<void>;
-      matchFile(document: Pick<vscode.TextDocument, 'uri' | 'isClosed' | 'isDirty' | 'encoding' | 'getText'>): Promise<void>;
+      matchFile(document: Pick<vscode.TextDocument, 'uri' | 'isClosed' | 'isDirty' | 'encoding' | 'getText' | 'save'>): Promise<void>;
     };
     const extension = await api();
     await extension.repositories.rescan();
@@ -285,7 +285,7 @@ describe('IT-CMT-050 — the message the refusal asked for', function () {
       await waitFor(() => held, 'the control: the editor\'s save of the message to be held');
       // A stand-in that reads as clean with the editor's text: after the save the file holds that text, so a repair in
       // its place writes nothing.
-      const repair = message.matchFile({ uri, isClosed: false, isDirty: false, encoding: editor.document.encoding, getText: () => editor.document.getText() });
+      const repair = message.matchFile({ uri, isClosed: false, isDirty: false, encoding: editor.document.encoding, getText: () => editor.document.getText(), save: async () => editor.document.save() });
       // A repair that does not wait gets to its encode while the save is held; one that waits never does before the
       // release, so this poll runs out (caught) and only costs its time.
       await waitFor(() => repairedWhile.length > 0, 'the repair to run while the save is held', 3_000).catch(() => undefined);
@@ -389,5 +389,179 @@ describe('IT-CMT-050 — the message the refusal asked for', function () {
     assert.notEqual(message.text, 'for the first document only', 'the first document\'s refused text is read as the message');
     assert.notEqual(opened.document.getText(), 'for the first document only', 'the first document\'s refused text was written into the other');
     await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+  });
+
+  /** The message saved: the document clean and its file equal to its text. */
+  const followed = (editor: vscode.TextEditor): boolean =>
+    !editor.document.isDirty && readFileSync(editor.document.uri.fsPath, 'utf8') === editor.document.getText();
+
+  /**
+   * The message open, saved as `saved`, then `typed` added and not saved: VS Code holds unsaved typing. `told` is the
+   * document as the extension host shows it when `typed` came while the save was still writing: VS Code reports the
+   * save, and the host then calls the document clean until its next change, whatever was typed meanwhile.
+   */
+  type Repaired = Pick<vscode.TextDocument, 'uri' | 'isClosed' | 'isDirty' | 'encoding' | 'getText' | 'save'>;
+  type Saver = { save: { cancel(): void }; setText(text: string): Promise<void>; saving: Promise<void>; matchFile(document: Repaired): Promise<void> };
+  async function typedDuringSave(saved: string, typed: string): Promise<{ message: Saver; editor: vscode.TextEditor; told: Repaired; add(text: string): Promise<void>; state(): object }> {
+    const extension = await api();
+    await extension.repositories.rescan();
+    await vscode.commands.executeCommand('gongjubao.openCommitMessage');
+    const editor = vscode.window.activeTextEditor;
+    assert.ok(editor);
+    const document = editor.document;
+    const message = (extension as unknown as { messageView: { message: Saver } }).messageView.message;
+    const add = async (text: string): Promise<void> => {
+      assert.ok(await editor.edit((builder) => builder.insert(document.lineAt(document.lineCount - 1).range.end, text)));
+    };
+    const state = (): object => ({ dirty: document.isDirty, version: document.version, editor: document.getText(), file: readFileSync(document.uri.fsPath, 'utf8') });
+    // An empty message to start from: a case before leaves its text in the draft, and VS Code may still be reloading
+    // the document it had loaded, which refuses an edit.
+    await waitFor(() => followed(editor), () => `the opened message to match its file: ${JSON.stringify(state())}`);
+    await message.setText('');
+    await waitFor(() => document.getText() === '' && followed(editor), () => `an empty message: ${JSON.stringify(state())}`);
+    await add(saved);
+    message.save.cancel();
+    assert.ok(await document.save(), 'the control: the first save');
+    await message.saving;
+    await add(typed);
+    message.save.cancel();
+    assert.ok(document.isDirty, 'the control: VS Code holds typing it has not saved');
+    const told: Repaired = {
+      uri: document.uri, isClosed: false, isDirty: false, encoding: document.encoding,
+      getText: () => document.getText(), save: async () => document.save(),
+    };
+    return { message, editor, told, add, state };
+  }
+
+  it('keeps saving the typing that follows a key typed while a save was writing', async () => {
+    // E2E-CMT-043 under load: the repair after the save took the document for clean and wrote the file itself. VS Code
+    // then refused each later save (its file "is newer"): the message stayed dirty, the file kept the repair's text.
+    const { message, editor, told, add, state } = await typedDuringSave('Fix the parser ', 'so  two spaces sta');
+    await message.matchFile(told);
+    await add('y');
+    // The typing's own debounced save.
+    await waitFor(() => followed(editor), () => `the file to follow the editor: ${JSON.stringify(state())}`);
+    assert.equal(editor.document.getText(), 'Fix the parser so  two spaces stay');
+  });
+
+  it('saves the last key typed when it came while a save was writing', async () => {
+    // Nothing is typed after it, so no change event corrects the host's "clean" and no debounced save follows.
+    const { message, editor, told, state } = await typedDuringSave('Fix the parse', 'r');
+    await message.matchFile(told);
+    await waitFor(() => followed(editor), () => `the file to follow the editor: ${JSON.stringify(state())}`);
+  });
+
+  it('leaves the file as VS Code saved it when a key came during the save that the repair asked for', async () => {
+    // The repair read the text before that key. VS Code saved the key too, so the repair's text is old: written, it
+    // took the key out of the file, and out of the editor with the reload.
+    const { message, editor, told, add, state } = await typedDuringSave('Fix the pars', 'e');
+    await message.matchFile({ ...told, save: async () => { await add('r'); return editor.document.save(); } });
+    assert.equal(readFileSync(editor.document.uri.fsPath, 'utf8'), 'Fix the parser', `the repair wrote its old text: ${JSON.stringify(state())}`);
+    await waitFor(() => followed(editor), () => `the file to follow the editor: ${JSON.stringify(state())}`);
+    assert.equal(editor.document.getText(), 'Fix the parser');
+  });
+
+  for (const autoSave of ['off', 'afterDelay']) {
+    it(`follows keys typed while real saves write (files.autoSave ${autoSave})`, async () => {
+      // No stand-in: keys are typed during saves until one save's event calls the document clean with a key unsaved.
+      // The key after it was the one that VS Code refused to save. The end state must hold whether or not that came.
+      const files = vscode.workspace.getConfiguration('files');
+      await files.update('autoSave', autoSave, vscode.ConfigurationTarget.Global);
+      await files.update('autoSaveDelay', 20, vscode.ConfigurationTarget.Global);
+      let falseClean = 0;
+      let listener: vscode.Disposable | undefined;
+      try {
+        const { message, editor, state } = await typedDuringSave('Fix', ' ');
+        const document = editor.document;
+        let typed = document.getText();
+        const key = async (char: string): Promise<void> => {
+          // An edit is refused when a save's own change reached the document first; a keyboard's key never is.
+          for (let attempt = 0; attempt < 20; attempt += 1) {
+            if (await editor.edit((builder) => builder.insert(document.lineAt(document.lineCount - 1).range.end, char))) {
+              typed += char;
+              return;
+            }
+          }
+          assert.fail('the document took no key');
+        };
+        listener = vscode.workspace.onDidSaveTextDocument((saved) => {
+          if (saved === document && !saved.isDirty && readFileSync(saved.uri.fsPath, 'utf8') !== saved.getText()) falseClean += 1;
+        });
+        for (let round = 0; round < 60 && falseClean === 0; round += 1) {
+          await key('a');
+          const saving = document.save();
+          // The key comes later into the save each round, spaced by reads of the file, not by a timer.
+          for (let read = 0; read < round * 2; read += 1) await vscode.workspace.fs.stat(document.uri);
+          await key('.');
+          await saving;
+        }
+        await message.saving;
+        await key('z');
+        await waitFor(() => followed(editor), () => `the file to follow the editor (false clean ${falseClean}): ${JSON.stringify(state())}`);
+        assert.equal(document.getText(), typed);
+        console.log(`IT-CMT-050 autoSave ${autoSave}: false clean ${falseClean}`);
+      } finally {
+        listener?.dispose();
+        await files.update('autoSave', undefined, vscode.ConfigurationTarget.Global);
+        await files.update('autoSaveDelay', undefined, vscode.ConfigurationTarget.Global);
+      }
+    });
+  }
+
+  it('takes the unsaved message a window reload restored, and writes nothing beneath it', async () => {
+    // After a reload VS Code holds the document dirty and this editor does not know it yet: Open Commit Message wrote
+    // the file beneath it, and VS Code refused each later save.
+    const { message, editor, add, state } = await typedDuringSave('saved part', ', typed part');
+    const internals = message as unknown as { document: vscode.TextDocument | undefined; open(): Promise<void> };
+    internals.document = undefined;
+    await internals.open();
+    assert.equal(internals.document, editor.document, 'the control: the restored document is the message');
+    await add('!');
+    await waitFor(() => followed(editor), () => `the file to follow the editor: ${JSON.stringify(state())}`);
+    assert.equal(editor.document.getText(), 'saved part, typed part!');
+  });
+
+  it('leaves git\'s own COMMIT_EDITMSG to VS Code\'s question: a save never overwrites what git wrote', async () => {
+    // The same language id as this extension's message, so a default for `git-commit` files reaches it too.
+    const file = resolve(root(), '.git', 'COMMIT_EDITMSG');
+    writeFileSync(file, 'first commit\n');
+    const document = await vscode.workspace.openTextDocument(file);
+    const editor = await vscode.window.showTextDocument(document, { preview: false });
+    try {
+      assert.equal(document.languageId, 'git-commit', 'the control: git\'s file has the message\'s language');
+      await waitFor(() => !document.isDirty && document.getText() === 'first commit\n', 'the control: the document as its file');
+      assert.ok(await editor.edit((builder) => builder.insert(new vscode.Position(0, 0), 'left over typing ')));
+      write('second.txt', 'second\n');
+      git('add', '--', 'second.txt');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'second commit');
+      assert.equal(readFileSync(file, 'utf8'), 'second commit\n', 'the control: git wrote its file');
+      assert.equal(await document.save(), false, 'VS Code saved over a file that git had changed');
+      assert.equal(readFileSync(file, 'utf8'), 'second commit\n');
+    } finally {
+      await vscode.window.showTextDocument(document, { preview: false });
+      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+      rmSync(file, { force: true });
+    }
+  });
+
+  it('writes no refused edit beneath a document VS Code still holds unsaved', async () => {
+    // The same false "clean", met by the edit from the message view that the document refused every time.
+    const { message, editor, told } = await typedDuringSave('saved', ' and typed');
+    const internals = message as unknown as { document: unknown; editNow(text: string): Promise<void>; unapplied: string | undefined };
+    const real = internals.document;
+    const workspace = vscode.workspace as unknown as { applyEdit: typeof vscode.workspace.applyEdit };
+    const applyEdit = workspace.applyEdit;
+    workspace.applyEdit = async () => false;
+    internals.document = { ...told, lineCount: 1, lineAt: () => editor.document.lineAt(0), save: async () => false };
+    try {
+      await internals.editNow('from the view');
+      assert.equal(internals.unapplied, 'from the view', 'the control: the refused edit is kept');
+    } finally {
+      workspace.applyEdit = applyEdit;
+      internals.document = real;
+      internals.unapplied = undefined;
+    }
+    assert.equal(readFileSync(editor.document.uri.fsPath, 'utf8'), 'saved', 'the file was written beneath the unsaved document');
+    await editor.document.save();
   });
 });
