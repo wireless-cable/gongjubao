@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, root, waitFor } from '../support/harness';
+import { api, git, reset, root, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-LOG-122 — incoming commits are marked, redrawn by a fetch, and filled once pulled.
@@ -12,6 +12,7 @@ import { api, git, reset, root, waitFor } from '../support/harness';
  * which only a fetch can bring — the acceptance's "after a fetch".
  */
 describe('IT-LOG-122 — commits the upstream has and the branch has not are drawn as incoming', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   const BRANCH = 'incoming-demo';
   const remote = (...args: string[]) => git('--git-dir', `${root()}-remote.git`, ...args);
@@ -45,7 +46,7 @@ describe('IT-LOG-122 — commits the upstream has and the branch has not are dra
     const extension = await api();
     await extension.repositories.rescan();
     const posted: Posted[] = [];
-    extension.graph.resolveWebviewView({
+    showStub(extension.graph, {
       visible: true,
       webview: {
         options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: unknown) => uri,

@@ -1,3 +1,5 @@
+import { isFullOid } from './object-id';
+
 /**
  * Incremental NUL-delimited output parsing (REQ-GIT-021, REQ-ARC-023).
  *
@@ -10,8 +12,13 @@ export class NulSplitter {
 
   /** Complete records contained in this chunk. The partial tail is carried over. */
   push(chunk: string): string[] {
-    const combined = this.remainder + chunk;
-    const parts = combined.split('\0');
+    // Without a NUL the text is only appended, which copies nothing: splitting it with every chunk would copy a
+    // message of many MB again for each one.
+    if (!chunk.includes('\0')) {
+      this.remainder += chunk;
+      return [];
+    }
+    const parts = (this.remainder + chunk).split('\0');
     this.remainder = parts.pop() ?? '';
     return parts;
   }
@@ -84,11 +91,20 @@ export function failureReason(result: { stderr: string; exitCode: number }): str
 }
 
 /**
+ * A reason without the spaces and periods at its end, for a sentence that ends itself. The lookbehind lets a match start
+ * only at the first character of a run, so a long run inside the text (a server can write one) is read one time.
+ */
+export const withoutPeriod = (reason: string): string => reason.replace(/(?<![\s.])[\s.]+$/, '');
+
+/** A message without the line breaks at its end, read one time as `withoutPeriod` does. */
+export const withoutEndLines = (text: string): string => text.replace(/(?<!\n)\n+$/, '');
+
+/**
  * DESIGN.md: the reason after "Could not …: " — `failureReason` without a closing period, so the
  * message's own period ends the sentence once (git's `fatal: …` lines mostly have none, some do).
  */
 export function gitReason(result: { stderr: string; exitCode: number }): string {
-  return failureReason(result).replace(/[\s.]+$/, '');
+  return withoutPeriod(failureReason(result));
 }
 
 /**
@@ -100,44 +116,140 @@ export function failed(result: { exitCode: number; cancelled: boolean }): boolea
 }
 
 /**
- * ASCII record and unit separators, written as escapes.
- *
- * **Never as literal bytes.** A raw control character makes git class the file as binary,
- * and `grep` then skips it silently in every scan over `src/` — which is how a NUL in
- * `core/commit/guards.ts` hid from every search in this project. `check:encoding` catches
- * it now; this is where the value lives, so there is one place to get it wrong rather
- * than six.
- *
- * Six modules each declared their own unit separator under five different names, three of
- * them repeating that warning verbatim. The published names stay — `TAG_FIELD`,
- * `REFLOG_FIELD`, `FIELD_SEPARATOR`, `FIELD` — because each belongs to its own format's
- * vocabulary and tier 1 imports them by those names. They are aliases of one constant now
- * rather than six independent chances to type a byte instead of an escape.
+ * Rows of `count` values, from output split at NUL whose format has NUL after each value and none anywhere else
+ * (`-z` ends a row; `for-each-ref` has no `-z`, so its format ends with `%00`, and its own newline then starts the
+ * next row). A row that does not fit, or that was cut short, is left out.
  */
-export const RECORD_SEPARATOR = '\u001e';
-export const UNIT_SEPARATOR = '\u001f';
+export function valueRows(values: readonly string[], count: number, fits: (row: readonly string[]) => boolean): string[][] {
+  const rows: string[][] = [];
+  for (let at = 0; at + count <= values.length; at += count) {
+    const row = values.slice(at, at + count);
+    row[0] = row[0]!.replace(/^\n/, '');
+    if (fits(row)) rows.push(row);
+  }
+  return rows;
+}
 
 /**
- * A `log -z` stream of records, as groups (file history and the commit index each
- * walked it with the same loop).
+ * The ASCII unit separator, only for values that cannot hold it: ref names (`check-ref-format` refuses control
+ * characters) and git's own values. Text that somebody writes, such as a name or a message, has NUL between its
+ * values: `valueRows` and `RecordSplitter`.
  *
- * Each record opens with `RECORD_SEPARATOR`, its header values split by `UNIT_SEPARATOR`; the
- * NUL-separated fields git prints after it (statuses, paths) belong to it. The newline before a
- * record's first field is the format's line ending, not part of a name, and is dropped; a field
- * before the first record has no record to belong to and is dropped too.
+ * **Never as a literal byte.** A raw control character makes git class the file as binary, and
+ * `grep` then skips it silently in every scan over `src/`; `check:encoding` refuses it.
  */
-export function groupRecords(stdout: string): { head: string[]; fields: string[] }[] {
-  const groups: { head: string[]; fields: string[] }[] = [];
-  for (const raw of stdout.split('\0')) {
-    const field = raw.startsWith('\n') ? raw.slice(1) : raw;
-    if (field === '') continue;
-    if (field.startsWith(RECORD_SEPARATOR)) {
-      groups.push({ head: field.slice(RECORD_SEPARATOR.length).split(UNIT_SEPARATOR), fields: [] });
-      continue;
-    }
-    groups.at(-1)?.fields.push(field);
+export const UNIT_SEPARATOR = '\u001f';
+
+/** One commit of a `git log -z`: the format's values, and what `--name-only` or `--name-status` printed after them. */
+export interface GitRecord {
+  readonly head: string[];
+  readonly names: string[];
+}
+
+/**
+ * The commits of a `git log -z` stream whose format is `%x00%H` and then `%x00<value>` for each further
+ * value (`count` values with the hash).
+ *
+ * NUL is the one byte that no value can hold: git reads a commit as a C string, so a NUL in a name or a
+ * message ends it, also one that the commit's `encoding` header decodes to (UTF-7 `+AAA-`), and a path
+ * cannot have one. So values are told apart by their position alone, whatever is in them:
+ *
+ *     stream := commit*      commit := "" value{count} name*
+ *
+ * A value can be empty and a name never is, so the first empty field after the values starts the next
+ * commit. The newline before the first name is git's own line ending. The same bytes come from git
+ * 2.25.0, 2.26.0, 2.29.0, 2.38.5, 2.44.4, 2.45.0 and 2.56.1 (measured).
+ *
+ * **Not for a combined diff.** `git show` of a merge with conflicts prints one more NUL before its names, which
+ * reads as the next commit. `git log` with names prints none for a merge, whatever `log.diffMerges` says (measured
+ * on 2.25.0, 2.29.0, 2.44.4 and 2.56.1), so names are read from `git log` only.
+ *
+ * A commit with text in front of it, or whose first value is no object id, is not guessed at: it is given with an
+ * empty `head`, so that a page still counts it, and counted in `refused`. git prints a signature check in front of
+ * a commit when `log.showSignature` is on, so `BASE_CONFIG` turns the setting off.
+ */
+export class RecordSplitter {
+  /** How many commits did not fit. */
+  refused = 0;
+  private readonly fields = new NulSplitter();
+  private head: string[] | undefined;
+  /** What stands in front of the commit's first NUL: nothing, or it is refused. */
+  private lead = '';
+  private names: string[] = [];
+  /** The characters in `head` and `names`, one more for each NUL. */
+  private held = 0;
+  private readonly count: number;
+  private readonly named: boolean;
+
+  /** `named`: names follow the values, so a commit is whole only when the next one starts. */
+  constructor(count: number, named: boolean) {
+    this.count = count;
+    this.named = named;
   }
-  return groups;
+
+  /** How many characters of a commit wait for its end. */
+  get unfinished(): number {
+    return this.held + this.fields.pending;
+  }
+
+  /** The commits that are whole with this chunk. */
+  push(chunk: string): GitRecord[] {
+    return this.take(this.fields.push(chunk));
+  }
+
+  /** The last commit, once git has exited. */
+  end(): GitRecord[] {
+    const out = this.take(this.fields.end());
+    if (this.head?.length === this.count) this.close(out);
+    this.head = undefined;
+    return out;
+  }
+
+  /** Whole runs at a time rather than field by field: this reads every commit of a history. */
+  private take(fields: readonly string[]): GitRecord[] {
+    const out: GitRecord[] = [];
+    for (let at = 0; at < fields.length;) {
+      if (this.head === undefined) {
+        this.lead = fields[at]!;
+        this.head = [];
+        at += 1;
+      } else if (this.head.length < this.count) {
+        const values = fields.slice(at, at + this.count - this.head.length);
+        this.head = this.head.length === 0 ? values : [...this.head, ...values];
+        at += values.length;
+        for (const value of values) this.held += value.length + 1;
+        if (!this.named && this.head.length === this.count) this.close(out);
+      } else if (fields[at] === '') {
+        this.close(out);
+      } else {
+        const name = fields[at]!;
+        this.held += name.length + 1;
+        this.names.push(this.names.length === 0 && name.startsWith('\n') ? name.slice(1) : name);
+        at += 1;
+      }
+    }
+    return out;
+  }
+
+  private close(out: GitRecord[]): void {
+    if (this.lead === '' && isFullOid(this.head?.[0] ?? '')) out.push({ head: this.head as string[], names: this.names });
+    else {
+      this.refused += 1;
+      out.push({ head: [], names: [] });
+    }
+    this.head = undefined;
+    this.names = [];
+    this.held = 0;
+  }
+}
+
+/** The commits that could be read. */
+export const readable = (records: readonly GitRecord[]): GitRecord[] => records.filter((record) => record.head.length > 0);
+
+/** Every readable commit of a finished `RecordSplitter` stream. */
+export function readRecords(stdout: string, count: number, named: boolean): GitRecord[] {
+  const splitter = new RecordSplitter(count, named);
+  return readable([...splitter.push(stdout), ...splitter.end()]);
 }
 
 /**
@@ -158,6 +270,9 @@ export function progressLines(report: (line: string) => void): (chunk: string) =
     for (const part of parts) if (part.trim()) report(part.trim());
   };
 }
+
+/** Whether a line of a list, such as `.gitignore`, can hold `path`: a line break in it would start another entry. */
+export const fitsOnLine = (path: string): boolean => !/[\r\n]/.test(path);
 
 /** A path for a message or the log: control characters and bidi controls escaped, so a name stays on its line. */
 export function printable(path: string): string {

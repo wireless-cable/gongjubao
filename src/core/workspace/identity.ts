@@ -41,7 +41,7 @@ export interface RepositoryIdentity {
  * rows tells the user nothing.
  */
 export function deriveIdentities(roots: readonly string[]): RepositoryIdentity[] {
-  const normalised = roots.map(normalisePath);
+  const normalised = roots.map((root) => normalisePath(root));
   const segments = new Map(normalised.map((root) => [root, root === '' ? [] : root.split('/')]));
 
   const labels = new Map<string, string>();

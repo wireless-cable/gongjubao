@@ -130,6 +130,28 @@ describe('IT-RWR-064 — a pushed commit is modified or dropped after a warning'
     await waitFor(() => told.some((each) => each.items[0] === 'Force Push…'), `Force Push… offered: ${JSON.stringify(told)}`);
   });
 
+  it('knows the rewrite also when the fetch refspec puts the remote branch under another name', async () => {
+    const standard = git('config', '--get-all', 'remote.origin.fetch').trim();
+    git('config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/mirror/*');
+    try {
+      git('update-ref', '-d', 'refs/remotes/origin/work');
+      git('fetch', '-q', 'origin');
+      await (await api()).repositories.rescan();
+      answer = (_text, items) => items.find((item) => item === 'Drop Anyway');
+      await vscode.commands.executeCommand('gongjubao.dropCommits', git('rev-parse', 'HEAD~1').trim());
+      await waitFor(() => subjects().join(' ') === 'C A', `the drop: ${asked.join(' | ')}`);
+      window.showQuickPick = async (items: readonly vscode.QuickPickItem[]) => items.find((item) => item.label.includes('Push'));
+      asked = [];
+      await vscode.commands.executeCommand('gongjubao.push');
+      await waitFor(() => asked.length > 0, 'the rejection');
+      assert.match(asked.join(' | '), /work was rewritten here after it was pushed/);
+    } finally {
+      git('config', 'remote.origin.fetch', standard);
+      for (const ref of git('for-each-ref', '--format=%(refname)', 'refs/remotes/mirror').split('\n').filter(Boolean)) git('update-ref', '-d', ref);
+      git('fetch', '-q', 'origin');
+    }
+  });
+
   it('still refuses every other rewrite of a pushed commit', async () => {
     await vscode.commands.executeCommand('gongjubao.interactiveRebase', git('rev-parse', 'HEAD~1').trim());
     assert.match(asked[0] ?? '', /^Cannot Interactively Rebase from Here…: [0-9a-f]{8} is already on the upstream/);

@@ -15,6 +15,8 @@
  * repository.
  */
 
+import { isAbsoluteOn } from '../workspace/paths';
+
 export interface ExternalTool {
   /** Shown in the picker when more than one tool matches. */
   readonly name: string;
@@ -118,9 +120,9 @@ export function findOnPath(
   const separator = platform === 'win32' ? ';' : ':';
   const names = platform === 'win32' ? windowsNames(name, pathExtensions) : [name];
   // A relative entry (`.`, `node_modules/.bin`) resolves in the spawn's working folder, the repository.
-  for (const directory of pathVariable.split(separator).filter((entry) => isAbsolute(entry, platform))) {
+  for (const directory of pathVariable.split(separator).filter((entry) => isAbsoluteOn(entry, platform))) {
     for (const candidate of names) {
-      const full = `${directory.replace(/[\\/]+$/, '')}/${candidate}`;
+      const full = `${directory.replace(/(?<![\\/])[\\/]+$/, '')}/${candidate}`;
       if (isExecutable(full)) return full;
     }
   }
@@ -136,11 +138,6 @@ function windowsNames(name: string, pathExtensions: string): string[] {
   return /\.(?:com|exe)$/i.test(name) ? [name] : spawnable.map((ext) => `${name}${ext}`);
 }
 
-/** Whether `path` is absolute on `platform`: a drive or UNC path on Windows, a leading `/` elsewhere. */
-function isAbsolute(path: string, platform: string): boolean {
-  return platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(path) : path.startsWith('/');
-}
-
 /**
  * The program to start for `command`: a name without a folder is looked up on `PATH` here, because
  * Node on Windows looks in the child's working folder first, and that is the repository, which can hold a
@@ -154,6 +151,6 @@ export function programOnPath(
   platform: string = process.platform,
   pathExtensions?: string,
 ): string | null {
-  if (/[\\/]/.test(command)) return isAbsolute(command, platform) ? command : null;
+  if (/[\\/]/.test(command)) return isAbsoluteOn(command, platform) ? command : null;
   return findOnPath(command, pathVariable, isExecutable, platform, pathExtensions);
 }

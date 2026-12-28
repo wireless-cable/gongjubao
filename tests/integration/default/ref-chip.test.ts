@@ -120,9 +120,9 @@ describe('IT-LOG-121 — the ref chip menu reaches a command, with its ref', fun
 describe('IT-BRN-034 — deleting a remote branch', function () {
   this.timeout(60_000);
 
-  const away = (cwd: string, ...args: string[]): string =>
-    execFileSync('git', args, {
-      cwd,
+  /** git in the bare remote, named: Git 3.0 finds no bare repository by itself (`safe.bareRepository`). */
+  const away = (gitDir: string, ...args: string[]): string =>
+    execFileSync('git', ['--git-dir', gitDir, ...args], {
       encoding: 'utf8',
       env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
     });

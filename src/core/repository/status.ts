@@ -35,7 +35,11 @@ export interface SubmoduleState {
   hasModifications: boolean;
   /** The submodule's working tree has untracked files. */
   hasUntracked: boolean;
+  /** Where git records a commit at the path, not a file. In neither: a repository in the place of a tracked file. */
+  recorded?: { head: boolean; index: boolean };
 }
+
+const GITLINK = '160000';
 
 export function parseSubmoduleField(field: string | undefined): SubmoduleState | undefined {
   if (!field || field[0] !== 'S') return undefined;
@@ -44,6 +48,12 @@ export function parseSubmoduleField(field: string | undefined): SubmoduleState |
     hasModifications: field[2] === 'M',
     hasUntracked: field[3] === 'U',
   };
+}
+
+/** The submodule state of a `1` or `2` record, whose fields 3 and 4 are the modes in HEAD and in the index. */
+function submoduleOf(fields: readonly string[]): SubmoduleState | undefined {
+  const state = parseSubmoduleField(fields[2]);
+  return state && { ...state, recorded: { head: fields[3] === GITLINK, index: fields[4] === GITLINK } };
 }
 
 export interface FileEntry {
@@ -148,7 +158,7 @@ export function parseStatus(records: readonly string[]): WorkingTreeStatus {
         staged: toStatus(xy[0]),
         unstaged: toStatus(xy[1]),
       };
-      const submodule = parseSubmoduleField(fields[2]);
+      const submodule = submoduleOf(fields);
       if (submodule) entry.submodule = submodule;
       entries.push(entry);
       continue;
@@ -168,7 +178,7 @@ export function parseStatus(records: readonly string[]): WorkingTreeStatus {
         unstaged: toStatus(xy[1]),
       };
       if (Number.isFinite(similarity) && similarity > 0) entry.score = similarity;
-      const submodule = parseSubmoduleField(fields[2]);
+      const submodule = submoduleOf(fields);
       if (submodule) entry.submodule = submodule;
       entries.push(entry);
       continue;
@@ -186,7 +196,9 @@ export function parseStatus(records: readonly string[]): WorkingTreeStatus {
       };
       // A conflicted submodule pointer is still a pointer, so it goes to its host.
       const submodule = parseSubmoduleField(fields[2]);
-      if (submodule) entry.submodule = submodule;
+      // Fields 3 to 5 are the modes of the three sides, which stand for the index and HEAD here.
+      const recorded = fields.slice(3, 6).includes(GITLINK);
+      if (submodule) entry.submodule = { ...submodule, recorded: { head: recorded, index: recorded } };
       entries.push(entry);
     }
   }

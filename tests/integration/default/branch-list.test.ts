@@ -2,7 +2,8 @@ import * as assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, git, reset, root, subcommandOf, waitFor } from '../support/harness';
+import { api, git, reset, root, subcommandOf, waitFor, hideBranches } from '../support/harness';
+import { safeWindow } from '../../../src/notify/messages';
 
 /**
  * IT-BRN-080…083 — the Branches view, over the default workspace's repository and its
@@ -30,6 +31,7 @@ async function view() {
 
 describe('IT-BRN-080…083 — the Branches view', function () {
   this.timeout(60_000);
+  beforeEach(hideBranches);
 
   beforeEach(async () => {
     await reset();
@@ -58,6 +60,42 @@ describe('IT-BRN-080…083 — the Branches view', function () {
     } finally {
       extension.scope.clear();
     }
+  });
+
+  it('IT-BRN-080 — a hidden character of a name is its code in the row, its folder, its tooltip and its label, and the row keeps the name', async () => {
+    const names = ['it-hid/a', 'it-hid/a\u200b', 'it-h\u202eid/x', 'it-h\u202eid/y'];
+    for (const name of names) git('branch', name);
+    try {
+      const { extension, children, section, rows } = await view();
+      await extension.branchList.refresh();
+      const local = rows(section('local')).filter((node) => names.some((name) => name.endsWith(`/${node.label}`)));
+      const shown = [...children(section('local')), ...local].map((node) => extension.branchList.getTreeItem(node))
+        .map((item) => [typeof item.label === 'string' ? item.label : item.label?.label, item.accessibilityInformation?.label.split(',')[0], item.tooltip]);
+      const said = JSON.stringify(shown);
+      assert.ok(shown.some(([label]) => label === 'it-h⟨U+202E⟩id'), said);
+      assert.ok(shown.some(([label, words, tooltip]) => label === 'a⟨U+200B⟩' && words === 'it-hid/a⟨U+200B⟩' && tooltip === 'refs/heads/it-hid/a⟨U+200B⟩'), said);
+      assert.ok(!/[\u200b\u202e]/.test(said), said);
+      assert.ok(local.some((node) => node.label === 'a\u200b'), 'the row keeps the name');
+    } finally {
+      for (const name of names) git('branch', '-D', name);
+    }
+  });
+
+  it('IT-BRN-080 — a question in the popup shows each hidden character of a name, and a notification keeps ordinary text', async () => {
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const { showWarningMessage } = window;
+    const shown: unknown[] = [];
+    window.showWarningMessage = async (text: string, options?: { detail?: string }) => { shown.push(text, options?.detail); };
+    const text = 'x/\u{1f469}\u200d\u{1f4bb} \u0645\u06cc\u200c\u062e\u0648';
+    const coded = 'x/\u{1f469}⟨U+200D⟩\u{1f4bb} \u0645\u06cc⟨U+200C⟩\u062e\u0648';
+    try {
+      await safeWindow.showWarningMessage(text, { modal: true, detail: text });
+      await safeWindow.showWarningMessage(text);
+      await safeWindow.showWarningMessage('a\u200db\u200c');
+    } finally {
+      window.showWarningMessage = showWarningMessage;
+    }
+    assert.deepEqual(shown, [coded, coded, text, undefined, 'a⟨U+200D⟩b⟨U+200C⟩', undefined]);
   });
 
   it('IT-BRN-080 — Local first with the checked-out branch, a prefix folder, origin\'s fetched copies, and an upstream gone', async () => {

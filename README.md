@@ -39,8 +39,8 @@ on your computer, and it shows every git command in the Git console.
 - **File history** ([screenshot](docs/images/history.png)). The history of a file, a folder or the selected
   lines, each revision with its diff. Open the repository as it was at a revision.
 
-In an untrusted workspace, the log, history, diff and blame work. Every command that changes the repository
-is off.
+In an untrusted workspace, the log, history, diff and blame work (on Windows, nothing is read until you trust the folder). Every command that changes the repository
+is off. The same applies to a repository outside the folders of the workspace, until you say that you trust it.
 
 ## Screenshots
 
@@ -113,6 +113,7 @@ Designers are welcome to suggest other logos and designs. Open an issue with you
 - VS Code 1.145.3 or later.
 - git 2.25 or later. Some functions need a newer git, and are not available on an older one:
   - `config --show-scope` (git 2.26): the commit message template.
+  - `GIT_CONFIG_COUNT` (git 2.31): **Dry Run** in review mode.
   - `git hook run` (git 2.36): on the commit page of review mode, **Resume** runs the commit hooks first.
   - `--update-refs` (git 2.38): the **Auto-update branches** option of the Rebase dialog.
   - `--pathspec-from-file` (git 2.25) and `--ignore-revs-file` (git 2.23) work on every supported git.

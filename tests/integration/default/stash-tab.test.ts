@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, git, remove, reset, root, waitFor, write } from '../support/harness';
+import { api, git, remove, reset, root, waitFor, write, hideChanges } from '../support/harness';
 import { rowContext, type TreeRow } from '../../../src/core/tree-page';
 import type { ChangesPage } from '../../../src/views/changes-page';
 import type { ChangesView } from '../../../src/views/changes';
@@ -42,6 +42,7 @@ let button: string | undefined;
 /** A stash of a staged, a changed, a deleted, a renamed and an unversioned file, and an older one; the Stashes tab open. */
 async function setUp(): Promise<void> {
   await reset();
+  await hideChanges();
   start = git('rev-parse', 'HEAD').trim();
   said = [];
   asked = [];

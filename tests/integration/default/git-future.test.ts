@@ -4,6 +4,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
+import type { RepositoryManager } from '../../../src/repository/manager';
 import { skipBecause, api, git, gitWithEnv, reset, root, waitFor, write } from '../support/harness';
 
 const unset = (key: string) => { try { git('config', '--unset-all', key); } catch { /* not set */ } };
@@ -53,14 +54,25 @@ describe('IT-GIT-052 — what the extension does not know is never rejected or c
     assert.equal(git('config', '--local', '--list'), before, 'the config is unchanged');
   });
 
-  it('says on the row, in git\'s words, when git refuses the repository', async () => {
+  for (const windows of [false, true]) it(`${windows ? 'with the rule of Windows: ' : ''}says on the row, in git\'s words, when git refuses the repository`, async () => {
     config('extensions.futureThing', '1');
     config('core.repositoryformatversion', '1');
     const { repositories } = await api();
-    await repositories.rescan();
-    await waitFor(async () => (await repository())?.stalled !== undefined, 'the refusal to be said');
+    const { trust } = repositories as unknown as RepositoryManager;
+    trust.onlyTrusted = windows;
+    try {
+      await repositories.rescan();
+      await waitFor(async () => (await repository())?.stalled !== undefined, 'the refusal to be said');
+      const { stderr } = await repositories.git.run(['status', '--porcelain'], { cwd: root() });
+      assert.match(stderr, windows ? /^git did not say where the repository / : /^fatal: /, 'with the rule of Windows no other git starts there');
+    } finally {
+      trust.onlyTrusted = process.platform === 'win32';
+    }
     assert.match((await repository())?.stalled ?? '', /^fatal: unknown repository extension found: futurething$/);
     assert.equal((await repository())?.state.branch, null, 'no state is made up from a failed status');
+    const page = (await api()).changesPage as unknown as { draw(): void; emptyState: { text: string } | null };
+    page.draw();
+    assert.match(page.emptyState?.text ?? '', /could not be read: fatal: unknown repository extension found: futurething$/);
   });
 });
 
@@ -110,6 +122,10 @@ describe('IT-GIT-054 — the message editor honours git\'s comment marker', func
   it('strips nothing with core.commentString=auto, as git does', async function () {
     await reset();
     try { git('config', 'core.commentString', 'auto'); } catch { skipBecause(this, 'git lacks core.commentString=auto'); }
+    try { git('rev-parse', 'HEAD'); } catch (error) {
+      assert.match(String((error as { stderr?: unknown }).stderr), /core\.commentString=auto' has been removed/);
+      skipBecause(this, 'Git 3.0 refuses each command in a repository with core.commentString=auto');
+    }
     assert.equal(await commitWith(message), 'subject\n#123 keep me\n; semi\n// slash');
   });
 });

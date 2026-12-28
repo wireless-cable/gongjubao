@@ -17,9 +17,10 @@ const { execFileSync } = require('node:child_process');
 const { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
-const { ActivityBar, By, VSBrowser } = require('vscode-extension-tester');
+const { ActivityBar, VSBrowser } = require('vscode-extension-tester');
 const { skipBecause, ready, closeEditors, dismissModals } = require('./support/chrome');
 const { inPage, PAGE } = require('./support/changes-tree');
+const { asked } = require('./support/question');
 
 const REPO = resolve('tests/workspaces/scratch');
 const git = (...args) =>
@@ -149,12 +150,11 @@ describe('E2E-CMT-081 — a change row\'s status once, and its actions on hover'
     rmSync(join(data, 'Trash', 'info', 'loose.txt.trashinfo'), { force: true });
     assert.deepEqual((await row('loose.txt')).actions, [['Open File', 'gongjubao.showLocalVersion'], ['Delete…', 'gongjubao.deleteUntracked'], ['Stage', 'gongjubao.stage']]);
     assert.ok(await act('loose.txt', 'gongjubao.deleteUntracked'), 'no Delete… on loose.txt');
-    const dialog = await driver().wait(async () => (await driver().findElements(By.css('.monaco-dialog-box')))[0], 10_000, 'Delete… asked nothing');
-    assert.match(await dialog.getText(), /loose\.txt/);
+    const question = await asked();
+    assert.match(question.title, /loose\.txt/);
     assert.ok(existsSync(join(REPO, 'rows', 'loose.txt')), 'nothing deleted before the answer');
-    const buttons = await dialog.findElements(By.css('.monaco-button'));
-    const names = await Promise.all(buttons.map((button) => button.getText()));
-    await buttons[names.findIndex((name) => /Move to Trash/.test(name))].click();
+    assert.deepEqual(question.buttons, ['Cancel', 'Move to Trash']);
+    await inPage(`document.querySelector('.question-confirm').click();`);
     await driver().wait(() => !existsSync(join(REPO, 'rows', 'loose.txt')), 10_000, 'the file is still there');
     assert.ok(existsSync(trashed), `the file is not in the test environment's trash, ${trashed}`);
   });

@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { api, reset, write, git, root, waitFor, quiesce, fileRows, shownTitles } from '../support/harness';
+import { api, hideChanges, reset, write, git, root, waitFor, quiesce, fileRows, shownTitles } from '../support/harness';
 
 /**
  * The Commit window's title-bar commands, and the Git console's.
@@ -57,6 +57,7 @@ describe('IT-CMT-015 — the Commit window title bar', function () {
     const saved = window.showWarningMessage;
     window.showWarningMessage = async (_text: string, ...rest: unknown[]) => rest.find((item) => item === 'Rollback');
     try {
+      await hideChanges();
       await vscode.commands.executeCommand('gongjubao.rollback', rows[0], rows.slice(0, 5));
       await waitFor(() => files.slice(0, 5).every((file) => readFileSync(join(root(), file), 'utf8') === 'committed\n'),
         'the five selected to be rolled back');

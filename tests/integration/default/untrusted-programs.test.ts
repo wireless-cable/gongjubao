@@ -86,7 +86,7 @@ describe('IT-ARC-041 — an untrusted read runs none of the repository\'s progra
 
   /** Every read surface that was measured running a plant, plus the diff S3 broke. */
   async function readEverything(trusted: boolean): Promise<{ diff: string; exits: number[] }> {
-    const executor = new GitExecutor('git', undefined, () => trusted);
+    const executor = new GitExecutor('git', undefined, () => trusted, undefined, () => false);
     const run = async (args: string[]) => {
       let out = '';
       const result = await executor.run(args, { cwd: dir, onStdout: (chunk) => (out += chunk) });

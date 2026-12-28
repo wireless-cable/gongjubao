@@ -253,6 +253,11 @@ describe('IT-DIF-040 — comparisons from the log', function () {
     window.showWarningMessage = async (_text: string, ...rest: unknown[]) => rest.find((item) => item === 'Revert');
     try {
       for (const action of ['showDiff', 'compareWithLocal', 'openAtRevision', 'showHistory', 'annotate', 'revertFile']) {
+        if (action === 'revertFile') {
+          // Show History opens the panel that the Log is in. The Log hidden, so that Revert asks in the popup.
+          await vscode.commands.executeCommand('workbench.action.closePanel');
+          await waitFor(() => !(extension.graph as unknown as { questions: { canAsk: boolean } }).questions.canAsk, 'the Log to be hidden');
+        }
         await extension.graph.receive({ kind: 'fileAction', action, hash: head, path: dashed } as never);
       }
       await waitFor(() => ['log', 'blame', 'show'].every((sub) => seen.some((args) => args.includes(sub))), `history, blame and the revert's show to reach git: ${JSON.stringify(seen)}`);
@@ -280,7 +285,7 @@ describe('IT-DIF-040 — comparisons from the log', function () {
     const original = commands.executeCommand;
     const ran: string[] = [];
     commands.executeCommand = (...args: unknown[]) => {
-      if (typeof args[0] === 'string' && args[0].startsWith('gongjubao.')) ran.push(`${args[0]} ${JSON.stringify(args.slice(1))}`);
+      if (typeof args[0] === 'string' && args[0].startsWith('gongjubao.')) ran.push(`${args[0]} ${JSON.stringify(args.slice(1).filter((arg) => typeof arg === 'string'))}`);
       // Nothing is run: what the Log asks for is all this case looks at.
       return Promise.resolve(undefined);
     };

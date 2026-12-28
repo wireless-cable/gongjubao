@@ -2,10 +2,10 @@ import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { api, git, reset, root, waitFor, withSideBySideStyle, write } from '../support/harness';
+import { api, git, remove, reset, root, skipBecause, waitFor, withSideBySideStyle, write } from '../support/harness';
 
 /**
  * IT-DIF-124 — Compare with Worktree… compares a file with its copy on disk in another worktree.
@@ -133,12 +133,13 @@ describe('IT-DIF-124 — a file compared with another worktree\'s copy', functio
       await editor.update('maxFileSize', previous.max, vscode.ConfigurationTarget.Global);
     }
   };
-  const nativeLeft = async (): Promise<vscode.Uri> => {
+  const nativeDiff = async (): Promise<vscode.TabInputTextDiff> => {
     const diff = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs).map((tab) => tab.input)
       .find((input): input is vscode.TabInputTextDiff => input instanceof vscode.TabInputTextDiff);
     await waitFor(() => diff() !== undefined, 'VS Code\'s diff to open');
-    return diff()!.original;
+    return diff()!;
   };
+  const nativeLeft = async (): Promise<vscode.Uri> => (await nativeDiff()).original;
 
   it('hands VS Code the other worktree\'s file itself when it is binary, as the native compare of a binary does', async () => {
     writeFileSync(join(other, 'bin.dat'), Buffer.from([0x50, 0x4b, 0x00, 0x01, 0xff, 0xfe, 0x00]));
@@ -179,6 +180,85 @@ describe('IT-DIF-124 — a file compared with another worktree\'s copy', functio
     execFileSync('mkfifo', [join(other, 'pipe.ts')]);
     await compare('pipe.ts');
     assert.deepEqual(said, ['The worktree other tree has no file pipe.ts.']);
+  });
+
+  it('shows a symbolic link as its target path on either side, never the file or folder behind it', async function () {
+    if (process.platform === 'win32') skipBecause(this, 'on win32: the checkout makes no symbolic links by default');
+    const extension = await api();
+    writeFileSync(join(parent, 'behind'), 'behind\n');
+    const names = ['l-out', 'l-dir', 'l-none', 'l-file'];
+    symlinkSync(join(parent, 'behind'), join(other, 'l-out'));
+    symlinkSync('../behind', join(root(), 'l-out'));
+    symlinkSync(parent, join(other, 'l-dir'));
+    symlinkSync('.', join(root(), 'l-dir'));
+    symlinkSync('no/where', join(other, 'l-none'));
+    symlinkSync('nowhere', join(root(), 'l-none'));
+    symlinkSync(join(parent, 'behind'), join(other, 'l-file'));
+    write('l-file', 'a file\n');
+    try {
+      await withSideBySideStyle(async () => {
+        for (const [name, texts] of [
+          ['l-out', [join(parent, 'behind'), '../behind']], ['l-dir', [parent, '.']],
+          ['l-none', ['no/where', 'nowhere']], ['l-file', [join(parent, 'behind'), 'a file\n']],
+        ] as const) {
+          await compare(name);
+          assert.deepEqual(said, [], name);
+          assert.deepEqual(extension.sideBySide.texts, texts, name);
+          await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+        }
+      });
+      // A link to a folder is one entry against a branch too, not a root of the Compare view.
+      const pick = window.showQuickPick;
+      await withSideBySideStyle(async () => {
+        const branch = git('rev-parse', '--abbrev-ref', 'HEAD').trim();
+        window.showQuickPick = async (items: readonly vscode.QuickPickItem[] | Thenable<readonly vscode.QuickPickItem[]>) =>
+          (await items).find((item) => item.label.includes(branch));
+        try {
+          await vscode.commands.executeCommand('gongjubao.compareWithBranch', vscode.Uri.file(join(root(), 'l-dir')));
+        } finally {
+          window.showQuickPick = pick;
+        }
+        assert.deepEqual(extension.sideBySide.texts, ['', '.']);
+        assert.equal(extension.comparisons.getChildren().length, 0);
+        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      });
+      await native(undefined, () => compare('l-out'));
+      const { original, modified } = await nativeDiff();
+      assert.deepEqual([original.scheme, modified.scheme], ['gongjubao-git', 'gongjubao-git'], 'read-only documents');
+      const texts = await Promise.all([original, modified].map(async (uri) => (await vscode.workspace.openTextDocument(uri)).getText()));
+      assert.deepEqual(texts, [join(parent, 'behind'), '../behind']);
+    } finally {
+      for (const name of names) { rmSync(join(other, name), { force: true }); remove(name); }
+    }
+  });
+
+  it('follows a file that a link replaces while it is compared: its target path, and no save through it', async function () {
+    if (process.platform === 'win32') skipBecause(this, 'on win32: the checkout makes no symbolic links by default');
+    const extension = await api();
+    writeFileSync(join(parent, 'behind'), 'behind\n');
+    write('real.ts', 'real\n');
+    for (const at of [other, root()]) writeFileSync(join(at, 'late.ts'), 'text\n');
+    try {
+      await withSideBySideStyle(async () => {
+        await compare('late.ts');
+        assert.deepEqual(extension.sideBySide.texts, ['text\n', 'text\n'], 'the control');
+        rmSync(join(other, 'late.ts'));
+        symlinkSync(join(parent, 'behind'), join(other, 'late.ts'));
+        remove('late.ts');
+        symlinkSync('real.ts', join(root(), 'late.ts'));
+        await extension.sideBySide.refresh();
+        assert.deepEqual(extension.sideBySide.texts, [join(parent, 'behind'), 'real.ts']);
+        await extension.sideBySide.receive({ kind: 'save', text: 'saved\n' });
+        // The switch to VS Code's own diff shows the links too: it was made with the file that each side was before.
+        await extension.sideBySide.receive({ kind: 'handover' });
+        const { original, modified } = await nativeDiff();
+        assert.deepEqual([original.scheme, modified.scheme], ['gongjubao-git', 'gongjubao-git'], 'read-only documents');
+      });
+      assert.equal(readFileSync(join(root(), 'real.ts'), 'utf8'), 'real\n');
+    } finally {
+      rmSync(join(other, 'late.ts'), { force: true });
+      for (const name of ['late.ts', 'real.ts']) remove(name);
+    }
   });
 
   it('keeps a worktree path with a newline whole: no made-up record is offered', async () => {

@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { switchFiles, defaultChoice, canChoose, switchPlan, shownCommands, stepComment, diffHunks, isFromSwitchPage, pageGroups } from '../src/core/branches/switch-page.ts';
+import { switchFiles, defaultChoice, canChoose, switchPlan, shownCommands, pastedCommands, stepComment, diffHunks, isFromSwitchPage, pageGroups } from '../src/core/branches/switch-page.ts';
 import { render } from './render.mjs';
 
 /** A POSIX shell's reading of a quoted word: '…' literal, '\\'' a quote, the rest as it is. */
@@ -72,7 +72,7 @@ describe('UT-BRN-025 — the switch page: groups, defaults and the commands the 
   it('shows the argv Apply runs, word for word, and moving a file to Force moves it to the backup stash', () => {
     const choices = ['smart', 'smart', 'smart', 'keep', 'keep'];
     const plan = switchPlan({ switchArgs: SWITCH, files, choices, messages });
-    const shown = shownCommands(plan);
+    const shown = shownCommands(plan, 'linux');
     // The restore's stash is known only once the Smart stash exists: shown as a placeholder, never run as shown.
     // Shell-quoted, as the modal's commands (displayWords): pasted, each word reads back as the argv's.
     expect(shown.map((each) => each.words.filter((_, index) => !each.placeholders.includes(index)).map(unquote)))
@@ -82,7 +82,11 @@ describe('UT-BRN-025 — the switch page: groups, defaults and the commands the 
     expect(shown.at(-1)?.words.at(-1)).toBe('<step 1’s stash>');
     expect(shown.at(-1)?.placeholders).toEqual([5]);
 
-    const forced = shownCommands(switchPlan({ switchArgs: SWITCH, files, choices: ['smart', 'force', 'smart', 'keep', 'keep'], messages }));
+    // The clipboard has the commands only: a shell can run a line that starts with `#`, and `<` would be a redirection.
+    expect(pastedCommands(plan, 'linux').map((each) => each.line)).toEqual([
+      shown[0].words.join(' '), shown[1].words.join(' '), 'git stash pop --index --end-of-options STASH_OF_STEP_1']);
+
+    const forced = shownCommands(switchPlan({ switchArgs: SWITCH, files, choices: ['smart', 'force', 'smart', 'keep', 'keep'], messages }), 'linux');
     const words = (role) => forced.find((each) => each.role === role)?.words ?? [];
     expect(words('backup')).toContain("':(literal)src/ast/node.ts'");
     expect(words('smart')).not.toContain("':(literal)src/ast/node.ts'");

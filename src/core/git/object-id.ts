@@ -61,8 +61,11 @@ export function emptyBlob(format: ObjectFormat): string {
     : 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
 }
 
-/** A full object id, in either format. */
-export const FULL_OID = /^(?:[0-9a-f]{64}|[0-9a-f]{40})$/;
+/**
+ * A full object id, in either format. Written without two alternatives, which read a sha1 id twice: the Log and the
+ * index test each commit of a history.
+ */
+export const FULL_OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 /** Source text of a full id, to build a larger pattern from. */
 export const OID_SOURCE = '(?:[0-9a-f]{64}|[0-9a-f]{40})';

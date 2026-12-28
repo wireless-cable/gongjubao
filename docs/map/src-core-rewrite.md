@@ -103,7 +103,7 @@ Recovery points (REQ-RWR-063).
 - `movedRefs(before: readonly RefSnapshot[], after: readonly RefSnapshot[]): RefSnapshot[]` — Which refs actually moved.
 - `restoreArgsFor(snapshot: RefSnapshot, current: string): string[][]` — The commands that restore one ref.
 - `moveCheckedOut(ref: string, from: string, to: string, gone?: { emptyTree: string; zero: string }): { steps: string[][]; undo: string[] }` — Move the checked-out ref (`refs/heads/<b>`, or `HEAD` when detached) from `from` to `to` and bring the index and working tree along **keeping local changes**, never `reset --hard`.
-- `droppedByRestoreArgs(from: string, to: string): string[]` — The commits a restore takes off the branch, for the confirmation: `git log` of this.
+- `droppedByRestoreArgs(from: string, to: string): string[]` — The commits a restore takes off the branch, for the confirmation: `git log` of this, read by `commitLines`.
 - `RESTORE_LISTED` — How many dropped commits the confirmation lists; the log reads one more, to know there are more.
 - `restoreConfirmation(ref: string, to: string, dropped: readonly string[]): Message` — The confirmation before a Restore moves a branch back.
 - `restoreElsewhere(recorded: string, now: string | null): Message` — Refused because HEAD is no longer on the ref the operation recorded.

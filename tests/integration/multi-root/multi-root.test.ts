@@ -53,7 +53,15 @@ describe('IT-GIT-030 — the multi-root workspace', function () {
       // On main this rejected with "spawn git ENOENT" and registered nothing from any folder.
       await repositories.rescan();
       assert.equal(repositories.all.length, 3, 'the three repositories beside the missing folder');
-      await vscode.commands.executeCommand('gongjubao.addRepository', added);
+      // It is outside the workspace: the command asks for its trust.
+      const window = vscode.window as unknown as Record<string, unknown>;
+      const warn = window.showWarningMessage;
+      window.showWarningMessage = async () => 'Trust Repository';
+      try {
+        await vscode.commands.executeCommand('gongjubao.addRepository', added);
+      } finally {
+        window.showWarningMessage = warn;
+      }
       await waitFor(() => repositories.all.some((repository) => repository.root === added), 'the added repository to become live');
     } finally {
       await vscode.commands.executeCommand('gongjubao.removeRepository', { root: added });

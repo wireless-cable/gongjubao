@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, git, reset, root, waitFor, withSideBySideStyle, write } from '../support/harness';
+import { api, git, reset, root, waitFor, withSideBySideStyle, write, giveBackViews, showStub } from '../support/harness';
 
 /**
  * The columns take the file's language from where VS Code takes it, not from the
@@ -94,6 +94,7 @@ describe('IT-DIF-058 — the columns take the language from where VS Code takes 
  * the language of the file's own document (opened to ask), and then of another column of the same file.
  */
 describe('IT-DIF-058 — a side without a shebang takes the language of the file and of the side with one', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   const SHEBANG = '#!/bin/bash\n';
   const body = (n: string) => `if [ -n "$HOME" ]; then echo ${n} # a note; fi\n`;
@@ -136,7 +137,7 @@ describe('IT-DIF-058 — a side without a shebang takes the language of the file
       onDidDispose: new vscode.EventEmitter<void>().event,
       show: () => undefined,
     };
-    extension.graph.resolveWebviewView(view);
+    showStub(extension.graph, view);
     resolved = view;
     await extension.graph.receive({ kind: 'ready' });
     await waitFor(() => posted.some((message) => message.kind === 'graph'), 'the first page of rows');

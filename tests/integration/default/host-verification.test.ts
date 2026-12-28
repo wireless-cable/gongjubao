@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, reset, write, git, waitFor } from '../support/harness';
+import { api, reset, write, git, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /**
  * Asking the host, and what happens when it cannot be asked (REQ-LOG-119).
@@ -21,6 +21,7 @@ import { api, reset, write, git, waitFor } from '../support/harness';
  * pure decisions, sixty of them in a millisecond, with no host to stand in for.
  */
 describe('IT-LOG-119 — verification the host was not able to answer', function () {
+  after(giveBackViews);
   this.timeout(120_000);
 
   const configuration = () => vscode.workspace.getConfiguration('gongjubao.log');
@@ -70,7 +71,7 @@ describe('IT-LOG-119 — verification the host was not able to answer', function
 
     const extension = await api();
     const { view, posted } = stubView();
-    extension.graph.resolveWebviewView(view);
+    showStub(extension.graph, view);
     await extension.graph.reload();
 
     // The control: the page arrived at all. Without it, "no host message" would pass against a

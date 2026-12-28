@@ -85,6 +85,15 @@ describe('IT-BLM-024 — Copy Revision Number copies the annotated line\'s commi
     await vscode.commands.executeCommand('gongjubao.copyRevisionNumber', first);
     assert.equal(await vscode.env.clipboard.readText(), first);
   });
+
+  it('copies nothing but a hash, as a commit can bring a link to this command into the hover', async () => {
+    const { first } = await twoCommits();
+    await vscode.env.clipboard.writeText('before');
+    for (const text of ['echo not-a-hash', `${first} && echo x`, 'HEAD', '']) {
+      await vscode.commands.executeCommand('gongjubao.copyRevisionNumber', text);
+      assert.equal(await vscode.env.clipboard.readText(), 'before', JSON.stringify(text));
+    }
+  });
 });
 
 describe('IT-BLM-023 — a changed blame option applies without annotating again', function () {

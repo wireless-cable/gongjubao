@@ -1,7 +1,7 @@
 import { defineConfig } from '@vscode/test-cli';
 import {
-  createAllWorkspaces, createLargeWorkspace, createStressWorkspace, createSha256Workspace, createHalfWorkspaces, CONTAINING_FOLDER,
-  SCRATCH, SCRATCH_SHA256, SHA256_REFTABLE_ENV, SPLIT_LABELS, SPLIT_VERSIONS, halfScratch, UNTRUSTED, PARENT, PERF, LARGE, STRESS,
+  createAllWorkspaces, createLargeWorkspace, createStressWorkspace, createSha256Workspace, createHalfWorkspaces, createInsidersWorkspace,
+  CONTAINING_FOLDER, SCRATCH, SCRATCH_INSIDERS, SCRATCH_SHA256, SHA256_REFTABLE_ENV, SPLIT_LABELS, SPLIT_VERSIONS, halfScratch, UNTRUSTED, PARENT, PERF, LARGE, STRESS,
 } from './tools/test-workspaces.mjs';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,7 @@ import { offscreenPlan } from './tools/offscreen.mjs';
 import { isolatedEnv } from './tools/test-env.mjs';
 import { resultsDir } from './tools/test-report.mjs';
 import { sharedVSCode } from './tools/test-cache.mjs';
+import { gitNextEnv, upcomingGit } from './tools/git-next.mjs';
 
 /** REQ-ARC-045: the WSL companion, loaded beside GongJuBao in the `companion` label. */
 const ROOT_DIR = fileURLToPath(new URL('.', import.meta.url));
@@ -37,6 +38,10 @@ if (BUILD) createAllWorkspaces();
 const selected = process.argv.flatMap((arg, index, all) =>
   arg === '--label' ? [all[index + 1]] : arg.startsWith('--label=') ? [arg.slice('--label='.length)] : []);
 
+// REQ-TST-065: `insiders` and its halves run with the upcoming git, built when its commit is new; only a run of theirs asks.
+const nextEnv = !process.env.VITEST && (selected.length === 0 || selected.some((label) => label.startsWith('insiders')))
+  ? gitNextEnv(await upcomingGit()) : {};
+
 // `large` is 250 000 commits and 404 MB, 25 s to import — built only when the invocation
 // is actually going to open it, rather than beside the other seven on every tier-2 run.
 // It is still built for an unfiltered invocation, because a configuration whose
@@ -46,8 +51,11 @@ if (BUILD && (selected.length === 0 || selected.includes('large'))) createLargeW
 if (BUILD && (selected.length === 0 || selected.includes('stress'))) createStressWorkspace();
 // And for the two halves of each split label.
 for (const label of SPLIT_LABELS) {
-  if (BUILD && (selected.length === 0 || selected.includes(`${label}1`) || selected.includes(`${label}2`))) createHalfWorkspaces(label);
+  if (BUILD && (selected.length === 0 || selected.includes(`${label}1`) || selected.includes(`${label}2`))) {
+    createHalfWorkspaces(label, label === 'insiders' ? nextEnv : undefined);
+  }
 }
+if (BUILD && (selected.length === 0 || selected.includes('insiders'))) createInsidersWorkspace(nextEnv);
 // REQ-GIT-053: the same rule for the sha256 + reftable scratch repository.
 if (BUILD && (selected.length === 0 || selected.includes('sha256Reftable'))) createSha256Workspace();
 
@@ -83,16 +91,17 @@ const suite = (name, half) => (half ? defaultHalf(half) : `out/test/tests/integr
  */
 export const SECOND_HALF = [
   'annotation-actions', 'apply', 'auto-fetch', 'blame-args', 'blame-column', 'blame-editors', 'blame-pane',
-  'blame-revision', 'bounded-paths', 'branches', 'commit', 'commit-message', 'commit-template',
-  'comparison-menu', 'conflict-commands', 'continue-auto', 'diagnostics', 'diff', 'diff-lenses', 'discovery-symlinks',
-  'everywhere-schemes', 'explorer-menu', 'first-run', 'git-deadline', 'git-path-change', 'history-restore',
-  'history-row', 'history-scope', 'host-verification', 'hunk-direction', 'ignore', 'index-lock',
-  'index-storage', 'log-branch-picker', 'log-cherry-source', 'log-details-pane', 'log-filters', 'log-highlight-inputs',
-  'log-incoming', 'log-lead-selection', 'log-paging', 'log-reveal', 'log-signature-badge', 'log-signed-page', 'merge-view-actions', 'modify-commit',
-  'side-by-side-colours', 'notifications', 'object-format', 'operation-actions', 'partial-commit-fault', 'pull-default',
-  'push', 'rebase-sequencer', 'refresh', 'resolve-row', 'rewrite-entry', 'rewrite-reword',
-  'rewrite-safety', 'rollback-rows', 'staged-follow', 'stash-patch', 'syntax-tokens', 'three-way-view',
-  'variant', 'view-commands', 'view-keys',
+  'blame-revision', 'bounded-paths', 'branch-questions', 'branches', 'commit', 'commit-message', 'commit-template',
+  'commit-worktree', 'comparison-menu', 'conflict-commands', 'continue-auto', 'diagnostics', 'diff', 'diff-lenses',
+  'discovery-symlinks', 'everywhere-schemes', 'explorer-menu', 'first-run', 'git-deadline', 'git-path-change',
+  'history-restore', 'history-row', 'history-scope', 'host-verification', 'hunk-direction', 'ignore', 'index-lock',
+  'index-storage', 'log-branch-picker', 'log-cherry-source', 'log-details-pane', 'log-filters',
+  'log-highlight-inputs', 'log-incoming', 'log-lead-selection', 'log-paging', 'log-questions', 'log-reveal',
+  'log-signature-badge', 'log-signed-page', 'merge-view-actions', 'modify-commit', 'notifications', 'object-format',
+  'operation-actions', 'partial-commit-fault', 'pull-default', 'push', 'rebase-sequencer', 'refresh', 'resolve-row',
+  'review-plans', 'rewrite-entry', 'rewrite-reword', 'rewrite-safety', 'rollback-rows', 'side-by-side-colours',
+  'staged-follow', 'stash-patch', 'stash-restore-index', 'syntax-tokens', 'take-incoming', 'three-way-view',
+  'variant', 'view-commands', 'view-keys', 'view-questions',
 ];
 
 /**
@@ -134,7 +143,8 @@ const shared = {
   extensionDevelopmentPath: [ROOT_DIR, ICON_THEME_DIR],
   // REQ-TST-021 (isoconf, testiso): the git environment is added per label at the end of this file
   // (`tools/test-env.mjs`), so a label's own `env` only holds what it adds.
-  env: {},
+  // REQ-TST-065: the git of the system, whatever a run with `insiders` beside this label handed down; `nextEnv` says otherwise.
+  env: { GONGJUBAO_GIT_NEXT: 'system' },
   mocha: {
     // REQ-TST-023: tests wait on predicates, so a timeout here is a failure signal
     // rather than a pacing mechanism.
@@ -197,11 +207,13 @@ const entries = [
     workspaceFolder: SCRATCH_SHA256,
   }),
   ...split({
+    // What comes next: VS Code Insiders and the upcoming git (REQ-TST-065), whose own defaults make the repository.
     ...shared,
+    env: { ...shared.env, ...nextEnv },
     files: suite('default'),
     label: 'insiders',
     version: SPLIT_VERSIONS.insiders,
-    workspaceFolder: SCRATCH,
+    workspaceFolder: SCRATCH_INSIDERS,
   }),
   ...split({
     // REQ-PKG-003: this must equal engines.vscode, and UT-PKG-003 asserts it does (SPLIT_VERSIONS).

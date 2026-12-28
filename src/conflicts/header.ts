@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { counter, type HeaderInfo } from '../core/conflicts/header';
 import type { GitExecutor } from '../git/executor';
+import { nodeFileSystem } from '../repository/filesystem';
 import type { Repository } from '../repository/manager';
 import type { RewriteMarks } from '../rewrite/marks';
 
@@ -14,14 +15,7 @@ export async function readHeader(git: GitExecutor, repository: Repository, marks
   const { operation } = repository.state;
   if (operation === 'none' || operation === 'bisect') return null;
   const cwd = repository.root;
-  const file = (relative: string): string | null => {
-    const path = join(repository.gitDir, relative);
-    try {
-      return existsSync(path) ? readFileSync(path, 'utf8').trim() : null;
-    } catch {
-      return null;
-    }
-  };
+  const file = (relative: string): string | null => nodeFileSystem.readFile(join(repository.gitDir, relative))?.trim() ?? null;
   // REQ-GIT-050: through git, since a reftable repository keeps all but MERGE_HEAD as refs.
   const resolve = async (name: string) => (await git.textOrNull(['rev-parse', '--verify', '--quiet', '--end-of-options', name], { cwd }))?.trim() || null;
   /** A branch (local or remote) pointing exactly at `sha`, else the hash abbreviated. */

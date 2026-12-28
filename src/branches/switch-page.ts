@@ -15,6 +15,8 @@ import {
   canChoose, isFromSwitchPage, type ChangedFile, type SwitchChoice, type SwitchDiffView, type SwitchPageView, type ToSwitchPage,
 } from '../core/branches/switch-page';
 import { pageFile } from '../page-files';
+import type { Asking } from '../core/question';
+import { PanelQuestions } from '../notify/question';
 
 export interface SwitchPageInput {
   readonly title: string;
@@ -27,8 +29,8 @@ export interface SwitchPageInput {
   /** The file's diff, the target's version against your copy; an index past `files` is an ignored row's. */
   readonly diff: (index: number) => Promise<SwitchDiffView>;
   readonly openInEditor: (index: number) => Promise<void>;
-  /** Asked on Apply when a file is on Force; false keeps the page open with every choice. */
-  readonly confirm: (choices: readonly SwitchChoice[]) => Promise<boolean>;
+  /** Asked over this page on Apply when a file is on Force; false keeps the page open with every choice. */
+  readonly confirm: (choices: readonly SwitchChoice[], page: Asking) => Promise<boolean>;
   readonly copy: (choices: readonly SwitchChoice[]) => Promise<void>;
 }
 
@@ -47,6 +49,7 @@ export class SwitchPage {
       let asking = false;
       const panel = vscode.window.createWebviewPanel('gongjubao.switchPage', input.title, vscode.ViewColumn.Active,
         { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'out')] });
+      const questions = new PanelQuestions(panel, nonce);
       const finish = (answer: SwitchPageAnswer) => {
         if (settled) return;
         settled = true;
@@ -58,6 +61,7 @@ export class SwitchPage {
       const post = (message: ToSwitchPage) => void panel.webview.postMessage(message);
 
       panel.webview.onDidReceiveMessage(async (raw: unknown) => {
+        if (questions.takes(raw)) return;
         if (!isFromSwitchPage(raw) || raw.nonce !== nonce) {
           this.output.warn('Switch page: refused a message this page did not send.');
           return;
@@ -82,19 +86,22 @@ export class SwitchPage {
             case 'cancel':
               finish('cancel');
               return;
-            case 'apply':
+            case 'apply': {
               if (asking) return;
               asking = true;
+              // As they are now: the page can send another choice while the question is open.
+              const asked = [...choices];
               try {
-                if (choices.includes('force') && !(await input.confirm(choices))) {
+                if (asked.includes('force') && !(await input.confirm(asked, questions))) {
                   post({ kind: 'idle' });
                   return;
                 }
               } finally {
                 asking = false;
               }
-              finish({ choices });
+              finish({ choices: asked });
               return;
+            }
           }
         } catch (error) {
           this.output.warn(`Switch page: ${String(error)}`);

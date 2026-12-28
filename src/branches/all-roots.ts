@@ -4,7 +4,9 @@ import { resolveRepository } from '../git/operations';
 import { localise } from '../l10n';
 import { read } from '../settings';
 import type { Repository, RepositoryManager } from '../repository/manager';
-import { safeWindow } from '../notify/messages';
+import type { Asking } from '../core/question';
+import { headNow, unchanged } from '../commit/files-now';
+import { askEither, changedMeanwhile } from '../notify/question';
 
 /**
  * The repositories a branch operation acts on (REQ-BRN-070).
@@ -16,13 +18,15 @@ import { safeWindow } from '../notify/messages';
  *
  * Checkout, New Branch, Merge and Rebase all ask this.
  */
-export async function branchTargets(repositories: RepositoryManager, repository?: Repository): Promise<Repository[]> {
+export async function branchTargets(repositories: RepositoryManager, repository?: Repository, page?: Asking): Promise<Repository[]> {
   const all = repositories.all;
   if (all.length <= 1 || !read<boolean>('branchOperationsOnAllRoots')) {
     const target = await resolveRepository(repositories, repository);
     return target ? [target] : [];
   }
 
+  const heads = () => Promise.all(all.map((each) => headNow(repositories.git, each.root)));
+  const before = await heads();
   const roots = all.map((each) => ({ label: each.identity.label, branch: each.state.branch }));
   if (!rootsDiverged(roots)) return [...all];
 
@@ -30,6 +34,11 @@ export async function branchTargets(repositories: RepositoryManager, repository?
   // it displayed, so matching the English constant would read every non-English confirmation
   // as a refusal.
   const anyway = vscode.l10n.t('Act on Every Root Anyway');
-  const proceed = await safeWindow.showWarningMessage(localise(divergenceWarning(roots)), { modal: true }, anyway);
-  return proceed === anyway ? [...all] : [];
+  const warning = localise(divergenceWarning(roots));
+  const proceed = await askEither(page, { repository: null, message: warning, page: { title: vscode.l10n.t('Act on every root?'), text: warning }, buttons: [anyway] });
+  if (proceed !== anyway) return [];
+  const now = await heads();
+  if (before.every((head, at) => unchanged(head, now[at]))) return [...all];
+  changedMeanwhile(anyway);
+  return [];
 }

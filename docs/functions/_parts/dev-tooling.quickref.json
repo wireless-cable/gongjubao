@@ -42,15 +42,9 @@
     "git": true
   },
   {
-    "action": "Check architecture rules",
+    "action": "Check architecture rules and layer imports",
     "command": null,
     "access": "npm run check:architecture",
-    "git": false
-  },
-  {
-    "action": "Check layer imports",
-    "command": null,
-    "access": "npm run check:lint",
     "git": false
   },
   {
@@ -201,12 +195,6 @@
     "action": "Build, then run the six workspace-shape labels",
     "command": null,
     "access": "npm run test:shapes",
-    "git": false
-  },
-  {
-    "action": "Print the release channel for the current version",
-    "command": null,
-    "access": "node tools/check-channel.mjs [--github-output]",
     "git": false
   },
   {

@@ -11,8 +11,10 @@
  */
 
 import { message, type Message } from '../l10n/message';
+import { redactUrls } from '../git/redact';
 import { isSafeExternalUrl } from '../git/containment';
 import { isFullOid } from '../git/object-id';
+import { withoutEndSlashes } from '../workspace/paths';
 
 export const HOSTS = ['github', 'gitlab', 'bitbucket', 'azure', 'bitbucketServer', 'gitea'] as const;
 export type Host = (typeof HOSTS)[number];
@@ -115,7 +117,7 @@ export function configuredHost(
       continue;
     }
     if (url.hostname.toLowerCase() !== hostname.toLowerCase()) continue;
-    return { host: HOST_KINDS[kind as keyof typeof HOST_KINDS], origin: `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}` };
+    return { host: HOST_KINDS[kind as keyof typeof HOST_KINDS], origin: `${url.protocol}//${url.host}${withoutEndSlashes(url.pathname)}` };
   }
   return null;
 }
@@ -127,7 +129,7 @@ export function configuredHost(
 export function projectUnder(origin: string, path: string): string {
   let prefix: string;
   try {
-    prefix = new URL(origin).pathname.replace(/^\/+|\/+$/g, '');
+    prefix = withoutEndSlashes(new URL(origin).pathname).replace(/^\/+/, '');
   } catch {
     return path;
   }
@@ -293,16 +295,5 @@ export function unknownHostMessage(url: string, setting = 'gongjubao.openOnRemot
  */
 export function withoutCredentials(url: string): string {
   // An scp-like remote is no URL, though `new URL` reads `user:secret@host:r` as one with the scheme `user:`.
-  if (!url.includes('://')) return url.replace(/^[^@/]*:[^@/]*@/, '');
-  try {
-    const parsed = new URL(url);
-    if (parsed.username !== '' || parsed.password !== '') {
-      parsed.username = '';
-      parsed.password = '';
-      return parsed.href;
-    }
-    return url;
-  } catch {
-    return url.replace(/\/\/[^@/]*@/, '//');
-  }
+  return redactUrls(url.includes('://') ? url.replace(/:\/\/[^/\s]*@/, '://') : url.replace(/^[^@/]*:[^/]*@/, ''));
 }

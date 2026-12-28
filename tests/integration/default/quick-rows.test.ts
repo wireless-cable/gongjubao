@@ -1,9 +1,7 @@
 import * as assert from 'node:assert/strict';
-import { writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { execFileSync } from 'node:child_process';
-import { api, git, reset, root, rowsFor, statusOf, waitFor, withGatedGit, write, type ChangeRow } from '../support/harness';
+import { api, hideChanges, git, reset, root, rowsFor, statusOf, waitFor, withGatedGit, write, type ChangeRow } from '../support/harness';
 import { ticketFor, type Plan, type PlanStep } from '../../../src/core/review/plan';
 
 /**
@@ -21,6 +19,7 @@ describe('IT-CMT-096 — the rows show an action while git still works', functio
   let failures: string[] = [];
 
   beforeEach(async () => {
+    await hideChanges();
     await reset();
     for (const name of ['quick-a.txt', 'quick-b.txt']) write(name, 'base\n');
     git('add', '--', 'quick-a.txt', 'quick-b.txt');
@@ -73,24 +72,23 @@ describe('IT-CMT-096 — the rows show an action while git still works', functio
   });
 
   it('puts the row back, with the message, when git refuses the file', async () => {
-    const attributes = join(root(), '.git', 'info', 'attributes');
-    git('config', 'filter.refuse.clean', 'false');
-    git('config', 'filter.refuse.required', 'true');
+    // The line endings make `git add` refuse the file, and `git status` still reads it. With a clean filter that fails,
+    // git 2.98 refuses the status too.
     try {
       await withGatedGit(async (gate) => {
         gate.hold('add');
         const stage = vscode.commands.executeCommand('gongjubao.stage', await row('quick-a.txt'));
         await waitFor(() => gate.reached('add'), 'git add to be held');
         assert.equal(await section('quick-a.txt'), 'staged', 'the control: the row had moved');
-        writeFileSync(attributes, 'quick-a.txt filter=refuse\n');
+        git('config', 'core.safecrlf', 'true');
+        git('config', 'core.autocrlf', 'true');
         gate.release('add');
         await stage;
       });
       assert.equal(await section('quick-a.txt'), 'unstaged');
       assert.equal(failures.length, 1, JSON.stringify(failures));
     } finally {
-      rmSync(attributes, { force: true });
-      git('config', '--remove-section', 'filter.refuse');
+      for (const key of ['core.autocrlf', 'core.safecrlf']) git('config', '--unset-all', key);
     }
   });
 

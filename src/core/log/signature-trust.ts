@@ -258,7 +258,7 @@ export function gitsGpg(configured: string, execPath: string, platform: string, 
   const name = configured.trim() || 'gpg';
   const path = execPath.trim();
   if (platform !== 'win32' || !/^gpg(?:\.exe)?$/i.test(name) || path === '') return name;
-  const git = path.replace(/^[\\/]+|[\\/]+$/g, '').split(/[\\/]+/).slice(0, -3);
+  const git = path.replace(/^[\\/]+|(?<![\\/])[\\/]+$/g, '').split(/[\\/]+/).slice(0, -3);
   const bundled = (/^[\\/]{2}/.test(path) ? '\\\\' : '') + [...git, 'usr', 'bin', 'gpg.exe'].join('\\');
   return git.length > 0 && exists(bundled) ? bundled : name;
 }

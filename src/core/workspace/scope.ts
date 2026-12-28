@@ -7,6 +7,8 @@
  * a repository before it shows anything.
  */
 
+import { samePath } from '../repository/discovery';
+
 /**
  * A set, not a repository (REQ-TW-021).
  *
@@ -34,7 +36,8 @@ export function worktreeScope(
   repositories: readonly { readonly root: string; readonly workspacePath: string }[],
 ): RepositoryScope {
   if (!picked) return ALL_REPOSITORIES;
-  const own = picked.path === undefined ? undefined : repositories.find((repository) => repository.root === picked.path);
+  const { path } = picked;
+  const own = path === undefined ? undefined : repositories.find((repository) => samePath(repository.root, path));
   const owner = own ?? repositories.find((repository) => repository.root === picked.root);
   return owner ? scopeOf([owner.workspacePath]) : ALL_REPOSITORIES;
 }

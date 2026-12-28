@@ -14,6 +14,7 @@
  * - `claim`: each step runs once and in order, and recovery only after a step failed.
  */
 
+import type { Seen } from './fingerprint';
 import { createHash } from 'node:crypto';
 import { message, type Message } from '../l10n/message';
 import { describeCommand, pathsOf, reachesNetwork, type OperationDescription, type OperationId } from './describe';
@@ -166,9 +167,10 @@ export interface ReviewActions {
   /**
    * Shows the plan and resolves to a ticket for it, or `'cancel'`; with a `gate`, possibly what a
    * dry run's Apply ran. Never rejects for a decline. An abort of `signal` (the operation's own
-   * cancel) closes the page as a cancel.
+   * cancel) closes the page as a cancel. The page adds to `seen` the changes that it named and that the user
+   * then continued with.
    */
-  review(plan: Plan, executable: (step: PlanStep) => string, signal?: AbortSignal, gate?: ReviewGate): Promise<ReviewAnswer>;
+  review(plan: Plan, executable: (step: PlanStep) => string, signal?: AbortSignal, gate?: ReviewGate, seen?: Seen): Promise<ReviewAnswer>;
 }
 
 export function sha256(data: string | Uint8Array): string {

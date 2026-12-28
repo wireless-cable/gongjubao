@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inTheWay, isClonedFrom } from '../src/branches/submodules.ts';
 import { render } from './render.mjs';
-import { initialisedSubmodules, submoduleNames, gitlinks, isPartialClone, fillSubmoduleArgs, isWorktreeRecord } from '../src/core/branches/submodules.ts';
+import { initialisedSubmodules, submoduleNames, gitlinks, isPartialClone, fillSubmoduleArgs, isWorktreeRecord, shownAddress, submoduleAddress } from '../src/core/branches/submodules.ts';
 
 /** @covers REQ-HIS-020 */
 describe('UT-HIS-029 — the submodules that the user has initialised', () => {
@@ -48,6 +48,43 @@ describe('UT-HIS-029 — the submodules that the user has initialised', () => {
     expect(isClonedFrom('/w/n/./../s', './../s', '/w/n')).toBe(true);
     expect(isClonedFrom('https://h/s', 'https://h/s', '/w/n')).toBe(true);
     for (const [origin, url] of [['/w/t', '../s'], ['https://evil/s', 'https://h/s'], ['/w/n/s', 's']]) expect(isClonedFrom(origin, url, '/w/n')).toBe(false);
+  });
+
+  it('gives a relative address the same meaning as git does', () => {
+    // Measured with `git submodule init` on git 2.56.
+    for (const [base, url, address] of [
+      ['https://h/a/r', 'https://x/s', 'https://x/s'], ['https://h/a/r', '/x/s', '/x/s'], ['https://h/a/r', 's', 's'],
+      ['https://h/a/r.git', '../s.git', 'https://h/a/s.git'], ['https://h/a/r.git/', '../s.git/', 'https://h/a/s.git'],
+      ['git@h:a/r.git', '../s', 'git@h:a/s'], ['git@h:r.git', '../s', 'git@h:s'], ['git@h:r.git', '../../s', '.:s'],
+      ['/x/y/r', '../s', '/x/y/s'], ['/x/y/r', './s', '/x/y/r/s'], ['/r', '../s', '/s'], ['../up/r', '../s', '../up/s'], ['r', '../s', 's'],
+      ['./r', '../../s', null], ['https://h/a/r', '.././../s', 'https://h/s'], ['https://h', '../../../s', 'https:s'],
+      ['ssh://git@h:22/a/r', '../../b/s', 'ssh://git@h:22/b/s'],
+      // git takes such an address for an option, or has none.
+      ['https://h/a/r', '-u', null], ['https://h/a/r', '', null],
+    ]) expect(submoduleAddress(url, base), `${base} ${url}`).toBe(address);
+  });
+
+  it('shows an address with the host that git connects to and without a password, or refuses it', () => {
+    for (const [address, shown] of [
+      ['https://h.example/o/r.git', 'https://h.example/o/r.git'], ['https://h.example', 'https://h.example'], ['http://h.example:8080/r', 'http://h.example:8080/r'], ['https://[::1]:8080/r', 'https://[::1]:8080/r'],
+      ['https://user:secret@h.example/r', 'https://user:***@h.example/r'], ['https://ghp_abcdefghijklmnopqrstuvwxyz@h.example/r', 'https://***@h.example/r'],
+      ['ssh://git@h.example:22/r', 'ssh://git@h.example:22/r'], ['ssh://git:secret@h.example/r', 'ssh://git:***@h.example/r'], ['git://h.example/r', 'git://h.example/r'], ['ssh://a@[::1]:22/r', 'ssh://a@[::1]:22/r'], ['/srv/[a]/r', '/srv/[a]/r'],
+      ['ssh://a%40b.example@h.example/r', 'ssh://a%40b.example@h.example/r'], ['git@h.example:@scope/r', 'git@h.example:@scope/r'], ['git@h.example:o/a@b', 'git@h.example:o/a@b'],
+      ['git@h.example:o/r.git', 'git@h.example:o/r.git'], ['h.example:/r', 'h.example:/r'], ['git@[::1]:r', 'git@[::1]:r'],
+      ['/srv/a b@c/r', '/srv/a b@c/r'], ['../r', '../r'], ['file:///srv/r', 'file:///srv/r'],
+      ['https://h.example/a\u202Eb\u200B', 'https://h.example/a⟨U+202E⟩b⟨U+200B⟩'], ['/srv/a\u202Eb', '/srv/a⟨U+202E⟩b'],
+      // The first one connects to other.example, and the log shows it as `https://***:***@h.example/r`.
+      ...['https://other.example?:a/@h.example/r', 'https://other.example#@h.example/r', 'https://other.example\\@h.example/r', 'https://a@other.example@h.example/r',
+        'https://other.example:a/@h.example/r', 'https://other\u2024example/r', 'https://h.example\n/r', 'https:///r', 'https://ghp_abcdefghijkl.example/r',
+        'ssh://a@other.example%2f@h.example/r', 'ssh://git%40other.example/r', 'ssh://other.example%40h.example/r',
+        'ssh://a%40[other.example]@h.example/r', 'ssh://a%40%5Bother.example%5D@h.example/r', 'ssh://h.example/x@[other.example]/r', 'ssh://h.example/x%40%5bother.example%5d/r', 'ssh://[other.example]@h.example/r',
+        'git://h.example/x@[other.example]/r', 'git@h.example:o/x@[other.example]:r', 'https://h.example/[a]/r', 'https://[::1]@[::1]/r', 'ssh://[a:22]/r', '[a:22]:r',
+        'ssh://a:b@h.example:22/r', 'ssh://a:b@h.example:/r', 'ssh://h.example:65536/r',
+        'ssh://a%2f@h.example/r', 'ssh://other.example?x@h.example/r', 'ssh://a@b@h.example/r', 'git://a@h.example/r',
+        'other.example:pw@h.example:r', 'a@b@h.example:r', 'git@other.example:pw@h.example:r', 'git@other.example:pw@h.example/r', 'git@other.example:@h.example/r', 'other.example:@h.example/r', '[git@h.example]:r', '[h.example:22]:r', 'other.example\\x@h.example:r', 'https:/h.example/r', 'ssh:h.example/r',
+        'https::https://h.example/r', 'ext::sh -c x', 'foo://h.example/r', 'HTTPS://h.example/r', 'file://h.example/r', '/srv/a\nb',
+      ].map((address) => [address, null]),
+    ]) expect(shownAddress(address), address).toBe(shown);
   });
 
   it('refuses a symbolic link on the way and a folder that is not empty', async () => {

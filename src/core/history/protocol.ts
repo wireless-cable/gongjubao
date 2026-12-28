@@ -33,6 +33,8 @@ export interface HistoryTab {
 export type ToHistory =
   | { readonly kind: 'rows'; readonly rows: readonly HistoryRow[]; readonly tabs: readonly HistoryTab[];
       readonly empty: string | null; readonly path: string | null;
+      /** The button after `empty`, when a repository is not read until it is trusted (`trustWithheld`). */
+      readonly trust?: string;
       /**
        * Which revision's diff is open, as the **extension** knows it (REQ-HIS-032).
        *
@@ -57,8 +59,8 @@ export type ToHistory =
        * page renders this as a row the user can act on, not as a number in a corner.
        */
       readonly truncated: boolean }
-  /** The diff for the row that was opened, or the reason there is none. */
-  | { readonly kind: 'diff'; readonly hash: string; readonly diff: string; readonly note: string | null }
+  /** The diff of `path` in the commit of the open row, or the reason there is none. The page drops one of another file than its rows. */
+  | { readonly kind: 'diff'; readonly path: string; readonly hash: string; readonly diff: string; readonly note: string | null }
   /**
    * REQ-NTF-013: a wait has begun or ended.
    *
@@ -90,6 +92,8 @@ export type FromHistory =
   | { readonly kind: 'openRevision'; readonly hash: string }
   /** REQ-PERF-012: the user asking for the rest of a bounded history. */
   | { readonly kind: 'loadMore' }
+  /** The button of `trust`. */
+  | { readonly kind: 'trustWithheld' }
   | { readonly kind: 'selectTab'; readonly index: number }
   | { readonly kind: 'closeTab'; readonly index: number }
   /**
@@ -139,6 +143,7 @@ export function isFromHistory(value: unknown): value is FromHistory {
     // No payload to check: the request carries nothing the sender chooses, which is what
     // makes it safe to accept from a page restored by an older build.
     case 'loadMore':
+    case 'trustWithheld':
       return true;
     default:
       return false;

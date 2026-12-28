@@ -7,7 +7,7 @@
  */
 
 import { isProtected } from '../commit/amend';
-import { UNIT_SEPARATOR } from '../git/delimited';
+import { valueRows } from '../git/delimited';
 import { message, type Message } from '../l10n/message';
 import { atLeast, type GitVersion } from '../git/pathspec';
 import { isRefName } from '../log/commit-menu';
@@ -44,6 +44,8 @@ export interface PushRequest {
   force?: boolean;
   /** REQ-SYN-034: only when the user has turned the safe default off. */
   safeForce?: boolean;
+  /** The commit that the remote's branch must still be at, for a force push without `safeForce`. */
+  expected?: string;
   /** REQ-SYN-038: `branch` is a commit (Push All up to here), sent as it is. */
   commit?: boolean;
 }
@@ -69,12 +71,17 @@ export function forceIfIncludesUnavailable(version: GitVersion | null): Message 
  * only that the remote is where `refs/remotes/…` says, and the auto-fetch moves that ref: after
  * one fetch another person's commit is overwritten. The
  * includes check also needs that commit to be in what is pushed. With the setting off it is the
- * lease alone; plain `--force` is never sent (ARCHITECTURE.md §6 rule 5).
+ * lease alone, with the commit that the confirmation listed when one is known (`expected`), which a fetch does not move. Not
+ * with the safe default: git makes `--force-if-includes` a no-op when the lease names a commit. Plain `--force` is never sent
+ * (ARCHITECTURE.md §6 rule 5).
  */
 export function pushArgs(request: PushRequest): string[] {
   const args = ['push', '--progress', ...tagPushArgs(request.tagMode ?? 'off')];
   if (request.setUpstream) args.push('--set-upstream');
-  if (request.force) args.push('--force-with-lease', ...((request.safeForce ?? true) ? ['--force-if-includes'] : []));
+  if (request.force) {
+    if (request.safeForce ?? true) args.push('--force-with-lease', '--force-if-includes');
+    else args.push(request.expected ? `--force-with-lease=refs/heads/${request.target ?? request.branch}:${request.expected}` : '--force-with-lease');
+  }
 
   // A branch name is a repository-supplied string; `git branch` refuses to create one
   // beginning with `-` and the plumbing does not.
@@ -128,13 +135,27 @@ export const PUSH_TARGET_FORMAT = '%(push:remotename)%09%(push)';
  * triangular workflow's push on the fork (a push by the configured remote alone went to the upstream's
  * remote instead). `%(push:remoteref)` was measured empty on git 2.56 in every configuration, so it
  * is not read. Null, and the caller opens the review, when git has no push target: `push.default=nothing`,
- * a push remote not yet fetched, a local `.` remote, or a tracking ref outside `refs/remotes/<remote>/`.
+ * a push remote with no fetch refspec, a local `.` remote, or a tracking ref outside `refs/remotes/<remote>/`. With
+ * `push.default=simple` and a push remote that is not the upstream's, git has a push target from 2.98 on (the branch of the
+ * same name, where its own `git push` goes); before, it has none.
  */
 export function upstreamPushArgs(branch: string, target: string): string[] | null {
   const [remote = '', push = ''] = target.trim().split('\t');
   const prefix = `refs/remotes/${remote}/`;
   if (remote === '' || remote === '.' || !push.startsWith(prefix) || push === prefix) return null;
   return ['push', '--progress', '--end-of-options', remote, `refs/heads/${branch}:refs/heads/${push.slice(prefix.length)}`];
+}
+
+/**
+ * The user's ssh `command` so that it fails where it would ask. `variant` is git's `ssh.variant`; without one, or with
+ * `auto`, the program's name decides, as git does it. A `simple` program takes no options, so it is not started at all.
+ */
+export function batchSsh(command: string, variant: string): string {
+  const word = /^\s*(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(command);
+  const program = (word?.[1] ?? word?.[2] ?? word?.[3] ?? '').split(/[\\/]/).pop() ?? '';
+  const named = variant === '' || variant === 'auto' ? program.toLowerCase().replace(/\.exe$/, '') : variant;
+  if (named === 'simple') return 'false';
+  return `${command} ${['plink', 'putty', 'tortoiseplink'].includes(named) ? '-batch' : '-o BatchMode=yes'}`;
 }
 
 // --- Protected branches (REQ-SYN-033) --------------------------------------------------
@@ -199,14 +220,17 @@ export function forcePushAllowed(branch: string | null, patterns: readonly strin
 
 // --- Confirmations and rejections ------------------------------------------------------
 
-/** REQ-SYN-035: the specification's verified body, with the target named as the requirement asks. */
-export function forcePushConfirmation(remote: string, branch: string, safe: boolean): Message {
+/** REQ-SYN-035: the specification's verified body, with the target named as the requirement asks. `known`: the lease names a commit (`expected`). */
+export function forcePushConfirmation(remote: string, branch: string, safe: boolean, known = false): Message {
   // The clause explaining *which* force this is nests as a message, so both halves reach the
   // reader in their own language. git's flags stay git's flags (REQ-A11Y-022).
   const how = safe
     ? message('This uses --force-with-lease --force-if-includes, which refuses if the remote has'
       + ' commits this branch does not include.')
-    : message('This uses --force-with-lease without --force-if-includes, which refuses only if the'
+    : known
+      ? message('This uses --force-with-lease with the last commit of the remote branch that is known here,'
+        + ' and refuses if the remote branch is at another commit.')
+      : message('This uses --force-with-lease without --force-if-includes, which refuses only if the'
       + ' remote has moved since you last fetched; a fetch, automatic or not, lets it overwrite.');
   return message("You're going to force push {0} to {1}. It may overwrite commits at the"
     + ' remote. {2} Are you sure you want to proceed?', branch, remote, how);
@@ -280,7 +304,7 @@ export function forceRefusalMessage(reason: 'lease' | 'includes', remote: string
  * `[remote rejected]` line after the arrow (`main -> main (non-fast-forward)`), or null.
  */
 export function rejectionReason(stderr: string): string | null {
-  const match = /^\s*!\s*\[(?:remote )?rejected\]\s+(.+)$/m.exec(stderr);
+  const match = /^[ \t]*!\s*\[(?:remote )?rejected\]\s+(.+)$/m.exec(stderr);
   return match?.[1]?.trim() ?? null;
 }
 
@@ -309,17 +333,28 @@ export const UPSTREAM_FORMAT = '%(upstream:remotename)%09%(upstream:remoteref)%0
 
 /**
  * The remote-tracking ref holding `remote`'s `refs/heads/<target>`, by git's own mapping:
- * the branch's upstream when that is exactly it (`for-each-ref` with `UPSTREAM_FORMAT`; any fetch
- * refspec), else `refs/remotes/<remote>/<target>` only when `remote.<remote>.fetch` (`fetch`, one
- * refspec per line) maps branches there in the default way and `exists` says the ref does. Null
- * otherwise; the dropped-commits list is then left out rather than read from a guess (with another refspec that ref can hold another remote's branch).
+ * the branch's upstream when that is exactly it (`for-each-ref` with `UPSTREAM_FORMAT`), else where
+ * `remote.<remote>.fetch` (`fetch`, one refspec per line) puts it. The ref can be not there yet: a fetch makes it.
+ * Null when no refspec has the branch, or a negative one leaves it out.
  */
-export function trackingRefFor(upstream: string, remote: string, target: string, fetch: string, exists: (ref: string) => boolean): string | null {
+export function trackingRefFor(upstream: string, remote: string, target: string, fetch: string): string | null {
   const [name = '', remoteRef = '', tracking = ''] = upstream.trim().split('\t');
-  if (name === remote && remoteRef === `refs/heads/${target}` && tracking.startsWith('refs/')) return tracking;
-  const standard = fetch.split('\n').map((line) => line.trim()).some((spec) => spec.replace(/^\+/, '') === `refs/heads/*:refs/remotes/${remote}/*`);
-  const guess = `refs/remotes/${remote}/${target}`;
-  return standard && exists(guess) ? guess : null;
+  const wanted = `refs/heads/${target}`;
+  if (name === remote && remoteRef === wanted && tracking.startsWith('refs/')) return tracking;
+  /** What `*` stands for when `pattern` has the branch ('' without a `*`), else null. */
+  const part = (pattern: string) => {
+    const [start = '', end] = pattern.split('*');
+    if (end === undefined) return pattern === wanted ? '' : null;
+    return wanted.length >= start.length + end.length && wanted.startsWith(start) && wanted.endsWith(end) ? wanted.slice(start.length, wanted.length - end.length) : null;
+  };
+  const specs = fetch.split('\n').map((line) => line.trim().replace(/^\+/, ''));
+  if (specs.some((spec) => spec.startsWith('^') && part(spec.slice(1)) !== null)) return null;
+  for (const spec of specs) {
+    const [from = '', to = ''] = spec.split(':');
+    const star = part(from);
+    if (star !== null && to.startsWith('refs/')) return to.replace('*', () => star);
+  }
+  return null;
 }
 
 /** Whether git's refusal was a non-fast-forward, as opposed to anything else. */
@@ -334,35 +369,22 @@ interface PushCommit {
   subject: string;
 }
 
-/**
- * The field separator inside one `git log` record.
- *
- * A unit separator, not NUL: `-z` already claims NUL to separate *records*, so using it
- * for fields as well would make a subject containing one indistinguishable from the start
- * of another commit, and a commit subject can contain anything at all.
- */
-export const FIELD_SEPARATOR = UNIT_SEPARATOR;
-
 export function outgoingArgs(range: string, notOn?: string): string[] {
   // `notOn` (no tracking ref): what any of that remote's refs here already has is left out;
   // `--remotes=<name>` is refs/remotes/<name>/*.
   const known = notOn === undefined ? [] : ['--not', `--remotes=${notOn}`, '--not'];
-  return ['log', '--format=%h%x1f%s', '-z', ...known, '--end-of-options', range];
+  return ['log', '--format=%h%x00%s', '-z', ...known, '--end-of-options', range, '--'];
 }
 
-/** The commits about to be pushed, from that output. */
-export function parseOutgoing(records: readonly string[]): PushCommit[] {
-  const commits: PushCommit[] = [];
-  for (const record of records) {
-    if (record === '') continue;
-    const separator = record.indexOf(FIELD_SEPARATOR);
-    if (separator < 0) continue;
-    commits.push({
-      hash: record.slice(0, separator).trim(),
-      subject: record.slice(separator + 1).trim(),
-    });
-  }
-  return commits;
+/** The commits of `%h%x00%s -z` (or `%H`), from that output split at NUL. */
+export function parseOutgoing(values: readonly string[]): PushCommit[] {
+  return valueRows(values, 2, ([hash = '']) => /^[0-9a-f]{4,64}$/.test(hash))
+    .map(([hash = '', subject = '']) => ({ hash, subject: subject.trim() }));
+}
+
+/** The same output as one line for each commit, for a confirmation's list. */
+export function commitLines(output: string): string[] {
+  return parseOutgoing(output.split('\0')).map(({ hash, subject }) => `${hash} ${subject}`);
 }
 
 /** REQ-SYN-030: what the review surface says before anything is sent. */

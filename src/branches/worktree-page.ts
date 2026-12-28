@@ -11,6 +11,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as vscode from 'vscode';
+import { samePath } from '../core/repository/discovery';
 import { createNonce, scriptPayload, webviewDocument, inlineScript } from '../core/log/csp';
 import {
   browsedPath, createdNote, createPlan, createTally, defaultPath, folderTree, formOf, isFromWorktreePage, outcomeNote, pageCommands, resultTally, shown,
@@ -18,11 +19,17 @@ import {
 } from '../core/branches/worktree-create';
 import { localise } from '../l10n';
 import type { Repository, RepositoryManager } from '../repository/manager';
-import { gitVersionAt, nonCone, readSources, runChange, runCreate, sparseState, workLeaving, type CreateOutcome } from './worktree-create';
+import { gitVersionAt, nonCone, readAddresses, readSources, runChange, runCreate, sparseState, workLeaving, type AskAddress, type CreateOutcome } from './worktree-create';
 import { added, changePlan, changeTally, unchanged, type ChangeForm } from '../core/branches/sparse-change';
-import { coneFolders, retryCommands, shownWords, sparseUnavailable } from '../core/branches/worktree-create';
-import { message } from '../core/l10n/message';
+import { coneFolders, pasted, retryCommands, shownWords, sparseUnavailable, withAddresses } from '../core/branches/worktree-create';
+import { message, type Message } from '../core/l10n/message';
+import { withoutEndSlashes } from '../core/workspace/paths';
+import { visibleOnOneLine } from '../core/review/view';
+import { copyCommands } from '../notify/copy-command';
 import { safeWindow } from '../notify/messages';
+import type { Asking } from '../core/question';
+import { askEither, changedMeanwhile, onOneLine, PanelQuestions, titled } from '../notify/question';
+import { headNow, unchanged as isSame } from '../commit/files-now';
 import { pageFile } from '../page-files';
 
 /** One repository's row while Create runs and after it (mockup (c)). */
@@ -33,6 +40,14 @@ export interface ProgressRow {
   /** The state in words, then what was done or git's reason. */
   readonly words: string;
   readonly text: string;
+}
+
+const said = (reason: Message | string = ''): string => (typeof reason === 'string' ? reason : localise(reason));
+
+/** After a failure: the commands to run again, when git ran for them. */
+function nextStep(plan: readonly PlannedCommand[], done: readonly CreateOutcome[], root: string): string {
+  const again = retryCommands(plan, done).map((each) => shown({ ...each, note: message('') }, root));
+  return again.length === 0 ? vscode.l10n.t('Nothing was rolled back.') : vscode.l10n.t('Nothing was rolled back. Fix the cause and run `{0}`.', again.join('`, `'));
 }
 
 export interface WorktreePageView {
@@ -51,7 +66,22 @@ export class WorktreePage {
     private readonly nestedIn: (root: string) => Promise<{ path: string; kind: 'submodule' | 'plain' }[]>,
     /** The Git console at a failed command's entry (the row's Show Git Console). */
     private readonly revealFailure: (args: readonly string[]) => void,
+    /** Delete Worktree, its question over this page. */
+    private readonly remove: (repository: Repository, worktree: { path: string; branch: string | null }, page: Asking) => Promise<void>,
   ) {}
+
+  /** The question before git clones a submodule whose address only the commit names. */
+  private asksIn(questions: Asking, root: string): AskAddress {
+    return async (path, address) => {
+      const clone = vscode.l10n.t('Clone');
+      return await askEither(questions, {
+        repository: { git: this.repositories.git, root }, sign: 'question', buttons: [clone],
+        message: vscode.l10n.t('Clone the submodule {0}?', visibleOnOneLine(path)),
+        detail: [vscode.l10n.t('Your git configuration has no address for it. The commit names this address:'), address,
+          vscode.l10n.t('Cancel leaves the submodule out. The rest of the worktree is not changed.')].join('\n\n'),
+      }) === clone;
+    };
+  }
 
   /** The folders two levels deep that HEAD tracks (in `at`, the main checkout by default), and the nested repositories. */
   private async shape(repository: Repository, at = repository.root): Promise<{ tree: FolderNode[]; nested: NestedSource[]; folders: string[] }> {
@@ -74,8 +104,8 @@ export class WorktreePage {
   async change(repository: Repository, worktree: { path: string; branch: string | null }): Promise<void> {
     const git = this.repositories.git;
     const t = vscode.l10n.t;
-    const path = worktree.path.replace(/\/+$/, '');
-    if (path === repository.root) {
+    const path = withoutEndSlashes(worktree.path);
+    if (samePath(path, repository.root)) {
       void safeWindow.showInformationMessage(t('The main checkout stays full: Change Sparse Folders… is for a linked worktree.'));
       return;
     }
@@ -113,8 +143,9 @@ export class WorktreePage {
       const named = work.length > 8 ? [...work.slice(0, 8), t('and {0} more', work.length - 8)] : work;
       return t('Apply would take files with work in them off the disk: {0}. Commit, move or delete them, or keep their folders checked.', named.join(', '));
     };
+    const addresses = await readAddresses(git, nested, path);
     const commandsOf = (form: ChangeForm, sources: ReadonlyMap<string, BranchSource> = new Map()) => {
-      const plan = changePlan(form, sources);
+      const plan = withAddresses(changePlan(form, sources), addresses);
       return [
         ...plan.map((command, index) => ({ comment: localise(message('{0}. {1}', index + 1, command.note)), words: shownWords(command, repository.root) })),
         ...(carried.length > 0 ? [{ comment: localise(message('Kept in the set as they are, deeper than the tree shows: {0}', carried)), words: [] }] : []),
@@ -158,16 +189,21 @@ export class WorktreePage {
         resolve();
       });
       const post = (payload: unknown) => void panel.webview.postMessage(payload);
+      const questions = new PanelQuestions(panel, nonce);
       const apply = async () => {
         const form = formOf_();
         if (phase !== 'form' || (await problemOf(form)) !== '') return;
         if (!sparse) {
           const make = t('Make Sparse');
-          const answer = await safeWindow.showWarningMessage(
-            t('Make {0} a sparse checkout? Everything outside the checked folders and the top-level files leaves the disk.', path),
-            { modal: true }, make);
+          const asked = await headNow(git, path);
+          const answer = await askEither(questions, {
+            repository: { git, root: path },
+            ...titled(t('Make {0} a sparse checkout?', onOneLine(path)), t('Everything outside the checked folders and the top-level files leaves the disk.')), buttons: [make],
+          });
+          const moved = answer === make && !isSame(asked, await headNow(git, path));
+          if (moved) changedMeanwhile(make);
           // Checked again: the files may have changed while the question was open.
-          if (answer !== make || (await problemOf(formOf_())) !== '') {
+          if (answer !== make || moved || (await problemOf(formOf_())) !== '') {
             post({ kind: 'view', view: await view() });
             return;
           }
@@ -178,7 +214,8 @@ export class WorktreePage {
         const rowsOf = (plan: readonly PlannedCommand[], outcomes: readonly CreateOutcome[], running: number | null): ProgressRow[] => owners.map((owner) => {
           const steps = plan.map((command, index) => ({ command, index })).filter(({ command }) => command.nested === owner.key);
           const failed = steps.map(({ index }) => outcomes[index]).find((outcome) => outcome && !outcome.ok);
-          if (failed) return { ...owner, state: 'fail', words: t('Failed'), text: failed.reason ?? '' };
+          if (failed?.declined) return { ...owner, state: 'wait', words: t('Not cloned'), text: said(failed.reason) };
+          if (failed) return { ...owner, state: 'fail', words: t('Failed'), text: said(failed.reason) };
           const last = steps.at(-1);
           if (last && outcomes[last.index]?.ok) return { ...owner, state: 'done', words: t('Done'), text: localise(last.command.note) };
           if (running !== null && steps.some(({ index }) => index === running)) return { ...owner, state: 'run', words: t('Running'), text: localise(last?.command.note ?? message('')) };
@@ -192,12 +229,12 @@ export class WorktreePage {
             return;
           }
           finished = done;
-          const failed = done.filter((outcome) => !outcome.ok);
+          const failed = done.filter((outcome) => !outcome.ok && !outcome.declined);
           const banner = failed.length > 0
-            ? [t('Not every step ran: {0}', failed[0]?.reason ?? ''), t('Nothing was rolled back. Fix the cause and run `{0}`.', retryCommands(plan, done).map((each) => shown({ ...each, note: message('') }, repository.root)).join('`, `'))]
+            ? [t('Not every step ran: {0}', said(failed[0]?.reason)), nextStep(plan, done, repository.root)]
             : done.length < plan.length ? [t('Stopped after the running step; what was done is kept.')] : [];
           post({ kind: 'progress', result: { rows, finished: true, heading: t('The sparse folders of {0}', name), banner, made: false, tally: failed.length > 0 ? localise(message('Applied, with {0} {0,choice,1#failure|2#failures}', failed.length)) : t('Applied') } });
-        }, () => stop);
+        }, () => stop, this.asksIn(questions, repository.root));
         if ('refused' in outcome) {
           // The files changed since the last check: back to the form, which says which.
           phase = 'form';
@@ -209,6 +246,7 @@ export class WorktreePage {
       };
 
       panel.webview.onDidReceiveMessage(async (raw: unknown) => {
+        if (questions.takes(raw)) return;
         if (!isFromWorktreePage(raw) || raw.nonce !== nonce) {
           this.output.warn('Sparse folders page: refused a message this page did not send.');
           return;
@@ -224,7 +262,7 @@ export class WorktreePage {
               return;
             }
             case 'copy':
-              await vscode.env.clipboard.writeText(changePlan(formOf_()).map((command) => shown(command, repository.root)).join('\n'));
+              await copyCommands(...withAddresses(changePlan(formOf_()), addresses).map((command) => pasted(command, repository.root)));
               return;
             case 'create':
               await apply();
@@ -286,13 +324,21 @@ ${inlineScript(scriptNonce, file('worktree-page.js'))}`);
       unchecked: t('unchecked: not created in the new worktree'), everything: t('— and everything under it'), neededFor: t('— needed for {0}'),
       legendOn: t('checked: the folder and all below'), legendPart: t('some below'), legendImplied: t('on the way to a checked repository'), legendOff: t('left out'),
       commandsHeading: t('What Create runs'), commandsNote: t('follows the form; nothing runs before Create'),
-      configNote: t('Create also writes to the shared .git/config of {0}: extensions.worktreeConfig for a sparse checkout, and submodule.<name>.active and .url for a submodule its main checkout has not set up.', name),
+      configNote: t('Create also writes to the shared .git/config of {0}: extensions.worktreeConfig for a sparse checkout, and submodule.<name>.active and .url for a submodule its main checkout has not set up, after you accept its address.', name),
       copy: t('Copy'), cancelTitle: t('Cancel (Escape)'), createTitle: t('Create (Ctrl+Enter)'),
       remove: t('Remove This Worktree…'), openNew: t('Open in New Window'), console: t('Show Git Console'),
     };
 
     const sources = new Map(await readSources(git, formOf(state, repository.root, tree, nested)));
     let sourcesFor = formOf(state, repository.root, tree, nested).branch;
+    // Read again only when something that an address depends on changes. A view and a copy at the same time share the read.
+    let addresses: { of: string; map: ReturnType<typeof readAddresses> } | undefined;
+    const addressesFor = ({ from, branch, path }: CreateForm) => {
+      const next = { rev: from ?? branch, branch, path };
+      const of = [next.rev, branch, path].join('\n');
+      if (addresses?.of !== of) addresses = { of, map: readAddresses(git, nested, repository.root, next) };
+      return addresses.map;
+    };
     const problemOf = async (form: CreateForm): Promise<string> => {
       if (form.branch === '') return t('Name the branch.');
       if (!state.existing && (await git.textOrNull(['check-ref-format', '--branch', form.branch], { cwd: repository.root })) === null) {
@@ -312,9 +358,10 @@ ${inlineScript(scriptNonce, file('worktree-page.js'))}`);
         for (const [path, source] of await readSources(git, form)) sources.set(path, source);
         sourcesFor = form.branch;
       }
+      const addresses = await addressesFor(form);
       return {
         tally: localise(createTally(form)),
-        commands: pageCommands(createPlan(form, sources), form).map((line) => ({ comment: localise(line.comment), words: line.words })),
+        commands: pageCommands(withAddresses(createPlan(form, sources), addresses), form).map((line) => ({ comment: localise(line.comment), words: line.words })),
         problem: await problemOf(form),
       };
     };
@@ -325,6 +372,7 @@ ${inlineScript(scriptNonce, file('worktree-page.js'))}`);
       let phase: 'form' | 'running' | 'done' = 'form';
       let stop = false;
       let asks = 0;
+      let turn: Promise<WorktreePageView | undefined> = Promise.resolve(undefined);
       let made: CreateForm | null = null;
       let finished: readonly CreateOutcome[] = [];
       const panel = vscode.window.createWebviewPanel('gongjubao.worktreePage', labels.title, vscode.ViewColumn.Active,
@@ -334,6 +382,7 @@ ${inlineScript(scriptNonce, file('worktree-page.js'))}`);
         resolve();
       });
       const post = (message: unknown) => void panel.webview.postMessage(message);
+      const questions = new PanelQuestions(panel, nonce);
 
       const rowsOf = (form: CreateForm, plan: readonly PlannedCommand[], outcomes: readonly CreateOutcome[], running: number | null): ProgressRow[] => {
         const kept = form.nested.filter((each) => each.keep);
@@ -344,7 +393,8 @@ ${inlineScript(scriptNonce, file('worktree-page.js'))}`);
           const failed = steps.map(({ index }) => outcomes[index]).find((outcome) => outcome && !outcome.ok);
           const last = steps.at(-1);
           const note = localise(last?.command.note ?? { message: '', args: [] });
-          if (failed) return { ...owner, state: 'fail', words: t('Failed'), text: failed.reason ?? '' };
+          if (failed?.declined) return { ...owner, state: 'wait', words: t('Not cloned'), text: said(failed.reason) };
+          if (failed) return { ...owner, state: 'fail', words: t('Failed'), text: said(failed.reason) };
           const done = last ? outcomes[last.index] : undefined;
           if (done?.ok) {
             // What it got, not what the plan said it would do.
@@ -369,24 +419,25 @@ ${inlineScript(scriptNonce, file('worktree-page.js'))}`);
             return;
           }
           finished = done;
-          const failed = done.filter((outcome) => !outcome.ok);
+          const failed = done.filter((outcome) => !outcome.ok && !outcome.declined);
           const main = done[0]?.ok === true;
           made = main ? form : null;
           const banner = !main
-            ? [t('The worktree was not created: {0}', failed[0]?.reason ?? t('stopped')), t('Nothing was made.')]
+            ? [t('The worktree was not created: {0}', said(failed[0]?.reason) || t('stopped')), t('Nothing was made.')]
             : failed.length > 0
               ? [t('The worktree is at {0}, but {1} could not be set up.', form.path, failed.map((each) => each.nested ?? name).join(', ')),
-                t('Nothing was rolled back. Fix the cause and run `{0}`.', retryCommands(plan, done).map((each) => shown({ ...each, note: { message: '', args: [] } }, repository.root)).join('`, `'))]
+                nextStep(plan, done, repository.root)]
               : done.length < plan.length ? [t('Stopped after the running step; what was made is kept.')] : [];
           const tally = localise(resultTally(failed.length, main));
           post({ kind: 'progress', result: { rows, finished: true, heading: main ? t('A worktree of {0} at {1}', name, form.path) : heading, banner, made: main, tally } });
-        }, () => stop);
+        }, () => stop, this.asksIn(questions, repository.root));
         phase = 'done';
         void outcomes;
         void this.repositories.rescan();
       };
 
       panel.webview.onDidReceiveMessage(async (raw: unknown) => {
+        if (questions.takes(raw)) return;
         if (!isFromWorktreePage(raw) || raw.nonce !== nonce) {
           this.output.warn('Worktree page: refused a message this page did not send.');
           return;
@@ -396,15 +447,16 @@ ${inlineScript(scriptNonce, file('worktree-page.js'))}`);
             case 'state': {
               if (phase !== 'form') return;
               state = raw.state;
-              // Each view reads git, so an older one can finish after a newer one: only the latest is sent.
+              // Each view reads git, and a person types faster than that: one at a time, and only the latest is read and sent.
               const asked = ++asks;
-              const next = await view();
-              if (asked === asks) post({ kind: 'view', view: next });
+              turn = turn.catch(() => undefined).then(() => (asked === asks ? view() : undefined));
+              const next = await turn;
+              if (next && asked === asks) post({ kind: 'view', view: next });
               return;
             }
             case 'copy': {
               const form = formOf(state, repository.root, tree, nested);
-              await vscode.env.clipboard.writeText(createPlan(form, sources).map((command) => shown(command, repository.root)).join('\n'));
+              await copyCommands(...withAddresses(createPlan(form, sources), await addressesFor(form)).map((command) => pasted(command, repository.root)));
               return;
             }
             case 'create':
@@ -416,8 +468,7 @@ ${inlineScript(scriptNonce, file('worktree-page.js'))}`);
               return;
             case 'remove':
               if (phase === 'done' && made) {
-                await vscode.commands.executeCommand('gongjubao.removeWorktree',
-                  { path: made.path, branch: made.branch, head: '', locked: false, prunable: null, root: repository.root, nested: [] });
+                await this.remove(repository, { path: made.path, branch: made.branch }, questions);
                 if (!existsSync(made.path)) panel.dispose();
               }
               return;

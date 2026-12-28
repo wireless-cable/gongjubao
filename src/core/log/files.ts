@@ -62,14 +62,15 @@ export function parentDiffArgs(hash: string, parent: number): string[] {
  * The stream is status and path as separate NUL-delimited fields — measured: a one-file
  * commit gives `A\0one.txt\0`. A rename or copy carries a *third* field, because git emits
  * `R100\0old\0new\0`, and a parser that assumes pairs reads every subsequent file one
- * field out of step. That is the shape this loop exists to get right.
+ * field out of step. That is the shape this loop exists to get right. Only a status with a score has the third
+ * field: a merge's status has a letter for each parent, and `RM` comes with one path (measured on 2.25.0 and 2.56.1).
  */
 export function parseNameStatus(stdout: string): ChangedFile[] {
   const fields = stdout.split('\0').filter((field) => field !== '');
   const files: ChangedFile[] = [];
   for (let index = 0; index < fields.length; ) {
     const status = fields[index]!;
-    const renameLike = status.startsWith('R') || status.startsWith('C');
+    const renameLike = /^[RC]\d/.test(status);
     if (renameLike) {
       const from = fields[index + 1];
       const to = fields[index + 2];

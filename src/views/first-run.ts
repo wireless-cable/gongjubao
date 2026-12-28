@@ -3,6 +3,7 @@ import { createNonce, inlineScript, scriptPayload, webviewDocument } from '../co
 import { findConflicts, labelFor, type Binding, type Conflict } from '../core/commands/keys';
 import { welcomeAfterUpdate } from '../core/welcome/version';
 import { accepts, defaultsOf, marksBetween, onTab, placeOf, rowsOf, type ConfigurationGroup, type Marks, type Place, type Row, type Tab } from '../core/welcome/settings';
+import { refuseWhenUntrusted } from '../git/operations';
 import { readFileSync } from 'node:fs';
 import { pageFile } from '../page-files';
 
@@ -204,12 +205,15 @@ export class FirstRun implements vscode.Disposable {
       const place = placeOf(row, vscode.workspace.getConfiguration('gongjubao').inspect(row.key) ?? {}, where, vscode.env.remoteName !== undefined);
       if (place.blocked) return;
       if (message.kind === 'set' && !accepts(row, message.value)) return;
+      if (where === 'workspace' && refuseWhenUntrusted('Changing a workspace setting')) return;
       await vscode.workspace.getConfiguration('gongjubao')
         .update(row.key, message.kind === 'set' ? message.value : undefined, TARGET[where]);
       return;
     }
     if (message.kind === 'json') {
       const where = tab(message.tab);
+      // VS Code makes the workspace's file when there is none.
+      if (where === 'workspace' && refuseWhenUntrusted('Changing a workspace setting')) return;
       if (where) await vscode.commands.executeCommand(SETTINGS_FILE[where]);
       return;
     }

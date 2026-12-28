@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RepositoryManager } from '../repository/manager';
+import { localText } from './local-files';
 
 type Mode = 'two' | 'three';
 
@@ -100,10 +100,7 @@ export class StagedFollow implements vscode.Disposable {
 
   /** The editor's text when the file is open, unsaved edits included; else the disk's. */
   private async local({ root, path }: { root: string; path: string }): Promise<string> {
-    const file = join(root, path);
-    const open = vscode.workspace.textDocuments.find((document) => document.uri.scheme === 'file' && document.uri.fsPath === file);
-    const text = open ? open.getText() : await readFile(file, 'utf8').catch(() => '');
-    return text.replace(/\r\n/g, '\n');
+    return (await localText(vscode.Uri.file(join(root, path)).fsPath, root)).replace(/\r\n/g, '\n');
   }
 
   private async staged({ root, path }: { root: string; path: string }): Promise<string> {

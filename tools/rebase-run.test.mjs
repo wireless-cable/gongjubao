@@ -32,7 +32,7 @@ describe('UT-SYN-014 — pull with rebase over several repositories as one run',
       head: ['rev-parse', '--verify', '--quiet', 'HEAD'],
       upstream: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'],
       snapshot: ['stash', 'create'],
-      stashes: ['stash', 'list', '--format=%H %gs'],
+      stashes: ['stash', 'list', '-z', '--format=%H%x00%gs'],
     });
     // Two revisions: `--verify` takes exactly one, and with two it fails, which read as "no work" (IT-SYN-014 found it).
     expect(treesArgs(SNAP)).toEqual(['rev-parse', `${SNAP}^{tree}`, `${SNAP}^2^{tree}`]);
@@ -98,13 +98,20 @@ describe('UT-SYN-014 — pull with rebase over several repositories as one run',
   });
 
   it('tells git\'s autostash from a stash entry somebody added', () => {
-    const before = 'aaa WIP on main: x';
+    const [a, b, c] = ['aa', 'bb', 'cc'].map((each) => each.repeat(20));
+    const list = (...entries) => entries.map(([hash, text]) => `${hash}\0${text}\0`).join('');
+    const before = list([a, 'WIP on main: x']);
     expect(stashChange(before, before)).toBeNull();
-    expect(stashChange(before, `${'b'.repeat(40)} autostash\n${before}`)?.message).toBe('git kept its autostash {0}, which it could not apply, in the stash list (git stash apply {0})');
-    expect(stashChange(before, `ccc On main: mine\n${before}`)?.message).toBe('a stash entry was added during the pull');
+    expect(stashChange(before, list([b, 'autostash']) + before)?.message).toBe('git kept its autostash {0}, which it could not apply, in the stash list (git stash apply {0})');
+    expect(stashChange(before, list([c, 'On main: mine']) + before)?.message).toBe('a stash entry was added during the pull');
     expect(stashChange(before, '')?.message).toBe('a stash entry was removed during the pull');
-    expect(strandedAutostash('', `${'b'.repeat(40)} autostash`)).toBe('b'.repeat(40));
-    expect(strandedAutostash('', 'ccc On main: mine')).toBeNull();
+    expect(strandedAutostash('', list([b, 'autostash']))).toBe(b);
+    expect(strandedAutostash(before, list([b, 'autostash']) + before)).toBe(b);
+    // A stash somebody made, whose message ends with the same word or copies an entry.
+    for (const text of ['On main: mine', 'On main: autostash', `On main: x\n${b} autostash`]) {
+      expect(strandedAutostash('', list([c, text])), text).toBeNull();
+      expect(stashChange('', list([c, text]))?.message, text).toBe('a stash entry was added during the pull');
+    }
   });
 
   it('finds an untracked file or symbolic link where the old commit tracks a directory', () => {

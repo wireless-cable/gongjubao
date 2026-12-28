@@ -7,6 +7,7 @@
  */
 
 import { message, type Message } from '../l10n/message';
+import { visibleText } from '../l10n/shown';
 
 function differsOnlyByWhitespace(chunk: { ours: readonly string[]; theirs: readonly string[] }): boolean {
   const strip = (lines: readonly string[]) =>
@@ -31,8 +32,8 @@ export function autoResolution(ours: readonly string[], theirs: readonly string[
  * Save and Stage on a text that still has conflict markers (typed, or carried in from a side)
  * asks first: staging them is how markers reach a commit.
  */
-export const MARKERS_LEFT_PROMPT = 'The result still contains conflict markers.'
-  + ' Save the file and keep it in the conflicts list until they are resolved?';
+export const MARKERS_LEFT = 'The result still contains conflict markers.';
+export const MARKERS_LEFT_PROMPT = 'Save the file and keep it in the conflicts list until they are resolved?';
 export const SAVE_KEEP_CONFLICTED = 'Save and Keep Conflicted';
 export const CONTINUE_MERGING = 'Continue';
 
@@ -63,7 +64,7 @@ export const MERGE_PANES = {
 } as const;
 
 export function mergeTitle(path: string): string {
-  return `Merge ${path}`;
+  return `Merge ${visibleText(path)}`;
 }
 
 /** REQ-CNF-040: which column the incoming side takes; local takes the other. */

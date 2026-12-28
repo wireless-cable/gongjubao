@@ -1,10 +1,16 @@
 import * as assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, root } from '../support/harness';
+import { readAddresses } from '../../../src/branches/worktree-create';
+import type { GitExecutor } from '../../../src/git/executor';
+import { hostOf, shownAddress } from '../../../src/core/branches/submodules';
+import { redactUrls } from '../../../src/core/git/redact';
+import { api, root, hideBranches, skipBecause, trustFolder } from '../support/harness';
 
 /**
  * Create Worktree with its nested repositories, run through the code the page runs.
@@ -18,12 +24,13 @@ import { api, root } from '../support/harness';
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t.invalid' };
 const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'protocol.file.allow=always', '-c', 'commit.gpgSign=false', ...args], { cwd, encoding: 'utf8', env });
 
-type Outcome = { nested?: string; ok: boolean; reason?: string; source?: string; head?: string; args: readonly string[] };
-type Create = (form: unknown) => Promise<Outcome[]>;
+type Outcome = { nested?: string; ok: boolean; declined?: true; reason?: string | { message: string; args: readonly unknown[] }; source?: string; head?: string; args: readonly string[] };
+type Ask = (path: string, address: string) => Promise<boolean>;
+type Create = (form: unknown, ask?: Ask) => Promise<Outcome[]>;
 
 let place = '';
 let src = '';
-const fixture = () => {
+const fixture = async () => {
   place = realpathSync(mkdtempSync(join(tmpdir(), 'it-brn-061-')));
   run(place, 'init', '-q', '-b', 'main', 'proto');
   writeFileSync(join(place, 'proto', 'p.proto'), 'p\n');
@@ -47,6 +54,7 @@ const fixture = () => {
   run(src, 'submodule', 'add', '-q', join(place, 'proto'), 'lib/proto');
   run(src, 'commit', '-q', '-m', 'proto');
   run(src, 'clone', '-q', join(place, 'sdk-remote.git'), 'vendor/sdk');
+  await trustFolder(src);
 };
 const form = (branch: string, over: Record<string, unknown> = {}) => ({
   root: src, branch, from: 'main', path: join(place, `src-${branch.replace(/\//g, '-')}`), folders: null,
@@ -56,12 +64,13 @@ const form = (branch: string, over: Record<string, unknown> = {}) => ({
   ],
   ...over,
 });
-const create = async (value: unknown) => ((await api()) as unknown as { createWorktree: Create }).createWorktree(value);
+const create = async (value: unknown, ask?: Ask) => ((await api()) as unknown as { createWorktree: Create }).createWorktree(value, ask);
 const cleanUp = () => rmSync(place, { recursive: true, force: true });
 
 /** @covers REQ-BRN-061 */
 describe('IT-BRN-061 — Create makes the worktree with its nested repositories at the branch', function () {
   this.timeout(60_000);
+  before(hideBranches);
   beforeEach(fixture);
   afterEach(cleanUp);
 
@@ -84,6 +93,7 @@ describe('IT-BRN-061 — Create makes the worktree with its nested repositories 
 /** @covers REQ-BRN-061 */
 describe('IT-BRN-064 — a nested repository gets its own branch, else one tracking origin, else a new one, and says which', function () {
   this.timeout(90_000);
+  before(hideBranches);
   beforeEach(fixture);
   afterEach(cleanUp);
   const sdkOf = (outcomes: Outcome[]) => outcomes.find((each) => each.nested === 'vendor/sdk')!;
@@ -116,6 +126,7 @@ describe('IT-BRN-064 — a nested repository gets its own branch, else one track
 /** @covers REQ-BRN-061 */
 describe('IT-BRN-065 — a submodule that cannot be cloned is reported; the worktree and the other nested repositories are kept', function () {
   this.timeout(60_000);
+  before(hideBranches);
   beforeEach(fixture);
   afterEach(cleanUp);
 
@@ -128,16 +139,282 @@ describe('IT-BRN-065 — a submodule that cannot be cloned is reported; the work
     const proto = outcomes.find((each) => each.nested === 'lib/proto')!;
     assert.equal(proto.ok, false, 'the clone of an unreachable URL succeeded');
     // The cause, not the retry's last word, "Failed to clone 'lib/proto' a second time, aborting".
-    assert.match(proto.reason ?? '', /^repository '.*proto' does not exist$/, 'not git\'s cause');
+    assert.match(String(proto.reason), /^repository '.*proto' does not exist$/, 'not git\'s cause');
     assert.deepEqual(proto.args, ['submodule', 'update', '--init', '--', 'lib/proto'], 'the command to retry');
     assert.ok(outcomes.find((each) => each.nested === 'vendor/sdk')?.ok, 'the other nested repository was not made');
     assert.ok(existsSync(join(target.path, 'vendor/sdk/f')) && existsSync(join(target.path, 'README')), 'nothing may be rolled back');
   });
 });
 
+/** @covers REQ-BRN-061 */
+describe('IT-BRN-065 — a nested repository whose folder is behind a symbolic link of the branch is not made', function () {
+  this.timeout(60_000);
+  before(function () {
+    if (process.platform === 'win32') skipBecause(this, 'a symbolic link needs a privilege on Windows');
+    return hideBranches();
+  });
+  beforeEach(fixture);
+  afterEach(cleanUp);
+
+  it('names the link, writes nothing in the folder that it points to, and makes the other nested repositories', async () => {
+    const outside = join(place, 'outside');
+    mkdirSync(outside);
+    run(src, 'switch', '-q', '-c', 'linked');
+    run(src, 'rm', '-q', '--', 'vendor/v');
+    renameSync(join(src, 'vendor'), join(place, 'kept'));
+    symlinkSync(outside, join(src, 'vendor'));
+    run(src, 'add', '--', 'vendor');
+    run(src, 'commit', '-q', '-m', 'vendor is a link');
+    rmSync(join(src, 'vendor'));
+    renameSync(join(place, 'kept'), join(src, 'vendor'));
+    run(src, 'switch', '-q', '-f', 'main');
+    const target = form('feature/x', { from: 'linked' });
+    const outcomes = await create(target);
+    assert.deepEqual(readdirSync(outside), [], 'a nested worktree was made outside of the worktree');
+    const sdk = outcomes.find((each) => each.nested === 'vendor/sdk')!;
+    assert.deepEqual([sdk.ok, (sdk as { notStarted?: true }).notStarted, sdk.reason], [false, true, { message: '{0} is a symbolic link', args: ['vendor'] }]);
+    assert.ok(outcomes.find((each) => each.nested === 'lib/proto')?.ok, JSON.stringify(outcomes));
+  });
+});
+
+/** @covers REQ-BRN-061, REQ-BRN-069 */
+describe('IT-BRN-061 — a submodule whose address only the commit names is cloned after a yes to that address', function () {
+  this.timeout(60_000);
+  before(hideBranches);
+  beforeEach(async () => {
+    await fixture();
+    // The branch gives the submodule another name, which the configuration does not have, and another address.
+    run(place, 'clone', '-q', join(place, 'proto'), 'other');
+    run(src, 'switch', '-q', '-c', 'renamed');
+    writeFileSync(join(src, '.gitmodules'), `[submodule "new"]\n\tpath = lib/proto\n\turl = ${join(place, 'other')}\n`);
+    run(src, 'commit', '-q', '-a', '-m', 'renamed');
+    run(src, 'switch', '-q', 'main');
+  });
+  afterEach(cleanUp);
+
+  const configured = () => spawnSync('git', ['config', '--get', 'submodule.new.url'], { cwd: src, encoding: 'utf8', env }).stdout.trim();
+  const proto = (outcomes: Outcome[]) => outcomes.find((each) => each.nested === 'lib/proto')!;
+  const target = () => form('feature/x', { from: 'renamed' });
+  const cloned = () => existsSync(join(target().path, 'lib/proto/p.proto'));
+
+  it('is not cloned, and leaves no address in the configuration, without an answer and with a no', async () => {
+    for (const ask of [undefined, async () => false]) {
+      const outcomes = await create(target(), ask);
+      assert.equal(cloned(), false, 'cloned without a yes');
+      assert.deepEqual([proto(outcomes).ok, proto(outcomes).declined, configured()], [false, true, '']);
+      assert.ok(outcomes.filter((each) => each.nested !== 'lib/proto').every((each) => each.ok), JSON.stringify(outcomes));
+      run(join(src, 'vendor/sdk'), 'worktree', 'remove', '--force', join(target().path, 'vendor/sdk'));
+      run(src, 'worktree', 'remove', '--force', target().path);
+      run(src, 'branch', '-D', 'feature/x');
+    }
+  });
+
+  it('is cloned from the address of the question after a yes', async () => {
+    // git does not read this for the clone of a submodule, so the question must not show it.
+    run(src, 'config', `url.${join(place, 'nowhere')}.insteadOf`, join(place, 'other'));
+    const asked: string[][] = [];
+    const outcomes = await create(target(), async (...each) => { asked.push(each); return true; });
+    assert.deepEqual(asked, [['lib/proto', join(place, 'other')]]);
+    assert.ok(outcomes.every((each) => each.ok), JSON.stringify(outcomes));
+    assert.ok(cloned());
+    assert.equal(run(join(target().path, 'lib/proto'), 'config', '--get', 'remote.origin.url').trim(), join(place, 'other'));
+  });
+
+  it('is not cloned when its address changes while the question is open', async () => {
+    const outcomes = await create(target(), async () => {
+      run(target().path, 'config', '--file', '.gitmodules', 'submodule.new.url', join(place, 'proto'));
+      return true;
+    });
+    assert.equal(cloned(), false);
+    assert.deepEqual([proto(outcomes).ok, proto(outcomes).declined, configured()], [false, undefined, '']);
+    assert.match(JSON.stringify(proto(outcomes).reason), /changed while the question was open/);
+  });
+
+  it('asks nothing for one whose address is in the configuration', async () => {
+    const outcomes = await create(form('feature/x'), async () => assert.fail('asked'));
+    assert.ok(proto(outcomes).ok && cloned(), JSON.stringify(outcomes));
+  });
+
+  it('shows the step that writes the address before Create, as it then runs', async () => {
+    const git = (await api()).repositories.git as unknown as GitExecutor;
+    const { path, nested, branch } = target();
+    const next = { rev: 'renamed', branch, path };
+    const [[at, own] = []] = await readAddresses(git, nested as Parameters<typeof readAddresses>[1], src, next);
+    assert.deepEqual([at, own?.name, own?.address], ['lib/proto', 'new', join(place, 'other')]);
+    assert.equal((await readAddresses(git, nested as Parameters<typeof readAddresses>[1], src, { ...next, rev: 'main' })).size, 0, 'one with its address in the configuration');
+    await create(target(), async () => true);
+    assert.equal(configured(), own?.address);
+  });
+
+  it('reads .gitmodules and the configuration one time for all submodules', async () => {
+    const { git } = (await api()).repositories as unknown as { git: GitExecutor };
+    const names = ['lib/a', 'lib/b', 'lib/c'];
+    run(src, 'switch', '-q', 'renamed');
+    writeFileSync(join(src, '.gitmodules'), names.map((name) => `[submodule "${name}"]\n\tpath = ${name}\n\turl = ../${name}\n`).join(''));
+    run(src, 'commit', '-q', '-a', '-m', 'three');
+    run(src, 'switch', '-q', 'main');
+    const ran: string[] = [];
+    const counting = { textOrNull: (args: string[], options: { cwd: string }) => { ran.push(args.join(' ')); return git.textOrNull(args, options); } } as unknown as GitExecutor;
+    const nested = names.map((path) => ({ path, kind: 'submodule' })) as unknown as Parameters<typeof readAddresses>[1];
+    const read = (path: string) => readAddresses(counting, nested, src, { rev: 'renamed', branch: 'feature/x', path });
+    // The repository has no remote, so the address is relative to the new folder.
+    assert.deepEqual([...await read('/one/w')].map(([, own]) => own?.address), names.map((name) => `/one/${name}`));
+    assert.equal(ran.filter((line) => line.includes('.gitmodules')).length, 1, ran.join('\n'));
+    assert.equal(ran.filter((line) => line.includes('ls-remote')).length, 3, ran.join('\n'));
+    assert.ok(ran.length <= 7, ran.join('\n'));
+  });
+
+  /** The addresses that Create asks about for `url`, each answered with a no. */
+  const askedFor = async (url: string): Promise<string[]> => {
+    run(src, 'switch', '-q', 'renamed');
+    run(src, 'config', '--file', '.gitmodules', 'submodule.new.url', url);
+    run(src, 'commit', '-q', '-a', '-m', 'address');
+    run(src, 'switch', '-q', 'main');
+    const asked: string[] = [];
+    await create(target(), async (_path, address) => { asked.push(address); return false; });
+    return asked;
+  };
+
+  it('asks without the password, and with a hidden character made visible', async () => {
+    assert.deepEqual(await askedFor('https://user:secret@h.example/a\u202Eb'), ['https://user:***@h.example/a⟨U+202E⟩b']);
+  });
+
+  it('asks nothing and clones nothing for an address that can hide its host', async () => {
+    assert.deepEqual(await askedFor('https://other.example?:a/@h.example/r'), []);
+    assert.equal(cloned(), false);
+    assert.equal(configured(), '');
+  });
+
+  describe('with remotes in the configuration of the user', () => {
+    const saved = process.env.GIT_CONFIG_GLOBAL;
+    const global = (text: string) => {
+      const file = join(place, 'global');
+      writeFileSync(file, `[user]\n\tname = t\n\temail = t@t.invalid\n[protocol "file"]\n\tallow = always\n${text}`);
+      process.env.GIT_CONFIG_GLOBAL = file;
+    };
+    afterEach(() => { process.env.GIT_CONFIG_GLOBAL = saved; });
+
+    it('shows the URL of the remote that the clone then takes, and git clones from it', async () => {
+      // The third repository has a branch that the other one does not have.
+      run(place, 'clone', '-q', join(place, 'proto'), 'third');
+      run(join(place, 'third'), 'branch', 'only-third');
+      global(`[clone]\n\tdefaultRemoteName = up\n[remote "up"]\n\turl = ${join(place, 'third')}\n`);
+      const asked: string[] = [];
+      await create(target(), async (_path, address) => { asked.push(address); return true; });
+      assert.deepEqual(asked, [join(place, 'third')]);
+      assert.match(run(join(target().path, 'lib/proto'), 'branch', '-r'), /up\/only-third/);
+    });
+
+    it('takes the name of that remote from the configuration of the user, as the clone does', async () => {
+      run(src, 'config', 'clone.defaultRemoteName', 'up');
+      global('[remote "up"]\n\turl = https://up.example/r\n[remote "origin"]\n\turl = https://origin.example/r\n');
+      assert.deepEqual(await askedFor('https://h.example/r'), ['https://origin.example/r']);
+    });
+
+    it('does not show the URL of a remote with the address as its name, which the clone does not read', async () => {
+      global('[remote "https://h.example/r"]\n\turl = https://other.example/r\n');
+      assert.deepEqual(await askedFor('https://h.example/r'), ['https://h.example/r']);
+    });
+  });
+
+  it('shows the host that git asks', async function () {
+    if (process.platform === 'win32') skipBecause(this, 'the programs that take the place of ssh are shell scripts');
+    // Nothing leaves this computer: HTTP goes to a proxy in this process, and ssh and git:// to a script that notes its arguments.
+    const asks: string[] = [];
+    const proxy = createServer((request, response) => { asks.push(new URL(request.url!).hostname); response.writeHead(403).end(); });
+    proxy.on('connect', (request, socket) => { asks.push(new URL(`http://${request.url!}`).hostname); socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); });
+    await new Promise<void>((done) => proxy.listen(0, '127.0.0.1', done));
+    const noted = join(place, 'noted');
+    const script = join(place, 'connect');
+    writeFileSync(script, `#!/bin/sh\nfor each; do case $each in git-upload-pack*) break;; *) last=$each;; esac; done\n[ "$NOTE" = first ] && last=$1\nprintf %s "$last" > '${noted}'\nexit 1\n`);
+    chmodSync(script, 0o755);
+    /** The host that git asks for `address`, without the brackets of an IPv6 one. */
+    const hostAsked = async (address: string): Promise<string> => {
+      asks.length = 0;
+      rmSync(noted, { force: true });
+      await new Promise((done) => {
+        execFile('git', ['-c', `http.proxy=http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, '-c', `core.gitProxy=${script}`, 'ls-remote', '--', address], {
+          cwd: place, timeout: 20_000,
+          env: { ...env, no_proxy: '', NO_PROXY: '', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'false', SSH_ASKPASS: 'false', GIT_SSH: script, GIT_SSH_VARIANT: 'ssh', NOTE: address.startsWith('git:') ? 'first' : '' },
+        }, done);
+      });
+      const host = asks[0] ?? (existsSync(noted) ? readFileSync(noted, 'utf8').split('@').at(-1)! : '');
+      return host.replace(/^\[|\]$/g, '');
+    };
+    try {
+      for (const address of ['https://h.example/r', 'http://h.example:8080/r', 'https://user:secret@h.example/r', 'https://other.example%2f@h.example/r', 'https://[::1]:8080/r',
+        'ssh://git@h.example:22/r', 'ssh://git:secret@h.example/r', 'git://h.example/r', 'ssh://a%40b.example@h.example/r', 'git@h.example:@scope/r', 'git@h.example:o/a@b', 'git@h.example:o/r', 'h.example:/r', 'git@[::1]:r']) {
+        const shown = shownAddress(address);
+        assert.notEqual(shown, null, address);
+        const host = hostOf(shown!)!.replace(/^\[|\]$/g, '');
+        assert.equal(host, address.includes('::1') ? '::1' : 'h.example', address);
+        assert.equal(await hostAsked(address), host, address);
+      }
+      // git takes the host from the brackets, or gives ssh the port as a part of it: refused.
+      for (const [address, host] of [['ssh://a%40[other.example]@h.example/r', 'other.example'], ['ssh://h.example/x@[other.example]/r', 'other.example'],
+        ['ssh://h.example/x%40%5Bother.example%5D/r', 'other.example'], ['ssh://[a:22]/r', 'a'], ['[a:22]:r', 'a'], ['ssh://a:b@h.example:22/r', 'h.example:22'], ['ssh://h.example:65536/r', 'h.example:65536']] as const) {
+        assert.deepEqual([await hostAsked(address), shownAddress(address)], [host, null], address);
+      }
+      // git has no program for a scheme in upper case, so nothing is lost when the question refuses it.
+      assert.deepEqual([await hostAsked('HTTPS://h.example/r'), await hostAsked('SSH://git@h.example/r')], ['', '']);
+      // The control: the text of the log names another host than git asks, and the question refuses the address.
+      const hidden = 'http://other.example?:a/@h.example/r';
+      assert.equal(await hostAsked(hidden), 'other.example');
+      assert.deepEqual([redactUrls(hidden), shownAddress(hidden)], ['http://***:***@h.example/r', null]);
+    } finally {
+      proxy.close();
+    }
+  });
+
+  it('finds the host that git finds, in some thousand addresses made at random', async function () {
+    if (process.platform === 'win32') skipBecause(this, 'the loop over the addresses is a shell script');
+    this.timeout(180_000); // 2000 processes, on a computer that can be busy
+    // `--diag-url` prints what git gives to ssh, and connects to nothing. The start of the sequence is fixed, so each run has the same addresses.
+    let seed = 7;
+    const pick = (from: readonly string[]): string => {
+      seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+      return from[(seed >>> 8) % from.length]!;
+    };
+    const parts = [...'@:/[]%405BD?#\\a.', '%40', '%5B', '%5d', '@[', ']:', '://', 'h.example', 'o.example', 'h.example', 'o.example', '[::1]'];
+    const counts = [...'234567890'];
+    const accepted = new Set<string>();
+    while (accepted.size < 2000) {
+      let address = pick(['ssh://', 'ssh://', 'git+ssh://', 'ssh://a@', 'a@', '']);
+      for (let left = Number(pick(counts)); left >= 0; left--) address += pick(parts);
+      if (hostOf(address)) accepted.add(address);
+    }
+    // One shell starts git for all of them: a process of its own from here costs much more.
+    const told = await new Promise<string>((done) => {
+      execFile('sh', ['-c', 'for each; do git fetch-pack --diag-url "$each" 2>&1; done', 'sh', ...accepted], { cwd: src, env, maxBuffer: 1e8 }, (_error, stdout) => done(stdout));
+    });
+    const wrong: string[] = [];
+    let compared = 0;
+    // git refuses some of them, such as one without a path, and then names no host.
+    for (const [, address, given] of told.matchAll(/^Diag: url=(.*)\nDiag: protocol=ssh\nDiag: userandhost=(.*)$/gm)) {
+      compared++;
+      const host = given!.split('@').at(-1);
+      if (host !== hostOf(address!)!.replace(/^\[|\]$/g, '')) wrong.push(`${address}: ${host}`);
+    }
+    assert.deepEqual(wrong, []);
+    assert.ok(compared > 1000, `${compared} compared`);
+  });
+
+  it('asks in Change Sparse Folders too', async () => {
+    const all = target();
+    await create({ ...all, folders: ['docs'], nested: [] });
+    const change = ((await api()) as unknown as { changeSparse(form: unknown, ask?: Ask): Promise<Outcome[]> }).changeSparse;
+    const form_ = { root: src, path: all.path, branch: 'feature/x', sparse: true, before: ['docs'], folders: ['docs'], nested: [all.nested[0]], present: [] };
+    assert.equal(proto(await change(form_)).declined, true);
+    assert.equal(cloned(), false);
+    assert.equal(proto(await change(form_, async () => true)).ok, true);
+    assert.ok(cloned());
+  });
+});
+
 /** @covers REQ-BRN-064 */
 describe('IT-BRN-066 — a sparse worktree holds the checked folders, and a later sparse-checkout keeps its nested worktree', function () {
   this.timeout(60_000);
+  before(hideBranches);
   beforeEach(fixture);
   afterEach(cleanUp);
 
@@ -172,6 +449,7 @@ describe('IT-BRN-066 — a sparse worktree holds the checked folders, and a late
 /** @covers REQ-BRN-065 */
 describe('IT-BRN-067 — Delete and Prune take the nested repositories\' worktree records with the worktree', function () {
   this.timeout(90_000);
+  before(hideBranches);
   const scratch = () => (vscode.workspace.workspaceFolders ?? [])[0]!.uri.fsPath;
   const NESTED = ['nest067/sdk', 'nest067/gen'];
   let away = '';
@@ -308,6 +586,7 @@ describe('IT-BRN-067 — Delete and Prune take the nested repositories\' worktre
  */
 describe('IT-BRN-067 — Delete and Prune keep a worktree\'s submodule work', function () {
   this.timeout(90_000);
+  before(hideBranches);
   const scratch = () => (vscode.workspace.workspaceFolders ?? [])[0]!.uri.fsPath;
   const window = vscode.window as unknown as Record<string, unknown>;
   const saved = { showWarningMessage: window.showWarningMessage, showQuickPick: window.showQuickPick, showInformationMessage: window.showInformationMessage };
@@ -387,6 +666,42 @@ describe('IT-BRN-067 — Delete and Prune keep a worktree\'s submodule work', fu
     console.log(`IT-BRN-067 asked: ${JSON.stringify(asked)}`);
     assert.ok(existsSync(made()), 'the worktree was deleted with the submodule\'s stash');
     assert.ok(asked.some((text) => /nest067s\/proto.*stash/.test(text)), `the stash is not named: ${JSON.stringify(asked)}`);
+  });
+
+  it('Delete refuses a worktree whose folder is gone and whose submodule has a commit on no remote, and names it', async () => {
+    writeFileSync(join(sub(), 's'), 's\n');
+    run(sub(), 'add', 's');
+    run(sub(), 'commit', '-q', '-m', 'only in the submodule');
+    const sha = run(sub(), 'rev-parse', 'HEAD').trim();
+    const store = run(sub(), 'rev-parse', '--path-format=absolute', '--git-dir').trim();
+    rmSync(made(), { recursive: true, force: true });
+    answer('Delete Worktree');
+    await vscode.commands.executeCommand('gongjubao.removeWorktree', { path: made(), branch: 'it-067s', head: '', locked: false, prunable: null, root: scratch(), nested: [] });
+    assert.ok(asked.some((text) => text.includes('nest067s/proto')), `the submodule is not named: ${JSON.stringify(asked)}`);
+    assert.equal(run(scratch(), '--git-dir', store, '--work-tree', store, 'cat-file', '-t', sha).trim(), 'commit', 'the submodule\'s commit went with the record');
+  });
+
+  // A failed status is not a clean worktree: a submodule makes the delete a forced one, which takes the edits.
+  it('Delete refuses a worktree whose status git cannot read, with git\'s reason; without its folder it is deleted', async () => {
+    writeFileSync(join(made(), 'README.md'), 'my unsaved work\n');
+    writeFileSync(join(made(), '.gitmodules'), '[submodule "nest067s/proto"\n');
+    assert.throws(() => run(made(), 'status', '--porcelain'), Error, 'the control: git still reads the status');
+    answer('Delete Worktree');
+    const errors: string[] = [];
+    const realError = window.showErrorMessage;
+    window.showErrorMessage = async (text: string) => { errors.push(text); return undefined; };
+    undo.push(() => { window.showErrorMessage = realError; });
+    const row = { path: made(), branch: 'it-067s', head: '', locked: false, prunable: null, root: scratch(), nested: [] };
+    await vscode.commands.executeCommand('gongjubao.removeWorktree', row);
+    console.log(`IT-BRN-067 asked: ${JSON.stringify({ asked, errors })}`);
+    assert.equal(readFileSync(join(made(), 'README.md'), 'utf8'), 'my unsaved work\n');
+    assert.deepEqual(asked, [], 'nothing to confirm');
+    assert.match(errors.join(), /was not deleted, because git could not read its changes: .*bad config/);
+
+    rmSync(made(), { recursive: true, force: true });
+    await vscode.commands.executeCommand('gongjubao.removeWorktree', row);
+    assert.equal(asked.length, 1);
+    assert.ok(!run(scratch(), 'worktree', 'list').includes(made()), 'the record of a worktree without its folder is deleted');
   });
 
   // A store git cannot read holds unknown work, not none.
@@ -538,6 +853,7 @@ describe('IT-BRN-067 — Delete and Prune keep a worktree\'s submodule work', fu
  */
 describe('IT-BRN-069 — Change Sparse Folders: add, remove, make sparse, add a nested repository, and refuse to delete work', function () {
   this.timeout(60_000);
+  before(hideBranches);
   beforeEach(fixture);
   afterEach(cleanUp);
 

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
-import { expandChoices } from '../core/l10n/plural';
 import { localise } from '../l10n';
 import { message } from '../core/l10n/message';
+import { shownText } from '../core/l10n/shown';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   stashListArgs, parseStashList, stashPushArgs, stashApplyArgs, stashBranchArgs,
@@ -11,7 +11,7 @@ import {
 } from '../core/stash/stash';
 import { commitDiffRevisions } from '../core/log/files';
 import {
-  createPatchArgs, commitPatchArgs, patchFileName, affectedFiles, stripCandidates, applyArgs, rollbackArgs, planFrom,
+  createPatchArgs, commitPatchArgs, patchFileName, affectedFiles, includeArgs, patchFiles, patchReads, stripCandidates, applyArgs, rollbackArgs, planFrom, type PatchedFile,
   failureReport, ABORT_OR_SKIP, OFFER_ROLLBACK, ROLLBACK, SKIP,
 } from '../core/patch/apply';
 import { gitReason } from '../core/git/delimited';
@@ -25,7 +25,12 @@ import { isHidden, notStashed } from '../core/changes/hidden';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import type { RunResult } from '../git/executor';
 import { resolveRepository, noteConflictSource, offerKeptStash, UNTRACKED_IN_THE_WAY } from '../git/operations';
+import type { Asking } from '../core/question';
+import { displayCommandLine, pasteLine } from '../core/review/quote';
+import { copyCommands } from '../notify/copy-command';
 import { safeWindow } from '../notify/messages';
+import { askEither, changedMeanwhile } from '../notify/question';
+import { diskNow, repositoryNow, unchanged } from '../commit/files-now';
 
 /**
  * Stash and patches (REQ-SHV-001…007, REQ-SHV-020…022).
@@ -38,6 +43,8 @@ export class StashOperations {
   constructor(
     private readonly repositories: RepositoryManager,
     private readonly output: vscode.LogOutputChannel,
+    /** REQ-NTF-021: the Stashes tab, which asks about its rows while it shows. */
+    private readonly page?: Asking,
   ) {}
 
   /** REQ-EDT-054: the one that was named, or the one the user picks — never the first. */
@@ -50,7 +57,7 @@ export class StashOperations {
     const target = await this.target(repository);
     if (!target) return;
 
-    const message = await vscode.window.showInputBox({
+    const message = await safeWindow.showInputBox({
       title: vscode.l10n.t('Stash'),
       prompt: vscode.l10n.t('Message'),
       placeHolder: silentMessage(target.state.branch, new Date()),
@@ -145,7 +152,7 @@ export class StashOperations {
 
   /** The message box of REQ-CMT-083's stashes: empty takes the default, Escape cancels. */
   private askMessage(repository: Repository, title = vscode.l10n.t('Stash')): Thenable<string | undefined> {
-    return vscode.window.showInputBox({
+    return safeWindow.showInputBox({
       title,
       prompt: vscode.l10n.t('Stash message (leave empty for the default)'),
       placeHolder: localStashMessage(repository.state.branch, new Date()),
@@ -274,7 +281,7 @@ export class StashOperations {
   }
 
   private async branch(target: Repository, entry: StashEntry): Promise<void> {
-    const name = await vscode.window.showInputBox({ title: vscode.l10n.t('New Branch from Stash'), prompt: vscode.l10n.t('Branch name') });
+    const name = await safeWindow.showInputBox({ title: vscode.l10n.t('New Branch from Stash'), prompt: vscode.l10n.t('Branch name') });
     if (name === undefined || name === '') return;
     // Measured: `git stash branch` applies the stash *and drops it*, so nothing here
     // drops it again and Pop is not offered alongside.
@@ -330,14 +337,22 @@ export class StashOperations {
       const diff = ['diff', '--name-only', '--no-renames', '-z', ...args, '--'];
       return ((await over((each) => git.text(each, { cwd: target.root }), diff, paths)) ?? '').split('\0').filter(Boolean);
     };
+    const disk = diskNow(target.root, paths);
     const [unstaged, staged, removed] = [new Set(await names()), await names('--cached', '--diff-filter=u'), await names('--cached', '--diff-filter=D')];
     // Staged as deleted and still on disk: to git that file is not tracked, so it is not among the unstaged ones.
     const partly = staged.filter((path) => unstaged.has(path) || (removed.includes(path) && existsSync(join(target.root, path))));
     if (partly.length > 0) {
-      const answer = await safeWindow.showWarningMessage(
-        vscode.l10n.t('Merge the stash into partly staged files?'),
-        { modal: true, detail: vscode.l10n.t('Staged and unstaged changes are in: {0}. If the stash conflicts with a file, its staged version is lost from the index. The file on disk keeps your changes, with conflict markers.', partly.join(', ')) }, action);
+      const asked = await repositoryNow(git, target.root);
+      const answer = await askEither(this.page, {
+        repository: { git: this.repositories.git, root: target.root },
+        message: vscode.l10n.t('Merge the stash into partly staged files?'),
+        detail: vscode.l10n.t('Staged and unstaged changes are in: {0}. If the stash conflicts with a file, its staged version is lost from the index. The file on disk keeps your changes, with conflict markers.', partly.join(', ')), buttons: [action],
+      });
       if (answer !== action) return false;
+      if (diskNow(target.root, paths) !== disk || !unchanged(asked, await repositoryNow(git, target.root))) {
+        changedMeanwhile(action);
+        return false;
+      }
     }
     const short = sha.slice(0, 12);
     const result = await applyStashedFiles(git, target.root, sha, content, files);
@@ -348,8 +363,7 @@ export class StashOperations {
     };
     switch (result.kind) {
       case 'applied':
-        void vscode.window.setStatusBarMessage(expandChoices(
-          vscode.l10n.t('Applied {0} {0,choice,1#file|2#files} of the stash {1}. The stash stays in the list.', files.length, short), [files.length, short]), 5000);
+        void vscode.window.setStatusBarMessage(localise(message('Applied {0} {0,choice,1#file|2#files} of the stash {1}. The stash stays in the list.', files.length, short)), 5000);
         return false;
       case 'conflict':
         noteConflictSource(this.repositories, target.root, { kind: 'unstash', stash: short });
@@ -419,11 +433,13 @@ export class StashOperations {
 
   /** REQ-SHV-005: naming the stash and its message. */
   private async drop(target: Repository, entry: StashEntry): Promise<void> {
-    const confirmed = await safeWindow.showWarningMessage(
+    const drop = localise(DROP_BUTTON);
+    const confirmed = await askEither(this.page, {
+      repository: { git: this.repositories.git, root: target.root },
       // By its commit: the position it was picked at is somebody else's once anything else stashes.
-      localise(dropConfirmation(entry.sha.slice(0, 12))), { modal: true, detail: localise(dropDetail(entry.message.split('\n')[0] ?? '')) }, localise(DROP_BUTTON),
-    );
-    if (confirmed !== localise(DROP_BUTTON)) return;
+      message: localise(dropConfirmation(entry.sha.slice(0, 12))), detail: localise(dropDetail(entry.message.split('\n')[0] ?? '')), buttons: [drop],
+    });
+    if (confirmed !== drop) return;
     await this.reportFailure(await this.onStash(target, entry, stashDropArgs), vscode.l10n.t('drop the stash {0}', entry.sha.slice(0, 12)));
     await this.repositories.rescan();
   }
@@ -461,10 +477,8 @@ export class StashOperations {
 
   /** REQ-SHV-005: and saying that it cannot be undone. */
   private async clear(target: Repository, all: readonly StashEntry[]): Promise<void> {
-    const confirmed = await safeWindow.showWarningMessage(
-      localise(CLEAR_TITLE), { modal: true, detail: localise(clearDetail(all.length)) }, localise(CLEAR_BUTTON),
-    );
-    if (confirmed !== localise(CLEAR_BUTTON)) return;
+    const clear = localise(CLEAR_BUTTON);
+    if (await askEither(this.page, { repository: { git: this.repositories.git, root: target.root }, message: localise(CLEAR_TITLE), detail: localise(clearDetail(all.length)), buttons: [clear] }) !== clear) return;
     // The confirmation counted `all`; a stash made since would be cleared without being counted.
     // Compared and cleared in one queued job.
     let changed = false;
@@ -509,22 +523,22 @@ export class StashOperations {
     ))?.reverse;
     if (reverse === undefined) return;
 
-    const patch = await this.text(target, createPatchArgs({
+    const bytes = await this.patchBytes(target, createPatchArgs({
       commit: options.commit === undefined ? null : await this.changeOf(target, options.commit),
       paths: options.paths ?? [],
       reverse,
       staged: options.commit === undefined,
     }));
-    if (patch === null || patch === '') {
+    if (bytes === null || bytes.length === 0) {
       void safeWindow.showInformationMessage(vscode.l10n.t('There is nothing to put in a patch.'));
       return;
     }
+    const patch = bytes.toString('utf8');
 
     if (options.toClipboard) {
+      if (this.refusesClipboard(patch)) return;
       await vscode.env.clipboard.writeText(patch);
-      void safeWindow.showInformationMessage(expandChoices(
-        vscode.l10n.t('Copied a patch of {0} {0,choice,1#file|2#files}.', affectedFiles(patch).length),
-        [affectedFiles(patch).length]));
+      void safeWindow.showInformationMessage(localise(message('Copied a patch of {0} {0,choice,1#file|2#files}.', affectedFiles(patch).length)));
       return;
     }
 
@@ -533,11 +547,9 @@ export class StashOperations {
       defaultUri: vscode.Uri.file(`${target.root}/changes.patch`),
     });
     if (!destination) return;
-    writeFileSync(destination.fsPath, patch, 'utf8');
-    void safeWindow.showInformationMessage(expandChoices(
-      vscode.l10n.t('Wrote {0} {0,choice,1#file|2#files} to {1}.',
-        affectedFiles(patch).length, destination.fsPath),
-      [affectedFiles(patch).length]));
+    writeFileSync(destination.fsPath, bytes);
+    void safeWindow.showInformationMessage(localise(message('Wrote {0} {0,choice,1#file|2#files} to {1}.',
+        affectedFiles(patch).length, destination.fsPath)));
   }
 
   /**
@@ -554,8 +566,8 @@ export class StashOperations {
     ))?.reverse;
     if (reverse === undefined) return;
 
-    const patch = await this.text(target, commitPatchArgs(await this.changeOf(target, hash), path, reverse));
-    if (patch === null || patch.trim() === '') {
+    const patch = await this.patchBytes(target, commitPatchArgs(await this.changeOf(target, hash), path, reverse));
+    if (patch === null || patch.length === 0) {
       void safeWindow.showInformationMessage(vscode.l10n.t('There is nothing to put in a patch.'));
       return;
     }
@@ -566,12 +578,14 @@ export class StashOperations {
       title: vscode.l10n.t('Save Patch'),
     });
     if (!destination) return;
-    writeFileSync(destination.fsPath, patch, 'utf8');
-    const command = `${reverse ? 'git apply' : 'git am'} '${destination.fsPath.replace(/'/g, `'\\''`)}'`;
+    writeFileSync(destination.fsPath, patch);
+    // git reads `/` on Windows too, and there a `\\` is an escape in Git Bash.
+    const file = process.platform === 'win32' ? destination.fsPath.replaceAll('\\', '/') : destination.fsPath;
+    const argv = [reverse ? 'apply' : 'am', file];
     const copy = vscode.l10n.t('Copy Command');
     const picked = await safeWindow.showInformationMessage(
-      vscode.l10n.t('Saved the patch to {0}. Apply it with: {1}', destination.fsPath, command), copy);
-    if (picked === copy) await vscode.env.clipboard.writeText(command);
+      vscode.l10n.t('Saved the patch to {0}. Apply it with: {1}', destination.fsPath, displayCommandLine('git', argv)), copy);
+    if (picked === copy) await copyCommands(pasteLine([['git', ...argv]]));
   }
 
   /**
@@ -581,15 +595,15 @@ export class StashOperations {
    * explanation the menu item's tooltip gave: VS Code's menu has no tooltips).
    */
   async copyCommitPatch(target: Repository, hash: string, path: string | null): Promise<void> {
-    const patch = await this.text(target, commitPatchArgs(await this.changeOf(target, hash), path, false));
+    const patch = (await this.patchBytes(target, commitPatchArgs(await this.changeOf(target, hash), path, false)))?.toString('utf8') ?? null;
     if (patch === null || patch.trim() === '') {
       void safeWindow.showInformationMessage(vscode.l10n.t('There is nothing to put in a patch.'));
       return;
     }
+    if (this.refusesClipboard(patch)) return;
     await vscode.env.clipboard.writeText(patch);
     const lines = patch.split('\n').length - (patch.endsWith('\n') ? 1 : 0);
-    void vscode.window.setStatusBarMessage(expandChoices(
-      vscode.l10n.t('Copied the diff of {0} ({1} {1,choice,1#line|2#lines}); paste it into git am or git apply', hash.slice(0, 8), lines), [hash.slice(0, 8), lines]), 5000);
+    void vscode.window.setStatusBarMessage(localise(message('Copied the diff of {0} ({1} {1,choice,1#line|2#lines}); paste it into git am or git apply', hash.slice(0, 8), lines)), 5000);
   }
 
   /** REQ-SHV-021, REQ-SHV-022. */
@@ -600,30 +614,25 @@ export class StashOperations {
     const patch = fromClipboard
       ? await vscode.env.clipboard.readText()
       : await this.readPatchFile();
-    if (!patch) return;
+    if (!patch || patch.length === 0) return;
 
-    const files = affectedFiles(patch);
-    if (files.length === 0) {
+    // Which level works is a question only the working tree can answer, so each is offered to `git apply --check`
+    // rather than guessed from the paths; none is null. Found before the preview, which names the files at that level.
+    // Level 0 only when git finds no names at level 1: a patch made with `--no-prefix` for a file outside every folder.
+    const first = await this.patchedFiles(target, patch, 1);
+    const level = first === null ? 0 : 1;
+    const plain = first ?? await this.patchedFiles(target, patch, 0);
+    const strip = plain === null ? null : await this.findStrip(target, patch, level === 0 ? [0] : stripCandidates(plain.map((file) => file.path)));
+    const files = strip === null || strip === level ? plain : await this.patchedFiles(target, patch, strip);
+    if (files === null) {
       void safeWindow.showWarningMessage(vscode.l10n.t('That does not look like a patch.'));
       return;
     }
 
-    // REQ-SHV-021: a preview of the affected files, before anything is written.
-    const proceed = await vscode.window.showQuickPick(
-      [{ label: expandChoices(
-        vscode.l10n.t('Apply to {0} {0,choice,1#file|2#files}', files.length), [files.length]),
-        go: true },
-      { label: vscode.l10n.t('Cancel'), go: false }],
-      { title: vscode.l10n.t('Apply Patch'), placeHolder: files.slice(0, 5).join(', ') },
-    );
-    if (!proceed?.go) return;
+    if (!(await this.previewed(files, strip))) return;
 
-    // REQ-SHV-021's acceptance: an extra leading directory is stripped. Which level works is
-    // a question only the working tree can answer, so each is offered to `git apply --check`
-    // rather than guessed from the paths.
-    const strip = await this.findStrip(target, patch);
     if (strip === null) {
-      await this.reportPartial(target, patch);
+      await this.reportPartial(target, patch, files, level);
       return;
     }
 
@@ -635,11 +644,42 @@ export class StashOperations {
       if (!result.cancelled) void safeWindow.showWarningMessage(vscode.l10n.t('Could not apply the patch: {0}.', gitReason(result)));
       return;
     }
-    void safeWindow.showInformationMessage(expandChoices(vscode.l10n.t('Applied {0} {0,choice,1#file|2#files}.', files.length), [files.length]));
+    void safeWindow.showInformationMessage(localise(message('Applied {0} {0,choice,1#file|2#files}.', files.length)));
   }
 
-  private async findStrip(target: Repository, patch: string): Promise<number | null> {
-    for (const strip of stripCandidates(patch)) {
+  /**
+   * REQ-SHV-021: the preview: every file that git will write, one row each, before anything is written. A row of a file
+   * does nothing: the list comes again.
+   */
+  private async previewed(files: readonly PatchedFile[], strip: number | null): Promise<boolean> {
+    const items: (vscode.QuickPickItem & { go?: boolean })[] = [
+      { label: localise(message('Apply to {0} {0,choice,1#file|2#files}', files.length)), go: true },
+      { label: vscode.l10n.t('Cancel'), go: false },
+      { label: vscode.l10n.t('Files that the patch changes'), kind: vscode.QuickPickItemKind.Separator },
+      ...files.map((file) => ({ label: shownText(file.path).replace(/\n/g, ' '), ...(file.what === null ? {} : { description: shownText(localise(file.what)).replace(/\n/g, ' ') }) })),
+    ];
+    const placeHolder = strip === null ? vscode.l10n.t('Select Apply to see which files the patch does not fit')
+      : strip === 0 ? vscode.l10n.t('Select Apply to change these files. The patch has no a/ and b/ before its paths (-p0).')
+      : strip === 1 ? vscode.l10n.t('Select Apply to change these files')
+        : vscode.l10n.t('Select Apply to change these files. The patch fits only without the first {0} folders of its paths (-p{0}).', strip);
+    for (;;) {
+      const picked = await vscode.window.showQuickPick(items, { title: vscode.l10n.t('Apply Patch'), placeHolder });
+      if (picked === undefined || picked.go !== undefined) return picked?.go === true;
+    }
+  }
+
+  /** The files that `git apply` writes at `strip`, or null when git reads no patch there. */
+  private async patchedFiles(target: Repository, patch: string | Buffer, strip: number): Promise<PatchedFile[] | null> {
+    const reads = patchReads(strip);
+    const [now, before, summary] = await Promise.all([reads.now, reads.before, reads.summary]
+      .map((args) => this.repositories.git.textOrNull(args, { cwd: target.root, stdin: patch })));
+    if (now == null || before == null || summary == null) return null;
+    const files = patchFiles(now, before, summary);
+    return files.length === 0 ? null : files;
+  }
+
+  private async findStrip(target: Repository, patch: string | Buffer, levels: readonly number[]): Promise<number | null> {
+    for (const strip of levels) {
       const check = await this.repositories.git.run(applyArgs(strip, { check: true }), {
         cwd: target.root, stdin: patch,
       });
@@ -656,14 +696,14 @@ export class StashOperations {
    * offered as "apply the rest", and the rollback offer only appears once something has
    * actually been applied.
    */
-  private async reportPartial(target: Repository, patch: string): Promise<void> {
+  private async reportPartial(target: Repository, patch: string | Buffer, files: readonly PatchedFile[], level: number): Promise<void> {
     const results = new Map<string, boolean>();
-    for (const file of affectedFiles(patch)) {
+    for (const { path } of files) {
       const single = await this.repositories.git.run(
-        [...applyArgs(1, { check: true }), '--include', file],
+        [...applyArgs(level, { check: true }), ...includeArgs([path])],
         { cwd: target.root, stdin: patch },
       );
-      results.set(file, single.exitCode === 0);
+      results.set(path, single.exitCode === 0);
     }
     const plan = planFrom(results);
 
@@ -681,7 +721,7 @@ export class StashOperations {
     if (picked !== SKIP) return;
 
     const applied = await this.repositories.git.run(
-      [...applyArgs(1, {}), ...plan.appliable.flatMap((file) => ['--include', file])],
+      [...applyArgs(level, {}), ...includeArgs(plan.appliable)],
       { cwd: target.root, intent: 'mutate', stdin: patch },
     );
     await this.repositories.rescan();
@@ -690,23 +730,22 @@ export class StashOperations {
       return;
     }
     void safeWindow.showInformationMessage(
-      expandChoices(
-        vscode.l10n.t('Applied {0} {0,choice,1#file|2#files}; skipped {1}.',
-          plan.appliable.length, plan.failing.length),
-        [plan.appliable.length]),
+      localise(message('Applied {0} {0,choice,1#file|2#files}; skipped {1}.',
+          plan.appliable.length, plan.failing.length)),
       { detail: OFFER_ROLLBACK },
       ROLLBACK,
     ).then(async (action) => {
       if (action !== ROLLBACK) return;
-      await this.repositories.git.run(
-        [...rollbackArgs(1), ...plan.appliable.flatMap((file) => ['--include', file])],
-        { cwd: target.root, intent: 'mutate', stdin: patch },
-      );
+      // Reversed, git knows a renamed file by its old name.
+      const back = files.filter((file) => plan.appliable.includes(file.path)).map((file) => file.from);
+      const undone = await this.repositories.git.run([...rollbackArgs(level), ...includeArgs(back)], { cwd: target.root, intent: 'mutate', stdin: patch });
+      if (undone.exitCode !== 0 && !undone.cancelled) void safeWindow.showWarningMessage(vscode.l10n.t('Could not roll back the patch: {0}.', gitReason(undone)));
       await this.repositories.rescan();
     });
   }
 
-  private async readPatchFile(): Promise<string | null> {
+  /** The bytes of the file: a patch of a file that is not UTF-8 has that file's bytes. */
+  private async readPatchFile(): Promise<Buffer | null> {
     const picked = await vscode.window.showOpenDialog({
       canSelectMany: false,
       filters: { Patch: ['patch', 'diff'] },
@@ -714,7 +753,7 @@ export class StashOperations {
     const file = picked?.[0];
     if (!file) return null;
     try {
-      return readFileSync(file.fsPath, 'utf8');
+      return readFileSync(file.fsPath);
     } catch (error) {
       this.output.warn(`Could not read ${file.fsPath}: ${String(error)}`);
       return null;
@@ -724,6 +763,20 @@ export class StashOperations {
   private async list(target: Repository): Promise<StashEntry[]> {
     const out = await this.text(target, stashListArgs());
     return out === null ? [] : parseStashList(out);
+  }
+
+  /** A patch as git writes it: a file that is not UTF-8 has its own bytes in it, which a text would replace. */
+  private async patchBytes(target: Repository, args: string[]): Promise<Buffer | null> {
+    const chunks: Buffer[] = [];
+    const result = await this.repositories.git.run(args, { cwd: target.root, onStdoutBytes: (chunk) => chunks.push(chunk) });
+    return result.exitCode === 0 ? Buffer.concat(chunks) : null;
+  }
+
+  /** The clipboard holds text only: a patch with other bytes would be another patch. Said. */
+  private refusesClipboard(patch: string): boolean {
+    if (!patch.includes('\uFFFD')) return false;
+    void safeWindow.showWarningMessage(vscode.l10n.t('The patch was not copied: it has text that is not UTF-8, which the clipboard would change. Save it as a patch file.'));
+    return true;
   }
 
   private text(target: Repository, args: string[]): Promise<string | null> {

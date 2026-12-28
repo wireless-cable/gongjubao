@@ -77,8 +77,9 @@ export function remoteUrlsInConfig(config: string | null): Record<string, string
       remote = section[1]?.toLowerCase() === 'remote' ? section[2] ?? null : null;
       continue;
     }
-    const url = /^\s*url\s*=\s*(.*?)\s*$/i.exec(line);
-    if (remote !== null && url && urls[remote] === undefined) urls[remote] = (url[1] ?? '').replace(/^"(.*)"$/, '$1');
+    // The value is cut with `trim`: a pattern that looks for the spaces at its end reads a long run in it again and again.
+    const url = remote !== null && urls[remote] === undefined ? /^\s*url\s*=/i.exec(line) : null;
+    if (remote !== null && url) urls[remote] = line.slice(url[0].length).trim().replace(/^"(.*)"$/, '$1');
   }
   return urls;
 }

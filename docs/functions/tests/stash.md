@@ -123,14 +123,20 @@ flowchart TD
 
 **Where:** `tests/integration/default/stash-fixes.test.ts:189` · **Covers:** REQ-SHV-020
 
-Drives **Create Patch** and **Create Patch to Clipboard** with the dialogs stubbed, and compares the result with what git prints for the same source. With `p.txt` edited, **Normal** to the clipboard equals `git diff HEAD --binary`. Handed a commit hash, the clipboard equals `git diff <hash>^ <hash> --binary`. **Reverse** to the file the save dialog names equals `git diff HEAD --binary -R`. The controls: a cancelled save dialog writes no file, and a clean tree leaves the clipboard as it was and says "There is nothing to put in a patch." A root commit's hash on an orphan branch: the clipboard equals `git diff <empty tree> <hash> --binary` (before: *There is nothing to put in a patch.*; rootsweep).
+Drives **Create Patch** and **Create Patch to Clipboard** with the dialogs stubbed, and compares the result with what git prints for the same source. With `p.txt` edited, **Normal** to the clipboard equals `git diff HEAD --binary`. Handed a commit hash, the clipboard equals `git diff <hash>^ <hash> --binary`. **Reverse** to the file the save dialog names equals `git diff HEAD --binary -R`. The controls: a cancelled save dialog writes no file, and a clean tree leaves the clipboard as it was and says "There is nothing to put in a patch." A root commit's hash on an orphan branch: the clipboard equals `git diff <empty tree> <hash> --binary` (before: *There is nothing to put in a patch.*; rootsweep). An argument that is a text but no commit hash, such as `--output=<file>`, makes no patch and no file.
 
 <a id="it-shv-022"></a>
 ## IT-SHV-022 — Apply Patch, answered
 
-**Where:** `tests/integration/default/stash-fixes.test.ts:280` · **Covers:** REQ-SHV-021
+**Where:** `tests/integration/default/stash-fixes.test.ts:292`, `tests/integration/default/stash-fixes.test.ts:338` · **Covers:** REQ-SHV-021
 
 The other half of IT-SHV-021: the preview is answered. A patch made by git and then undone is applied by **Apply Patch** from the file the open dialog names, and by **Apply Patch from Clipboard**; after accepting the preview `q.txt` reads `after`. The control: cancelling the preview leaves `q.txt` at `before`.
+
+A second block reads the rows of the preview. A patch with a section that has no `diff --git` line, a new file in a hidden folder, a quoted new name and a deletion: the rows are the files that `git status` then lists. A patch with one more folder in its paths shows the names at `-p2` and says the level. A row of a file writes nothing and the list comes again. Skip and Rollback take `[a].txt` and not `a.txt`, and a renamed file goes back to its old name. A patch of a Latin-1 file is saved and applied with the same bytes, and is not copied to the clipboard.
+
+A patch made with `--no-prefix` for a file at the root is applied.
+
+The hint of the `--no-prefix` patch names `-p0`.
 
 <a id="it-shv-021"></a>
 ## IT-SHV-021 — applying a patch from the clipboard
@@ -154,28 +160,28 @@ flowchart LR
 <a id="ut-shv-001"></a>
 ## UT-SHV-001 — creating a stash
 
-**Where:** `tools/stash-patch.test.mjs:88` · **Covers:** REQ-SHV-001
+**Where:** `tools/stash-patch.test.mjs:96` · **Covers:** REQ-SHV-001
 
 Checks the push argument list: keep-index adds `--keep-index`; no or empty message omits `-m` entirely (an empty `-m` would record an empty message); the message is last, after `-m`, so a message starting with `-` is read as a value.
 
 <a id="ut-shv-002"></a>
 ## UT-SHV-002 — stashing without being asked anything
 
-**Where:** `tools/stash-patch.test.mjs:110` · **Covers:** REQ-SHV-002
+**Where:** `tools/stash-patch.test.mjs:118` · **Covers:** REQ-SHV-002
 
 The generated message is `main: stashed at 2026-09-04 16:21` on a branch and `Stashed at 2026-09-04 16:21` with no branch.
 
 <a id="ut-shv-003"></a>
 ## UT-SHV-003 — the stash list carries message, branch and date
 
-**Where:** `tools/stash-patch.test.mjs:26` · **Covers:** REQ-SHV-003
+**Where:** `tools/stash-patch.test.mjs:25` · **Covers:** REQ-SHV-003
 
-Parses what `git stash list -z --format=%gd%x1f%aI%x1f%B` really emits: ref, branch, message, date. Also: NUL-separated records and `%B` (a newline separator or `%gs` would break multi-line messages); multi-line messages stay whole; several records do not drift; a detached-HEAD stash (`On (no branch):`) has branch null; only git's own `On <branch>: ` prefix is split off, so `fix: the thing` survives; the verified operation labels (Pop, Apply, Unstash…, Drop, Clear), the title `Unstash Changes` and `Unstash Changes in repo` are as specified.
+Parses what `git stash list -z --format=%gd%x00%H%x00%aI%x00%B` really emits: ref, branch, message, date. Also: NUL-separated records and `%B` (a newline separator or `%gs` would break multi-line messages); multi-line messages stay whole; several records do not drift; a message with the old separator and a copy of a record stays whole, and a record without all its values is left out; a detached-HEAD stash (`On (no branch):`) has branch null; only git's own `On <branch>: ` prefix is split off, so `fix: the thing` survives; the verified operation labels (Pop, Apply, Unstash…, Drop, Clear), the title `Unstash Changes` and `Unstash Changes in repo` are as specified. A message with 200 000 empty lines in it is read one time.
 
 <a id="ut-shv-004"></a>
 ## UT-SHV-004 — every unstash control maps to real git behaviour
 
-**Where:** `tools/stash-patch.test.mjs:118` · **Covers:** REQ-SHV-004
+**Where:** `tools/stash-patch.test.mjs:126` · **Covers:** REQ-SHV-004
 
 Reinstate index is `--index` on apply, distinct from push's `--keep-index`; Pop chooses `pop` over `apply`; Branch builds `stash branch <name> <ref>`; Drop and Clear build `stash drop <ref>` and `stash clear`. Refs and names follow `--end-of-options`.
 
@@ -189,14 +195,14 @@ Stashes A and B; A is picked from Show Stash's list at `stash@{1}`; while the ac
 <a id="ut-shv-005"></a>
 ## UT-SHV-005 — destructive stash operations name what they destroy
 
-**Where:** `tools/stash-patch.test.mjs:146` · **Covers:** REQ-SHV-005
+**Where:** `tools/stash-patch.test.mjs:154` · **Covers:** REQ-SHV-005
 
 Drop confirmation reads `Drop Stash stash@{0}?` with the detail `"my work". Its changes are kept nowhere else.`; the Drop button is `Drop Stash`; Clear asks `Clear All Stashes?` with the detail `1 stash. This cannot be undone.` or `3 stashes. This cannot be undone.` and the button `Clear All Stashes` (B1 and its nit on 3a70171a: the reference implementation's Remove before, then a sentence prompt with a bare count). All are messages, so a translation reaches the modal.
 
 <a id="it-shv-026"></a>
 ## IT-SHV-026 — an apply or a pop that git stops says why, and that the stash was kept
 
-**Where:** `tests/integration/default/stash-fixes.test.ts:528` · **Covers:** REQ-SHV-006
+**Where:** `tests/integration/default/stash-fixes.test.ts:666` · **Covers:** REQ-SHV-006
 
 Real VS Code, through **Show Git Stash**, once with Apply and once with Pop. The stash changes f.txt and holds an untracked n.txt. In each case the stash must still be in the list.
 
@@ -207,14 +213,14 @@ Real VS Code, through **Show Git Stash**, once with Apply and once with Pop. The
 <a id="ut-shv-006"></a>
 ## UT-SHV-006 — a conflicting pop keeps the stash, and says so
 
-**Where:** `tools/stash-patch.test.mjs:164` · **Covers:** REQ-SHV-006
+**Where:** `tools/stash-patch.test.mjs:172` · **Covers:** REQ-SHV-006
 
 The "kept" message contains the word kept and the stash ref. Control: the pop argument list contains no `drop`, so nothing in the extension drops after a pop. `trackedStatusArgs()` is `status --porcelain -z --untracked-files=no`, and `keptInTheWay(before, after, restored)` answers the pop's `untracked` (or the fallback's `both`) only when the tracked status read before and after the pop differ; the same status, or one unread (`null`), is `nothing`, which `offerKeptStash` says without *Restored* and without Drop Stash. Measured: with an untracked file in the way git 2.25-2.29 stop before the tracked changes, 2.44 and later restore them, and 2.29 and 2.44 both exit 1. B3: an unmerged entry in the status after the pop (`UU`, `AA`, as 2.44 and later leave a tracked conflict beside an untracked file in the way, gi-ast173c/pop.sh case f) is `undefined`, no `kept`, so the callers say a conflict (no Drop Stash; Smart Pull and Checkout note its source); a rename's old path that reads like a code is not one (the control). Failed on db38bf5c (`untracked`).
 
 <a id="ut-shv-007"></a>
 ## UT-SHV-007 — what a stash is compared against
 
-**Where:** `tools/stash-patch.test.mjs:206` · **Covers:** REQ-SHV-007
+**Where:** `tools/stash-patch.test.mjs:214` · **Covers:** REQ-SHV-007
 
 No `stash.diffBase` setting is declared (decision 10: red on `main`, where it was). `parent` (Show Diff) builds `git diff stash@{0}^ stash@{0}`; `local` (Compare with Local) builds `git diff stash@{0}`. Since 2026-10-08 the diff uses these two for both bases (`stashShowArgs`, which `local` used to run, is gone), and [IT-SHV-007](#it-shv-007) checks the result against real git.
 
@@ -228,7 +234,7 @@ The files of a stash from git's output, with status, *staged* and *unversioned*.
 <a id="it-shv-009"></a>
 ## IT-SHV-009 — the Stashes tab
 
-**Where:** `tests/integration/default/stash-tab.test.ts:90` · **Covers:** REQ-SHV-009
+**Where:** `tests/integration/default/stash-tab.test.ts:91` · **Covers:** REQ-SHV-009
 
 The list with branch, age and count; one stash opened, with no other stash read; a stash dropped outside; the empty page, whose link names Stash All as filtered while a filter is on; two selections that stay apart. Apply, Pop and Drop act on the stash of the row. A refresh that changed no stash draws nothing. A stash that git cannot read says why, and is asked again only when it is opened again. Rollback on a row of this tab does nothing. Always Take Incoming marks nothing from this tab, with a stashed file or with no row, and a stashed file has no sign. Show Diff on a stash row. The title of the branch box. A conflict opens the Changes tab, a refusal does not.
 
@@ -242,7 +248,7 @@ In the real window: the tab by keyboard, the icons that follow it, a stash opene
 <a id="it-shv-010"></a>
 ## IT-SHV-010 — a click on a stashed file compares it with the local file
 
-**Where:** `tests/integration/default/stash-tab.test.ts:301` · **Covers:** REQ-SHV-010
+**Where:** `tests/integration/default/stash-tab.test.ts:302` · **Covers:** REQ-SHV-010
 
 The left side has the stashed text and the right side is the file on disk, which is edited and saved. An unversioned, a deleted, a missing and a renamed file each have the right sides.
 
@@ -256,7 +262,7 @@ A renamed file is both its paths. Only the paths asked for are taken from a tree
 <a id="it-shv-011"></a>
 ## IT-SHV-011 — Apply Selected Files
 
-**Where:** `tests/integration/default/stash-tab.test.ts:349` · **Covers:** REQ-SHV-011
+**Where:** `tests/integration/default/stash-tab.test.ts:350` · **Covers:** REQ-SHV-011
 
 On real repositories: only the selected files change, and the index and the stash are as before; a local change is merged; deleted, renamed and unversioned files; a conflict with its three stages; an unversioned local file that conflicts; the question for a partly staged file and for one staged as deleted; the refusals; files of two stashes; a conflict with a recorded resolution; `skip-worktree` and `assume-unchanged`; a conflict in a file marked Always Take Incoming, which stays a conflict; git stopped or failed after the merge; an index that git did not write; a split index.
 
@@ -270,28 +276,28 @@ Two of three repositories have a stash: each is a root in its own colour, and th
 <a id="ut-shv-020"></a>
 ## UT-SHV-020 — creating a patch
 
-**Where:** `tools/stash-patch.test.mjs:238` · **Covers:** REQ-SHV-020
+**Where:** `tools/stash-patch.test.mjs:246` · **Covers:** REQ-SHV-020
 
-Patch argument list: selected paths go after `--end-of-options --`; Save Patch… on a commit is `git format-patch -1 --stdout --binary --end-of-options <hash>`, with `-- <path>` from a file's History, and its Reverse a `git diff -R` of the commit; the default name is `<short hash>-<subject slug>.patch` (accents dropped, at most 50 characters of slug, no slug for an empty subject); a commit is diffed against `<hash>^`; `-R` only when reversed; `--binary` always (a patch that drops binaries applies cleanly and loses work); the files a patch touches are read from the patch text itself. A root commit's change (`commitDiffRevisions` with no parents) puts the empty tree on the left of Create Patch and of Save Patch's Reverse, never `<root>^` (rootsweep).
+Patch argument list: the two revisions go after `--end-of-options`, and the selected paths after `--`; Save Patch… on a commit is `git format-patch -1 --stdout --binary --end-of-options <hash>`, with `-- <path>` from a file's History, and its Reverse a `git diff -R` of the commit; the default name is `<short hash>-<subject slug>.patch` (accents dropped, at most 50 characters of slug, no slug for an empty subject); a commit is diffed against `<hash>^`; `-R` only when reversed; `--binary` always (a patch that drops binaries applies cleanly and loses work); the files a patch touches are read from the patch text itself. A root commit's change (`commitDiffRevisions` with no parents) puts the empty tree on the left of Create Patch and of Save Patch's Reverse, never `<root>^` (rootsweep).
 
 <a id="it-shv-024"></a>
 ## IT-SHV-024 — Save Patch… on a commit, scoped to the History's file, applies with git am
 
-**Where:** `tests/integration/default/stash-fixes.test.ts:337` · **Covers:** REQ-SHV-020
+**Where:** `tests/integration/default/stash-fixes.test.ts:475` · **Covers:** REQ-SHV-020
 
 N6, "download patch". A commit by *Ada Author* changes `one.txt` and `two.txt`. `gongjubao.saveCommitPatch` is run with the commit and `one.txt`'s URI, the arguments the History's row menu passes. The save dialog must propose `<short hash>-both-files-one-and-two.patch`. The saved patch must hold the `one.txt` change only and carry `From: Ada Author`, and the success message must name `git am`. On a detached checkout of the parent, `git am` of the file must give a commit by Ada Author with the same subject, touching `one.txt` only. The control is the History's previous Create Patch with the same commit: its patch held both files and no `From:` header. Reverse of a root commit, from its file's History: the saved patch equals `git diff --binary -R <empty tree> <hash> -- r.txt` (before: no file was written; rootsweep).
 
 <a id="ut-shv-023"></a>
 ## UT-SHV-023 — Copy Diff and Save Patch… on a commit, for this file or the whole commit
 
-**Where:** `tools/stash-patch.test.mjs:287` · **Covers:** REQ-SHV-023
+**Where:** `tools/stash-patch.test.mjs:295` · **Covers:** REQ-SHV-023
 
 The History menu lists, after Copy Revision Number, Copy Diff for This File, Copy Diff for Whole Commit, Save Patch for This File… and Save Patch for Whole Commit…. `historyMenuInvocation` gives the file's rows `[hash, file URI]` and the whole commit's `[hash, file URI, true]` (the file only names the repository); a message without `whole`, as a page from an older build sends, is the file's row. `isFromHistory` accepts `whole` only as a boolean and only for a row that has a whole-commit twin. The Log's Inspect group starts Copy Revision Number, Copy Diff, Save Patch…; both are one-commit rows and `invocationFor` gives them `[hash, undefined]`, no file, so the whole commit.
 
 <a id="it-shv-027"></a>
 ## IT-SHV-027 — Copy Diff and Save Patch… on a commit, for this file or the whole commit
 
-**Where:** `tests/integration/default/stash-fixes.test.ts:438` · **Covers:** REQ-SHV-023
+**Where:** `tests/integration/default/stash-fixes.test.ts:576` · **Covers:** REQ-SHV-023
 
 A commit changes `one.txt` and `two.txt`; the clipboard holds a sentinel. Each of the four History rows is run with the arguments `historyMenuInvocation` gives it for `one.txt`, and the Log's Copy Diff and Save Patch… with those `invocationFor` gives. Copy Diff for This File must leave on the clipboard exactly `git format-patch -1 --stdout --binary <hash> -- one.txt` and say "Copied the diff of <short hash> (<n> lines); paste it into git am or git apply" in the status bar (what the item's tooltip said; red on 5da3a459); Copy Diff for Whole Commit and the Log's Copy Diff the same without the path (two `diff --git` headers). The Save Patch rows, answered Normal, must write the same texts. The control is the sentinel: there was no `gongjubao.copyCommitPatch`, so it stayed on the clipboard, and no History row covered the whole commit.
 
@@ -307,14 +313,18 @@ flowchart LR
 <a id="ut-shv-021"></a>
 ## UT-SHV-021 — applying a patch, including one with an extra directory
 
-**Where:** `tools/stash-patch.test.mjs:329` · **Covers:** REQ-SHV-021
+**Where:** `tools/stash-patch.test.mjs:337` · **Covers:** REQ-SHV-021
 
 Strip candidates start at 1 and include 2; `-p1` is omitted because it is git's default; `--check` writes nothing; rollback reverses the same patch (`apply -R -p2`).
+
+`patchFiles` reads what git prints for each kind of file, with the old name from the reversed read; reads that do not fit together give no file. `includeArgs` gives `--include` each name as itself.
+
+`patchFiles` has the output of git 2.56.1 and of 2.25.5, whose reversed read has another order: the result is the same. A name that has a newline and the words of another line, and a name that ends as another one, take no line that is not theirs. A renamed file with another mode and a submodule are named as such.
 
 <a id="ut-shv-022"></a>
 ## UT-SHV-022 — a partial apply is reported, never hidden
 
-**Where:** `tools/stash-patch.test.mjs:356` · **Covers:** REQ-SHV-022
+**Where:** `tools/stash-patch.test.mjs:408` · **Covers:** REQ-SHV-022
 
 The plan separates appliable from failing files; the failure report contains the verified wording and the failing file name; the offer text includes "would you like to rollback them?" and the action is "Rollback". Control: a plan with no failures reports none. How the dialogs use these strings (abort-or-skip first, the rollback question after) is checked by [IT-SHV-023](#it-shv-023).
 

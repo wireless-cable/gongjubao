@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, reset, write, git, root } from '../support/harness';
+import { api, reset, write, git, root, hideBranches, trustFolder } from '../support/harness';
 
 /**
  * A stash is its commit, not its position, Force
@@ -35,6 +35,7 @@ const stashes = (): string[] => git('stash', 'list', '--format=%gs').split('\n')
 /** @covers REQ-SHV-005 */
 describe('IT-SHV-005 — Drop removes the stash that was picked, though another was made meanwhile', function () {
   this.timeout(30_000);
+  before(hideBranches);
   beforeEach(async () => reset());
   afterEach(() => git('stash', 'clear'));
 
@@ -89,6 +90,7 @@ describe('IT-SHV-005 — Drop removes the stash that was picked, though another 
 /** @covers REQ-BRN-021, REQ-BRN-022 */
 describe('IT-BRN-022 — Smart Checkout restores its own stash, not one made during the checkout', function () {
   this.timeout(30_000);
+  before(hideBranches);
   const hook = () => join(root(), '.git', 'hooks', 'post-checkout');
   beforeEach(async () => {
     await reset();
@@ -127,6 +129,7 @@ describe('IT-BRN-022 — Smart Checkout restores its own stash, not one made dur
 /** @covers REQ-BRN-021 */
 describe('IT-BRN-023 — Force Checkout keeps a backup of every local change', function () {
   this.timeout(30_000);
+  before(hideBranches);
   beforeEach(async () => {
     await reset();
     write('a.txt', 'base\n');
@@ -173,6 +176,7 @@ describe('IT-BRN-023 — Force Checkout keeps a backup of every local change', f
 /** @covers REQ-BRN-062, REQ-BRN-063 */
 describe('IT-BRN-062 — deleting or pruning a worktree says what is lost', function () {
   this.timeout(30_000);
+  before(hideBranches);
   let place = '';
   beforeEach(async () => {
     await reset();
@@ -330,6 +334,12 @@ describe('IT-BRN-062 — deleting or pruning a worktree says what is lost', func
       setUp();
       const ign = join(wt, 'ign');
       at(source, 'worktree', 'add', '-q', '-b', 'nested', ign);
+      // Its repository is outside the workspace: until the user trusts that one, nothing is asked and nothing is deleted.
+      const refused = await run('Delete Worktree');
+      assert.match(refused, /^Delete Worktree was not started\. The repository "[^"]*ign" is read-only in GongJuBao/);
+      assert.doesNotMatch(refused, /Delete the worktree at/);
+      assert.ok(existsSync(ign));
+      await trustFolder(source);
       const said = await run('Delete Worktree');
       assert.ok(!existsSync(wt), `not deleted: ${said}`);
       assert.doesNotMatch(at(source, 'worktree', 'list', '--porcelain'), /prunable/, 'the nested repository was left a record of a worktree that is gone');
@@ -446,6 +456,7 @@ describe('IT-BRN-062 — deleting or pruning a worktree says what is lost', func
 /** @covers REQ-BRN-021 */
 describe('IT-BRN-035 — Force Checkout keeps an ignored file the target tracks', function () {
   this.timeout(30_000);
+  before(hideBranches);
   beforeEach(async () => {
     await reset();
     git('checkout', '-q', '-b', 'other');

@@ -36,17 +36,27 @@ Walking a workspace folder for git working trees (REQ-GIT-001, REQ-GIT-006).
 - `YIELD_BUDGET_MS` — How long the walk may hold the thread before handing it back.
 - `resolveRepository(fs: FileSystemPort, workingTree: string, gitEntry: DirectoryEntry): DiscoveredRepository | null` — Resolve the `.git` entry of a directory known to have one (REQ-GIT-003).
 - `type Placement` — Whether a folder's repository is the folder.
-- `placementOf(repository: Pick<DiscoveredRepository, 'root' | 'gitDir' | 'kind'>, toplevel: string | null, coreWorktree: string | null, realRoot: string = repository.root): Placement`
+- `interface RealPlaces` — Where a repository is, by real paths.
+- `placementOf(root: string, toplevel: string | null, at: RealPlaces): Placement`
+- `canonical(path: string): string` — One spelling for a path: separators, `.`/`..`, a trailing slash, and a drive letter's case.
+- `samePath`
+- `onePerPath(found: readonly T[]): T[]` — `found` with each folder once, in the spelling found first: of two workspace folders, one in the other, both walks find the repositories of the inner one.
 - `hidesRepositories(result: DiscoveryResult): boolean` — Could the walk have hidden a repository the user wanted?
 - `resolveAt(fs: FileSystemPort, directory: string): DiscoveredRepository | null` — Resolve one directory as a repository, without walking to it (REQ-GIT-002).
 
 Requirements: REQ-A11Y-020, REQ-ARC-020, REQ-GIT-001, REQ-GIT-002, REQ-GIT-003, REQ-GIT-006, REQ-PERF-008
 
+## folder-trust.ts
+
+The answer for `path`: that of the innermost folder of `answers` that holds it, undefined when none does.
+
+- `answerFor(answers: ReadonlyMap<string, boolean>, path: string): boolean | undefined` — The answer for `path`: that of the innermost folder of `answers` that holds it, undefined when none does.
+
 ## gitdir.ts
 
 Resolving what a `.git` entry actually is (REQ-GIT-003, REQ-GIT-004, REQ-GIT-005).
 
-- `type RepositoryKind` — Resolving what a `.git` entry actually is (REQ-GIT-003, REQ-GIT-004, REQ-GIT-005).
+- `type RepositoryKind`
 - `joinPath(base: string, ...parts: string[]): string` — Join without pulling in `node:path`, so this stays free of platform assumptions.
 - `resolveGitdirPointer(workingTree: string, pointer: string): string | null` — Resolve a relative `gitdir:` target against the directory holding the `.git` file.
 - `normalise(path: string): string` — Collapse `.` and `..` segments; the pointer in a worktree is usually relative.
@@ -60,7 +70,7 @@ Requirements: REQ-GIT-003, REQ-GIT-004, REQ-GIT-005
 
 Exclusion-glob matching for discovery (REQ-GIT-001, REQ-GIT-002).
 
-- `globToRegExp(pattern: string): RegExp` — `**` crosses separators, `*` and `?` do not.
+- `globTest(pattern: string): (path: string) => boolean` — `**` crosses separators, `*` and `?` do not.
 - `class ExcludeMatcher { matches, empty }`
 
 Requirements: REQ-GIT-001, REQ-GIT-002, REQ-SET-004
@@ -83,11 +93,12 @@ The refs this extension keeps so that gc cannot take what it saved: a file's cop
 
 Detecting an in-progress operation and offering exactly the actions git will accept (REQ-GIT-013).
 
-- `type OperationKind` — Detecting an in-progress operation and offering exactly the actions git will accept (REQ-GIT-013).
+- `type OperationKind`
 - `OPERATION_MARKERS: ReadonlyArray<{ kind: OperationKind; paths: readonly string[] }>` — Marker files inside the git directory, in precedence order.
 - `REFTABLE_MARKER_REFS: readonly string[]` — REQ-GIT-050: the markers above that a reftable repository keeps as refs rather than files, so they are asked of git there (`MERGE_HEAD` stays a file; measured on git 2.56).
 - `AM_MARKER` — `git am` keeps its state in `rebase-apply` too, with this file in it (the apply backend of a rebase has `rebasing` instead; measured, git 2.56).
 - `sequencerKind(todo: string): OperationKind` — A cherry-pick or revert of several commits that is between picks — the one in hand already committed — has no `CHERRY_PICK_HEAD` or `REVERT_HEAD`, only `sequencer/todo`.
+- `leftOutByContinue(todo: string, abortSafety: string, head: string): { id: string; subject: string } | null` — The commit that `--continue` of a cherry-pick or revert of several commits would leave out, or null.
 - `detectOperation(presentPaths: readonly string[]): OperationKind` — Which operation the marker files present in the git directory indicate.
 - `describeOperation(kind: OperationKind): OperationDescriptor`
 - `operationArgs(kind: OperationKind, action: OperationAction): string[] | null` — The git arguments for an action of the in-progress indicator (REQ-GIT-013), so nothing can offer a button with no command.
@@ -164,9 +175,9 @@ Which files inside the git directory invalidate repository state (REQ-GIT-011).
 
 - `WATCHED_FILES: readonly string[]` — Exact files.
 - `WATCHED_TREES: readonly string[]` — Directories watched recursively.
-- `movesRefs(path: string): boolean` — Whether a change at `path` (inside the git directory) moved a ref: loose refs, `packed-refs`, or (REQ-GIT-050) a reftable repository's `reftable/` tables.
+- `movesRefs(path: string, windows?: boolean): boolean` — Whether a change at `path` (inside the git directory) moved a ref: loose refs, `packed-refs`, or (REQ-GIT-050) a reftable repository's `reftable/` tables.
 - `watchPatterns(): string[]` — Glob patterns, relative to the git directory, for a filesystem watcher.
-- `invalidatesWorkingTree(path: string): boolean` — Whether a change in the *working tree* should invalidate status (REQ-GIT-014).
+- `invalidatesWorkingTree(path: string, windows?: boolean): boolean` — Whether a change in the *working tree* should invalidate status (REQ-GIT-014).
 - `remotesInConfig(config: string | null): string[]` — The remote names in a git `config` file: each `[remote "name"]` section.
 
 Requirements: REQ-GIT-011, REQ-GIT-014, REQ-GIT-037, REQ-GIT-050, REQ-PERF-013, REQ-TW-014

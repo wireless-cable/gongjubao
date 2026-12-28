@@ -21,6 +21,7 @@ import { MAX_FILTER } from '../core/changes/path-filter';
 import { icon } from './icons';
 import { bandColours, bandStrength, parseColour, type Rgba } from './band';
 import { element, themeColour, treePage, type TreeApi } from './tree';
+import { questions } from './question';
 import { rootIndexes } from '../core/changes/roots';
 import { repositoryColourVar } from '../core/workspace/identity';
 
@@ -320,6 +321,9 @@ const page = treePage<PageRow>(tree, empty, {
     if (now.join() !== onBand.join()) { onBand = now; tintBand(); }
   },
 });
+
+// REQ-NTF-021: a confirmation that the host asks inside this view.
+questions(page.post, tree, tabList);
 
 /** REQ-CMT-096: the status colours a partly staged row can draw, each with a band strength of its own (`--partial-band-…`). */
 const PARTIAL_STATUSES = ['added', 'modified', 'deleted', 'renamed'].map((each) => `gitDecoration-${each}ResourceForeground`);

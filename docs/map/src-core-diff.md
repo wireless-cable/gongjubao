@@ -60,7 +60,7 @@ Requirements: REQ-ARC-020, REQ-DIF-010, REQ-DIF-011, REQ-DIF-124
 
 External diff and merge tools (REQ-DIF-023).
 
-- `interface ExternalTool` — External diff and merge tools (REQ-DIF-023).
+- `interface ExternalTool`
 - `substituteArgs(args: readonly string[], files: ToolFiles): string[]` — Substitute the placeholders.
 - `toolsFor(tools: readonly ExternalTool[], path: string): ExternalTool[]` — Which configured tools apply to a path.
 - `isExternalTool(value: unknown): value is ExternalTool` — Whether a tool entry is usable.
@@ -251,6 +251,7 @@ The three-pane comparison's model (REQ-DIF-050…055): everything the page draws
 - `interface ThreeWayPane`
 - `interface ThreeWayData`
 - `splitLines(text: string): string[]` — Lines as the panes show them: a final newline does not make an empty last line.
+- `sameLines` — Whether two texts show the same lines, whatever their line ends are.
 - `threeWayData(panes: readonly [ThreeWayPane, ThreeWayPane, ThreeWayPane], conflicts = false): ThreeWayData`
 - `lineKinds(data: ThreeWayData, pane: PaneIndex, lineCount: number): (LineKind | undefined)[]` — The colour class of every line of one pane (REQ-DIF-051): the side-by-side view's `insert` and `delete` share a colour, so both are reported as what they are and the stylesheet gives them one.
 - `gapLines(data: ThreeWayData, pane: PaneIndex): { line: number; kind: Chunk['kind'] }[]` — Insertion points (REQ-DIF-051): where a block is empty on this pane's side, the side-by-side view draws a line across the pane at the place the other side's lines would go.
@@ -284,7 +285,7 @@ The side-by-side two-column comparison's model (REQ-DIF-070…075).
 - `joinLines(lines: readonly string[], like: string): string` — Lines back into text the way the original was written: its line ending, and a final newline only if it had one — so an action that touches one block changes nothing else in the file.
 - `textProblem(texts: readonly string[]): Message | null` — REQ-DIF-070: a comparison that cannot be shown as text goes to VS Code's own diff, and says why.
 
-Requirements: REQ-DIF-051, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-074, REQ-DIF-090, REQ-DIF-103, REQ-DIF-122, REQ-DIF-129
+Requirements: REQ-CNF-043, REQ-DIF-051, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-074, REQ-DIF-090, REQ-DIF-103, REQ-DIF-122, REQ-DIF-129
 
 ## word-wrap.ts
 

@@ -117,41 +117,41 @@ Fault injection through the real commit. One of two changes in a file is staged 
 <a id="ut-cmt-040"></a>
 ## UT-CMT-040 — message history
 
-**Where:** `tools/commit-message.test.mjs:303` · **Covers:** REQ-CMT-040
+**Where:** `tools/commit-message.test.mjs:315` · **Covers:** REQ-CMT-040
 
-Checks the history helpers. The query is `git log --max-count=N --format=%H%x00%s%x00%B%x00`. The NUL-separated records are parsed into hash, subject and full body, a body with blank lines inside it stays intact, an empty trailing record is ignored, and `dedupe` drops repeated messages while keeping the most recent. For the message box, `rememberTyped` keeps typed messages newest first, each once (trimmed), ignores blank text and keeps at most `TYPED_LIMIT`; `stepTyped` moves Up to older and Down to newer, stopping at the oldest and at the draft (index -1). The quick pick itself is driven by [IT-CMT-040](#it-cmt-040).
+Checks the history helpers. The query is `git log --max-count=N -z --format=%H%x00%s%x00%B`. The values are read by their place into hash, subject and full body, a commit without an object ID or a body is left out, a body with blank lines inside it stays intact, an empty trailing record is ignored, and `dedupe` drops repeated messages while keeping the most recent. For the message box, `rememberTyped` keeps typed messages newest first, each once (trimmed), ignores blank text and keeps at most `TYPED_LIMIT`; `stepTyped` moves Up to older and Down to newer, stopping at the oldest and at the draft (index -1). The quick pick itself is driven by [IT-CMT-040](#it-cmt-040). A message with 200 000 empty lines in it is read one time.
 
 <a id="ut-cmt-041"></a>
 ## UT-CMT-041 — commit.template
 
-**Where:** `tools/commit-message.test.mjs:24` · **Covers:** REQ-CMT-041
+**Where:** `tools/commit-message.test.mjs:25` · **Covers:** REQ-CMT-041
 
 Takes a template with `#` guidance lines and checks `stripComments`: comment lines are removed, trailing blank lines are collapsed, a different comment character (`;`) is honoured when passed in, a `#` in the middle of a line (an issue reference) is kept, and a message made only of comments strips to nothing once trimmed, which is what the commit's empty-message guard sees (the helper `isEffectivelyEmpty` that said so was deleted: `committableMessage` already strips comments, so the guard needs only `stripComments(...).trim()`). The same file also asserts that commits ask git for `--cleanup=strip` (describe `REQ-CMT-041 — git must be told to strip, as well`, line 270), because git's default cleanup for `--file` does not strip comments. A second case checks `TEMPLATE_QUERY` asks git for the scope, `parseScopedValue` reads `scope\tfile:origin\tvalue`, and `templateSource` honours a `global`/`system` value as the user's (relative to the working tree) while a `local`, `worktree`, `command` or other scope must name a relative path that stays inside the repository — `../outside.txt`, an absolute path, `docs/../../x`, `.git/config` and a Windows drive path are refused. A third case (REQ-CI-003) checks `templateQueryFailure`: exit 1 is `unset`, and exit 129 or an `unknown option` on stderr — a git before 2.26, which has no `--show-scope` — is `unsupported`, the case the editor reports on its output channel with the stated reason (`TEMPLATE_UNSUPPORTED` names 2.26).
 <a id="it-cmt-041"></a>
-## IT-CMT-041 — commit.template
+## IT-CMT-041 — commit.template git is asked with `--type=path`, so it expands `~/`; an absolute path of the user is read as it is, and a relative one is a file of the repository whoever set it.
 
 **Where:** `tests/integration/default/commit-template.test.ts:17` · **Covers:** REQ-CMT-041
 
-In a real host, with `commit.template` set in the repository's own config. It first empties the message box through the message view, since a draft wins over the template and the file before it (IT-CMT-050) leaves one behind when its debounced save beats `reset`'s revert (gate 080f69bb). Four values that leave the working tree — `../outside-s22.txt`, its absolute path, a symlink in the tree pointing at it, and `docs/../../outside-s22.txt` — must each seed an empty message (on the old code the first of them seeded the message with that file's text, where the case stops). Then `.gitmessage` inside the repository must pre-fill a new message with its subject and keep the `#` guidance line for the user.
+In a real host, with `commit.template` set in the repository's own config. It first empties the message box through the message view, since a draft wins over the template and the file before it (IT-CMT-050) leaves one behind when its debounced save beats `reset`'s revert (gate 080f69bb). Four values that leave the working tree — `../outside-s22.txt`, its absolute path, a symlink in the tree pointing at it, and `docs/../../outside-s22.txt` — must each seed an empty message (on the old code the first of them seeded the message with that file's text, where the case stops). Then `.gitmessage` inside the repository must pre-fill a new message with its subject and keep the `#` guidance line for the user. With the user's scope, a `~/` template does not come from a tracked folder `~`, and a relative one that is a link out of the repository is refused (red before: the linked file's text was the message).
 
 <a id="ut-cmt-042"></a>
 ## UT-CMT-042 — subject and body guidance
 
-**Where:** `tools/commit-message.test.mjs:173` · **Covers:** REQ-CMT-042
+**Where:** `tools/commit-message.test.mjs:176` · **Covers:** REQ-CMT-042
 
 Checks `adviseMessage`: a subject over the limit is flagged, a configured limit is honoured, a body that follows the subject with no blank line is flagged, comment lines are ignored when measuring, and the subject a commit will carry is reported. The advice is data only; nothing in this test or in the function can block a commit.
 
 <a id="ut-cmt-044"></a>
 ## UT-CMT-044 — sign-off
 
-**Where:** `tools/commit-message.test.mjs:90` · **Covers:** REQ-CMT-044
+**Where:** `tools/commit-message.test.mjs:93` · **Covers:** REQ-CMT-044
 
-Checks the sign-off helpers: ticking the box (`toggledSignOff`) never touches the text, also on an empty message; unticking takes out a typed trailer and nothing else; four toggles leave the text as it was. `withoutSignOffs` (3A) takes every `Signed-off-by` trailer out of git's trailer block, under any name and in any case, and leaves a message without one exactly as it is. Fifteen messages whose `git interpret-trailers --parse --no-divider` output was captured with git 2.56.0 and stands beside each case; only the Signed-off-by lines git lists go. A Signed-off-by line inside a paragraph, in an indented example, in a fenced block, in a paragraph with text after it, in the title, or in a last paragraph where trailers are under a quarter stays; a chain, a block after a separate Co-authored-by paragraph, a continuation line (goes with its trailer), a quarter of trailers with git's own prefix, a `---` line inside the block or below it (red on df79eea8), odd case and spacing of the key and CRLF lines are handled as git parses them. The S1 case was red on b97f721b (it removed the paragraph's line). An existing trailer is recognised and removed. It failed first (the two functions did not exist). A neighbouring describe (line 248) checks that the identity comes from `git var GIT_AUTHOR_IDENT` and parses names with spaces and punctuation.
+Checks the sign-off helpers: ticking the box (`toggledSignOff`) never touches the text, also on an empty message; unticking takes out a typed trailer and nothing else; four toggles leave the text as it was. `withoutSignOffs` (3A) takes every `Signed-off-by` trailer out of git's trailer block, under any name and in any case, and leaves a message without one exactly as it is. Fifteen messages whose `git interpret-trailers --parse --no-divider` output was captured with git 2.56.0 and stands beside each case; only the Signed-off-by lines git lists go. A Signed-off-by line inside a paragraph, in an indented example, in a fenced block, in a paragraph with text after it, in the title, or in a last paragraph where trailers are under a quarter stays; a chain, a block after a separate Co-authored-by paragraph, a continuation line (goes with its trailer), a quarter of trailers with git's own prefix, a `---` line inside the block or below it (red on df79eea8), odd case and spacing of the key and CRLF lines are handled as git parses them. The S1 case was red on b97f721b (it removed the paragraph's line). An existing trailer is recognised and removed. It failed first (the two functions did not exist). A neighbouring describe (line 248) checks that the identity comes from `git var GIT_AUTHOR_IDENT` and parses names with spaces and punctuation. A name with 200 000 spaces in it is read one time.
 
 <a id="ut-cmt-045"></a>
 ## UT-CMT-045 — amend mode
 
-**Where:** `tools/commit-message.test.mjs:201` · **Covers:** REQ-CMT-045
+**Where:** `tools/commit-message.test.mjs:204` · **Covers:** REQ-CMT-045
 
 Walks the acceptance criterion literally: type text, enable amend (the editor shows HEAD's message), disable amend, and the typed text comes back. An edit made while amending is kept instead of reverting to HEAD's text. The only change amend makes to the commit arguments is a trailing `--amend`.
 
@@ -166,14 +166,14 @@ flowchart LR
 <a id="ut-cmt-046"></a>
 ## UT-CMT-046 — amending a published commit warns
 
-**Where:** `tools/commit-message.test.mjs:226` · **Covers:** REQ-CMT-046
+**Where:** `tools/commit-message.test.mjs:229` · **Covers:** REQ-CMT-046
 
-Checks `amendWarning`: no warning for an unpushed commit on an ordinary branch; a protected branch is named and the warning mentions the force push; a pushed commit names its upstream; both reasons appear together when both apply. Also checks the protected-branch glob matcher (`main`, `release/*` matches `release/2026.1` but not `release/2026/hotfix` or `feature/main`) and that the pushed probe is `git merge-base --is-ancestor HEAD @{upstream}`.
+Checks `amendWarning`: no warning for an unpushed commit on an ordinary branch; a protected branch is named and the warning mentions the force push; a pushed commit names its upstream; both reasons appear together when both apply. Also checks the protected-branch glob matcher (`main`, `release/*` matches `release/2026.1` but not `release/2026/hotfix` or `feature/main`) and that the pushed probe is `git merge-base --is-ancestor HEAD @{upstream}`. A branch name of 200 `a` and a protected pattern with 15 stars are compared one time, and a star stays in its segment.
 
 <a id="ut-cmt-047"></a>
 ## UT-CMT-047 — signing status
 
-**Where:** `tools/commit-message.test.mjs:267` · **Covers:** REQ-CMT-047
+**Where:** `tools/commit-message.test.mjs:279` · **Covers:** REQ-CMT-047
 
 Checks `signingStatus`: `gpg.format=ssh` with `commit.gpgsign=true` reports signing on, names SSH and the key; GPG reads `Commits are signed with GPG key: ABC123`; no format defaults to openpgp; signing off reports it is not configured and points at `commit.gpgsign`, signing on points at `user.signingkey`; and only git's own three keys are read, never a shadow extension setting.
 
@@ -194,7 +194,7 @@ Second half of the describe shared with UT-CMT-051. An empty message, and one th
 <a id="ut-cmt-053"></a>
 ## UT-CMT-053 — detached HEAD and in-progress warnings
 
-**Where:** `tools/commit-guards.test.mjs:86`, `tools/commit-guards.test.mjs:247` · **Covers:** REQ-CMT-053 (the second block also REQ-CMT-054…056)
+**Where:** `tools/commit-guards.test.mjs:86`, `tools/commit-guards.test.mjs:254` · **Covers:** REQ-CMT-053 (the second block also REQ-CMT-054…056)
 
 The repository-state guard. Detached HEAD gives a confirmation that says HEAD is detached and that commits made there are easily lost. A merge, rebase or similar in progress is named in the text. The guard says it is suppressed by `warnAboutDetachedHead`, and returns nothing on an ordinary branch.
 
@@ -203,28 +203,28 @@ The second block is an invariant over every confirm guard (repository state, CRL
 <a id="ut-cmt-054"></a>
 ## UT-CMT-054 — CRLF warning
 
-**Where:** `tools/commit-guards.test.mjs:108` · **Covers:** REQ-CMT-054
+**Where:** `tools/commit-guards.test.mjs:115` · **Covers:** REQ-CMT-054
 
 Checks when staged content counts as introducing CRLF: CRLF content with `core.autocrlf` of `input` or `true`, or with an `.gitattributes` LF attribute, does; CRLF with `autocrlf=false` or unset does not (`wantsLf`); LF content never does (the `crlfOffenders` cases below). The guard's choices are Cancel, Fix and Commit, Commit As Is, in that order (Cancel first, see UT-CMT-053), it is suppressed by `warnAboutCrlf`, and it names three files then "and 2 more". `toLf` turns CRLF into LF and leaves a lone CR alone. the adapter's `crlfOffenders`, against a fake git, reads 1 000 staged files in four runs (`ls-files`, `cat-file`, `config`, `check-attr`) where it ran two per file; it finds CRLF across every chunk boundary of `cat-file --batch` (1, 3, 7 and 4 096 bytes), in a binary file and a path with a newline, and not in a lone CR, an unstaged file, a conflict stage, a submodule or a missing object; and it runs nothing more than it needs.
 
 <a id="ut-cmt-055"></a>
 ## UT-CMT-055 — large file warning
 
-**Where:** `tools/commit-guards.test.mjs:272` · **Covers:** REQ-CMT-055
+**Where:** `tools/commit-guards.test.mjs:279` · **Covers:** REQ-CMT-055
 
 Files over the configured megabyte limit are found and files under it are not; a `null` limit disables the check. The warning names each file with its size (`big.bin (60.0 MB)`). `formatBytes` is readable at each scale: bytes, KB, MB, GB.
 
 <a id="ut-cmt-056"></a>
 ## UT-CMT-056 — problematic filenames
 
-**Where:** `tools/commit-guards.test.mjs:297` · **Covers:** REQ-CMT-056
+**Where:** `tools/commit-guards.test.mjs:304` · **Covers:** REQ-CMT-056
 
 Checks `problematicFilenames`: Windows reserved device names at any depth (`CON`, `nul`), forbidden characters (`< : ? | *`), a segment ending in a dot or space; but a plain space inside a name is allowed. A path differing only in case from a tracked path, or from another staged path, is flagged, while a file is not flagged against its own tracked self. The guard is suppressed by `warnAboutBadFileNames` and says how many it found.
 
 <a id="ut-cmt-057"></a>
 ## UT-CMT-057 — hook output is never truncated
 
-**Where:** `tools/commit-guards.test.mjs:427` · **Covers:** REQ-CMT-057
+**Where:** `tools/commit-guards.test.mjs:436` · **Covers:** REQ-CMT-057
 
 Runs `GitExecutor` against a fake child process that writes about 200 KB to stderr and a recognisable final line, then exits 1. The bounded `stderr` copy on the result loses the final line (measured against a real pre-commit hook on git 2.55), while the text collected from the `onStderr` stream holds all of it. That is why the commit code accumulates hook output from the stream. The end-to-end version with a real hook is IT-CMT-057, planned.
 
@@ -245,14 +245,14 @@ Real VS Code against the scratch repository, every outcome read from outside: `g
 <a id="ut-cmt-060"></a>
 ## UT-CMT-060 — rollback
 
-**Where:** `tools/commit-guards.test.mjs:341` · **Covers:** REQ-CMT-060
+**Where:** `tools/commit-guards.test.mjs:348` · **Covers:** REQ-CMT-060
 
 First half of a describe shared with UT-CMT-061: how a rollback is planned. Modified and added files are reverted; untracked files are a separate delete list, since reverting and deleting are different acts. An added file is taken out of the index first, as it has no HEAD version to restore from. The `git clean` step is generated only when the delete option is taken, always with `--` and exact paths, never `-d` and never a bare clean of the repository. With rbrename: a staged rename's rollback restores the new and the old path in one `restore --staged --worktree`, an Unstaged row's rollback is `restore --worktree` alone, a Staged row of an MM file (`stagedOnly`) is `restore --staged` alone (with a rename's old path, and for an added file instead of `rm --cached`), with wording that says so, an old path on disk again is named and listed, and without a row's side (an editor's file) it is both, as before (the control).
 
 <a id="ut-cmt-061"></a>
 ## UT-CMT-061 — rollback
 
-**Where:** `tools/commit-guards.test.mjs:341` · **Covers:** REQ-CMT-061
+**Where:** `tools/commit-guards.test.mjs:348` · **Covers:** REQ-CMT-061
 
 Second half of the describe shared with UT-CMT-060: the confirmation. It states the file count (`2 files`, `1 file` in the singular), says it cannot be undone, and says how many untracked files will be left alone or deleted depending on the option. `affectedPaths` lists exactly what would be lost. `ROLLBACK_SUPPRESSIBLE` is `false`, so a later change cannot add a quiet "don't ask again" without failing this test. A selection holding only ignored files says that nothing in it can be rolled back.
 
@@ -266,16 +266,16 @@ Second half of the describe shared with UT-CMT-060: the confirmation. It states 
 <a id="it-cmt-072"></a>
 ## IT-CMT-072 — a commit to several repositories is named as one, on its button too
 
-**Where:** `tests/integration/multi-root/commit-label.test.ts:18` · **Covers:** REQ-CMT-071
+**Where:** `tests/integration/multi-root/commit-label.test.ts:19` · **Covers:** REQ-CMT-071
 
-Multi-root workspace. A change is staged in two of the three repositories and **Commit** is run with the confirmation captured: it asks with the text naming 2 repositories and a single button, **Commit to 2 Repositories**; declining leaves both repositories' `HEAD` where it was. The button was "Commit" until `commitLabel` was wired.
+Multi-root workspace. A change is staged in two of the three repositories and **Commit** is run with the confirmation captured: it asks with the text naming 2 repositories and a single button, **Commit to 2 Repositories**; declining leaves both repositories' `HEAD` where it was. With the Changes view open the same question asks over the view, with the names in its text. The button was "Commit" until `commitLabel` was wired.
 
 <a id="it-cmt-075"></a>
 ## IT-CMT-075 — Commit and Push shows its push, and Cancel stops it
 
-**Where:** `tests/integration/default/push-held.test.ts:63` · **Covers:** REQ-CMT-075
+**Where:** `tests/integration/default/push-held.test.ts:193` · **Covers:** REQ-CMT-075
 
-. `scratch` workspace, `showPushDialogForCommitAndPush` off, and a pre-push hook that prints *pre-push: checking the branch* and then sleeps 30 s. Commit and Push runs with the progress notifications replaced: the push must have its own **Pushing main to origin** notification, the hook's line must reach it, and the test cancels it there. The commit must stay, the remote must not move, the row must say *could not push: the push was cancelled*, and all of it must end within 20 s. Red on bacf9ca6: the push ran inside the Commit notification, with no Cancel and no lines.
+. `scratch` workspace, `showPushDialogForCommitAndPush` off, and a pre-push hook that prints *pre-push: checking the branch* and then sleeps 30 s. Commit and Push runs with the progress notifications replaced: the push must have its own **Pushing main to origin** notification, the hook's line must reach it, and the test cancels it there. The commit must stay, the remote must not move, the row must say *could not push: the push was cancelled*, and all of it must end within 20 s. Red on bacf9ca6: the push ran inside the Commit notification, with no Cancel and no lines. A second case cancels once the remote moved, while a `post-receive` hook of the remote sleeps 20 s: the row must end with *— pushed*. Red on d48d644c: *could not push: the push was cancelled*, though the remote had the commit; red on 645dc60e: the row did not name the push.
 
 A second block (`push-held.test.ts:125`, REQ-TW-032) cancels Commit itself during Commit and Push, the Commit notification replaced:
 - A commit queued behind a command that moves HEAD and then runs on (a commit whose hooks sleep only with `HOLD` set, standing in for a Pull) is cancelled once HEAD moved: nothing is reported as committed, the message stays in the editor, no commit carries it, and nothing is pushed. Red on c3ea12aa: *Committed*, with the message cleared and a push attempted.
@@ -306,7 +306,7 @@ The wording of the pre-commit notice. For two repositories it reads `Commits to 
 <a id="ut-cmt-074"></a>
 ## UT-CMT-074 — amend resolves per repository, and refuses as a whole
 
-**Where:** `tools/multi-commit.test.mjs:136` · **Covers:** REQ-CMT-074
+**Where:** `tools/multi-commit.test.mjs:143` · **Covers:** REQ-CMT-074
 
 `amendRefusal` returns nothing when no repository objects. When one objects (for example a protected branch) the whole action is refused and the text names that repository and the reason, and not the ones that were fine. When several object each is named with its reason, and the text explains that the repositories do not correspond to one action, which is why it is all or nothing.
 
@@ -414,16 +414,16 @@ Pure: the inline actions are `INLINE_ACTIONS` (`src/core/changes/rows.ts`), whic
 <a id="e2e-cmt-081"></a>
 ## E2E-CMT-081 — a change row's status once, and its actions on hover
 
-**Where:** `tests/ui/change-rows.test.js:69` · **Covers:** REQ-CMT-081
+**Where:** `tests/ui/change-rows.test.js:70` · **Covers:** REQ-CMT-081
 
-A real window, the Commit view. `rows/shown.ts` committed and changed, `rows/loose.txt` new; then **Git: Refresh**, since the letter read is VS Code's built-in Git's and the built-in drops a file event that lands while its own status runs (the fixture's add, commit and edit in one burst left `"A"` on the row in the gate of 2026-11-09). Hovering `shown.ts` shows Rollback, Stash… and Stage, each with its codicon (the tooltip names the key after the command, compared without it); the row carries the icon theme's classes for a `.ts` file (`ts-ext-file-icon`, as the Explorer's row has); the status letter, read from the row's drawn decorations 3 s after the first one appears (two providers decorate a file, each when it is ready), is `"M"` once, and the description has none. Its inline Stage stages it (git reads `M `), and the staged row then offers Rollback and Unstage. Hovering `loose.txt` shows Delete… and Stage; Delete… opens a modal naming the file while the file is still there, and **Move to Trash** removes it into the test environment's trash: `XDG_DATA_HOME` is set by `tools/test-env.mjs` under `TEST_RESOURCES` (checked before anything is deleted; the case failed there, with it unset, before the setting), and the file must be in its `Trash/files/`. A staged `rows/kept.md` is in the fixture too; with `E2E_SHOTS` set to a folder, a case saves the rows in Dark 2026, Light 2026 and Dark High Contrast: hovering the unstaged and the staged row, and the unversioned row with keyboard focus (skipped otherwise). Before: only Stash… was inline, the decoration read `"M, M"` and the description `M`; all three cases failed. Each row read is the only one selected: the rows read before are Ctrl+clicked off first, since Ctrl+click adds to the selection and with `E2E_SHOTS` set the screenshot step read three rows, so Stage on `shown.ts` staged `loose.txt` too (red on ee9a86d1 with `E2E_SHOTS`, green three times after).
+A real window, the Commit view. `rows/shown.ts` committed and changed, `rows/loose.txt` new; then **Git: Refresh**, since the letter read is VS Code's built-in Git's and the built-in drops a file event that lands while its own status runs (the fixture's add, commit and edit in one burst left `"A"` on the row in the gate of 2026-11-09). Hovering `shown.ts` shows Rollback, Stash… and Stage, each with its codicon (the tooltip names the key after the command, compared without it); the row carries the icon theme's classes for a `.ts` file (`ts-ext-file-icon`, as the Explorer's row has); the status letter, read from the row's drawn decorations 3 s after the first one appears (two providers decorate a file, each when it is ready), is `"M"` once, and the description has none. Its inline Stage stages it (git reads `M `), and the staged row then offers Rollback and Unstage. Hovering `loose.txt` shows Delete… and Stage; Delete… asks over the view (REQ-NTF-021) and names the file while the file is still there, and **Move to Trash** removes it into the test environment's trash: `XDG_DATA_HOME` is set by `tools/test-env.mjs` under `TEST_RESOURCES` (checked before anything is deleted; the case failed there, with it unset, before the setting), and the file must be in its `Trash/files/`. A staged `rows/kept.md` is in the fixture too; with `E2E_SHOTS` set to a folder, a case saves the rows in Dark 2026, Light 2026 and Dark High Contrast: hovering the unstaged and the staged row, and the unversioned row with keyboard focus (skipped otherwise). Before: only Stash… was inline, the decoration read `"M, M"` and the description `M`; all three cases failed. Each row read is the only one selected: the rows read before are Ctrl+clicked off first, since Ctrl+click adds to the selection and with `E2E_SHOTS` set the screenshot step read three rows, so Stage on `shown.ts` staged `loose.txt` too (red on ee9a86d1 with `E2E_SHOTS`, green three times after).
 
 <a id="it-cmt-081"></a>
 ## IT-CMT-081 — Delete… where the file system has no trash
 
-**Where:** `tests/integration/default/delete-untracked.test.ts:17` · **Covers:** REQ-CMT-081
+**Where:** `tests/integration/default/delete-untracked.test.ts:18` · **Covers:** REQ-CMT-081
 
-in a WSL window Delete… on an unversioned file failed with *Unable to delete file … via trash because provider does not support it*. A file system provider registered by the test (an extension's provider has no trash, as a remote window's has none) serves `t.ttt`, and `changes.uriFor` points the row at it; the dialogs are stubbed. The control: VS Code refuses that provider's `useTrash` delete with a `FileSystemError` whose code is `Unknown` (measured, so no code tells this refusal apart) and the file stays. Answered Move to Trash then Delete Permanently: two modal questions, the second *Unable to move 't.ttt' to the trash. Delete it permanently?* with only Delete Permanently, the file gone, no error. Declined: the same two questions, the file still there with its content, no error. From the data-loss review: `git add t.ttt` while the second question is open, then Delete Permanently: the file stays and the user is told *Not deleted, no longer untracked: t.ttt.*; the provider's file removed before the delete: only the first question, no error. Both red on cd8b9b37. Before (1ce68c90): one question, then the error, the file kept: 1 passing, 2 failing. Three cases read the rows the moment the command returns, with the working tree's file events switched off: *one file* (its row goes, the other stays); *a section row* with a file in a folder that refuses the delete (only that file stays, one error); Rollback of a staged added file and an untracked one with *Delete local copies of added files* (both go). On 8e538486 the first two failed, the rows of the deleted files still there. Two cases read the row while the provider's delete runs: it is there during both questions and gone during the delete; when the delete is refused it comes back, with one error.
+in a WSL window Delete… on an unversioned file failed with *Unable to delete file … via trash because provider does not support it*. A file system provider registered by the test (an extension's provider has no trash, as a remote window's has none) serves `t.ttt` from the disk, and `changes.uriFor` points the row at it; the dialogs are stubbed. The control: VS Code refuses that provider's `useTrash` delete with a `FileSystemError` whose code is `Unknown` (measured, so no code tells this refusal apart) and the file stays. Answered Move to Trash then Delete Permanently: two modal questions, the second *Unable to move 't.ttt' to the trash. Delete it permanently?* with only Delete Permanently, the file gone, no error. Declined: the same two questions, the file still there with its content, no error. From the data-loss review: `git add t.ttt` while the second question is open, then Delete Permanently: the file stays and the user is told *Not deleted, no longer untracked: t.ttt.*; the provider's file removed before the delete: only the first question, no error. Both red on cd8b9b37. Before (1ce68c90): one question, then the error, the file kept: 1 passing, 2 failing. Three cases read the rows the moment the command returns, with the working tree's file events switched off: *one file* (its row goes, the other stays); *a section row* with a file in a folder that refuses the delete (only that file stays, one error); Rollback of a staged added file and an untracked one with *Delete 2 files: 1 untracked, 1 added* (both go). On 8e538486 the first two failed, the rows of the deleted files still there. Two cases read the row while the provider's delete runs: it is there during both questions and gone during the delete; when the delete is refused it comes back, with one error. In an untrusted workspace the command is refused before the question, and the file stays; the test answers `isTrusted` with false for the length of the command (`whileUntrusted`), because the runner forces trust. Over the open view the second question has the title *Delete it permanently?*: a file edited while it is open stays, with a message, and the next answer deletes it.
 
 <a id="ut-cmt-090"></a>
 ## UT-CMT-090 — the Changes page's rows, marks, actions, line and empty states
@@ -486,13 +486,13 @@ A second part, `tools/changes-expected.test.mjs`, pure, on `src/core/changes/exp
 <a id="it-cmt-096"></a>
 ## IT-CMT-096 — the partly staged row
 
-**Where:** `tests/integration/default/changes-page.test.ts:175` · **Covers:** REQ-CMT-096
+**Where:** `tests/integration/default/changes-page.test.ts:176` · **Covers:** REQ-CMT-096
 
 Real VS Code, a repository with `part-p.txt` staged and changed again (`MM`), `part-s.txt` staged and `part-u.txt` changed. Tier 2 sends the page's messages to the host and reads what it sent. The partly staged row is `partial`, its hover has the line *Modified (partly staged)* and its screen-reader name *partly staged*; the other two rows and every folder and section are not partial and their hovers do not say it. Its row offers both + and −; + sent as the page sends it stages the rest (`M `) and the next draw has the row no longer partial, then − unstages it (` M`).
 
-A second part, `tests/integration/default/quick-rows.test.ts`, holds the git command itself (`withGatedGit`) and reads the rows before it is let go. On + with `git add` held, the row is under Staged while git says ` M`; a status read meanwhile lands and does not move it back, and the repository's state stays what git said. A clean filter that fails puts the row back, with one message. Commit pressed while the stage is held commits the file. Stash and Rollback take the row away while git is held, not while the question is open, and a declined Rollback keeps it. A stage reads one status and starts no walk for repositories. Unstage and Stage All move the rows while git is held. Stash with *Keep index* leaves the staged row, and takes a new file away only with *Include untracked files*. With a review page open no row moves, nor after its Cancel, and the row moves after Continue; a Rollback's page and *Stage Anyway* are the same. A Rollback on a row id that moved before the wait ended asks nothing and runs nothing. Commit pressed two times while a stage is held makes one commit, *Commit without Running Hooks* pressed meanwhile is not started and a message says so, and Cancel on the progress of its wait makes none. Two Rollbacks of two rows pressed while a stage is held ask one after the other.
+A second part, `tests/integration/default/quick-rows.test.ts`, holds the git command itself (`withGatedGit`) and reads the rows before it is let go. On + with `git add` held, the row is under Staged while git says ` M`; a status read meanwhile lands and does not move it back, and the repository's state stays what git said. A `git add` that git refuses for the line endings (`core.safecrlf`) puts the row back, with one message. Commit pressed while the stage is held commits the file. Stash and Rollback take the row away while git is held, not while the question is open, and a declined Rollback keeps it. A stage reads one status and starts no walk for repositories. Unstage and Stage All move the rows while git is held. Stash with *Keep index* leaves the staged row, and takes a new file away only with *Include untracked files*. With a review page open no row moves, nor after its Cancel, and the row moves after Continue; a Rollback's page and *Stage Anyway* are the same. A Rollback on a row id that moved before the wait ended asks nothing and runs nothing. Commit pressed two times while a stage is held makes one commit, *Commit without Running Hooks* pressed meanwhile is not started and a message says so, and Cancel on the progress of its wait makes none. Two Rollbacks of two rows pressed while a stage is held ask one after the other.
 
-A third part, `tests/integration/multi-root/quick-rows.test.ts`, stages a row in two repositories with `git add` held: both move at once, and when a clean filter refuses the second one, its row goes back, the first one stays, and one message is shown.
+A third part, `tests/integration/multi-root/quick-rows.test.ts`, stages a row in two repositories with `git add` held: both move at once, and when git refuses the second one for its line endings, its row goes back, the first one stays, and one message is shown.
 
 <a id="e2e-cmt-096"></a>
 ## E2E-CMT-096 — no box, and the partly staged row in a real window
@@ -525,7 +525,7 @@ Pure, on `inlineActionsFor` (`src/core/changes/rows.ts`). Show Local Version (ti
 <a id="it-cmt-098"></a>
 ## IT-CMT-098 — the go-to-source icon on a file row
 
-**Where:** `tests/integration/default/changes-page.test.ts:241` · **Covers:** REQ-CMT-098
+**Where:** `tests/integration/default/changes-page.test.ts:242` · **Covers:** REQ-CMT-098
 
 Five files: one changed, one staged, one new, one removed with `git rm` and one deleted from the disk (the control: `git status` reads ` M`, `M `, `D ` and ` D`). The rows the host sends the page offer Show Local Version first, with the `go-to-file` icon and the hover *Open File*, on the changed, staged and new file, and not on the two deleted files (their context values `file.deleted.staged` and `file.missing`). The page's `action` message for it, on the changed and on the staged row, opens the working-tree file (`file` scheme) as the active text editor (the control: not open before). Red on the code without the action: the first case listed only Rollback, Stash… and Stage, the second timed out.
 
@@ -654,6 +654,8 @@ flowchart TD
   C -->|"Commit As Is"| E["HEAD:file is CRLF"]
   C -->|"Fix and Commit"| F["HEAD:file is LF, working tree still CRLF, unstaged edit not committed"]
 ```
+
+A staged file that has a filter keeps its bytes on Fix and Commit, and the ordinary file beside it gets LF.
 
 <a id="it-cmt-015"></a>
 ## IT-CMT-015 — the Commit window title bar
@@ -906,7 +908,7 @@ Test IDs named by the requirements that exist nowhere in the code as a test titl
 
 **Where:** `tools/hidden-changes.test.mjs:12` · **Covers:** REQ-CMT-082
 
-The list is `info/gongjubao-hidden`, one path per line, blank and `#` lines ignored. A folder entry (`build/`) hides everything under it and not `buildx/` or `build` itself; a file entry hides that file only. Adding a path appends a line once, removing one leaves the other lines (comments included). Hidden paths become `:(exclude,literal)<path>` pathspecs (a folder without its slash) for Stage All and Stash All, whose `stashPathsArgs` puts them after `--`. The texts: *3 hidden*, *3 hidden changes were not committed.*, *1 hidden change was not committed.*, *2 hidden changes were not stashed.*, and the refusal *Commit was not started: 2 hidden changes are staged, and Commit leaves hidden changes out. Unstage or unhide them first.* (and its singular).
+The list is `info/gongjubao-hidden`, one path per line, blank and `#` lines ignored. A folder entry (`build/`) hides everything under it and not `buildx/` or `build` itself; a file entry hides that file only. Adding a path appends a line once, removing one leaves the other lines (comments included). Hidden paths become `:(exclude,literal)<path>` pathspecs (a folder without its slash) for Stage All and Stash All, whose `stashPathsArgs` puts them after `--`. The texts: *3 hidden*, *3 hidden changes were not committed.*, *1 hidden change was not committed.*, *2 hidden changes were not stashed.*, and the refusal *Commit was not started: 2 hidden changes are staged, and Commit leaves hidden changes out. Unstage or unhide them first.* (and its singular). A name with `\n` or `\r` in it leaves the list as it is (red before: the rest of the name was an entry of its own).
 
 <a id="e2e-cmt-082"></a>
 ## E2E-CMT-082 — Unhide with the eye button brings the change back into the tree
@@ -920,12 +922,12 @@ in the real window, as a user does it: a changed `hid/unhide-eye.txt` is a row i
 
 **Where:** `tests/integration/default/hidden-changes.test.ts:16` · **Covers:** REQ-CMT-082
 
-Asserted against git and the list file. Hide from Changes on the `build` folder row takes `build/a.js` out of the tree (it was a row, the control) and leaves `README.md`, counts 1 hidden, writes `build/\n` to `.git/info/gongjubao-hidden`, leaves `git status` as it was and sets `gongjubao.hasHiddenChanges`. Hidden Changes (a stand-in quick pick) is titled *Hidden Changes — …*, prompts *Select a path to unhide it*, lists `build/` as *1 change*, and its Unhide button empties the list and brings the row back, read from the tree as it is, nothing rescanned (the report not reproduced; see also E2E-CMT-082). The list file written outside VS Code (no editor, no save) hides `build/a.js` and, emptied, brings it back (the triage's gap: red first, only a save in an editor was noticed; now a watcher on each repository's list file). With 2 visible and 3 hidden changes, Stage All stages the 2 only and Commit commits the 2 and says *3 hidden changes were not committed.*; with a hidden change staged, Commit commits nothing and says why. Stash All stashes the 2, leaves the 3 changed and says *… 3 hidden changes were not stashed.*
+Asserted against git and the list file. Hide from Changes on the `build` folder row takes `build/a.js` out of the tree (it was a row, the control) and leaves `README.md`, counts 1 hidden, writes `build/\n` to `.git/info/gongjubao-hidden`, leaves `git status` as it was and sets `gongjubao.hasHiddenChanges`. Hidden Changes (a stand-in quick pick) is titled *Hidden Changes — …*, prompts *Select a path to unhide it*, lists `build/` as *1 change*, and its Unhide button empties the list and brings the row back, read from the tree as it is, nothing rescanned (the report not reproduced; see also E2E-CMT-082). The list file written outside VS Code (no editor, no save) hides `build/a.js` and, emptied, brings it back (the triage's gap: red first, only a save in an editor was noticed; now a watcher on each repository's list file). With 2 visible and 3 hidden changes, Stage All stages the 2 only and Commit commits the 2 and says *3 hidden changes were not committed.*; with a hidden change staged, Commit commits nothing and says why. Stash All stashes the 2, leaves the 3 changed and says *… 3 hidden changes were not stashed.* Hide from Changes on a folder named `build.log`, a line break, `src` writes no list, warns *Not hidden: build.log\nsrc/. A name with a line break cannot be in the list.*, and the changed `src/main.js` stays a row (red before: the list had the entry `src/`).
 
 <a id="ut-cmt-100"></a>
 ## UT-CMT-100 — the activity bar counts changes as Source Control does
 
-**Where:** `tools/branch-link.test.mjs:80` · **Covers:** REQ-CMT-100
+**Where:** `tools/branch-link.test.mjs:91` · **Covers:** REQ-CMT-100
 
 Pure check of `changeCount`: over two repositories, a staged file counts 1, staged and changed again 2, untracked 1, conflicted 1, ignored 0, added and then deleted in the working tree 2; no repository counts 0. The manifest declares `gongjubao.changeCount` in the Commit container with `when: false`.
 

@@ -113,6 +113,14 @@ describe('IT-GIT-003 — a repository added by hand is used', function () {
       'Add Repository to bring back a removed repository');
   });
 
+  it('leaves one row when a repository that discovery found is added in another spelling', async () => {
+    const { repositories } = await api();
+    const before = repositories.all.map((repository) => repository.root);
+    assert.ok(before.includes(root()), 'the control: discovery found it');
+    await (repositories as unknown as { add(path: string): Promise<void> }).add(`${root()}/`);
+    assert.deepEqual(repositories.all.map((repository) => repository.root), before);
+  });
+
   it('refuses a directory that is not a repository, and adds nothing', async () => {
     const extension = await api();
     const plain = join(target, '..', 'not-a-repo');

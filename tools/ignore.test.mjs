@@ -36,9 +36,22 @@ describe('UT-EDT-030 — deriving the pattern', () => {
     expect(ignorePattern('build/')).toBe('/build');
   });
 
+  it('reads a long run of slashes, spaces or line breaks one time', () => {
+    const run = (text) => text.repeat(200_000);
+    expect(ignorePattern(`a${run('/')}b`).length).toBe(200_003);
+    expect(ignorePattern(`a${run(' ')}b `).endsWith('b\\ ')).toBe(true);
+    for (const eol of ['\n', '\r\n']) expect(appendPattern(`a${run(eol)}b${eol}${eol}`, '/x').text.endsWith(`b${eol}/x${eol}`)).toBe(true);
+    expect(appendPattern('a\r\r\n\r\n', '/x').text).toBe('a\r\r\n/x\r\n'.replace('\r\r', '\r\r'));
+  });
+
   it('refuses a path that names nothing', () => {
     expect(() => ignorePattern('')).toThrow(/relative to the repository root/);
     expect(() => ignorePattern('/')).toThrow();
+  });
+
+  it('gives none for a name with a line break: the rest of the name would be a rule of its own', () => {
+    for (const path of ['cache\n!.env', 'cache\r!.env', 'a\r\nb/c.log', '\n']) expect(ignorePattern(path)).toBeNull();
+    expect(ignorePattern('cache\n!.env', { directory: true })).toBeNull();
   });
 
   it('escapes the characters that would turn the name into a glob', () => {

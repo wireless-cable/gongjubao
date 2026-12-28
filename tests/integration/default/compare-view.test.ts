@@ -99,6 +99,11 @@ describe('IT-DIF-114 — a ref compared with the working tree in the Compare vie
     assert.ok(rows.every((row) => !('mark' in row)), 'a row has a box');
   });
 
+  it('takes the folder of the repository in another spelling as the whole repository', async () => {
+    await compareWith('cmp-base', vscode.Uri.file(`${root()}/`));
+    assert.deepEqual(await roots(), ['cmp-base ↔ Local | 4 files']);
+  });
+
   it('stacks a second ref above, focuses the first again, changes a ref, widens, and closes', async () => {
     const extension = await api();
     await compareWith('cmp-base', folderUri('src/ui'));

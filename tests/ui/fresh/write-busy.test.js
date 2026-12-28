@@ -20,6 +20,7 @@ const { join, resolve } = require('node:path');
 const { tmpdir } = require('node:os');
 const { By, Key, VSBrowser } = require('vscode-extension-tester');
 const { ready, closeEditors, openInEditor, switchToWebviewWith, leaveWebview, compareWithStaged, runCommandByKeyboard } = require('../support/chrome');
+const question = require('../support/question');
 
 const SCRATCH = join(__dirname, '..', '..', 'workspaces', 'scratch');
 const TIMEOUT = 30_000;
@@ -297,6 +298,42 @@ describe('E2E-DIF-118 — a write turns the view\'s write controls off until it 
         'the diff did not go idle after Stage All');
       git('read-tree', index);
     });
+
+    // Last: it leaves text in the column.
+    it('text typed while a save runs is still unsaved after it: another file asks before it takes the tab', async () => {
+      const column = '#side-by-side .side-by-side-column:not(.side-by-side-ro) .cm-content';
+      const lines = () => driver().executeScript(`return [...document.querySelectorAll(arguments[0] + ' .cm-line')].map((line) => line.textContent);`, column);
+      const controls = '#side-by-side .side-by-side-arrow.side-by-side-from-b';
+      rmSync(REACHED, { force: true });
+      await (await driver().findElement(By.css(column))).click();
+      await chord(ctrl, Key.END);
+      await driver().actions().sendKeys('saved').perform();
+      writeFileSync(HOLD, '');
+      try {
+        await chord(ctrl, 's');
+        await driver().wait(() => existsSync(REACHED), TIMEOUT, 'the save did not reach the held copy');
+        await driver().actions().sendKeys(' typed').perform();
+        await driver().wait(async () => (await lines()).at(-1) === 'saved typed', TIMEOUT, 'the text typed during the save');
+      } finally {
+        rmSync(HOLD, { force: true });
+      }
+      await driver().wait(async () => (await driver().executeScript(READ, controls)).state === 'idle', TIMEOUT, 'the page did not go idle after the save');
+      assert.match(readFileSync(join(SCRATCH, FILE), 'utf8'), /\nsaved\n$/, 'the save has the text of the press');
+      await leaveWebview();
+      writeFileSync(join(SCRATCH, 'README.md'), 'changed\n');
+      question.over(question.pageOf('#side-by-side .side-by-side-grid'));
+      try {
+        await compareWithStaged('README.md');
+        assert.match((await question.asked()).title, /^The comparison has unsaved edits/);
+        await question.press(Key.ESCAPE);
+        await question.closed();
+      } finally {
+        question.over();
+        git('checkout', '-q', '--', 'README.md');
+      }
+      await switchToWebviewWith('#side-by-side .cm-editor');
+      assert.equal((await lines()).at(-1), 'saved typed');
+    });
   });
 
   describe('the merge view', function () {
@@ -314,7 +351,6 @@ describe('E2E-DIF-118 — a write turns the view\'s write controls off until it 
       commit('write busy: ours');
       try { git('merge', BRANCH); } catch { /* the conflict is the point */ }
       assert.match(git('status', '--porcelain', '--', FILE), /^UU /, 'the control: the file is conflicted');
-      slowClean(FILE);
       await ready();
       await closeEditors();
       await openInEditor(FILE, TIMEOUT);
@@ -322,6 +358,8 @@ describe('E2E-DIF-118 — a write turns the view\'s write controls off until it 
       await driver().wait(() => driver().findElement(open).then((button) => button.click()).then(() => true, () => false), TIMEOUT,
         'Resolve in Merge Editor to take a click');
       await switchToWebviewWith('#merge .mg-box');
+      // Only now: the merge view does not open a file that goes through a filter.
+      slowClean(FILE);
     });
     after(async () => {
       noSlowClean();

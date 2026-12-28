@@ -5,8 +5,10 @@
  */
 
 import { element, themeColour, treePage } from './tree';
+import { questions } from './question';
 
-treePage(document.querySelector('.tree') as HTMLDivElement, document.getElementById('empty') as HTMLDivElement, {
+const tree = document.querySelector('.tree') as HTMLDivElement;
+const page = treePage(tree, document.getElementById('empty') as HTMLDivElement, {
   dress(row, item) {
     if (!row.status) return;
     item.style.setProperty('--status', themeColour(row.status.colour));
@@ -20,3 +22,6 @@ treePage(document.querySelector('.tree') as HTMLDivElement, document.getElementB
     return [status];
   },
 });
+
+// REQ-NTF-021: a confirmation that the host asks inside this view.
+questions(page.post, tree);

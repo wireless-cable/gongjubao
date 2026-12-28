@@ -466,12 +466,13 @@ describe('IT-CMT-050 — the message the refusal asked for', function () {
       // No stand-in: keys are typed during saves until one save's event calls the document clean with a key unsaved.
       // The key after it was the one that VS Code refused to save. The end state must hold whether or not that came.
       const files = vscode.workspace.getConfiguration('files');
-      await files.update('autoSave', autoSave, vscode.ConfigurationTarget.Global);
-      await files.update('autoSaveDelay', 20, vscode.ConfigurationTarget.Global);
       let falseClean = 0;
       let listener: vscode.Disposable | undefined;
       try {
         const { message, editor, state } = await typedDuringSave('Fix', ' ');
+        // Only now: VS Code refuses a save() that meets its own auto save (3 of 500 at 20 ms), and the start asserts one.
+        await files.update('autoSave', autoSave, vscode.ConfigurationTarget.Global);
+        await files.update('autoSaveDelay', 20, vscode.ConfigurationTarget.Global);
         const document = editor.document;
         let typed = document.getText();
         const key = async (char: string): Promise<void> => {

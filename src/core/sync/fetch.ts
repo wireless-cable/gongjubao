@@ -99,7 +99,7 @@ export function shouldAutoFetch(context: AutoFetchContext): boolean {
  */
 export function autoFetchSkipReason(context: AutoFetchContext): string | null {
   if (!context.enabled) return null;
-  if (!context.trusted) return 'the workspace is not trusted';
+  if (!context.trusted) return 'the workspace or the repository is not trusted';
   if (!context.hasRemote) return 'the repository has no remote';
   return null;
 }

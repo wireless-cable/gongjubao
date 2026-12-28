@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, waitFor } from '../support/harness';
+import { api, git, reset, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-LOG-134 — the compact graph's setting, command and toolbar toggle, in the extension host.
@@ -11,6 +11,7 @@ import { api, git, reset, waitFor } from '../support/harness';
  * default, Log: Toggle Compact Graph flipping it and telling the page, and the page's own toggle writing it.
  */
 describe('IT-LOG-134 — Log: Toggle Compact Graph and the Compact toggle write gongjubao.log.compactGraph', function () {
+  after(giveBackViews);
   this.timeout(60_000);
 
   /** A webview that records what the extension posts to it. */
@@ -51,7 +52,7 @@ describe('IT-LOG-134 — Log: Toggle Compact Graph and the Compact toggle write 
     assert.equal(configuration().inspect<boolean>('compactGraph')?.defaultValue, true);
     const extension = await api();
     const stub = stubView();
-    extension.graph.resolveWebviewView(stub.view);
+    showStub(extension.graph, stub.view);
     await extension.graph.reload();
     assert.equal(await vscode.commands.executeCommand('gongjubao.toggleCompactGraph'), false);
     assert.equal(configuration().get('compactGraph'), false);
@@ -80,6 +81,7 @@ describe('IT-LOG-134 — Log: Toggle Compact Graph and the Compact toggle write 
  * and the one chosen is gone to as an arrow's click goes (`goToRevision`).
  */
 describe('IT-LOG-139 — a bundle\'s Show N more… lists its commits in a Quick Pick and goes to the one chosen', function () {
+  after(giveBackViews);
   this.timeout(60_000);
 
   before(reset);
@@ -88,7 +90,7 @@ describe('IT-LOG-139 — a bundle\'s Show N more… lists its commits in a Quick
   it('drops what is not a commit hash, and selects the item chosen', async () => {
     const extension = await api();
     const posted: Record<string, unknown>[] = [];
-    extension.graph.resolveWebviewView({
+    showStub(extension.graph, {
       visible: true,
       webview: {
         options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: vscode.Uri) => uri,

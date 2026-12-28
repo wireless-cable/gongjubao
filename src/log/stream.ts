@@ -1,7 +1,6 @@
 import type * as vscode from 'vscode';
-import { NulSplitter } from '../core/git/delimited';
 import type { GitExecutor } from '../git/executor';
-import { nextSource } from '../core/log/order';
+import { GraphSplitter, nextSource, type GraphRecord } from '../core/log/order';
 
 /**
  * One `git log` for the Log, read a page at a time (REQ-PERF-002's scrolling on `large`, and
@@ -25,8 +24,8 @@ import { nextSource } from '../core/log/order';
 export class LogStream implements vscode.Disposable {
   /** Records handed out so far — the `--skip` a fallback would resume from. */
   delivered = 0;
-  private readonly records: string[] = [];
-  private readonly splitter = new NulSplitter();
+  private readonly records: GraphRecord[] = [];
+  private readonly splitter = new GraphSplitter();
   private readonly abort = new AbortController();
   private ended = false;
   private healthy = true;
@@ -83,7 +82,7 @@ export class LogStream implements vscode.Disposable {
    * failed — so the caller tops the page up from `--skip` rather than reading a short page as
    * the end of history; a clean end of history is `complete` with fewer records.
    */
-  async take(limit: number): Promise<{ records: string[]; complete: boolean }> {
+  async take(limit: number): Promise<{ records: GraphRecord[]; complete: boolean }> {
     this.restartIdle();
     this.ahead = limit;
     while (this.records.length < limit && !this.ended) {
@@ -144,7 +143,7 @@ interface Source {
   /** Records read from this repository so far — its own `--skip`. */
   fetched: number;
   /** Read but not yet shown: the merge has taken another repository's newer commits first. */
-  buffer: string[];
+  buffer: GraphRecord[];
   done: boolean;
 }
 
@@ -176,7 +175,7 @@ export class MultiStream implements vscode.Disposable {
     readonly key: string,
     idleMs: number,
     /** One repository's records from `skip`, by `--skip` (the paged route for one root). */
-    private readonly paged: (root: string, skip: number, limit: number) => Promise<string[]>,
+    private readonly paged: (root: string, skip: number, limit: number) => Promise<GraphRecord[]>,
   ) {
     this.sources = roots.map(({ root, args }, index) => ({
       root,
@@ -192,8 +191,8 @@ export class MultiStream implements vscode.Disposable {
   }
 
   /** The next `limit` rows of the merge, each with the repository it came from. */
-  async take(limit: number, dateOf: (record: string) => string): Promise<{ record: string; root: string }[]> {
-    const rows: { record: string; root: string }[] = [];
+  async take(limit: number, dateOf: (record: GraphRecord) => string): Promise<{ record: GraphRecord; root: string }[]> {
+    const rows: { record: GraphRecord; root: string }[] = [];
     while (rows.length < limit) {
       await Promise.all(this.sources.filter((source) => source.buffer.length === 0 && !source.done)
         .map((source) => this.refill(source, limit)));
@@ -208,7 +207,7 @@ export class MultiStream implements vscode.Disposable {
   }
 
   private async refill(source: Source, limit: number): Promise<void> {
-    let records: string[];
+    let records: GraphRecord[];
     if (source.stream) {
       const taken = await source.stream.take(limit);
       records = taken.records;

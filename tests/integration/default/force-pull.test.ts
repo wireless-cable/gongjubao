@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { api, reset, write, git, root } from '../support/harness';
+import { api, hideBranches, reset, write, git, root } from '../support/harness';
 
 /**
  * Force Pull's *Discard and Pull* on a file with staged and unstaged changes. Without the fix
@@ -22,6 +22,7 @@ describe('IT-SYN-011 — Force Pull sets local changes aside where they can be g
 
   beforeEach(async () => {
     await reset();
+    await hideBranches();
     start = git('rev-parse', 'HEAD').trim();
   });
   afterEach(() => {

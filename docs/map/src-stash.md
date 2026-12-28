@@ -18,7 +18,7 @@ Stash and patches (REQ-SHV-001…007, REQ-SHV-020…022).
 
 - `class StashOperations { stashChanges, stashRows, stashAll, stashSilently, showStash, run, clearStashes, applyStash, applyFiles, createPatch, saveCommitPatch, copyCommitPatch, applyPatch }` — Stash and patches (REQ-SHV-001…007, REQ-SHV-020…022).
 
-Requirements: REQ-A11Y-020, REQ-CMT-082, REQ-CMT-083, REQ-CNF-030, REQ-EDT-054, REQ-SHV-001, REQ-SHV-002, REQ-SHV-003, REQ-SHV-004, REQ-SHV-005, REQ-SHV-006, REQ-SHV-007, REQ-SHV-009, REQ-SHV-011, REQ-SHV-020, REQ-SHV-021, REQ-SHV-022, REQ-SHV-023
+Requirements: REQ-A11Y-020, REQ-CMT-082, REQ-CMT-083, REQ-CNF-030, REQ-EDT-054, REQ-NTF-021, REQ-SHV-001, REQ-SHV-002, REQ-SHV-003, REQ-SHV-004, REQ-SHV-005, REQ-SHV-006, REQ-SHV-007, REQ-SHV-009, REQ-SHV-011, REQ-SHV-020, REQ-SHV-021, REQ-SHV-022, REQ-SHV-023
 
 ## partial.ts
 

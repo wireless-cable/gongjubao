@@ -33,6 +33,10 @@ describe('UT-CMT-082 — hidden changes', () => {
     expect(withoutHidden('# mine\nbuild/\na.txt\n', 'build/')).toBe('# mine\na.txt\n');
   });
 
+  it('never writes a name with a line break, which would be two entries', () => {
+    for (const path of ['build.log\nsrc/', 'build.log\rsrc/', 'a\r\nb']) expect(withHidden('a.txt\n', path)).toBe('a.txt\n');
+  });
+
   it('leaves hidden paths out of Stage All and Stash All as literal excludes', () => {
     expect(hiddenExcludes(['build/', 'star*.md'])).toEqual([':(exclude,literal)build', ':(exclude,literal)star*.md']);
     expect(stashPathsArgs({ message: 'm', paths: [], exclude: ['build/'] }))

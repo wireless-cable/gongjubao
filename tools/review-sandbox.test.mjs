@@ -13,11 +13,12 @@ import {
   sandboxConfigRewrites, sandboxEnvironment, sandboxGitDir, sandboxHooks, sandboxRefusal, sandboxTree, sizeSummary,
   WORKING_FILES_QUERY, workingFiles, stepRefusal, pathCandidates, persistedIsolation, isolationBlock, PROTOCOL_CONFIG_QUERY, runsInSandbox, UNMERGED_QUERY, parseUnmerged,
   replayDecision, replayArgs, rerootTicket, isContinuation,
-  symlinkRefusal, nestedRepositoryRefusal, worktreeRefusal, notOwnRepositoryRefusal, storageRefusal,
+  symlinkRefusal, nestedRepositoryRefusal, worktreeRefusal, notOwnRepositoryRefusal, storageRefusal, refStorageRefusal, objectStorageRefusal, storageElsewhere,
+  gitTooOldRefusal, includedFromTree, includedFromTreeRefusal, driversChangedRefusal,
 } from '../src/core/review/sandbox.ts';
 import {
   addedExecLines, applyPlanFor, compareOutcomes, isApplyPlanOf, outcomeOf,
-  differenceLines, differenceMessage, differenceSentence, stagedResolutions, replayablePath, execAddedRefusal,
+  differenceLines, differenceMessage, differenceSentence, stagedResolutions, replayablePath, execAddedRefusal, asRealShows, changedFilesOf,
 } from '../src/core/review/apply.ts';
 import { render } from './render.mjs';
 import { oneStepPlan, stdinOf } from '../src/core/review/plan.ts';
@@ -27,7 +28,7 @@ const layout = { realRoot: '/work/repo', realGitDir: '/work/repo/.git', dir: '/s
 /** @covers REQ-RVW-010 */
 describe('UT-RVW-010 — review sandbox plan: refusals', () => {
   it('offers a dry run only for a trusted, ordinary repository without submodules or linked worktrees', () => {
-    const ok = { kind: 'ordinary', submodules: false, linkedWorktrees: false, trusted: true };
+    const ok = { kind: 'ordinary', submodules: false, linkedWorktrees: false, commonDir: false, trusted: true };
     expect(sandboxRefusal(ok)).toBeNull();
     const reasons = [
       sandboxRefusal({ ...ok, trusted: false }),
@@ -36,10 +37,12 @@ describe('UT-RVW-010 — review sandbox plan: refusals', () => {
       sandboxRefusal({ ...ok, kind: 'submodule' }),
       sandboxRefusal({ ...ok, submodules: true }),
       sandboxRefusal({ ...ok, linkedWorktrees: true }),
+      sandboxRefusal({ ...ok, commonDir: true }),
     ].map((reason) => reason?.message);
     expect(reasons).toEqual([
       expect.stringContaining('untrusted'), expect.stringContaining('bare'), expect.stringContaining('linked worktree'),
       expect.stringContaining('inside a submodule'), expect.stringContaining('with submodules'), expect.stringContaining('with linked worktrees'),
+      expect.stringContaining('commondir'),
     ]);
   });
 
@@ -50,6 +53,9 @@ describe('UT-RVW-010 — review sandbox plan: refusals', () => {
       [nestedRepositoryRefusal('vendor/lib'), 'nested repository', 'vendor/lib'],
       [notOwnRepositoryRefusal('/work/repo'), 'not on the copy', '/work/repo'],
       [storageRefusal('/store/sandbox/p1'), 'symbolic link', '/store/sandbox/p1'],
+      [refStorageRefusal('files:///x'), 'references', 'files:///x'],
+      [objectStorageRefusal('files:///x'), 'objects', 'files:///x'],
+      [includedFromTreeRefusal('../.gitconfig'), 'configuration', '../.gitconfig'],
     ];
     for (const [refusal, why, path] of said) {
       expect(refusal.message, path).toContain('No dry run');
@@ -59,6 +65,42 @@ describe('UT-RVW-010 — review sandbox plan: refusals', () => {
     }
     expect(worktreeRefusal()).toEqual({ message: expect.stringContaining('core.worktree set'), args: [] });
     expect(render(worktreeRefusal())).toMatch(/would work on the real files/);
+    expect(render(driversChangedRefusal(['filter.x.clean', 'filter.x.smudge']))).toContain('filter.x.clean and filter.x.smudge');
+  });
+
+  it('needs a git that reads the isolation from the environment, and names what it got', () => {
+    expect(['git version 2.31.0', 'git version 2.56.1 (Apple Git-1)', 'git version 3.0.0'].map(gitTooOldRefusal)).toEqual([null, null, null]);
+    expect(render(gitTooOldRefusal('git version 2.30.9\n'))).toBe('No dry run: it needs git 2.31 or later, and this git says: git version 2.30.9.');
+    expect(render(gitTooOldRefusal(''))).toContain('2.31');
+  });
+
+  it('takes the name of a format of the references and the objects, and no format with a path', () => {
+    const listed = (kind, value) => `extensions.${kind}storage\n${value}\0`;
+    const inConfig = (kind, value) => storageElsewhere(kind === 'ref' ? listed(kind, value) : '', kind === 'object' ? listed(kind, value) : '', {});
+    for (const [kind, what] of [['ref', 'references'], ['object', 'objects']]) {
+      for (const value of ['', 'files', 'reftable', 'later-2']) expect(inConfig(kind, value), value).toBeNull();
+      for (const value of ['files:///r/.git', 'reftable://../x', '/r/.git']) {
+        expect(inConfig(kind, value).message, value).toContain(what);
+        expect(inConfig(kind, value).args, value).toEqual([value]);
+      }
+    }
+    for (const [name, what] of [['GIT_REFERENCE_BACKEND', 'references'], ['GIT_REF_STORAGE_FORMAT', 'references'], ['GIT_OBJECT_STORAGE_FORMAT', 'objects']]) {
+      expect(storageElsewhere(listed('ref', 'files'), listed('object', 'files'), { [name]: 'files:///x' }).message, name).toContain(what);
+      expect(storageElsewhere('', '', { [name]: 'files' }), name).toBeNull();
+    }
+    expect(storageElsewhere('', '', {})).toBeNull();
+  });
+
+  it('finds an include of a file of the working tree, whatever its condition, and no other include', () => {
+    const tree = '/store/sandbox/p1/tree';
+    const listed = (origin, value, key = 'include.path') => `file:${origin}\0${key}\n${value}\0`;
+    for (const value of ['../.gitconfig', '../config/shared.cfg', `${tree}/x`, 'sub/../../x']) {
+      expect(includedFromTree(listed('.git/config', value), tree), value).toBe(value);
+    }
+    expect(includedFromTree(listed('.git/config', '~/a') + listed('.git/own.cfg', '../b', 'includeif.onbranch:t.path'), tree)).toBe('../b');
+    expect(includedFromTree(listed('/home/u/.gitconfig', 'work.cfg') + listed('.git/config', 'own.cfg') + listed('.git/config', '../../x')
+      + listed('.git/config', '/home/u/x') + listed('.git/config', '%(prefix)/x') + 'command line:\0include.path\n../x\0', tree)).toBeNull();
+    expect(includedFromTree('', tree)).toBeNull();
   });
 });
 
@@ -169,6 +211,9 @@ describe('UT-RVW-010 — review sandbox plan: steps that would act outside the c
       ['commit', '--file=-'], ['apply', '../x.patch'],
     ]) expect(stepRefusal(argv, cwd, layout), argv.join(' ')).toBeNull();
     expect(stepRefusal(['reset'], cwd, layout, { GIT_INDEX_FILE: '/work/repo/.git/index' })?.args).toEqual(['GIT_INDEX_FILE']);
+    for (const name of ['GIT_OBJECT_STORAGE_FORMAT', 'GIT_REF_STORAGE_FORMAT', 'GIT_REFERENCE_BACKEND']) {
+      expect(stepRefusal(['reset'], cwd, layout, { [name]: 'files:///work/repo/.git' })?.args, name).toEqual([name]);
+    }
   });
 
   it('refuses global options that move git or configure it, git\'s config and trace variables, and writes outside the copy', () => {
@@ -306,8 +351,51 @@ describe('UT-RVW-012 — review Apply: a run whose outcome could not be read nev
     expect(compareOutcomes(outcomeOf({ ...reads, unreadable: true }), outcomeOf({ ...reads, unreadable: true }))).toHaveLength(1);
   });
   it('maps the hashed contents to the paths the host hashed, when it left one out', () => {
+    expect(outcomeOf({ ...reads, status: ' M x\ny\0', contents: 'id\n' }).contents, 'a name with a newline').toEqual({ 'x\ny': 'id' });
     const outcome = outcomeOf({ ...reads, status: ' M a\0 M fifo\0', contents: 'id-a\n', paths: ['a'] });
     expect(outcome.contents).toEqual({ a: 'id-a' });
+  });
+});
+
+/** @covers REQ-RVW-012 */
+describe('UT-RVW-012 — review Apply: a file that a filter stores in another form', () => {
+  // `raw` is the working file as the copy reads it, `lfs` what the filter makes of it, which is also what is stored.
+  const [raw, lfs, old, plain] = ['1', '2', '3', '4'].map((digit) => digit.repeat(40));
+  const at = (oid, status = '', contents = '') => outcomeOf({ tree: '', branch: '', refs: '', index: `100644 ${oid} 0\tf\0`, status, contents });
+  const shown = (after, copy, real) => {
+    const { status, contents } = asRealShows(after, { copy, real });
+    return [status, contents];
+  };
+
+  it('is not changed when no step touched it, also when the copy alone reads it as unchanged', () => {
+    expect(shown(at(lfs, ' M f\0', raw), at(lfs, ' M f\0', raw), at(lfs))).toEqual([{}, {}]);
+    expect(shown(at(raw), at(raw), at(raw, ' M f\0', lfs))).toEqual([{ f: ' M' }, { f: lfs }]);
+  });
+  it('keeps your own change, with the content that the real repository reads', () => {
+    expect(shown(at(old, ' M f\0', raw), at(old, ' M f\0', raw), at(old, ' M f\0', lfs))).toEqual([{ f: ' M' }, { f: lfs }]);
+  });
+  it('shows what a commit or a reset did to the index, and no change of the file itself', () => {
+    expect(shown(at(lfs, ' M f\0', raw), at(lfs, 'MM f\0', raw), at(lfs, 'M  f\0', lfs))).toEqual([{}, {}]);
+    expect(shown(at(lfs, 'MM f\0', raw), at(lfs, ' M f\0', raw), at(lfs))).toEqual([{ f: 'M ' }, { f: lfs }]);
+    expect(shown(at(old, ' M f\0', raw), at(lfs, ' M f\0', raw), at(lfs))).toEqual([{ f: ' M' }, { f: lfs }]);
+  });
+  it('leaves what a step wrote as it is (the control)', () => {
+    expect(shown(at(old, ' M f\0', plain), at(old), at(old))).toEqual([{ f: ' M' }, { f: plain }]);
+    expect(shown(at(old, ' D f\0'), at(old), at(old))).toEqual([{ f: ' D' }, {}]);
+    expect(shown(at(old), at(lfs, ' M f\0', raw), at(lfs))).toEqual([{}, {}]);
+  });
+  it('shows a change of the mode alone, whose content is the one before', () => {
+    expect(shown(at(plain, ' M f\0', plain), at(plain), at(plain))).toEqual([{ f: ' M' }, { f: plain }]);
+  });
+  it('is unreadable when a read before the steps was', () => {
+    const bad = { ...at(old), unreadable: true };
+    expect([[at(old), at(old)], [bad, at(old)], [at(old), bad]].map(([copy, real]) => asRealShows(at(old), { copy, real }).unreadable)).toEqual([false, true, true]);
+  });
+  it('lists the changed files from the index and the outcome, a deleted one and one outside the tree included or left out', () => {
+    const outcome = outcomeOf({ tree: '', branch: '', refs: '', index: '', status: ' M b\0?? new\0AD c\0MM a\0', contents: '' });
+    expect(changedFilesOf('A\0c\0M\0a\0D\0gone\0A\0../x\0', outcome)).toEqual([
+      { status: 'M', path: 'a' }, { status: 'M', path: 'b' }, { status: 'D', path: 'c' }, { status: 'D', path: 'gone' },
+    ]);
   });
 });
 

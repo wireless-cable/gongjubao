@@ -6,6 +6,8 @@
  * `--index` sound like the same idea and belong to different commands at different times.
  */
 
+import { valueRows, withoutEndLines } from '../git/delimited';
+import { isFullOid } from '../git/object-id';
 import { message, type Message } from '../l10n/message';
 
 export interface StashEntry {
@@ -26,58 +28,27 @@ export interface StashEntry {
 }
 
 /**
- * The unit separator, written as an escape.
- *
- * A stash message may contain anything a commit message may, newlines included, so every
- * printable separator is already spoken for. Written as an escape rather than typed, because
- * a literal control byte in source is what `check:encoding` exists to reject — this project
- * has produced eight of them, three in this session alone.
- */
-const UNIT = '\u001f';
-
-/**
  * REQ-SHV-003: the list carries message, branch and date.
  *
  * Three measured decisions in one argument list.
  *
- * **`-z`**, so records are separated by NUL rather than by newline. A newline separator is
- * the same defect this project met in WP-4.1's ref snapshot: it works until a field contains
- * one, and then every record after the first is garbage.
+ * **NUL after each value** (`%x00`, and `-z` after the message): a message can hold every other character,
+ * a newline and U+001F included, and no value of a stash can hold a NUL.
  *
  * **`%B` rather than `%gs`.** Measured: `%gs` collapses a multi-line stash message to one
  * line — `first line second line` — while `%B` keeps it. The user typed the newlines; showing
  * them a message that quietly lost them is worse than showing one line of it.
  *
- * **The message goes last.** There is no format placeholder for "the branch this stash was
- * taken on" — git puts it inside the subject as `On <branch>: <message>`, measured — so the
- * message is arbitrary user text, and putting it in the final field means a stray separator
- * inside it can only split itself rather than shifting every field after it.
+ * **The branch is in the message.** There is no format placeholder for "the branch this stash was
+ * taken on": git puts it inside the subject as `On <branch>: <message>`, measured.
  */
 export function stashListArgs(): string[] {
-  return ['stash', 'list', '-z', '--format=%gd%x1f%H%x1f%aI%x1f%B'];
+  return ['stash', 'list', '-z', '--format=%gd%x00%H%x00%aI%x00%B'];
 }
 
-/** NUL, the record separator `-z` uses. Written as an escape, never typed. */
-const RECORD = '\u0000';
-
 export function parseStashList(stdout: string): StashEntry[] {
-  const entries: StashEntry[] = [];
-  for (const record of stdout.split(RECORD)) {
-    if (record.trim() === '') continue;
-    // Split at most three times: everything after the third separator is the message, which may
-    // contain anything at all.
-    const first = record.indexOf(UNIT);
-    const second = record.indexOf(UNIT, first + 1);
-    const third = record.indexOf(UNIT, second + 1);
-    if (first < 0 || second < 0 || third < 0) continue;
-    const ref = record.slice(0, first);
-    const sha = record.slice(first + 1, second);
-    const date = record.slice(second + 1, third);
-    const subject = record.slice(third + 1);
-    if (ref === '' || sha === '') continue;
-    entries.push({ ref, sha, date, ...splitSubject(subject.replace(/\n+$/, '')) });
-  }
-  return entries;
+  return valueRows(stdout.split('\0'), 4, ([ref, sha]) => /^stash@\{.*\}$/.test(ref ?? '') && isFullOid(sha ?? ''))
+    .map(([ref, sha, date, subject]) => ({ ref: ref!, sha: sha!, date: date!, ...splitSubject(withoutEndLines(subject!)) }));
 }
 
 /**

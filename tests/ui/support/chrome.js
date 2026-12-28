@@ -495,7 +495,7 @@ async function leaveWebview() {
  * Escape is not an answer: it cancels the *close*, so the panel stays and the queue stays
  * held. The `Discard` button is the one that lets go.
  */
-async function closeEditors() {
+async function closeAll() {
   const driver = VSBrowser.instance.driver;
   await driver.switchTo().defaultContent();
   const closing = new EditorView().closeAllEditors().catch(() => undefined);
@@ -508,35 +508,41 @@ async function closeEditors() {
   // ask about saving — so the button is matched by meaning rather than by one label. Escape
   // is the fallback and it is not an answer: it cancels the *close*, so the panel stays.
   // The loop therefore ends on "no modal is up", never on "I pressed something".
-  await dismissModals('after closing the editors');
+  const said = await dismissModals('after closing the editors');
   await closing;
+  return said;
 }
 
+/** Close every editor and answer what they ask; it leaves the workbench with no modal. */
+const closeEditors = () => closeMergeView('after closing the editors');
+
 /**
- * Close every editor when a three-way merge view may be among them, answering its exit prompt (REQ-CNF-043).
+ * Close every editor when a three-way merge view or a side-by-side comparison may be among them, answering its prompt
+ * (REQ-CNF-043).
  *
- * The merge view asks "exit without applying changes?" from its panel's dispose handler, so *after* the panel has
+ * Each asks about unsaved work ("exit without applying changes?", "unsaved edits") from its panel's dispose handler, so *after* the panel has
  * gone and after `closeEditors`' own look for a modal: a guess of how long to wait for it leaked the prompt into the
  * next suite (E2E-CMT-081 after E2E-DIF-059). Asked instead: the page says, once its last edit
  * report has gone to the host, whether that report said "edited" (`data-edited`); when it did, the prompt must come,
- * and is waited for in full and answered Exit. Call it from anywhere; it leaves the workbench with no modal.
+ * and is waited for in full and answered Exit or Discard Edits. Call it from anywhere; it leaves the workbench with no modal.
  */
 async function closeMergeView(where) {
   const driver = VSBrowser.instance.driver;
   let edited = false;
   await driver.switchTo().defaultContent();
-  // The visible merge page, if any: one pass, since a view that is not open has nothing to report.
+  const wasUp = (await driver.findElements(By.css('.monaco-dialog-box'))).length > 0;
+  // The page with unsaved work, if any: one pass, since a view that is not open has nothing to report.
   for (const host of await driver.findElements(By.css('iframe.webview'))) {
     try {
       await driver.switchTo().frame(host);
       const inner = (await driver.findElements(By.css('iframe#active-frame')))[0];
       if (inner) {
         await driver.switchTo().frame(inner);
-        if (await driver.executeScript(`return !!document.querySelector('.mg-grid');`)) {
+        if (await driver.executeScript(`return !!document.querySelector('.mg-grid, .side-by-side-grid');`)) {
           const said = await driver.wait(async () => {
             const now = await driver.executeScript(`return document.body.dataset.reporting === 'pending' ? null : { edited: document.body.dataset.edited === 'true' };`);
             return now ?? false;
-          }, TIMEOUT, `the merge page's last edit report never went ${where}`);
+          }, TIMEOUT, `the page's last edit report never went ${where}`);
           edited = said.edited;
         }
       }
@@ -546,10 +552,11 @@ async function closeMergeView(where) {
     await driver.switchTo().defaultContent();
     if (edited) break;
   }
-  await closeEditors();
-  if (edited) {
+  const asked = (await closeAll()).filter((said) => /exit without applying changes|has unsaved edits/.test(said));
+  if (!edited && !wasUp && asked.length > 0) throw new Error(`a view without unsaved work asked ${where}: ${asked[0]}`);
+  if (edited && asked.length === 0) {
     await driver.wait(async () => (await driver.findElements(By.css('.monaco-dialog-box'))).length > 0, TIMEOUT,
-      `the edited merge view did not ask before exiting ${where}`);
+      `the view with unsaved work did not ask ${where}`);
     await dismissModals(where);
   }
 }
@@ -575,15 +582,17 @@ async function closeMergeView(where) {
  */
 async function dismissModals(where) {
   const driver = VSBrowser.instance.driver;
-  const DISMISSIVE = /^(discard|don't save|do not save|exit|no|ok|yes)$/i;
-  let reported = false;
+  const DISMISSIVE = /^(discard|discard edits|don't save|do not save|exit|no|ok|yes)$/i;
+  const seen = [];
   await driver.wait(async () => {
     const boxes = await driver.findElements(By.css('.monaco-dialog-box'));
-    if (boxes.length > 0 && !reported) {
-      reported = true;
+    if (boxes.length > 0) {
       const said = await driver.executeScript(
         `return arguments[0].textContent.trim().slice(0, 160);`, boxes[0]);
-      console.log(`  note: dismissing a modal ${where}: ${JSON.stringify(said)}`);
+      if (!seen.includes(said)) {
+        seen.push(said);
+        console.log(`  note: dismissing a modal ${where}: ${JSON.stringify(said)}`);
+      }
     }
     for (const button of await driver.findElements(By.css('.monaco-dialog-box .monaco-button'))) {
       const label = (await driver.executeScript(
@@ -599,6 +608,7 @@ async function dismissModals(where) {
     }
     return true;
   }, TIMEOUT, `a modal dialog stayed up ${where}`);
+  return seen;
 }
 
 /**
@@ -665,6 +675,8 @@ async function openInEditor(file, timeout = 30_000) {
  * command behind it. Seen on the key-up and on the key-down itself: E2E-RVW-021's after-each hook
  * (2 × 300 s), and 1 Escape in 25.
  * From the workbench the key still reaches the page that has the focus; the page acts on keydown.
+ * The release is a command of its own. Ctrl+W with press and release in one command, also from the workbench, got no answer
+ * in rare rounds on a busy computer.
  */
 async function closingKeys(...keys) {
   const driver = VSBrowser.instance.driver;
@@ -696,8 +708,17 @@ function skipBecause(context, reason) {
   context.skip();
 }
 
+/** Closes the panel when it is open: VS Code has no Hide Panel in the palette otherwise. */
+async function hidePanel() {
+  const open = () => VSBrowser.instance.driver.executeScript(`const panel = document.querySelector('.part.panel'); return !!panel && panel.offsetParent !== null && panel.getBoundingClientRect().height > 0;`);
+  await leaveWebview();
+  if (!(await open())) return;
+  await runCommandByKeyboard('View: Hide Panel');
+  await VSBrowser.instance.driver.wait(async () => !(await open()), 10_000, 'the panel to close');
+}
+
 module.exports = {
-  skipBecause, compareWithStaged, closingKeys, openInEditor, ready, branchWidget, openBranchesPopup, type, dismiss, openLogWebview, openGitPanel, leaveWebview,
+  skipBecause, compareWithStaged, closingKeys, openInEditor, ready, branchWidget, openBranchesPopup, type, dismiss, openLogWebview, openGitPanel, hidePanel, leaveWebview,
   clickOutsideWebview, dragSideBar,
   switchToWebviewWith, closeEditors, closeMergeView, dismissModals, rightClickInWebview, runCommandByKeyboard,
   rightClickRowContaining, focusRowContaining, watchPanel, notePanel, panelLog,

@@ -6,9 +6,11 @@
  * have to resolve to a real git directory.
  */
 
+import { rootWithSlashes, withoutEndSlashes } from '../workspace/paths';
+
 export type RepositoryKind = 'ordinary' | 'worktree' | 'submodule' | 'bare';
 
-const POSIX = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '');
+const POSIX = (path: string) => withoutEndSlashes(rootWithSlashes(path));
 
 /** Join without pulling in `node:path`, so this stays free of platform assumptions. */
 export function joinPath(base: string, ...parts: string[]): string {
@@ -23,9 +25,10 @@ export function joinPath(base: string, ...parts: string[]): string {
 
 /** Resolve a relative `gitdir:` target against the directory holding the `.git` file. */
 export function resolveGitdirPointer(workingTree: string, pointer: string): string | null {
-  const match = pointer.match(/^\s*gitdir:\s*(.+?)\s*$/m);
-  if (!match) return null;
-  const target = POSIX(match[1] as string);
+  // The spaces are cut afterwards: a pattern that also reads them starts again at each character of a long run.
+  const written = /^[ \t]*gitdir:(.*)$/m.exec(pointer)?.[1]?.trim();
+  if (!written) return null;
+  const target = POSIX(written);
   if (target.startsWith('/') || /^[A-Za-z]:/.test(target)) return target;
   return normalise(joinPath(workingTree, target));
 }

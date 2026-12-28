@@ -3,7 +3,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { rowContext } from '../../../src/core/tree-page';
-import { api, closedDocument, git, reset, root, waitFor, withSideBySideStyle, write, dropBackupRefs } from '../support/harness';
+import { api, askInPopup, closedDocument, git, reset, root, waitFor, whileUntrusted, withSideBySideStyle, write, dropBackupRefs } from '../support/harness';
 
 /**
  * IT-DIF-104 — the title-bar button switches a diff or a merge between VS Code's editor and this extension's
@@ -117,6 +117,25 @@ describe('IT-DIF-104 — switching a diff or a merge between VS Code\'s editor a
       assert.equal(document?.getText(), 'one\ntyped\nthree\n');
       assert.equal(readFileSync(file('u.txt').fsPath, 'utf8'), 'one\nTWO\nthree\n', 'nothing was written to disk');
       assert.deepEqual(asked, [], 'nothing was asked');
+    });
+  });
+
+  it('keeps typed text in the side-by-side view in an untrusted workspace, and still switches without it', async () => {
+    await withSideBySideStyle(async () => {
+      await sideBySideOn('w.txt');
+      const extension = await api();
+      await whileUntrusted(async () => {
+        await extension.sideBySide.receive({ kind: 'dirty', dirty: true });
+        await extension.sideBySide.receive({ kind: 'handover', text: 'one\ntyped\nthree\n', line: 1 });
+        assert.equal(asked.length, 1, JSON.stringify(asked));
+        assert.ok(asked[0]?.includes('does not run in an untrusted workspace'), asked[0]);
+        assert.deepEqual([webviews('gongjubao.sideBySideDiff').length, nativeDiffs().length], [1, 0], 'the view with the text stays');
+        assert.ok(!vscode.workspace.textDocuments.some((each) => each.isDirty && each.uri.fsPath === file('w.txt').fsPath), 'the document is as it was');
+        await extension.sideBySide.receive({ kind: 'dirty', dirty: false });
+        await extension.sideBySide.receive({ kind: 'handover', text: null, line: 1 });
+        await waitFor(() => nativeDiffs().length === 1, 'VS Code\'s diff');
+      });
+      assert.equal(asked.length, 1);
     });
   });
 
@@ -255,7 +274,8 @@ describe('IT-DIF-104 — switching a diff or a merge between VS Code\'s editor a
     } finally {
       delete (host as Partial<typeof host>).handle;
     }
-    await extension.mergeEditor.receive({ type: 'edit', path: 'm.txt', text: 'resolved\n', edited: true });
+    await askInPopup('mergeEditor');
+    await extension.mergeEditor.receive({ type: 'edit', path: 'm.txt', text: 'resolved\n', edited: true, generation: (extension.mergeEditor as unknown as { generation: number }).generation });
     await vscode.commands.executeCommand('gongjubao.merge.switchToNative');
     assert.equal(asked.length, 1, 'asked');
     assert.equal(webviews('gongjubao.mergeEditor').length, 1, 'Cancel: still the merge view');

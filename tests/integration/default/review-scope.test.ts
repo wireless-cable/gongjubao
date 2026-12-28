@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, reset, git } from '../support/harness';
+import { api, reset, git, hideBranches } from '../support/harness';
 import { ticketFor, type Plan, type PlanStep } from '../../../src/core/review/plan';
 
 /**
@@ -15,6 +15,7 @@ import { ticketFor, type Plan, type PlanStep } from '../../../src/core/review/pl
  */
 describe('IT-RVW-004 — what is reviewed: a fetch into a local branch is, a preview and a backup copy are not', function () {
   this.timeout(60_000);
+  before(hideBranches);
   const setting = () => vscode.workspace.getConfiguration('gongjubao');
   const window = vscode.window as unknown as Record<string, unknown>;
   const names = ['showQuickPick', 'showWarningMessage', 'showInformationMessage', 'showErrorMessage', 'createQuickPick'] as const;

@@ -1,7 +1,7 @@
 # Architecture
 
-> **Status: approved.** The import and layer rules are enforced with **ESLint** (`import/no-restricted-paths` or
-> an equivalent rule), a dev dependency, rather than by extending `tools/architecture.mjs`. Figures measured on `main` at
+> **Status: approved.** The import and layer rules are enforced by `checkLayers` in `tools/architecture.mjs`, with the
+> TypeScript parser that the typecheck already needs, and not by a linter dependency. Figures measured on `main` at
 > 99434a9 with `git grep`, `wc -l` and an AST walk over `src/`; they drift, and the checks of section 7 are
 > what keep them honest.
 
@@ -52,7 +52,7 @@ flowchart TB
 | Shared host services | `vscode`, `src/core`, each other | `src/git/executor.ts` is the only `git` spawn; `repository` and `git` import each other only as types |
 | Features | `vscode`, `src/core`, shared services, and another feature only for a public class or type (section *Module boundaries*) | 57 host files import `vscode`; feature-to-feature edges: `conflicts→diff,theme`, `diff→views,theme`, `gutter→diff`, `history→diff`, `log→diff,branches`, `sync→diff` |
 | `src/extension.ts` | everything above | imports 27 of 28 `src/` folders; nothing imports it back |
-| `src/sequencer/helper.ts` | Node built-ins only (today `node:fs` and `node:path`; not enforced by `check:lint`) | its own bundle, the program git runs as `GIT_SEQUENCE_EDITOR`; `src/sequencer/sequencer.ts` is the host side |
+| `src/sequencer/helper.ts` | Node built-ins only (today `node:fs` and `node:path`; not enforced by `check:architecture`) | its own bundle, the program git runs as `GIT_SEQUENCE_EDITOR`; `src/sequencer/sequencer.ts` is the host side |
 | `companion/src/**` (the WSL companion, REQ-ARC-045) | `vscode`, Node built-ins, `src/core/theme/**`, `src/core/log/signature-trust.ts` (the key settings' parser, REQ-LOG-137), `src/theme/extension-files.ts`, `src/theme/icon-files.ts` and `src/theme/key-file.ts` (containment and the file readers); nothing else of GongJuBao | one file, `companion/src/extension.ts`; its own bundle and package; `check:architecture` and `check:orphans` scan it |
 
 Direction is downward only. Nothing in `src/` imports `src/webview`, and nothing in `src/core` or
@@ -159,8 +159,7 @@ Functions over 100 lines: `activate` 1 780 (`src/extension.ts:442`), `receive` 3
 (`src/log/view.ts:598, 1954`), `render` 226 (`src/blame/annotations.ts:500`), `registerComparisons` 221
 (`src/diff/comparisons.ts:146`), `spawnNow` 167 (`src/git/executor.ts:515`), `render` 149
 (`src/views/first-run.ts:139`), `buildRow` 146, `renderDetails` 133 and `paint` 104
-(`src/webview/main.ts:380, 1214, 216`), `walk` 137 (`src/repository/manager.ts:223`), `render` 128
-(`src/rewrite/rebase-editor.ts:62`), `handle` 125 (`src/conflicts/merge-editor.ts:256`), `run` 122
+(`src/webview/main.ts:380, 1214, 216`), `walk` 137 (`src/repository/manager.ts:223`), `handle` 125 (`src/conflicts/merge-editor.ts:256`), `run` 122
 (`src/branches/popup.ts:305`), `render` 122 (`src/webview/history.ts:231`), `add` 115
 (`src/ignore/ignore-file.ts:62`), `discovery` 114 (`src/core/repository/discovery.ts:102`), `show` 110
 (`src/diff/three-way.ts:86`), `registerBlame` 106 (`src/blame/annotations.ts:1033`), `commit` 101
@@ -235,15 +234,27 @@ like for that review to pass.
    `src/core/diff/revision.ts`. Nothing the user or the repository supplied (a ref, a path, a message) ever
    sits where git could read it as an option.
 3. **Intent is declared, and the executor enforces trust.** Every write passes `intent: 'mutate'`. The
-   executor refuses a mutate while the workspace is untrusted (REQ-ARC-041) and runs reads with every
-   attribute driver disarmed; a non-git write (`.gitignore`, a file restore) calls `refuseWhenUntrusted`
-   (`src/git/operations.ts`). Paths are workspace-relative and resolved by `RepositoryManager.locate`, which
+   executor asks for the folder of each run (`FolderTrust`, `src/repository/folder-trust.ts`): it is trusted only when the
+   workspace is, and the folder's repository is in a workspace folder, in a folder that the user trusts, or a linked
+   worktree of such a repository. A folder that nothing vouches for is not trusted, and a repository whose git
+   directory is in another place and does not say that it was made for the folder (`placementOf`) needs a yes for that
+   very folder. Only a run that reads no repository
+   (`init`, `clone`, the version) and a folder that the extension made (`ownFolder`, the sandboxes) need no more than the
+   trust of the workspace. In an untrusted folder the executor refuses a mutate (REQ-ARC-041) and runs reads with every
+   attribute driver and configured hook disarmed. It lists them before each read, and refuses the read when it
+   cannot list them or cannot disarm one, with a message (`src/notify/refused-reads.ts`). On Windows it runs no git at
+   all in an untrusted repository (`FolderTrust.onlyTrusted`). Such a repository is not in `RepositoryManager.all` but in
+   `withheld`, so no surface reads a file of it, and discovery finds only that it is there. A repository in a trusted folder
+   that git does not say the place of (`unanswered`) keeps its row with git's words: only the question where it is
+   (`PLACE_QUESTIONS`) runs there, and only while its own files lead to no other place (`FolderTrust.leadsAway`). A non-git write (`.gitignore`, a file restore) calls `refuseWhenUntrusted`
+   (`src/git/operations.ts`) with the repository that it is for. Paths are workspace-relative and resolved by `RepositoryManager.locate`, which
    applies the containing repository's offset; an `fsPath` into the resolver is a build failure
    (REQ-GIT-031).
 4. **Serialised per repository, locks respected.** Mutates run through `RepositoryQueue` keyed by `cwd`
    (REQ-GIT-024); reads carry `GIT_OPTIONAL_LOCKS=0` and are never queued. Another program's `index.lock` is
-   retried in the executor, never at a call site, and only when git exited 128 with that error (branch `n7`,
-   not yet on `main`). After a cancel, locks that appeared during the run are offered for removal and removed
+   retried in the executor, never at a call site, and only when git exited 128 with that error. `--continue` of a
+   merge, a cherry-pick or a revert is retried only while HEAD and the operation's files are as before the first
+   try; `rebase --continue` is never retried (`src/core/git/lock-retry.ts`). After a cancel, locks that appeared during the run are offered for removal and removed
    only on the user's word (`offerToRemoveLeftLocks`).
 5. **Never `--force` on a push; nothing destructive unconfirmed.** Push force means `--force-with-lease --force-if-includes`
    (`src/core/sync/push.ts:57`), and no push the user did not start (REQ-SYN-034). The other `--force` sites
@@ -270,6 +281,7 @@ like for that review to pass.
 | Rule | Check |
 |---|---|
 | `src/core/**` imports no `vscode` (REQ-ARC-020); no proposed API, no `_command`, no CSS in `textDecoration`, no resource groups, no `getExtension` (REQ-ARC-001/003/011/012/013); no `fsPath` into the path resolver (REQ-GIT-031) | `check:architecture` (`tools/architecture.mjs`) |
+| `src/core` and `src/webview` import only what the layer table of section 1 allows; no file imports `src/extension.ts`; the host does not import `src/webview`; `child_process` only in the three files of candidate 2 (REQ-ARC-020) | `check:architecture` (`checkLayers` in `tools/architecture.mjs`) |
 | Tier 1 imports no `vscode`/`child_process`, writes only under a temp directory, no fixed sleeps; every test file is in a tier | `check:tiers` |
 | Every setting declared with a default and read somewhere; the command surface and `when` clauses | `check:manifest` |
 | UI literals through `l10n.t`; core prose as `Message`; manifest `%key%` (REQ-A11Y-020…022) | `check:l10n` |
@@ -281,8 +293,8 @@ like for that review to pass.
 
 ### 7.2 Candidate additions to `check:architecture`
 
-Candidate 1 (layer imports) goes into ESLint; the others fit the existing AST walk in
-`tools/architecture.mjs` unless an ESLint rule covers them as well. Each has a countdown baseline where
+Candidates 1 and 2 are enforced: `checkLayers` in `tools/architecture.mjs`. The others fit the
+AST walk in the same file. Each has a countdown baseline where
 today's count is not zero.
 
 1. **Layer imports**: each import resolved against the importing file's layer (the table of section

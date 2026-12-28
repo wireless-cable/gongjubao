@@ -18,9 +18,10 @@ const { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { Key, VSBrowser } = require('vscode-extension-tester');
-const { ready, closeEditors, leaveWebview, openGitPanel, switchToWebviewWith, runCommandByKeyboard } = require('./support/chrome');
+const { closingKeys, ready, closeEditors, leaveWebview, openGitPanel, switchToWebviewWith, runCommandByKeyboard } = require('./support/chrome');
 const { themedScreenshots } = require('./support/blame-columns');
 const { treePage } = require('./support/tree-page');
+const question = require('./support/question');
 
 // The Worktrees view is a page; its rows are read and right-clicked inside it.
 const worktreesView = treePage('worktrees');
@@ -283,8 +284,7 @@ describe('E2E-BRN-064 — the Create Worktree page: sparse by folder, with the n
   });
 
   it('the Worktrees view lists scratch and the new worktree flat, the nested sdk folded in', async () => {
-    await keys(Key.ESCAPE);
-    await leaveWebview();
+    await closingKeys(Key.ESCAPE);
     await driver().wait(async () => !(await pageTab()), TIMEOUT, 'Escape did not close the page');
     await openGitPanel();
     const rows = await driver().wait(async () => {
@@ -331,8 +331,7 @@ describe('E2E-BRN-064 — the Create Worktree page: sparse by folder, with the n
     seen = await until((now) => now.result && now.tally === 'Applied', 'Apply did not finish');
     assert.ok(existsSync(join(target, 'tests/t.txt')), 'tests was not checked out');
     assert.equal(git(target, 'sparse-checkout', 'list').trim().split('\n').join(' '), 'app/core app/ui docs tests vendor/sdk');
-    await keys(Key.ESCAPE);
-    await leaveWebview();
+    await closingKeys(Key.ESCAPE);
   });
 
   it('a nested repository that fails: its row has git\'s cause and opens the Git console; the rest is kept', async () => {
@@ -371,5 +370,101 @@ describe('E2E-BRN-064 — the Create Worktree page: sparse by folder, with the n
       await driver().executeScript(`document.querySelector('.part.panel .viewpane-filter input').focus();`);
       await driver().actions().keyDown(Key.CONTROL).sendKeys('a').keyUp(Key.CONTROL).sendKeys(Key.BACK_SPACE).perform();
     }
+  });
+
+  // Of its own, so it comes after the others: mocha runs the cases of a group before its inner groups.
+  describe('a submodule whose address only the commit names', () => {
+    const at = (answer) => join(place, `asked-${answer}`);
+    let source;
+    let head;
+
+    before(async () => {
+      // The page of the case before, and the HEAD that made its tools/gen fail.
+      await leaveWebview();
+      await closeEditors();
+      git(join(REPO, 'tools/gen'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
+      head = git(REPO, 'rev-parse', 'HEAD').trim();
+      // With a character that turns the direction of the text, which the question makes visible.
+      source = join(place, 'lib-\u202Esource');
+      git(place, 'init', '-q', '-b', 'main', source);
+      writeFileSync(join(source, 'lib.txt'), 'lib\n');
+      git(source, 'add', '--', 'lib.txt');
+      git(source, 'commit', '-qm', 'lib');
+      git(REPO, 'clone', '-q', source, 'lib/asked');
+      // In the commit and on the disk, and not in the configuration, where `git submodule add` would put its address.
+      writeFileSync(join(REPO, '.gitmodules'), `[submodule "asked"]\n\tpath = lib/asked\n\turl = ${source}\n`);
+      git(REPO, 'add', '--', '.gitmodules', 'lib/asked');
+      git(REPO, 'commit', '-qm', 'e2e-064 submodule');
+      question.over(question.pageOf('.wt-page'));
+    });
+
+    after(async () => {
+      question.over();
+      await leaveWebview();
+      await closeEditors();
+      for (const answer of ['no', 'yes']) {
+        for (const nested of ['vendor/sdk', 'tools/gen']) try { git(join(REPO, nested), 'worktree', 'remove', '--force', join(at(answer), nested)); } catch { /* not made */ }
+        try { git(REPO, 'worktree', 'remove', '--force', at(answer)); } catch { /* not made */ }
+        try { git(REPO, 'branch', '-D', `feature/asked-${answer}`); } catch { /* not made */ }
+      }
+      try { git(REPO, 'config', '--remove-section', 'submodule.asked'); } catch { /* not cloned */ }
+      rmSync(join(REPO, 'lib'), { recursive: true, force: true });
+      git(REPO, 'reset', '-q', '--hard', head);
+    });
+
+    for (const [answer, keys_, row] of [
+      ['no', [Key.ENTER], ['wt-wait', 'lib/asked', 'Not cloned', 'Its address was not accepted']],
+      ['yes', [Key.ARROW_RIGHT, Key.ENTER], ['wt-done', 'lib/asked', 'Done']],
+    ]) {
+      it(`the page shows the address with the focus on Cancel; the keys answer ${answer}`, async () => {
+        await newWorktree();
+        await switchToWebviewWith('.wt-page');
+        await until((now) => now.rows.some((each) => each.path === 'lib/asked'), 'the submodule was not drawn');
+        await fill('.wt-opt:nth-of-type(2) input[type="text"]', `feature/asked-${answer}`);
+        await fill('.wt-field.wide', at(answer));
+        await driver().executeScript(`document.querySelector('[role="treeitem"][data-path="docs"]').click();`);
+        const { commands } = await until((now) => now.problem === '' && now.create === null && now.path === at(answer), 'the form was not ready');
+        assert.equal(commands.filter((line) => line.includes(' config -- submodule.asked.url ')).length, 1, commands.join('\n'));
+        await driver().executeScript(`document.querySelector('.rv-title').focus();`);
+        await driver().actions().keyDown(Key.CONTROL).sendKeys(Key.ENTER).keyUp(Key.CONTROL).perform();
+        await leaveWebview();
+        const seen = await question.asked();
+        assert.deepEqual([seen.title, seen.buttons], ['Clone the submodule lib/asked?', ['Cancel', 'Clone']]);
+        assert.ok(seen.text.split('\n').includes(source.replace('\u202E', '⟨U+202E⟩')), seen.text);
+        for (const key of keys_) await question.press(key);
+        await question.closed();
+        await switchToWebviewWith('.wt-page');
+        const done = await until((now) => now.result && now.result.buttons.includes('Open in New Window'), 'no result');
+        assert.deepEqual(done.result.rows.find((each) => each[1] === 'lib/asked').slice(0, row.length), row);
+        assert.equal(done.tally, 'Created');
+        assert.equal(existsSync(join(at(answer), 'lib/asked/lib.txt')), answer === 'yes');
+        await closingKeys(Key.ESCAPE);
+        await driver().wait(async () => !(await pageTab()), TIMEOUT, 'Escape did not close the page');
+      });
+    }
+
+    it('a relative address follows the branch and the path of the form', async () => {
+      try { git(REPO, 'config', '--unset', 'submodule.asked.url'); } catch { /* not cloned */ }
+      git(REPO, 'config', '--file', '.gitmodules', 'submodule.asked.url', '../relative');
+      git(REPO, 'commit', '-qam', 'e2e-064 relative');
+      // The remote of this branch has no URL, so git takes the folder of the new worktree in its place.
+      git(REPO, 'config', 'branch.feature/relative.remote', 'nowhere');
+      try {
+        await newWorktree();
+        await switchToWebviewWith('.wt-page');
+        await until((now) => now.rows.some((each) => each.path === 'lib/asked'), 'the submodule was not drawn');
+        await fill('.wt-opt:nth-of-type(2) input[type="text"]', 'feature/relative');
+        for (const folder of ['one', 'two']) {
+          const path = join(place, folder, 'w');
+          await fill('.wt-field.wide', path);
+          const { commands } = await until((now) => now.path === path && now.commands.some((line) => line.includes(join(place, folder, 'w'))), 'the form was not ready');
+          assert.ok(commands.some((line) => line.includes(`submodule.asked.url ${join(place, folder, 'relative')}`)), commands.join('\n'));
+        }
+        await closingKeys(Key.ESCAPE);
+        await driver().wait(async () => !(await pageTab()), TIMEOUT, 'Escape did not close the page');
+      } finally {
+        git(REPO, 'config', '--remove-section', 'branch.feature/relative');
+      }
+    });
   });
 });

@@ -9,12 +9,14 @@ import {
 import { checkoutArgs, worktreeHolding } from '../core/branches/checkout';
 import { localise } from '../l10n';
 import { optionLikeRefusal } from '../core/sync/operands';
+import { samePath } from '../core/repository/discovery';
 import { gitReason } from '../core/git/delimited';
 import { isProtected } from '../core/commit/amend';
 import { protectedBranchPatterns, folderScope } from '../settings';
 import { resolveRepository, resolveRef, listBranchRefs, runTaking } from '../git/operations';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { safeWindow } from '../notify/messages';
+import type { Asking } from '../core/question';
 
 /** Per repository, so a favourite in one project is not one in another (REQ-BRN-003). */
 const FAVOURITES_KEY = 'gongjubao.favouriteBranches';
@@ -31,9 +33,9 @@ export function favouriteBranches(storage: vscode.Memento, root: string): string
  * a branch someone checked out to look at is recent, and its newest commit may be old.
  */
 export async function recentBranches(git: RepositoryManager['git'], root: string): Promise<string[]> {
-  const out = await git.text(['reflog', 'show', '--format=%gs', '-n', '80', '--end-of-options', 'HEAD'], { cwd: root });
+  const out = await git.text(['reflog', 'show', '--format=%gs', '-z', '-n', '80', '--end-of-options', 'HEAD'], { cwd: root });
   const seen: string[] = [];
-  for (const line of out.split('\n')) {
+  for (const line of out.split('\0')) {
     const moved = /^checkout: moving from (.+) to (.+)$/.exec(line.trim());
     if (!moved) continue;
     const to = moved[2] as string;
@@ -76,11 +78,11 @@ export class BranchesPopup {
     private readonly storage: vscode.Memento,
     private readonly output: vscode.LogOutputChannel,
     private readonly actions: {
-      checkout: (ref: string, repository: Repository) => Promise<void>;
-      create: (startPoint: string, repository: Repository) => Promise<void>;
-      remove: (branch: string, repository: Repository) => Promise<void>;
-      merge: (branch: string, repository: Repository) => Promise<void>;
-      rebase: (upstream: string, repository: Repository) => Promise<void>;
+      checkout: (ref: string, repository: Repository, page?: Asking) => Promise<void>;
+      create: (startPoint: string, repository: Repository, page?: Asking) => Promise<void>;
+      remove: (branch: string, repository: Repository, page?: Asking) => Promise<void>;
+      merge: (branch: string, repository: Repository, page?: Asking) => Promise<void>;
+      rebase: (upstream: string, repository: Repository, page?: Asking) => Promise<void>;
     },
   ) {}
 
@@ -176,7 +178,7 @@ export class BranchesPopup {
   }
 
   /** REQ-BRN-001: the popup itself. */
-  async show(repository?: Repository): Promise<void> {
+  async show(repository?: Repository, page?: Asking): Promise<void> {
     const target = await resolveRepository(this.repositories, repository);
     if (!target) return;
 
@@ -240,11 +242,11 @@ export class BranchesPopup {
     });
     picker.dispose();
 
-    if (chosen?.ref) await this.showActions(target, chosen.ref);
+    if (chosen?.ref) await this.showActions(target, chosen.ref, page);
   }
 
   /** REQ-BRN-005 and REQ-BRN-006: the actions, with the reasons the disabled ones give. */
-  private async showActions(repository: Repository, ref: BranchRef): Promise<void> {
+  private async showActions(repository: Repository, ref: BranchRef, page: Asking | undefined): Promise<void> {
     const context: BranchContext = {
       branch: ref.name,
       section: sectionOf(ref),
@@ -283,13 +285,13 @@ export class BranchesPopup {
       void safeWindow.showWarningMessage(picked.detail ?? 'That action is not available here.');
       return;
     }
-    await this.run(repository, ref, picked.id);
+    await this.run(repository, ref, picked.id, page);
   }
 
   /** The other worktree that has `branch` checked out, or null (this one holding it is not another). */
   private async heldElsewhere(repository: Repository, branch: string): Promise<string | null> {
     const holder = worktreeHolding(await this.repositories.git.text(['worktree', 'list', '--porcelain'], { cwd: repository.root }), branch);
-    return holder === null || holder === repository.root ? null : holder;
+    return holder === null || samePath(holder, repository.root) ? null : holder;
   }
 
   private async git(repository: Repository, args: string[], what: string): Promise<boolean> {
@@ -309,24 +311,24 @@ export class BranchesPopup {
    * *Delete* from a chip is REQ-BRN-031's delete — unmerged detection, the commits, and the
    * offer to restore — rather than a `git branch -D` that looks the same until it matters.
    */
-  async runAction(ref: BranchRef, id: string, repository?: Repository): Promise<void> {
+  async runAction(ref: BranchRef, id: string, repository?: Repository, page?: Asking): Promise<void> {
     const target = await resolveRepository(this.repositories, repository);
     if (!target) return;
-    await this.run(target, ref, id);
+    await this.run(target, ref, id, page);
   }
 
-  private async run(repository: Repository, ref: BranchRef, id: string): Promise<void> {
+  private async run(repository: Repository, ref: BranchRef, id: string, page: Asking | undefined): Promise<void> {
     const name = ref.name;
     switch (id) {
       case 'checkout':
         // REQ-BRN-020…024: tracking branches, diverged locals, detached HEAD, worktree
         // conflicts and a dirty tree are all this call's business now.
-        await this.actions.checkout(name, repository);
+        await this.actions.checkout(name, repository, page);
         return;
 
       case 'newBranch':
         // REQ-BRN-010…013: the dialog with its six controls and live validation.
-        await this.actions.create(name, repository);
+        await this.actions.create(name, repository, page);
         return;
 
       case 'checkoutAndRebase': {
@@ -351,12 +353,12 @@ export class BranchesPopup {
       case 'rebaseCurrentOnto':
         // REQ-APL-010…013: the options, the published-commit guard, and the in-progress
         // indicator's continue/skip/abort behind it. WP-2.4 left this deliberately plain.
-        await this.actions.rebase(name, repository);
+        await this.actions.rebase(name, repository, page);
         return;
 
       case 'mergeIntoCurrent':
         // REQ-APL-001…003: the seven options, already-merged detection, and abort.
-        await this.actions.merge(name, repository);
+        await this.actions.merge(name, repository, page);
         return;
 
       case 'pullUsingMerge':
@@ -383,7 +385,7 @@ export class BranchesPopup {
       }
 
       case 'rename': {
-        const renamed = await vscode.window.showInputBox({
+        const renamed = await safeWindow.showInputBox({
           title: vscode.l10n.t('Rename Branch {0}', name),
           value: name,
           validateInput: (value) => (value.trim() === '' ? 'A name is required' : undefined),
@@ -395,13 +397,13 @@ export class BranchesPopup {
 
       case 'delete':
         // REQ-BRN-030…031: unmerged detection, the commits, and the offer to restore.
-        await this.actions.remove(name, repository);
+        await this.actions.remove(name, repository, page);
         return;
 
       case 'push':
         // The row's ref and repository are passed on, so the push is this local branch's, in this
         // repository (REQ-BRN-005; `pushedBranch`). Offered on local sections only (`BRANCH_ACTIONS`).
-        await vscode.commands.executeCommand('gongjubao.push', { ...ref, root: repository.root });
+        await vscode.commands.executeCommand('gongjubao.push', { ...ref, root: repository.root }, page);
         return;
 
       /**
@@ -446,7 +448,7 @@ export class BranchesPopup {
         return;
 
       case 'newWorktree': {
-        const path = await vscode.window.showInputBox({
+        const path = await safeWindow.showInputBox({
           title: vscode.l10n.t('New Worktree from {0}', name),
           prompt: vscode.l10n.t('Path for the new worktree'),
           validateInput: (value) => (value.trim() === '' ? 'A path is required' : undefined),

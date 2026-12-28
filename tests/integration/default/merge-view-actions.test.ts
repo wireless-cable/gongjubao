@@ -1,8 +1,9 @@
 import * as assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, reset, write, waitFor, git, root, statusOf, cancellingPages, dropBackupRefs, withSaveParticipants } from '../support/harness';
+import { api, askInPopup, reset, write, waitFor, git, root, statusOf, cancellingPages, dropBackupRefs, withSaveParticipants } from '../support/harness';
 
 /**
  * The merge view's host half, driven with the messages its webview posts and reading the
@@ -48,6 +49,8 @@ async function open(name = 'm.txt'): Promise<Handler> {
   const window = vscode.window as unknown as Window;
   const create = window.createWebviewPanel as typeof vscode.window.createWebviewPanel;
   let handler: Handler | undefined;
+  /** The kinds of the messages of the page itself, in order. */
+  const page: unknown[] = [];
   window.createWebviewPanel = (...args: Parameters<typeof vscode.window.createWebviewPanel>) => {
     const panel = create(...args);
     const post = panel.webview.postMessage.bind(panel.webview);
@@ -63,7 +66,8 @@ async function open(name = 'm.txt'): Promise<Handler> {
       configurable: true,
       value: (listener: Handler, ...rest: unknown[]) => {
         handler = listener;
-        return (listen as (...a: unknown[]) => vscode.Disposable)(listener, ...rest);
+        const heard: Handler = (message) => { page.push((message as { type?: unknown }).type); return listener(message); };
+        return (listen as (...a: unknown[]) => vscode.Disposable)(heard, ...rest);
       },
     });
     return panel;
@@ -74,11 +78,17 @@ async function open(name = 'm.txt'): Promise<Handler> {
     window.createWebviewPanel = create;
   }
   await waitFor(() => handler !== undefined, 'the merge view to listen');
+  // The real page runs too. 200 ms after its load it reports its text once more, not edited: over an edit that a case
+  // sent before that, the host asked nothing at Cancel.
+  await waitFor(() => page.includes('ready') && page.slice(page.indexOf('ready')).includes('edit'), 'the page\'s last report of its load');
   // The page's listener does not wait for the host's work (it is `void this.handle(...)`), and a
   // save now reads git before it writes; `receive` is the same handler, awaited.
   const editor = (await api()).mergeEditor;
-  // The page names the file it holds in Save and Cancel.
-  return (message: unknown) => editor.receive({ path: name, ...(message as Record<string, unknown>) });
+  // The cases here answer the popup; IT-NTF-025 answers the page.
+  await askInPopup('mergeEditor');
+  // The page names the file it holds in Save and Cancel, and itself in an edit.
+  const { generation } = editor as unknown as { generation: number };
+  return (message: unknown) => editor.receive({ path: name, generation, ...(message as Record<string, unknown>) });
 }
 
 /** Run `work` with the warning dialogs answered by `answer`, recording what they asked. */
@@ -87,9 +97,12 @@ async function answering<T>(answer: (text: string, items: string[]) => string | 
   const warn = window.showWarningMessage;
   const asked: string[] = [];
   window.showWarningMessage = async (text: string, ...rest: unknown[]) => {
-    const items = rest.filter((item): item is string => typeof item === 'string');
+    // A question with words of its own for Cancel has items in place of strings.
+    const title = (item: unknown) => (typeof item === 'string' ? item : (item as { title?: string } | undefined)?.title);
+    const items = rest.map(title).filter((item) => item !== undefined);
     asked.push(text);
-    return answer(text, items);
+    const picked = answer(text, items);
+    return picked === undefined ? undefined : rest.find((item) => title(item) === picked) ?? picked;
   };
   try {
     await work();
@@ -238,20 +251,17 @@ describe('IT-CNF-043 — Save and Stage, Save, and what they refuse', function (
     }
   });
 
-  // The file B6 holds a Save to is the one read before the question, not one read again after it.
-  it('refuses a Save over an edit another program made while the open asked about the file\'s edits', async () => {
+  it('does not open over an edit another program made while the open asked about the file\'s edits', async () => {
     await conflict(false);
     write('m.txt', file().replace('OURS', 'OURS edited by hand'));
-    let post: Handler | undefined;
-    const asked = await answering((_text, items) => {
-      write('m.txt', 'edited elsewhere during the question\n');
+    const asked = await tryOpen('m.txt', (_text, items) => {
+      if (items.length > 0) write('m.txt', 'edited elsewhere during the question\n');
       return items.find((item) => item === 'Use the Merge View');
-    }, async () => { post = await open(); });
-    assert.match(asked.join('\n'), /was edited after git wrote the conflict/, 'the control: the open asked');
-    const before = snapshot('m.txt');
-    const refused = await answering(() => undefined, () => post!({ type: 'save', text: 'one\nTHEIRS\nthree\n', remaining: 0, changes: 0 }));
-    assert.match(refused.join('\n'), /resolved or changed since the merge view opened/);
-    assert.equal(snapshot('m.txt'), before, 'the edit made during the question was overwritten');
+    });
+    assert.match(asked[0] ?? '', /was edited after git wrote the conflict/, 'the control: the open asked');
+    assert.match(asked[1] ?? '', /^Use the Merge View was not started: .* changed while the question was open/);
+    assert.ok(!mergeTabOpen(), 'the merge view opened over the edit');
+    assert.equal(file(), 'edited elsewhere during the question\n');
   });
 
   // A second click while a Save is written is dropped, and only the Save that wrote says so, with its own count.
@@ -362,6 +372,43 @@ describe('IT-CNF-043 — Save and Stage, Save, and what they refuse', function (
     assert.equal(readFileSync(join(root(), 'b.txt'), 'utf8'), 'b stays\n');
     assert.equal(statusOf('link'), 'UU', 'nothing was staged');
     assert.match(asked.join('\n'), /^Saving the merge was not started: .*symbolic link.*Nothing was changed\./m, `a refusal was shown: ${JSON.stringify(asked)}`);
+  });
+
+  it('writes nothing out of the repository when a link takes the folder\'s place while the copy is kept', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'gongjubao-merge-link-'));
+    const { git: executor } = (await api()).repositories;
+    const own = executor.run;
+    try {
+      for (const [branch, text] of [['main', 'base\n'], ['incoming', 'theirs\n'], ['main', 'ours\n']] as const) {
+        if (text === 'theirs\n') git('checkout', '-q', '-b', branch);
+        if (text === 'ours\n') git('checkout', '-q', branch);
+        write('sub/m.txt', text);
+        git('add', '-A');
+        git('commit', '-q', '--no-gpg-sign', '-m', text.trim());
+      }
+      try { git('merge', 'incoming'); } catch { /* The conflict is the point. */ }
+      await (await api()).repositories.rescan();
+      await waitFor(() => statusOf('sub/m.txt') === 'UU', 'sub/m.txt to be unmerged');
+      const post = await open('sub/m.txt');
+      let swapped = false;
+      executor.run = async (...given: Parameters<typeof own>) => {
+        const result = await own.apply(executor, given);
+        if (!swapped && given[0][0] === 'update-ref') {
+          swapped = true;
+          rmSync(join(root(), 'sub'), { recursive: true });
+          symlinkSync(outside, join(root(), 'sub'));
+        }
+        return result;
+      };
+      const asked = await answering(() => undefined, () => post({ type: 'save', text: '<<<<<<< x\nours\n=======\ntheirs\n>>>>>>> y\n', remaining: 1 }));
+      assert.ok(swapped, 'the control: the folder was replaced');
+      assert.deepEqual(readdirSync(outside), []);
+      assert.match(asked.join('\n'), /^Saving was not started: sub\/m\.txt is no longer the file that was opened/m);
+    } finally {
+      executor.run = own;
+      rmSync(join(root(), 'sub'), { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it('ignores a save whose count is not a count (the page\'s message is data)', async () => {

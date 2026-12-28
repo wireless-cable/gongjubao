@@ -199,7 +199,8 @@ export function dateTooltip(iso: string): string {
  * Read off the layout's own edges rather than a new protocol field: a departure with a
  * `parentIndex` of 1 or more *is* a second parent, so the graph and the row text cannot
  * disagree about which commits are merges. `-1` is a line merely passing the row.
+ * A row with parents that are not drawn is one too.
  */
-export function isMergeCommit(row: { readonly edges: readonly { readonly parentIndex: number }[] }): boolean {
-  return row.edges.some((edge) => edge.parentIndex >= 1);
+export function isMergeCommit(row: { readonly edges: readonly { readonly parentIndex: number }[]; readonly undrawnLabel?: string }): boolean {
+  return row.undrawnLabel !== undefined || row.edges.some((edge) => edge.parentIndex >= 1);
 }

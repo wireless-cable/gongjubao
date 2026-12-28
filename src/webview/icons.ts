@@ -59,6 +59,9 @@ const PATHS = {
   // REQ-DIF-106: a speech bubble, Add Selection to Chat.
   chat: 'M2.5 3h11v7.5H8l-3 2.5v-2.5H2.5z',
   warning: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.5',
+  // The signs behind a question that has nothing to warn of (REQ-NTF-021).
+  question: 'M8 1.4a6.6 6.6 0 110 13.2A6.6 6.6 0 018 1.4zM6 6.4a2 2 0 113 1.7c-.7.4-1 .8-1 1.6M8 11.8v.2',
+  info: 'M8 1.4a6.6 6.6 0 110 13.2A6.6 6.6 0 018 1.4zM8 7v4.5M8 4.5v.2',
   // The Changes page's rows: a file, a submodule pointer, the open/close chevron, and the row actions.
   file: 'M4 2h5l3 3v9H4zM9 2v3h3',
   // REQ-CMT-098, REQ-DIF-121: Open File, codicon `go-to-file`: the page, an arrow going into it.

@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { api, reset, write, root } from '../support/harness';
+import { api, reset, skipBecause, write, root } from '../support/harness';
 
 /**
  * Adding paths to `.gitignore` and `.git/info/exclude`, one and several.
@@ -72,6 +72,33 @@ describe('IT-EDT-032 — ignoring from a selection', function () {
     // asked once for both, and wrote nothing without an answer.
     assert.match(outcome, /refused to show dialog/, `expected one confirmation: ${outcome}`);
     assert.equal(contents(ignoreFile()), '', 'nothing may be written unconfirmed');
+  });
+
+  it('refuses a name with a line break, which would be a rule of its own, and adds the others', async function () {
+    if (process.platform === 'win32') skipBecause(this, 'Windows has no line break in a file name');
+    write('cache\n!.env', 'noise\n');
+    write('one.log', 'noise\n');
+    write('two.log', 'noise\n');
+    await (await api()).repositories.rescan();
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const warn = window.showWarningMessage;
+    const shown: string[] = [];
+    window.showWarningMessage = async (text: string, ...rest: unknown[]) => {
+      shown.push(text);
+      return rest.find((item) => item === 'Add');
+    };
+    try {
+      const uris = ['cache\n!.env', 'one.log', 'two.log'].map((name) => vscode.Uri.file(join(root(), name)));
+      await vscode.commands.executeCommand('gongjubao.addToGitignore', uris[0], uris);
+    } finally {
+      window.showWarningMessage = warn;
+    }
+    const written = contents(ignoreFile());
+    // `git clean` in the next `reset` keeps what this file ignores.
+    rmSync(ignoreFile(), { force: true });
+    assert.deepEqual(shown, [
+      'Not added to .gitignore: cache\\n!.env. A name with a line break cannot be in an ignore file.', 'Add 2 patterns to .gitignore?']);
+    assert.equal(written, '/one.log\n/two.log\n');
   });
 
   it('names locations git actually reads', () => {

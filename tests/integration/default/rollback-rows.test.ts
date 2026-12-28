@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { api, reset, write, git, root, waitFor, fileRows } from '../support/harness';
+import { api, hideChanges, reset, write, git, root, waitFor, fileRows } from '../support/harness';
 
 /**
  * IT-CMT-060 — Rollback and Unstage act on what the row is: a staged rename whole, an Unstaged
@@ -17,6 +17,7 @@ describe('IT-CMT-060 — Rollback and Unstage on a staged rename and on a file i
   this.timeout(60_000);
 
   beforeEach(async () => {
+    await hideChanges();
     await reset();
   });
 

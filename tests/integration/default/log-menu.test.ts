@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, waitFor, write } from '../support/harness';
+import { api, git, reset, waitFor, write, giveBackViews, showStub } from '../support/harness';
 import { commitContext, refContext } from '../../../src/core/log/menu';
 
 /**
@@ -47,6 +47,7 @@ const fromRow = (hash: string) =>
   ({ ...commitContext({ hash, selection: [hash], merge: false, tip: null }), webview: 'gongjubao.graph' });
 
 describe('IT-LOG-091 — a Log menu item clicked and refused names the state', function () {
+  after(giveBackViews);
   this.timeout(60_000);
 
   const window = vscode.window as unknown as Record<string, unknown>;
@@ -78,7 +79,7 @@ describe('IT-LOG-091 — a Log menu item clicked and refused names the state', f
   async function openLog(): Promise<Posted[]> {
     const extension = await api();
     const { view, posted } = stubView();
-    extension.graph.resolveWebviewView(view as vscode.WebviewView);
+    showStub(extension.graph, view as vscode.WebviewView);
     await extension.graph.receive({ kind: 'ready' });
     await waitFor(() => posted.some((message) => message.kind === 'graph'), 'the first page of rows');
     return posted;

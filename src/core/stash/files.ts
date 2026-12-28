@@ -6,8 +6,10 @@
  */
 
 import type { ChangeStatus } from '../changes/decoration';
+import { redactUrls } from '../git/redact';
 import { message, type Message } from '../l10n/message';
 import { shownText } from '../l10n/shown';
+import { NOT_DRAWN_IN_TEXT } from '../review/quote';
 import { parseNameStatus } from '../log/files';
 
 export interface StashFile {
@@ -69,5 +71,5 @@ export function stashAge(date: string, now: number): Message {
 
 /** The stash as a side of a comparison: the first line of its message, cut to 40 characters. */
 export function stashTitle(text: string): string {
-  return `Stash “${shownText(text.split('\n')[0] ?? '', 40)}”`;
+  return `Stash “${shownText(redactUrls(text.split('\n')[0] ?? ''), 40, NOT_DRAWN_IN_TEXT)}”`;
 }

@@ -9,7 +9,9 @@
 import * as vscode from 'vscode';
 import { localise } from '../l10n';
 import { choiceFromButton, type localChangePrompt, type LocalChangeChoice } from '../core/sync/pull';
-import { safeWindow } from '../notify/messages';
+import type { Asking } from '../core/question';
+import { askEither, type EitherQuestion } from '../notify/question';
+import type { GitExecutor } from './executor';
 
 /** Opens `path`'s diff, `against` on the left and the working tree on the right; set by `extension.ts`. */
 export const localChangeDiffs: { open?: (root: string, path: string, against: string) => Promise<void> } = {};
@@ -19,19 +21,25 @@ export async function askLocalChanges(
   operation: string,
   prompt: ReturnType<typeof localChangePrompt>,
   files: readonly string[],
+  git: GitExecutor,
   root: string,
   against: string,
   /** REQ-BRN-025: a branch switch's Show Files (N)… opens this page instead of the list; its Apply or Cancel ends the modal. */
   page?: () => Promise<void>,
+  /** The view where the action started. */
+  view?: Asking,
+  /** Adds to the question what the caller knows: its repository, when there are several. */
+  named = (asked: EitherQuestion): EitherQuestion => asked,
 ): Promise<LocalChangeChoice | 'page'> {
   const showFiles = vscode.l10n.t('Show Files ({0})…', files.length);
   for (;;) {
-    const picked = await safeWindow.showWarningMessage(
-      localise(prompt.message),
-      { modal: true, detail: localise(prompt.detail) },
-      ...prompt.buttons.slice(0, 2),
-      showFiles,
-    );
+    const [smart, force] = prompt.buttons;
+    const picked = await askEither(view, named({
+      repository: { git, root },
+      message: localise(prompt.message), detail: localise(prompt.detail),
+      page: { title: localise(prompt.message), text: localise(prompt.commands), list: files },
+      buttons: [smart, force, showFiles], safe: smart, sign: 'question',
+    }));
     if (picked !== showFiles) return choiceFromButton(operation, picked);
     if (page) {
       await page();

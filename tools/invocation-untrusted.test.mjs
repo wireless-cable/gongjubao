@@ -8,36 +8,63 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 import {
-  BASE_CONFIG, baseArgs, DRIVER_QUERY, parseDriverKeys, driverOverrides, buildEnvironment, REPOSITORY_LOCATION_VARIABLES,
+  BASE_CONFIG, baseArgs, mayRebase, DRIVER_QUERY, parseDriverKeys, driverOverrides, buildEnvironment, REPOSITORY_LOCATION_VARIABLES, withAbsolutePath,
 } from '../src/core/git/invocation.ts';
+import { commentMarkerRefusal } from '../src/core/commit/message.ts';
+import { renderMessage } from '../src/core/l10n/render.ts';
 
 /** @covers REQ-ARC-041 */
+describe('UT-ARC-041 — git looks its helpers up in absolute folders only', () => {
+  it('drops the relative and the empty entries of PATH, and an empty PATH', () => {
+    expect(withAbsolutePath({ PATH: '.:bin:/usr/bin::/bin:', A: '.:x' }, 'linux')).toEqual({ PATH: '/usr/bin:/bin', A: '.:x' });
+    expect(withAbsolutePath({ PATH: '.:bin', A: '1' }, 'linux')).toEqual({ A: '1' });
+    expect(withAbsolutePath({ Path: '.;C:\\Windows;bin' }, 'win32')).toEqual({ Path: 'C:\\Windows' });
+  });
+});
+
 describe('UT-ARC-041 — a required filter is switched off, not merely emptied', () => {
   // `git lfs install` writes `filter.lfs.required = true` to the global config. With the
   // clean emptied and `required` left standing, git says `clean filter 'lfs' failed` and
   // `status` exits 128 on a stale file — measured — so every untrusted LFS clone lost the
   // one surface the manifest promises.
-  it('asks git for the required flag along with the programs', () => {
+  const listed = (...names) => parseDriverKeys(Buffer.from(names.map((name) => `${name}\0`).join('')));
+
+  it('takes the required flag along with the programs, and no other key of a filter', () => {
+    const keys = ['filter.lfs.required', 'filter.lfs.clean', 'filter.lfs.process'];
+    expect(listed(...keys, 'filter.lfs.anything', 'diff.noprefix', 'diff.x.xfuncname', 'hook.jobs')).toEqual(keys);
     const pattern = new RegExp(DRIVER_QUERY[DRIVER_QUERY.length - 1]);
-    expect(pattern.test('filter.lfs.required')).toBe(true);
-    expect(pattern.test('filter.lfs.clean')).toBe(true);
-    expect(pattern.test('filter.lfs.process')).toBe(true);
-    // Not every filter key: `required` is the only non-program one that can fail a read.
-    expect(pattern.test('filter.lfs.anything')).toBe(false);
+    for (const key of [...keys, 'diff.x.command', 'merge.x.driver', 'hook.x.command']) expect(pattern.test(key), key).toBe(true);
   });
 
   it('turns required off by name, because an empty value reads as true', () => {
-    const keys = parseDriverKeys('filter.lfs.clean\ngit-lfs clean -- %f\0filter.lfs.required\ntrue\0');
-    const env = driverOverrides(keys, {});
+    const env = driverOverrides(listed('filter.lfs.clean', 'filter.lfs.required'), {});
     expect(env).toEqual({
       GIT_CONFIG_COUNT: '2',
       GIT_CONFIG_KEY_0: 'filter.lfs.clean', GIT_CONFIG_VALUE_0: '',
       GIT_CONFIG_KEY_1: 'filter.lfs.required', GIT_CONFIG_VALUE_1: 'false',
     });
+  });
+
+  it('takes a driver of any name: empty, with dots, with a line separator', () => {
+    // `[filter ""]` is the key `filter..clean`, and the attribute `filter=` selects it: measured, its program ran.
+    const keys = ['filter..clean', 'diff..textconv', 'merge..driver', 'filter.a.b.clean', 'filter.a\u2028b.clean', 'filter.a\rb.clean', 'filter.\ufffd.clean'];
+    expect(listed(...keys)).toEqual(keys);
+  });
+
+  it('answers null, and not a list with a hole, for a name that is not UTF-8 or a list too long for a process', () => {
+    expect(parseDriverKeys(Buffer.from('filter.ok.clean\0filter.\xff.clean\0', 'latin1'))).toBeNull();
+    expect(parseDriverKeys(Buffer.from('hook.\xff.command\0', 'latin1'))).toBeNull();
+    // A key that runs nothing is not given back to git, so its name does not matter.
+    expect(parseDriverKeys(Buffer.from('diff.\xff.xfuncname\0', 'latin1'))).toEqual([]);
+    expect(listed(`filter.${'n'.repeat(20_000)}.clean`)).toBeNull();
+  });
+
+  it('switches each configured hook off one time, whichever of its keys is listed, and a textconv cache with its driver', () => {
+    const keys = listed('hook.x.event', 'hook.x.command', 'hook..command', 'diff.x.cachetextconv');
+    expect(keys).toEqual(['hook.x.enabled', 'hook..enabled', 'diff.x.cachetextconv']);
+    const env = driverOverrides(keys, {});
+    expect([0, 1, 2].map((n) => env[`GIT_CONFIG_VALUE_${n}`])).toEqual(['false', 'false', 'false']);
   });
 
   it('keeps the other values as they were: programs emptied, textconv passed through', () => {
@@ -54,12 +81,37 @@ describe('UT-GIT-020 — git is told which encoding to write its output in', () 
   // NUL-delimited parser in the extension then reads garbage, trusted or not.
   it('pins UTF-8 in the base configuration, trusted and untrusted alike', () => {
     expect(BASE_CONFIG).toContain('i18n.logOutputEncoding=UTF-8');
+    expect(BASE_CONFIG).toContain('log.showSignature=false');
+    // A format with a newline puts the text of a commit in the todo of a rebase as a line of its own.
+    expect(BASE_CONFIG).toContain('rebase.instructionFormat=%s');
     for (const trusted of [true, false]) {
       const args = baseArgs(trusted);
       const at = args.indexOf('i18n.logOutputEncoding=UTF-8');
       expect(at, `trusted=${trusted}`).toBeGreaterThan(0);
       expect(args[at - 1]).toBe('-c');
     }
+  });
+
+  it('starts no rebase with a comment marker that git can read as a command of the todo', () => {
+    const says = (...records) => { const refusal = commentMarkerRefusal(records.map(([key, value]) => `core.comment${key}\n${value}\0`).join('')); return refusal && renderMessage(refusal, (pattern) => pattern, 'en'); };
+    for (const marker of ['x touch f #', 'exec  touch f #', ' exec touch f #', '\tx touch f #', 'x', 'X', 'reset main #']) {
+      expect(says(['string', marker]), marker).toContain(`"${marker}" (core.commentChar or core.commentString)`);
+      expect(says(['char', marker]), marker).toContain('core.commentChar');
+    }
+    for (const marker of ['#', ';', '//', '%', ';x touch f #', '# exec touch f', 'auto', 'AUTO']) expect(says(['char', marker]), marker).toBeNull();
+    expect(says()).toBeNull();
+    // An older git does not know the second key, and takes the first.
+    expect(says(['char', 'x'], ['string', ';'])).toContain('"x"');
+    expect(commentMarkerRefusal(null)).not.toBeNull();
+  });
+
+  it('asks for the marker only before what can rebase, and never on a way out', () => {
+    const yes = [['rebase', 'main'], ['rebase', '--continue'], ['rebase', '--skip'], ['-c', 'a.b=c', 'rebase', 'main'], ['pull'], ['pull', '--rebase'], ['pull', '--no-rebase', '--rebase=merges'], ['submodule', 'update', '--init', '--', 'lib'],
+      // A branch or a folder with the name of an option.
+      ['rebase', '--end-of-options', '--abort'], ['submodule', 'update', '--', '--checkout']];
+    const no = [['rebase', '--abort'], ['rebase', '--quit'], ['pull', '--no-rebase'], ['submodule', 'update', '--checkout', '--', 'lib'], ['merge', 'rebase'], ['status'], []];
+    expect(yes.map(mayRebase)).toEqual(yes.map(() => true));
+    expect(no.map(mayRebase)).toEqual(no.map(() => false));
   });
 });
 
@@ -95,18 +147,3 @@ describe('UT-GIT-020 — the host\'s shell cannot move the repository git runs i
     expect(env.GIT_CONFIG_GLOBAL).toBe('/home/u/.gitconfig');
   });
 });
-
-/** @covers REQ-GIT-001 */
-describe('UT-GIT-001 — a configured git path is absolute before it is checked or spawned', () => {
-  // Measured: `isExecutable('bin/git')` looks in the extension host's working
-  // directory; `spawn('bin/git', …, { cwd: repository })` runs the repository's own file. The
-  // adapter resolves the configured path once, so the check and the spawn name the same file.
-  const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'git', 'locator.ts'), 'utf8');
-
-  it('resolves both the override and the built-in setting', () => {
-    expect(source).toMatch(/override: absolute\(read<string \| null>\('git\.path'/);
-    expect(source).toMatch(/builtIn: absolute\(vscode\.workspace\.getConfiguration\('git'/);
-    expect(source).toContain("import { delimiter, join, resolve } from 'node:path';");
-  });
-});
-

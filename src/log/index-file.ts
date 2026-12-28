@@ -185,6 +185,7 @@ const SERIALISE_CHARS = 8 * 1024 * 1024;
  */
 export function batchWriter(handle: FileHandle, written: (count: number) => void) {
   const splitter = new IndexStreamSplitter();
+  const refused = new AbortController();
   let batch: IndexRecord[] = [];
   let chars = 0;
   let writing: Promise<void> = Promise.resolve();
@@ -204,6 +205,7 @@ export function batchWriter(handle: FileHandle, written: (count: number) => void
   return {
     push(chunk: string): Promise<void> | undefined {
       batch.push(...splitter.push(chunk));
+      if (!splitter.whole) refused.abort();
       chars += chunk.length;
       return batch.length >= SERIALISE_CHUNK || chars >= SERIALISE_CHARS ? flush() : undefined;
     },
@@ -211,6 +213,10 @@ export function batchWriter(handle: FileHandle, written: (count: number) => void
       batch.push(...splitter.end());
       void flush();
     },
+    /** Aborts when `whole` becomes false: the rest of the walk is of no use, and it can be without end. */
+    refused: refused.signal,
+    /** False when a commit of the walk was not readable or too large, so the file does not hold all of them. */
+    whole: (): boolean => splitter.whole,
     settled: (): Promise<void> => writing,
   };
 }

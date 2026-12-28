@@ -43,7 +43,8 @@ export function keepSelectAllInFields(column?: () => boolean): void {
     if (!isSelectAll(event)) return;
     const field = event.target;
     if (isTextField(field)) field.select();
-    else if (!column?.()) return;
+    // Behind a question over the page nothing is selected.
+    else if ((field as Element | null)?.closest?.('dialog') || !column?.()) return;
     event.preventDefault();
     event.stopPropagation();
   }, true);

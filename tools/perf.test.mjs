@@ -229,9 +229,10 @@ describe('UT-PKG-010 — one bundle per target, and nothing else in the package'
     // Twenty-five since the Branches and Worktrees pages: `out/tree.js` and `out/tree.css`.
     // Twenty-six since the message view's page script is a bundle of its own (`out/message.js`), so
     // its menus are the shared `presentMenu`.
+    // Twenty-seven since the rebase editor's page script is a bundle (`out/rebase.js`), for its questions (REQ-NTF-021).
     // Two of the six inherit `bundle: true` by spreading another options object, so the
     // outfiles are counted rather than the flag: it is the outputs the requirement is about.
-    expect([...build.matchAll(/outfile: join\(ROOT, 'out', '[^']+'\)/g)]).toHaveLength(26);
+    expect([...build.matchAll(/outfile: join\(ROOT, 'out', '[^']+'\)/g)]).toHaveLength(27);
     expect(build).toContain("external: ['vscode']");
     expect(snapshot).toEqual(expect.arrayContaining(
       ['out/extension.js', 'out/webview.js', 'out/history.js', 'out/three-way.js', 'out/rebase-helper.js', 'out/review.js']));
@@ -279,8 +280,8 @@ describe('UT-PKG-010 — one bundle per target, and nothing else in the package'
     // `switch-page.css` (REQ-BRN-025); twenty-one since the Create Worktree page's (REQ-BRN-064); twenty-three since
     // the settings page's (REQ-SET-043); twenty-five since the Changes page's (REQ-CMT-090); twenty-seven since the
     // Branches and Worktrees pages' `tree.js` and `tree.css`; twenty-eight since the message view's
-    // `message.js`.
-    expect(snapshot.filter((file) => file.startsWith('out/'))).toHaveLength(28);
+    // `message.js`; twenty-nine since the rebase editor's `rebase.js`.
+    expect(snapshot.filter((file) => file.startsWith('out/'))).toHaveLength(29);
   });
 });
 

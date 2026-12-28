@@ -7,12 +7,17 @@
  * (REQ-TST-001).
  */
 
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect } from 'vitest';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { nodeFileSystem, operationFile } from '../src/repository/filesystem.ts';
 import {
   discoverYielding, resolveRepository, hidesRepositories, resolveAt, YIELD_BUDGET_MS, placementOf,
+  onePerPath, canonical,
 } from '../src/core/repository/discovery.ts';
 import {
-  globToRegExp,
+  globTest,
   ExcludeMatcher,
 } from '../src/core/repository/glob.ts';
 import {
@@ -101,6 +106,22 @@ describe('UT-GIT-001 — discovering every root in the workspace', () => {
   it('finds a repository nested in another working tree, with no submodule relationship', () => {
     const result = discover(memoryFs(acceptanceTree), '/w', options());
     expect(roots(result)).toEqual(['/w/a', '/w/a/vendor/sdk', '/w/docs']);
+  });
+
+  it('stays in the folder when the name of a directory starts with two backslashes, as Linux allows', () => {
+    const tree = {
+      '/w': 'dir', '/w/\\\\home\\user': 'dir', '/w/\\\\home\\user/.git': 'dir', '/w/x\\..\\..': 'dir', '/w/x\\..\\../.git': 'dir',
+      '//home/user': 'dir', '//home/user/.git': 'dir', '/home/user': 'dir', '/home/user/.git': 'dir',
+    };
+    expect(roots(discover(memoryFs(tree), '/w', options()))).toEqual(['/w/\\\\home\\user', '/w/x\\..\\..']);
+  });
+
+  it('reads a name one time for an exclude pattern with many stars', () => {
+    const name = 'a'.repeat(200);
+    const tree = { '/w': 'dir', [`/w/${name}`]: 'dir', [`/w/${name}/.git`]: 'dir', [`/w/${name}b`]: 'dir', [`/w/${name}b/.git`]: 'dir' };
+    for (const exclude of [`${'*a'.repeat(15)}*b`, `${'**a'.repeat(15)}**b`]) {
+      expect(roots(discover(memoryFs(tree), '/w', options({ exclude: [exclude] }))), exclude).toEqual([`/w/${name}`]);
+    }
   });
 
   it('treats the nested repository as an ordinary peer, not a submodule', () => {
@@ -305,12 +326,47 @@ describe('UT-GIT-003 — worktrees and separate .git files', () => {
     });
   });
 
+  it('opens nothing in a repository that is withheld, and says that it is there', () => {
+    const tree = {
+      '/w': 'dir',
+      '/w/wt': 'dir',
+      '/w/wt/.git': 'gitdir: //gongjubao.invalid/share/r\n',
+      '/w/main': 'dir',
+      '/w/main/.git': 'dir',
+      '/w/open': 'dir',
+      '/w/open/.git': 'gitdir: /w/store\n',
+    };
+    const opened = [];
+    const memory = memoryFs(tree);
+    const fs = {
+      ...memory,
+      readDirectory: (path) => { opened.push(path); return memory.readDirectory(path); },
+      readFile: (path) => { opened.push(path); return memory.readFile(path); },
+      exists: (path) => { opened.push(path); return memory.exists(path); },
+      withholds: (root) => root !== '/w/open',
+    };
+    const { repositories } = discover(fs, '/w', options());
+    expect(repositories.filter((each) => each.withheld).map((each) => each.root).sort()).toEqual(['/w/main', '/w/wt']);
+    expect(repositories.find((each) => each.root === '/w/open')).toMatchObject({ gitDir: '/w/store' });
+    expect(resolveAt(fs, '/w/wt')).toMatchObject({ root: '/w/wt', withheld: true });
+    expect(opened.filter((path) => path.includes('.git') || path.startsWith('//'))).toEqual(['/w/open/.git']);
+  });
+
   it('resolves an absolute gitdir pointer', () => {
     expect(resolveGitdirPointer('/w/wt', 'gitdir: /elsewhere/.git/worktrees/wt')).toBe('/elsewhere/.git/worktrees/wt');
   });
 
   it('returns null for a .git file that is not a pointer', () => {
     expect(resolveGitdirPointer('/w', 'this is not a git file')).toBeNull();
+    expect(resolveGitdirPointer('/w', 'gitdir: \n')).toBeNull();
+  });
+
+  it('reads a .git file and a commondir file one time, however long a run of lines, spaces or slashes is', () => {
+    const run = (char) => char.repeat(200_000);
+    expect(resolveGitdirPointer('/w', `${run('\n')}x`)).toBeNull();
+    expect(resolveGitdirPointer('/w', `gitdir: a${run(' ')}b\r\n`)).toBe(`/w/a${run(' ')}b`);
+    expect(resolveGitdirPointer('/w', `gitdir: a${run('/')}b`)).toBe('/w/a/b');
+    expect(resolveCommonDir('/w/.git/worktrees/x', `../..${run('/')}b\n`)).toBe('/w/.git/b');
   });
 
   it('recognises a submodule git dir, discovered as an ordinary repository', () => {
@@ -381,6 +437,36 @@ describe('UT-GIT-002 — the persisted registry', () => {
     registry = addManual(registry, '/w/a');
     expect(registry.repositories).toHaveLength(1);
     expect(registry.repositories[0].enabled).toBe(true);
+  });
+
+  it('takes the spellings of one Windows path as one repository, and keeps what the user said about it', () => {
+    // Add Repository gives the path of VS Code, the walk joins with `/`, and git writes the drive in upper case.
+    const [added, walked, gits] = ['c:\\w\\Repo', 'c:/w/Repo', 'C:/w/Repo'];
+    const discovered = reconcile(EMPTY_REGISTRY, found(walked));
+    expect(addManual(discovered, added)).toEqual(discovered);
+    expect(setEnabled(discovered, added, false).repositories).toEqual([{ path: walked, origin: 'discovered', enabled: false }]);
+    expect(reconcile(addManual(EMPTY_REGISTRY, added), found(gits)).repositories).toEqual([{ path: gits, origin: 'manual', enabled: true }]);
+    // An earlier version saved more than one of them.
+    const saved = (...entries) => parseRegistry(JSON.stringify({ repositories: entries.map(([path, origin, enabled]) => ({ path, origin, enabled })) })).repositories;
+    expect(saved([walked, 'discovered', true], [added, 'manual', false])).toEqual([{ path: walked, origin: 'manual', enabled: false }]);
+    expect(saved([gits, 'discovered', false], [added, 'manual', true])).toEqual([{ path: gits, origin: 'manual', enabled: false }]);
+    // The walks of `c:\\w` and of `c:\\w\\Repo`, both open as folders of the workspace.
+    expect(onePerPath(found(walked, added, 'c:/w/other')).map((each) => each.root)).toEqual([walked, 'c:/w/other']);
+    // Names in WSL and on a share can differ in case only, and on Linux a `\\` is part of a name.
+    expect(saved(['//wsl$/U/Repo', 'manual', true], ['//wsl$/U/repo', 'manual', true], ['/w/a\\b', 'manual', true], ['/w/a/b', 'manual', true])).toHaveLength(4);
+  });
+
+  it('gives one key for each folder, and keeps apart what git and the system keep apart', () => {
+    const keys = (...paths) => [...new Set(paths.map((path) => canonical(path)))];
+    // A share is not a folder of this computer. A `\` separates only in a path of Windows.
+    expect(keys('\\\\server\\share\\r', '//server/share/r', '//server/share/r/')).toEqual(['//server/share/r']);
+    expect(keys('/server/share/r', '/server//share/./r')).toEqual(['/server/share/r']);
+    expect(keys('//w/a\\b', '//w/a/b', '/w/a\\b', '/w/a/b')).toEqual(['//w/a\\b', '//w/a/b', '/w/a\\b', '/w/a/b']);
+    // `C:x` is a path below the current folder of the drive.
+    expect(keys('C:x', 'c:/x', 'C:\\x', 'C:/y/../x')).toEqual(['c:x', 'c:/x']);
+    expect(keys('C:', 'c:\\', 'C:/', 'C:/..')).toEqual(['c:/']);
+    // By the text only: where `l` is a link, git gives the real path.
+    expect(keys('/w/l/../b', '/w/b')).toEqual(['/w/b']);
   });
 
   it('round-trips through JSON, never XML (REQ-SET-004)', () => {
@@ -456,14 +542,24 @@ describe('exclusion globs', () => {
   });
 
   it('keeps * inside one segment', () => {
-    expect(globToRegExp('*.log').test('a.log')).toBe(true);
-    expect(globToRegExp('*.log').test('dir/a.log')).toBe(false);
-    expect(globToRegExp('**/*.log').test('dir/a.log')).toBe(true);
+    expect(globTest('*.log')('a.log')).toBe(true);
+    expect(globTest('*.log')('dir/a.log')).toBe(false);
+    expect(globTest('**/*.log')('dir/a.log')).toBe(true);
+  });
+
+  it('takes ** over separators, ? as one character, and a final /** also as the directory itself', () => {
+    const cases = {
+      '**': ['', 'a', 'a/b'], 'a**b': ['ab', 'a/x/b', '!a'], '**/a': ['a', 'x/a', 'x/y/a', '!xa', '!a/x'], 'a/**/b': ['a/b', 'a/x/y/b', '!ab'],
+      '?/a': ['x/a', '!/a', '!xy/a'], 'a/**': ['a', 'a/', 'a/b/c', '!ab'], 'a/**/**': ['a', 'a/b'], '/**': ['', '/a', '!a'], 'a/**/': ['a/', 'a/b', '!a'],
+    };
+    for (const [pattern, paths] of Object.entries(cases)) {
+      for (const path of paths) expect(globTest(pattern)(path.replace('!', '')), `${pattern} on ${path}`).toBe(!path.startsWith('!'));
+    }
   });
 
   it('escapes regex metacharacters in a literal pattern', () => {
-    expect(globToRegExp('a+b(c)').test('a+b(c)')).toBe(true);
-    expect(globToRegExp('a+b(c)').test('aab_c_')).toBe(false);
+    expect(globTest('a+b(c)')('a+b(c)')).toBe(true);
+    expect(globTest('a+b(c)')('aab_c_')).toBe(false);
   });
 
   it('is empty when given no patterns', () => {
@@ -610,47 +706,79 @@ describe('UT-GIT-003 — a folder whose repository says it lives elsewhere', () 
   // `status` from the folder listed the parent's files and `rev-parse --show-toplevel`
   // answered the parent; `stash push --include-untracked` runs with no pathspec, so Stash
   // would have stashed — removed — everything untracked under the parent.
-  const ordinary = { root: '/w/app', gitDir: '/w/app/.git', kind: 'ordinary' };
+  const at = (root, gitDir = `${root}/.git`, madeFor = null, commonDir = gitDir) => ({ root, gitDir, commonDir, madeFor });
 
   it('is in place when git names the folder as the working tree', () => {
-    expect(placementOf(ordinary, '/w/app', null)).toBe('inPlace');
-    expect(placementOf(ordinary, '/w/app/', null)).toBe('inPlace');
-    expect(placementOf(ordinary, 'C:/w/app', null, 'c:/w/app')).toBe('inPlace');
+    expect(placementOf('/w/app', '/w/app', at('/w/app'))).toBe('inPlace');
+    expect(placementOf('/w/app', '/w/app/', at('/w/app'))).toBe('inPlace');
+    expect(placementOf('c:/w/app', 'C:/w/app', at('C:/w/app'))).toBe('inPlace');
   });
 
   it('is elsewhere when core.worktree moved the working tree', () => {
-    expect(placementOf(ordinary, '/w', null)).toBe('worktreeElsewhere');
-    expect(placementOf(ordinary, '/home/user', null)).toBe('worktreeElsewhere');
+    expect(placementOf('/w/app', '/w', at('/w/app'))).toBe('worktreeElsewhere');
+    expect(placementOf('/w/app', '/home/user', at('/w/app'))).toBe('worktreeElsewhere');
+    expect(placementOf('/w/wt', '/w', at('/w/wt', '/w/main/.git/worktrees/wt', '/w/wt', '/w/main/.git'))).toBe('worktreeElsewhere');
   });
 
   it('accepts the real path when the workspace names the folder through a symlink', () => {
     // The workspace folder is `/home/u/proj -> /data/proj`; git answers with the real path.
-    expect(placementOf({ ...ordinary, root: '/home/u/proj', gitDir: '/home/u/proj/.git' }, '/data/proj', null, '/data/proj')).toBe('inPlace');
+    expect(placementOf('/home/u/proj', '/data/proj', at('/data/proj'))).toBe('inPlace');
   });
 
   it('treats an unanswered toplevel as unknown, not as a mismatch', () => {
-    expect(placementOf(ordinary, null, null)).toBe('inPlace');
+    expect(placementOf('/w/app', null, at('/w/app'))).toBe('inPlace');
   });
 
-  it('requires a bare pointer file to have been made for this folder', () => {
-    // `gitdir: /home/user/real/.git` in a folder that is not that repository's working tree:
-    // its files show as deleted there, and Stage All + Commit would commit that (measured).
-    const lure = { root: '/w/lure', gitDir: '/home/user/real/.git', kind: 'ordinary' };
-    expect(placementOf(lure, '/w/lure', null)).toBe('gitDirElsewhere');
-    expect(placementOf(lure, '/w/lure', '/home/user/real')).toBe('gitDirElsewhere');
-    // `git init --separate-git-dir` records the folder in core.worktree, absolute…
-    expect(placementOf(lure, '/w/lure', '/w/lure')).toBe('inPlace');
-    // …and a submodule records it relative to its git dir, which is the same rule.
-    expect(placementOf({ root: '/w/sub', gitDir: '/w/.git/modules/sub', kind: 'ordinary' }, '/w/sub', '../../../sub')).toBe('inPlace');
+  it('requires a git directory in another place to have been made for this folder', () => {
+    // The real `.git` of another repository, through a file or a link: Stage All + Commit would commit there (measured).
+    expect(placementOf('/w/lure', '/w/lure', at('/w/lure', '/home/user/real/.git'))).toBe('gitDirElsewhere');
+    expect(placementOf('/w/lure', '/w/lure', at('/w/lure', '/home/user/real/.git', '/home/user/real'))).toBe('gitDirElsewhere');
+    // Also when its path has the form of a submodule's or a worktree's.
+    expect(placementOf('/w/lure', '/w/lure', at('/w/lure', '/w/.git/modules/sdk', '/w/sdk'))).toBe('gitDirElsewhere');
+    expect(placementOf('/w/lure', '/w/lure', at('/w/lure', '/w/main/.git/worktrees/wt', '/w/wt', '/w/main/.git'))).toBe('gitDirElsewhere');
+    // A submodule and a linked worktree, whose git directory names the folder.
+    expect(placementOf('/w/sdk', '/w/sdk', at('/w/sdk', '/w/.git/modules/sdk', '/w/sdk'))).toBe('inPlace');
+    expect(placementOf('/w/wt', '/w/wt', at('/w/wt', '/w/main/.git/worktrees/wt', '/w/wt', '/w/main/.git'))).toBe('inPlace');
   });
 
-  it('does not ask a linked worktree or a submodule for core.worktree: their paths say it', () => {
-    expect(placementOf({ root: '/w/wt', gitDir: '/w/main/.git/worktrees/wt', kind: 'worktree' }, '/w/wt', null)).toBe('inPlace');
-    expect(placementOf({ root: '/w/sdk', gitDir: '/w/.git/modules/sdk', kind: 'submodule' }, '/w/sdk', null)).toBe('inPlace');
-  });
-
-  it('checks the working tree before the pointer, so a moved worktree with a pointer is still elsewhere', () => {
-    expect(placementOf({ root: '/w/wt', gitDir: '/w/main/.git/worktrees/wt', kind: 'worktree' }, '/w', null)).toBe('worktreeElsewhere');
+  it('takes no word for it from a git directory with the commondir of another repository', () => {
+    expect(placementOf('/w/lure', '/w/lure', at('/w/lure', '/w/lure/.git', null, '/home/user/real/.git'))).toBe('gitDirElsewhere');
+    // Each file there came with the folder, `gitdir` too.
+    expect(placementOf('/w/lure', '/w/lure', at('/w/lure', '/w/lure/.git', '/w/lure', '/home/user/real/.git'))).toBe('gitDirElsewhere');
+    expect(placementOf('/w/lure', '/w/lure', at('/w/lure', '/w/lure/x/worktrees/y', '/w/lure', '/home/user/real/.git'))).toBe('gitDirElsewhere');
   });
 });
 
+/** @covers REQ-GIT-003 */
+describe('UT-GIT-003 — a file of the git directory is read only when it is a regular one, and to a limit', () => {
+  let base;
+  beforeEach(() => { base = mkdtempSync(join(tmpdir(), 'gongjubao-regular-')); });
+  afterEach(() => { rmSync(base, { recursive: true, force: true }); });
+
+  it('does not read a device, and follows a link only where a link can be honest', (ctx) => {
+    if (process.platform === 'win32') {
+      ctx.task.meta.skipReason = 'Windows has no /dev/zero';
+      ctx.skip();
+    }
+    writeFileSync(join(base, 'real'), 'text\n');
+    symlinkSync(join(base, 'real'), join(base, 'link'));
+    symlinkSync('/dev/zero', join(base, 'zero'));
+    expect(nodeFileSystem.readFile(join(base, 'zero'))).toBeNull();
+    expect(nodeFileSystem.readFile(join(base, 'link'))).toBe('text\n');
+    expect(operationFile(join(base, 'link'))).toBe('not a file');
+  });
+
+  it('reads a text over some blocks, and says the time and size of an operation file over the limit', () => {
+    const text = 'pick 0123456 é\n'.repeat(20_000);
+    writeFileSync(join(base, 'todo'), text);
+    writeFileSync(join(base, 'empty'), '');
+    writeFileSync(join(base, 'large'), Buffer.alloc(5 * 1024 * 1024, 'a'));
+    expect(nodeFileSystem.readFile(join(base, 'todo'))).toBe(text);
+    expect(operationFile(join(base, 'todo'))).toBe(text);
+    expect(operationFile(join(base, 'empty'))).toBe('');
+    expect(JSON.parse(operationFile(join(base, 'large')))[1]).toBe(5 * 1024 * 1024);
+    expect(operationFile(join(base, 'missing'))).toBeNull();
+    expect(nodeFileSystem.readFile(join(base, 'missing'))).toBeNull();
+    expect(nodeFileSystem.readFile(base)).toBeNull();
+  });
+});

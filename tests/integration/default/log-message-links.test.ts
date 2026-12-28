@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, waitFor } from '../support/harness';
+import { api, git, reset, waitFor, giveBackViews, showStub } from '../support/harness';
 import { ISSUE_TIME_LIMIT_MS } from '../../../src/log/issue-match';
 
 /**
@@ -12,6 +12,7 @@ import { ISSUE_TIME_LIMIT_MS } from '../../../src/log/issue-match';
  * them now and sends `goToRevision` for a hash, which this test sends in its place.
  */
 describe('IT-LOG-052 — a hash in a commit message goes to that commit', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   type Posted = Record<string, unknown> & { kind: string };
   const config = () => vscode.workspace.getConfiguration('gongjubao.log');
@@ -33,7 +34,7 @@ describe('IT-LOG-052 — a hash in a commit message goes to that commit', functi
 
     const extension = await api();
     const posted: Posted[] = [];
-    extension.graph.resolveWebviewView({
+    showStub(extension.graph, {
       visible: true,
       webview: {
         options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: unknown) => uri,
@@ -84,7 +85,7 @@ describe('IT-LOG-052 — a hash in a commit message goes to that commit', functi
     manager.warn = (text: string) => { warned.push(text); warn.call(manager, text); };
     const posted: Posted[] = [];
     try {
-      extension.graph.resolveWebviewView({
+      showStub(extension.graph, {
         visible: true,
         webview: {
           options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: unknown) => uri,

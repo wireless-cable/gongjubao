@@ -15,7 +15,7 @@ const { execFileSync } = require('node:child_process');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 const { InputBox, Key, VSBrowser } = require('vscode-extension-tester');
-const { ready, closeEditors, dismissModals, runCommandByKeyboard, type } = require('./support/chrome');
+const { ready, closeEditors, dismissModals, hidePanel, runCommandByKeyboard, type } = require('./support/chrome');
 const { themedScreenshots } = require('./support/blame-columns');
 
 const REPO = resolve('tests/workspaces/scratch');
@@ -62,6 +62,8 @@ describe('E2E-BRN-021 — the local-changes dialog: its commands, Smart first, a
 
   before(async () => {
     await ready();
+    // The Branches view would ask in place of the dialog (REQ-NTF-021).
+    await hidePanel();
     start = git('rev-parse', 'HEAD').trim();
     home = git('branch', '--show-current').trim();
     mkdirSync(join(REPO, 'sw'), { recursive: true });

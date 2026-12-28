@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { api, git, root, waitFor, withCommandLatency, withLiveHeap } from '../support/harness';
 import type { GitExecutor } from '../../../src/git/executor';
+import { streamIndexArgs } from '../../../src/core/log/commit-index';
 
 /**
  * The budgets stated against the `large` reference repository.
@@ -618,7 +619,7 @@ describe('IT-LOG-101 — the streamed index build on large', function () {
     // git alone, the same walk, in the same run.
     const tips = git('for-each-ref', '--format=%(objectname)');
     const gitStarted = performance.now();
-    spawnSync('git', ['log', '--format=%x1e%H%x1f%an%x1f%ae%x1f%B', '--name-only', '-z', '--no-renames', '--stdin'],
+    spawnSync('git', streamIndexArgs(),
       { cwd: root(), input: tips, stdio: ['pipe', 'ignore', 'ignore'] });
     const gitMs = performance.now() - gitStarted;
 

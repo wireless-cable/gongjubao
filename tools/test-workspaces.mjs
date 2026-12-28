@@ -36,6 +36,8 @@ export const SHA256_REFTABLE_ENV = { GIT_DEFAULT_HASH: 'sha256', GIT_DEFAULT_REF
  * `scratch(-sha256)?-remote.git` it expects stay its own half's and unchanged.
  */
 export const halfScratch = (label, half) => join(WORKSPACES, `${label}-${half}`, 'scratch');
+/** The scratch repository of the whole `insiders` label, made by the git that label runs with (REQ-TST-065). */
+export const SCRATCH_INSIDERS = join(WORKSPACES, 'insiders', 'scratch');
 export const SCRATCH_HALVES = [1, 2].map((half) => halfScratch('default', half));
 /**
  * The labels that run the whole `default` suite, each also as two halves
@@ -192,10 +194,13 @@ export function createScratchWorkspace() {
   return withRemote(repository(SCRATCH), SCRATCH);
 }
 
-/** One scratch repository and remote per half of a split label, sha256 + reftable for that label's. */
-export function createHalfWorkspaces(label = 'default') {
+/**
+ * One scratch repository and remote per half of a split label, made with `env` over this process's environment:
+ * sha256 + reftable for that label's, the upcoming git for `insiders` (`gitNextEnv`, tools/git-next.mjs).
+ */
+export function createHalfWorkspaces(label = 'default', env = label === 'sha256Reftable' ? SHA256_REFTABLE_ENV : {}) {
   const make = () => [1, 2].map((half) => halfScratch(label, half)).map((path) => withRemote(repository(path), path));
-  return label === 'sha256Reftable' ? withGitDefaults(SHA256_REFTABLE_ENV, make) : make();
+  return withGitDefaults(env, make);
 }
 
 /**
@@ -205,6 +210,11 @@ export function createHalfWorkspaces(label = 'default') {
  */
 export function createSha256Workspace() {
   return withGitDefaults(SHA256_REFTABLE_ENV, () => withRemote(repository(SCRATCH_SHA256), SCRATCH_SHA256));
+}
+
+/** REQ-TST-065: the scratch repository and remote of the whole `insiders` label, made with `env` (`gitNextEnv`). */
+export function createInsidersWorkspace(env) {
+  return withGitDefaults(env, () => withRemote(repository(SCRATCH_INSIDERS), SCRATCH_INSIDERS));
 }
 
 /** `make()` with `env` laid over this process's environment, put back afterwards. */

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, git, reset, root, waitFor } from '../support/harness';
+import { api, git, reset, root, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-LOG-106 — selecting a worktree scopes the surfaces to its repository, and blanks neither.
@@ -18,6 +18,7 @@ import { api, git, reset, root, waitFor } from '../support/harness';
  * Selected here as a click selects (`reveal` with `select`), so the view's own handler runs.
  */
 describe('IT-LOG-106 — selecting a worktree keeps the Changes and the Log', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   let away = '';
   // The stub the Log was resolved against, hidden at the end: left visible, a later case that hides
@@ -75,7 +76,7 @@ describe('IT-LOG-106 — selecting a worktree keeps the Changes and the Log', fu
 
       const { view, posted } = stubView();
       resolved = view;
-      extension.graph.resolveWebviewView(view);
+      showStub(extension.graph, view);
       await extension.graph.receive({ kind: 'ready' });
       await waitFor(() => posted.some((each) => each.kind === 'graph' && (each.rows ?? 0) > 0), 'the Log\'s first page');
       await extension.worktrees.refresh();

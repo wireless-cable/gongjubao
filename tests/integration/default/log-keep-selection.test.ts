@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, reset, write, git, gitWithEnv, waitFor } from '../support/harness';
+import { api, reset, write, git, gitWithEnv, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-LOG-138 — a filter removed keeps the selected commit selected, paged to when it is further down.
@@ -14,6 +14,7 @@ import { api, reset, write, git, gitWithEnv, waitFor } from '../support/harness'
  * the commit, marked `keep`.
  */
 describe('IT-LOG-138 — a filter removed keeps the selected commit', function () {
+  after(giveBackViews);
   this.timeout(120_000);
 
   const configuration = () => vscode.workspace.getConfiguration('gongjubao.log');
@@ -36,7 +37,7 @@ describe('IT-LOG-138 — a filter removed keeps the selected commit', function (
     target = git('rev-parse', 'HEAD~6').trim();
     await configuration().update('initialPageSize', 2, vscode.ConfigurationTarget.Global);
     const extension = await api();
-    extension.graph.resolveWebviewView({
+    showStub(extension.graph, {
       visible: true,
       webview: {
         options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: vscode.Uri) => uri,

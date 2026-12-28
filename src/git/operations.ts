@@ -8,9 +8,12 @@ import { pushedProbeArgs, isProtected, type PublishedCheck } from '../core/commi
 import { read, folderScope } from '../settings';
 import { branchListArgs, parseBranchRefs, type BranchRef } from '../core/branches/popup';
 import { gitReason } from '../core/git/delimited';
-import type { GitExecutor, ReviewOption, RunResult } from './executor';
+import type { GitExecutor, ReviewOption, RunOptions, RunResult } from './executor';
+import { readOnlyRefusal } from '../core/git/invocation';
 import type { Repository, RepositoryManager } from '../repository/manager';
-import { shellQuote, type ConflictSource } from '../core/conflicts/framing';
+import type { ConflictSource } from '../core/conflicts/framing';
+import { pasteLine, type PasteLine } from '../core/review/quote';
+import { copyCommands } from '../notify/copy-command';
 import { conflictedEntries } from '../core/repository/status';
 import type { OperationKind } from '../core/repository/operation';
 import { safeWindow } from '../notify/messages';
@@ -18,7 +21,9 @@ import { localise } from '../l10n';
 import { COMMENT_QUERY, commentMarkerFor } from '../core/commit/message';
 import { parseVersion } from '../core/git/pathspec';
 import { isWithin } from '../core/workspace/paths';
+import { shellQuote } from '../core/rewrite/sequencer-env';
 import { onHeadArgs } from '../core/rewrite/guard';
+import { batchSsh } from '../core/sync/push';
 import { RECORD_ARGS, strandedAutostash } from '../core/sync/rebase-run';
 import { incomingMarksOf, markedInTheWay, sayTaken, takeIncoming } from './incoming';
 import type { Taken } from '../core/changes/incoming';
@@ -47,10 +52,15 @@ import type { Taken } from '../core/changes/incoming';
  *
  * One helper rather than three checks, so the rule is stated once and a fourth writer has
  * somewhere obvious to ask. `warning`, when given, is the whole localized text, for an action that cannot be one
- * word put into the shared sentence.
+ * word put into the shared sentence. `at`: the repository that the action is for. When it is read-only, the action is refused
+ * as in an untrusted workspace, and the message names it and offers to trust it (`safeWindow`).
  */
-export function refuseWhenUntrusted(action: string, warning?: string): boolean {
-  if (vscode.workspace.isTrusted) return false;
+export function refuseWhenUntrusted(action: string, warning?: string, at?: { readonly git: Pick<GitExecutor, 'trusts'>; readonly root: string }): boolean {
+  if (vscode.workspace.isTrusted) {
+    if (at === undefined || at.git.trusts(at.root)) return false;
+    void safeWindow.showWarningMessage(vscode.l10n.t('{0} was not started. {1}.', action, readOnlyRefusal(at.root)));
+    return true;
+  }
   void safeWindow.showWarningMessage(
     warning ?? vscode.l10n.t('{0} does not run in an untrusted workspace. Trust this folder to enable it.', action),
   );
@@ -69,6 +79,85 @@ export function abortOn(token: vscode.CancellationToken): AbortSignal {
   const controller = new AbortController();
   token.onCancellationRequested(() => controller.abort());
   return controller.signal;
+}
+
+/** How long the user waits, after a Cancel of a push, for what the remote has. */
+const PUSH_CHECK_MS = 5000;
+
+/** The last line of `git push`'s pack progress: all of it. A hook's line such as "Total 5 tests" is not one. */
+const PACK_SENT = /^Total \d+ \(delta \d+\), reused \d+ \(delta \d+\)/m;
+
+/**
+ * An environment in which git and its ssh fail where they would ask: no askpass program, no window of Git Credential
+ * Manager, no passphrase or host key question. The user's own ssh command is kept, in the order git looks for it.
+ * What an agent or a security key asks in a window of its own is out of reach here.
+ */
+async function noPromptEnv(git: GitExecutor, cwd: string): Promise<Record<string, string>> {
+  const configured = async (key: string) => (await git.textOrNull(['config', '--get', key], { cwd }))?.trim();
+  const ssh = process.env.GIT_SSH_COMMAND
+    || await configured('core.sshCommand')
+    || (process.env.GIT_SSH ? shellQuote(process.env.GIT_SSH) : 'ssh');
+  return {
+    GIT_ASKPASS: '',
+    SSH_ASKPASS_REQUIRE: 'never',
+    GCM_INTERACTIVE: 'never',
+    GIT_SSH_COMMAND: batchSsh(ssh, process.env.GIT_SSH_VARIANT || await configured('ssh.variant') || ''),
+  };
+}
+
+/** A cancelled push that git may have finished at the remote. */
+interface LateCancel {
+  afterCancel: 'pushed' | 'unknown';
+  /** Whether a fetch reads the URL that was pushed to, so that it shows what the remote has. */
+  fetchShows: boolean;
+}
+
+/**
+ * Runs `args` (`pushArgs` or `upstreamPushArgs`: the remote and one refspec come last). `afterCancel` is set when Cancel
+ * stopped git after it had sent a pack. The remote moves its branch before git ends (its hooks and its answer
+ * come after), so the remote is asked: `pushed` when its branch is at the commit, else `unknown`, as the remote may
+ * still be at work. Before git's `Total` line nothing was sent that a branch could move to, and no question is asked.
+ * That line can also be the pack of a submodule, or of a push that a hook started, so `unknown` says only "may".
+ * Tags are not looked up: a push with a tag mode is `unknown`.
+ * The URLs git pushed to are asked, not the remote's name: `ls-remote` reads a name as its fetch URL, which can be
+ * another server (`remote.<name>.pushurl`, `url.<base>.pushInsteadOf`).
+ */
+export async function runPush(git: GitExecutor, args: readonly string[], options: Parameters<GitExecutor['run']>[1]): Promise<RunResult & Partial<LateCancel>> {
+  const { cwd } = options;
+  const [remote, refspec] = args.slice(-2) as [string, string];
+  const colon = refspec.indexOf(':');
+  const target = refspec.slice(colon + 1);
+  let sent = false;
+  let local = '';
+  const result = await git.run(args, {
+    ...options,
+    // What git is about to send: the branch can move on while the push runs.
+    onStart: async () => {
+      await options.onStart?.();
+      local = await resolveRef(git, cwd, refspec.slice(0, colon));
+    },
+    onStderr: (text) => {
+      sent ||= PACK_SENT.test(text);
+      options.onStderr?.(text);
+    },
+  });
+  if (!result.cancelled || result.exitCode === 0 || !sent) return result;
+  const signal = AbortSignal.timeout(PUSH_CHECK_MS);
+  const late: LateCancel = { afterCancel: 'unknown', fetchShows: false };
+  const ask = async () => {
+    const urlsOf = async (...which: string[]) =>
+      ((await git.textOrNull(['remote', 'get-url', ...which, '--all', '--end-of-options', remote], { cwd, signal })) ?? '').split('\n').filter(Boolean);
+    const [urls, [fetched]] = await Promise.all([urlsOf('--push'), urlsOf()]);
+    late.fetchShows = urls.length > 0 && urls.every((url) => url === fetched);
+    if (urls.length === 0 || args.includes('--tags') || args.includes('--follow-tags')) return;
+    const env = await noPromptEnv(git, cwd);
+    const there = await Promise.all(urls.map((url) =>
+      git.textOrNull(['-c', 'credential.interactive=false', 'ls-remote', '--end-of-options', url, target], { cwd, signal, env })));
+    if (local !== '' && there.every((listed) => (listed ?? '').split('\n').includes(`${local}\t${target}`))) late.afterCancel = 'pushed';
+  };
+  // The limit holds for the user also when a process that the abort does not reach keeps git's output open.
+  await Promise.race([ask().catch(() => undefined), new Promise((resolve) => { signal.addEventListener('abort', resolve, { once: true }); })]);
+  return { ...result, ...late };
 }
 
 /**
@@ -137,12 +226,15 @@ export async function stashAll(
   review?: ReviewOption,
   /** The push itself, when it is not everything (REQ-CNF-050's `stashUnstagedArgs`). */
   args = stashAllArgs(message),
+  /** What the push checks in its own job, and the signal that then stops it. */
+  start?: Pick<RunOptions, 'signal' | 'onStart'>,
 ): Promise<{ pushed: RunResult; ref: string | null }> {
   const before = await stashHead(git, repository);
   const pushed = await git.run(args, {
     cwd: repository.root,
     intent: 'mutate',
     ...(review ? { review } : {}),
+    ...start,
   });
   if (pushed.cancelled) return { pushed, ref: null };
   // The entry is its commit, read straight after the
@@ -295,9 +387,10 @@ export async function runTaking(repositories: RepositoryManager, repository: Rep
  * click away. Drop Stash asks first, naming the entry, as the stash list's Drop does (REQ-SHV-005),
  * and drops it by its commit, found again in the same queued job. `{ text }`: another message
  * that keeps an entry, with the same two buttons (REQ-CNF-050's restore that did not run or fit), and
- * with `copy` a third, Copy Restore Command, that puts that command on the clipboard.
+ * with `copy` a third, Copy Restore Command, that puts that command on the clipboard; `leaves` names the file that
+ * it leaves in the git directory.
  */
-export async function offerKeptStash(git: GitExecutor, repository: Repository, sha: string, kept: KeptBecause | { text: string; copy?: string; show?: false; drop?: false }): Promise<void> {
+export async function offerKeptStash(git: GitExecutor, repository: Repository, sha: string, kept: KeptBecause | { text: string; copy?: PasteLine | PasteLine[]; leaves?: string; show?: false; drop?: false }): Promise<void> {
   const short = sha.slice(0, 12);
   const show = vscode.l10n.t('Show Stash');
   const drop = vscode.l10n.t('Drop Stash');
@@ -315,8 +408,10 @@ export async function offerKeptStash(git: GitExecutor, repository: Repository, s
   const dropOffered = typeof kept === 'object' ? kept.drop !== false : kept !== 'nothing';
   const picked = await safeWindow.showWarningMessage(text, ...(typeof kept === 'object' && kept.show === false ? [] : [show]), ...(dropOffered ? [drop] : []), ...(command ? [copy] : []));
   if (command && picked === copy) {
-    await vscode.env.clipboard.writeText(command);
-    void vscode.window.setStatusBarMessage(vscode.l10n.t('Copied the command that restores the stash {0}.', short), 5000);
+    if (!(await copyCommands(...[command].flat()))) return;
+    const leaves = typeof kept === 'object' ? kept.leaves : undefined;
+    void vscode.window.setStatusBarMessage(leaves === undefined ? vscode.l10n.t('Copied the command that restores the stash {0}.', short)
+      : vscode.l10n.t('Copied the commands that restore the stash {0}. They leave the file {1} in the git directory.', short, leaves), leaves === undefined ? 5000 : 10_000);
     return;
   }
   if (picked === show) {
@@ -358,8 +453,8 @@ export async function putBackAside(repositories: RepositoryManager, aside: SetAs
 export const waitingAsides: { remember: (target: Repository, aside: SetAside) => boolean } = { remember: () => false };
 
 /** The command that restores a whole entry, staging included: by its commit, and no drop (a bare drop takes `stash@{0}`). */
-export function restoreAsideCommand(root: string, sha: string): string {
-  return `git -C ${shellQuote(root)} stash apply --index ${sha}`;
+export function restoreAsideCommand(root: string, sha: string): PasteLine {
+  return pasteLine([['git', '-C', root, 'stash', 'apply', '--index', sha]]);
 }
 
 /** `putBackAside`, done once the entry is back or kept; `said` ends with the message about it, which may stay open. */

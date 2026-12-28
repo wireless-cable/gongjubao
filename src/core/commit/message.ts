@@ -7,6 +7,7 @@
  */
 
 import { atLeast, type GitVersion } from '../git/pathspec';
+import { message, type Message } from '../l10n/message';
 
 /** The subject ruler: a fixed 72 (no setting). */
 export const DEFAULT_SUBJECT_LENGTH = 72;
@@ -69,6 +70,20 @@ export function commentMarkerFor(config: string, version: GitVersion | null): st
 }
 
 /**
+ * Why a rebase does not start with the comment marker of this configuration, or null. git writes lines `<marker> Branch <label>`
+ * in the todo of a rebase that recreates merges, and 2.56 reads such a line as a command when the marker is one: with
+ * `x touch f #`, it ran `touch f`, and no page shows a todo of git (measured; 2.45 and before read a comment). Each command
+ * of a todo is a word, and git skips only blanks before it, so a marker that starts with another character is always safe.
+ * Null `config`: it could not be read, or its read did not end. Both readings of the two keys must be safe, so that the version is not asked.
+ */
+export function commentMarkerRefusal(config: string | null): Message | null {
+  if (config === null) return message('Not started: git could not read core.commentChar and core.commentString, or did not finish in time. They can add a command to a rebase.');
+  const marker = [true, false].map((honours) => commentStringFrom(config, honours)).find((each) => /^[ \t]*[a-z]/i.test(each) && each.toLowerCase() !== 'auto');
+  return marker === undefined ? null
+    : message('Not started: the comment marker "{0}" (core.commentChar or core.commentString) starts with a letter, so git can run a comment of a rebase plan as a command. Set a marker such as # or ;.', marker);
+}
+
+/**
  * The cleanup mode a non-interactive commit must ask for (REQ-CMT-041).
  *
  * Verified against git 2.55: `git commit -F -` uses `--cleanup=default`, which for a
@@ -95,10 +110,11 @@ export const IDENT_ARGS: readonly string[] = ['var', 'GIT_AUTHOR_IDENT'];
  * with nothing at all. `git var` resolves every source in git's own order.
  */
 export function parseIdent(output: string): Identity | null {
-  const match = output.trim().match(/^(.*?)\s*<([^>]*)>/);
-  if (!match) return null;
-  const name = (match[1] ?? '').trim();
-  const email = (match[2] ?? '').trim();
+  const open = output.indexOf('<');
+  const close = output.indexOf('>', open);
+  if (open < 0 || close < 0) return null;
+  const name = output.slice(0, open).trim();
+  const email = output.slice(open + 1, close).trim();
   if (name === '' && email === '') return null;
   return { name, email };
 }

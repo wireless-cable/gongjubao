@@ -243,7 +243,8 @@ describe('UT-BRN-086 — a command on a row inside the selection acts on the sel
       { target: { remote: 'origin', branch: 'x1' }, orphaned: [] },
       { target: { remote: 'origin', branch: 'x2' }, orphaned: ['x2', 'mine'] },
     ]);
-    expect(render(prompt.message)).toBe('Delete 2 branches on their remotes? Everyone who has fetched them keeps their copy,'
+    expect(render(prompt.title)).toBe('Delete 2 branches on their remotes?');
+    expect(render(prompt.text)).toBe('Everyone who has fetched them keeps their copy,'
       + ' and everyone who has not will never see them. There is no restore for these.');
     expect(prompt.detail.map(render)).toEqual(['origin/x1', 'origin/x2 — leaves x2 and mine tracking a branch that is gone']);
   });
@@ -284,11 +285,11 @@ describe('UT-BRN-087 — Copy Branch Name in the Repositories view and on the Lo
 /** @covers REQ-BRN-052 */
 describe('UT-BRN-052 — Delete Merged and Gone Branches: which branches it offers', () => {
   const row = (ref, over = {}) => [ref, over.sha ?? 'a'.repeat(40), over.symref ?? '', over.upstream ?? '', over.track ?? '',
-    over.worktree ?? '', over.head ?? ' '].join('\0');
+    over.worktree ?? '', over.head ?? ' ', '\n'].join('\0');
 
   it('reads every field in one for-each-ref, and the merged branches by ref, never a tag of the same name', () => {
     expect(cleanupListArgs()).toEqual(['for-each-ref',
-      '--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)%00%(upstream:track)%00%(worktreepath)%00%(HEAD)',
+      '--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)%00%(upstream:track)%00%(worktreepath)%00%(HEAD)%00',
       'refs/heads/', 'refs/remotes/']);
     expect(mergedProbeArgs('main')).toEqual(['branch', '--format=%(refname)', '--merged=refs/heads/main']);
     expect(mergedProbeArgs(null)).toEqual(['branch', '--format=%(refname)', '--merged=HEAD']);
@@ -306,8 +307,7 @@ describe('UT-BRN-052 — Delete Merged and Gone Branches: which branches it offe
       row('refs/heads/open', { upstream: 'refs/remotes/origin/open', track: '[ahead 1]' }),
       row('refs/remotes/origin/HEAD', { symref: 'refs/remotes/origin/main' }),
       row('refs/remotes/origin/main'),
-      '',
-    ].join('\n');
+    ].join('');
     const merged = ['refs/heads/feature', 'refs/heads/main', 'refs/heads/done', 'refs/heads/gone-merged', 'refs/heads/elsewhere', ''].join('\n');
     expect(cleanupCandidates(listing, merged)).toEqual([
       { branch: 'done', sha: 'd'.repeat(40), gone: false, merged: true, picked: true },
@@ -318,6 +318,9 @@ describe('UT-BRN-052 — Delete Merged and Gone Branches: which branches it offe
     expect(cleanupCandidates(row('refs/heads/main', { upstream: 'refs/remotes/origin/main' }), 'refs/heads/main'))
       .toEqual([{ branch: 'main', sha: 'a'.repeat(40), gone: false, merged: true, picked: false }]);
     expect(cleanupCandidates('', '')).toEqual([]);
+    // The path of a worktree that copies a row.
+    const path = `/wt\nrefs/heads/forged\x1f${'b'.repeat(40)}`;
+    expect(cleanupCandidates(row('refs/heads/held', { worktree: path }) + row('refs/heads/done'), 'refs/heads/held\nrefs/heads/forged\nrefs/heads/done').map((each) => each.branch)).toEqual(['done']);
   });
 
   it('ticks only a merged branch with no live upstream, on a branch, whose name is no default branch\'s', () => {
@@ -327,7 +330,7 @@ describe('UT-BRN-052 — Delete Merged and Gone Branches: which branches it offe
       row('refs/heads/behind', { upstream: 'refs/remotes/origin/behind', track: '[behind 1]' }),
       row('refs/heads/master'),
       row('refs/heads/trunk'),
-    ].join('\n');
+    ].join('');
     const merged = ['plain', 'mh', 'behind', 'master', 'trunk'].map((name) => `refs/heads/${name}`).join('\n');
     const ticked = (context) => cleanupCandidates(listing, merged, context).filter((each) => each.picked).map((each) => each.branch);
     expect(ticked({ detached: false })).toEqual(['plain', 'trunk']);
@@ -343,17 +346,17 @@ describe('UT-BRN-052 — Delete Merged and Gone Branches: which branches it offe
       row('refs/heads/wt', { worktree: '/elsewhere' }),
       row('refs/heads/develop', { upstream: 'refs/remotes/up/develop' }),
       row('refs/remotes/up/HEAD', { symref: 'refs/remotes/up/develop' }),
-    ].join('\n');
+    ].join('');
     const merged = ['-lead', 'HEAD', 'ok', 'wt', 'develop'].map((name) => `refs/heads/${name}`).join('\n');
     expect(cleanupCandidates(listing, merged).map((each) => each.branch)).toEqual(['ok']);
     // The control: without up/HEAD and the worktree, both are offered.
-    expect(cleanupCandidates([row('refs/heads/wt'), row('refs/heads/develop', { upstream: 'refs/remotes/up/develop' })].join('\n'), merged)
+    expect(cleanupCandidates([row('refs/heads/wt'), row('refs/heads/develop', { upstream: 'refs/remotes/up/develop' })].join(''), merged)
       .map((each) => each.branch)).toEqual(['wt', 'develop']);
     expect(['-lead', 'HEAD', '', 'ok', 'a/HEAD'].map(restorableName)).toEqual([false, false, false, true, true]);
   });
 
   it('deletes only the commit it named, counts what no other ref has, and keeps the branch\'s configuration', () => {
-    expect(lostCommitsArgs('f'.repeat(40))).toEqual(['log', '--format=%H%x1f%s', '-z', '--stdin', '--end-of-options', 'f'.repeat(40)]);
+    expect(lostCommitsArgs('f'.repeat(40))).toEqual(['log', '--format=%H%x00%s', '-z', '--stdin', '--end-of-options', 'f'.repeat(40)]);
     expect(holdersArgs()).toEqual(['for-each-ref',
       '--format=%(refname)%00%(symref)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)', 'refs/heads/', 'refs/tags/', 'refs/remotes/']);
     // Every non-symbolic ref but the branch holds; a symbolic one anywhere (refs/tags/symtag) holds nothing of its own.

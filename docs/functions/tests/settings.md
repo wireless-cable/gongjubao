@@ -99,7 +99,7 @@ flowchart LR
 <a id="ut-tel-002"></a>
 ## UT-TEL-002 — there is nothing to send, and nothing that could
 
-**Where:** `tools/distribution.test.mjs:383` (shared block with UT-TEL-003) · **Covers:** REQ-TEL-002
+**Where:** `tools/distribution.test.mjs:369` (shared block with UT-TEL-003) · **Covers:** REQ-TEL-002
 
 The conditional MUST is held by keeping its condition false. Every source file is scanned for network transports (`globalThis.fetch`, `XMLHttpRequest`, `sendBeacon`, node `http`/`https`/`net`/`tls`/`dgram` imports) and telemetry APIs (`TelemetryLogger`, `createTelemetryLogger`, `TelemetryReporter`, `isTelemetryEnabled`, `onDidChangeTelemetryEnabled`); the list must be empty. A control proves each pattern matches a positive example and does not fire on the extension's own `git fetch` code.
 
@@ -113,14 +113,14 @@ flowchart LR
 <a id="ut-tel-003"></a>
 ## UT-TEL-003 — nothing that could send repository content
 
-**Where:** `tools/distribution.test.mjs:383` (same describe as UT-TEL-002) · **Covers:** REQ-TEL-003
+**Where:** `tools/distribution.test.mjs:369` (same describe as UT-TEL-002) · **Covers:** REQ-TEL-003
 
 Held by the same block: with no reporter and no transport there is no payload to audit. Within that block, additional checks assert no setting matches `/telemetry|usage|analytics/` and no `package.nls.json` key mentions telemetry.
 
 <a id="ut-tel-004"></a>
 ## UT-TEL-004 — the README says in one or two sentences that nothing is collected
 
-**Where:** `tools/distribution.test.mjs:461` · **Covers:** REQ-TEL-004
+**Where:** `tools/distribution.test.mjs:447` · **Covers:** REQ-TEL-004
 
 The README's "Privacy and network" section has at most two sentences. It says the extension has "no telemetry and collects nothing" and names the three uses of the network: `gongjubao.log.hostVerification` ("off by default"), **Open Pull Request** and **Generate Commit Message** (which "sends the change to the chat model"), each of which "runs only when you start it" or is off by default. The manifest's default for that setting is `off`, so the sentence stays true.
 

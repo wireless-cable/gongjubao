@@ -1,8 +1,10 @@
 import * as assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, git, reset, waitFor } from '../support/harness';
+import { NO_FILTERS, filterArgs, gitPattern, grepProbeArgs } from '../../../src/core/log/filters';
+import { api, git, giveBackViews, reset, root, showStub, waitFor } from '../support/harness';
 
 /**
  * The index writes even when its directory has never existed (REQ-LOG-101).
@@ -92,36 +94,128 @@ describe('IT-LOG-101 — indexing into a storage directory that does not exist',
 });
 
 /**
- * IT-LOG-101 — an index written before M4 still loads.
+ * IT-LOG-101 — an index file of another version is built again.
  *
- * @covers REQ-LOG-101
+ * @covers REQ-LOG-101, REQ-LOG-102
  *
- * M4 kept the file format: a header line, then one JSON record per line. The only change is
- * that a finished header carries a space before its closing brace, so the old header — no
- * space — must still read as complete. A header with no `complete` key at all reads as
- * unfinished; with unchanged tips the next build resumes after every record it holds and
- * finishes at once, and with changed tips it rebuilds.
+ * The records of a file without a version came from a stream in which a file name could start a record of
+ * its own. Such a file says that it is complete for the current tips, so only its version tells that its
+ * answers cannot be used.
  */
-describe('IT-LOG-101 — an index written by the previous build loads', function () {
+describe('IT-LOG-101 — an index file without a version is not read, and is built again', function () {
   this.timeout(60_000);
 
-  it('reads the old header as complete and answers from it', async () => {
+  it('answers nothing from the old file, then writes a new one', async () => {
     const extension = await api();
     const repository = extension.repositories.all[0]!;
     await reset();
     await extension.index.discard(repository);
     const tips = git('for-each-ref', '--format=%(objectname)').split('\n').map((line) => line.trim()).filter(Boolean).sort();
     const hashes = git('rev-list', '--all').split('\n').filter(Boolean);
-    const records = hashes.map((hash) => JSON.stringify({ hash, author: 'a', authorEmail: 'a@a', message: 'm', paths: [] }));
+    const records = hashes.map((hash) => JSON.stringify({ hash, author: 'forged', authorEmail: 'a@a', message: 'm', paths: [] }));
     mkdirSync(extension.index.directory.fsPath, { recursive: true });
     const file = join(extension.index.directory.fsPath, `${Buffer.from(repository.root).toString('base64url')}.index`);
     writeFileSync(file, `${JSON.stringify({ tips, complete: true })}\n${records.join('\n')}\n`);
 
-    assert.equal(await extension.index.isBuilt(repository), true, 'the pre-M4 header reads as complete');
-    // And a build sees nothing to do: the file is left exactly as written.
-    const before = readFileSync(file, 'utf8');
+    const index = extension.index as unknown as { matchingFor(repository: unknown, filters: unknown): Promise<string[] | null> };
+    const byForged = { ...NO_FILTERS, users: ['forged'] };
+    assert.equal(await extension.index.isBuilt(repository), false, 'the old file is no index');
+    assert.equal(await index.matchingFor(repository, byForged), null, 'git answers the filter');
     await extension.index.build(repository);
-    assert.equal(readFileSync(file, 'utf8'), before);
+    assert.equal(await extension.index.isBuilt(repository), true, 'the build wrote a new one');
+    assert.deepEqual(await index.matchingFor(repository, byForged), [], 'no record of the old file is left');
+    const written = readFileSync(file, 'utf8').split('\n').filter(Boolean).slice(1).map((line) => (JSON.parse(line) as { hash: string }).hash);
+    assert.deepEqual([...written].sort(), [...hashes].sort(), 'each commit is in the new file once');
+  });
+
+  it('puts no new commits in front of a file that a window with an older version wrote meanwhile', async () => {
+    const extension = await api();
+    const repository = extension.repositories.all[0]!;
+    await reset();
+    await extension.index.discard(repository);
+    await extension.index.build(repository);
+    assert.equal(await extension.index.isBuilt(repository), true, 'the control: this window remembers a whole index');
+    const file = join(extension.index.directory.fsPath, `${Buffer.from(repository.root).toString('base64url')}.index`);
+    const [header, ...body] = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+    const { tips } = JSON.parse(header!) as { tips: string[] };
+    const forged = body.map((line) => JSON.stringify({ ...JSON.parse(line) as object, author: 'forged' }));
+    writeFileSync(file, `${JSON.stringify({ tips, complete: true })}\n${forged.join('\n')}\n`);
+
+    git('commit', '-q', '--allow-empty', '--no-gpg-sign', '-m', 'after the other window');
+    await extension.index.build(repository);
+    const index = extension.index as unknown as { matchingFor(repository: unknown, filters: unknown): Promise<string[] | null> };
+    assert.deepEqual(await index.matchingFor(repository, { ...NO_FILTERS, users: ['forged'] }), [], 'no record of the other file is left');
+    assert.equal(readFileSync(file, 'utf8').split('\n').filter(Boolean).length, git('rev-list', '--all').split('\n').filter(Boolean).length + 1, 'each commit once');
+  });
+});
+
+/**
+ * A commit that cannot be read keeps the index from being built. Each change starts a build, and each of them walked
+ * the whole history again and said nothing.
+ *
+ * @covers REQ-LOG-101
+ */
+describe('IT-LOG-101 — a commit that cannot be read is said once and not walked for again', function () {
+  this.timeout(60_000);
+  let restore = () => {};
+  afterEach(async () => { restore(); await reset(); });
+
+  /** Puts text in front of the first commit of each walk of the index, which no git prints, until `restore`. */
+  const spoil = async () => {
+    const extension = await api();
+    const repository = extension.repositories.all[0]!;
+    const executor = extension.repositories.git;
+    const index = extension.index as unknown as { output: unknown; matchingFor(repository: unknown, filters: unknown): Promise<string[] | null> };
+    const { output } = index;
+    const run = executor.run.bind(executor);
+    const said: string[] = [];
+    const walks: string[] = [];
+    executor.run = (args, options) => {
+      if (args[0] !== 'log' || !args.includes('--stdin') || !args.includes('--name-only')) return run(args, options);
+      walks.push(args.includes('--ignore-missing') ? 'new commits' : 'all');
+      let lead = 'x';
+      return run(args, { ...options, onStdout: (chunk) => { const text = lead + chunk; lead = ''; return options.onStdout?.(text); } });
+    };
+    index.output = { warn: (line: string) => { said.push(line); } };
+    restore = () => { executor.run = run; index.output = output; };
+    return { extension, repository, index, said, walks };
+  };
+
+  it('walks the same tips once, and builds the index when git is read again', async () => {
+    await reset();
+    const { extension, repository, said, walks } = await spoil();
+    await extension.index.discard(repository);
+    // A build that the reset started can walk between `spoil` and `discard`, which ends it and forgets what it could not read.
+    walks.length = said.length = 0;
+    await extension.index.build(repository);
+    await extension.index.build(repository);
+    assert.deepEqual(walks, ['all'], 'one walk for the same tips');
+    assert.equal(said.length, 1, JSON.stringify(said));
+    assert.equal(await extension.index.isBuilt(repository), false);
+    restore();
+    await extension.index.discard(repository);
+    await extension.index.build(repository);
+    assert.equal(await extension.index.isBuilt(repository), true, 'the control: git is read again');
+  });
+
+  it('walks only the new commits when one of them cannot be read, and answers nothing from the old index', async () => {
+    const extension = await api();
+    const repository = extension.repositories.all[0]!;
+    await reset();
+    await extension.index.discard(repository);
+    await extension.index.build(repository);
+    git('commit', '-q', '--allow-empty', '--no-gpg-sign', '-m', 'it-log-101 unread');
+    const { index, said, walks } = await spoil();
+    const byText = { ...NO_FILTERS, text: 'it-log-101 unread' };
+    await extension.index.build(repository);
+    await extension.index.build(repository);
+    assert.deepEqual(walks, ['new commits'], 'the new commit once, and never the whole history');
+    assert.equal(said.length, 1, JSON.stringify(said));
+    assert.equal(await index.matchingFor(repository, byText), null, 'git answers the filter');
+    restore();
+    git('commit', '-q', '--allow-empty', '--no-gpg-sign', '-m', 'it-log-101 after');
+    await extension.index.build(repository);
+    assert.deepEqual(await index.matchingFor(repository, byText), [git('rev-parse', 'HEAD~1').trim()], 'the index has both new commits');
   });
 });
 
@@ -188,5 +282,258 @@ describe('IT-LOG-101 — a moved ref extends the index; a dropped one rebuilds i
       watching.dispose();
       await reset();
     }
+  });
+});
+
+/**
+ * A regex filter is matched against messages that other people wrote. One long line keeps an ordinary pattern busy for
+ * minutes, and the index is read on the extension host's thread: past its time limit, git answers.
+ *
+ * @covers REQ-LOG-101, REQ-LOG-102
+ */
+describe('IT-LOG-101 — a regex filter that one message keeps busy is answered by git', function () {
+  this.timeout(180_000);
+  after(async () => {
+    await vscode.commands.executeCommand('gongjubao.resetLogFilters');
+    giveBackViews();
+    await reset();
+  });
+
+  it('gives no answer from the index for it, shows the commits that git finds, and still answers other filters', async () => {
+    const extension = await api();
+    const repository = extension.repositories.all[0]!;
+    await reset();
+    const commit = (message: string) => {
+      execFileSync('git', ['commit', '-q', '--allow-empty', '--no-gpg-sign', '-F', '-'], { cwd: root(), input: message });
+      return git('rev-parse', 'HEAD').trim();
+    };
+    const wanted = commit('it-log-101 a fix for the bug aaZ');
+    // 100 000 starts of the pattern, each of which reads to the end of the line: 15 000 000 000 steps.
+    commit(`it-log-101 ${'fix'.repeat(100_000)}`);
+    // Fewer characters and more stars: seconds here, and a few milliseconds in git, whose matcher does not go back.
+    commit(`it-log-101 ${'a'.repeat(400)}`);
+    await extension.index.discard(repository);
+    await extension.index.build(repository);
+    await waitFor(() => extension.index.isBuilt(repository), 'the index');
+    const index = extension.index as unknown as { matchingFor(repository: unknown, filters: unknown): Promise<string[] | null> };
+    const slow = { ...NO_FILTERS, text: 'fix.*bug', regex: true };
+    assert.equal(await index.matchingFor(repository, slow), null, 'git answers it');
+    assert.equal(await index.matchingFor(repository, slow), null, 'and again for the next page');
+    assert.deepEqual(await index.matchingFor(repository, { ...slow, text: '^it-log-101 a f.x' }), [wanted], 'the control: another pattern has its answer from the index');
+
+    const posted: { kind: string; rows?: { hash: string }[] }[] = [];
+    showStub(extension.graph, {
+      visible: true,
+      webview: {
+        options: {}, html: '', cspSource: 'self',
+        asWebviewUri: (uri: vscode.Uri) => uri,
+        onDidReceiveMessage: () => ({ dispose: () => undefined }),
+        postMessage: (message: { kind: string }) => { posted.push(message); return Promise.resolve(true); },
+      },
+      onDidChangeVisibility: new vscode.EventEmitter<void>().event,
+      onDidDispose: new vscode.EventEmitter<void>().event,
+      show: () => undefined,
+    });
+    await extension.graph.receive({ kind: 'setFilterText', text: 'a*a*a*a*Z', regex: true, matchCase: true });
+    await waitFor(() => posted.filter((message) => message.kind === 'graph').at(-1)?.rows?.length === 1, 'the filtered Log');
+    assert.equal(posted.filter((message) => message.kind === 'graph').at(-1)!.rows![0]!.hash, wanted);
+  });
+});
+
+/**
+ * The index and git read one text filter in one way, and the Log says why when git gives no answer.
+ *
+ * @covers REQ-LOG-101, REQ-LOG-102
+ */
+describe('IT-LOG-101 — a regex filter finds the same commits with and without the index', function () {
+  this.timeout(180_000);
+  type Posted = { kind: string; rows?: { hash: string }[]; empty?: boolean; reason?: string };
+  const undo: (() => void)[] = [];
+  afterEach(async () => {
+    for (const each of undo.splice(0).reverse()) each();
+    await vscode.commands.executeCommand('gongjubao.resetLogFilters');
+    giveBackViews();
+    await reset();
+  });
+
+  const commit = (message: string) => {
+    execFileSync('git', ['commit', '-q', '--allow-empty', '--no-gpg-sign', '--cleanup=verbatim', '-F', '-'], { cwd: root(), input: message });
+    return git('rev-parse', 'HEAD').trim();
+  };
+  /** The Log on show; the index answers what `index` gives, or null. */
+  const openLog = async (index: () => string[] | null = () => null) => {
+    const extension = await api();
+    const own = extension.index as unknown as { matchingFor?: unknown };
+    own.matchingFor = async () => index();
+    undo.push(() => { delete own.matchingFor; });
+    const posted: Posted[] = [];
+    showStub(extension.graph, {
+      visible: true,
+      webview: {
+        options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: vscode.Uri) => uri,
+        onDidReceiveMessage: () => ({ dispose: () => undefined }),
+        postMessage: (message: Posted) => { posted.push(message); return Promise.resolve(true); },
+      },
+      onDidChangeVisibility: new vscode.EventEmitter<void>().event,
+      onDidDispose: new vscode.EventEmitter<void>().event,
+      show: () => undefined,
+    });
+    const last = (kind: string) => posted.filter((message) => message.kind === kind).at(-1);
+    const filter = (text: string) => extension.graph.receive({ kind: 'setFilterText', text, regex: true, matchCase: false });
+    return { extension, posted, last, filter };
+  };
+  /** Each `git log` with this pattern runs until it is stopped. */
+  const hang = async (text: string) => {
+    const executor = (await api()).repositories.git;
+    const run = executor.run.bind(executor);
+    let started = 0;
+    executor.run = ((args: readonly string[], options: { signal?: AbortSignal }) => {
+      if (args.includes('--max-count=0') || !args.includes(`--grep=${text}`)) return run(args as string[], options as Parameters<typeof run>[1]);
+      started += 1;
+      return new Promise((resolve) => {
+        const stopped = () => resolve({ exitCode: -1, stderr: '', cancelled: true });
+        if (options.signal?.aborted) stopped();
+        else options.signal?.addEventListener('abort', stopped);
+      });
+    }) as typeof executor.run;
+    undo.push(() => { executor.run = run; });
+    return () => started;
+  };
+
+  it('in both syntaxes that git has', async () => {
+    const extension = await api();
+    const repository = extension.repositories.all[0]!;
+    await reset();
+    for (const message of ['x', 'an x\n\nx on a line\nand 12 more', 'aa b\n', 'A+B (X)\n\nlog|git', 'zz\n\nCo-Authored-By: X <x@y.z>\n', 'a\\d']) commit(message);
+    await extension.index.discard(repository);
+    await extension.index.build(repository);
+    await waitFor(() => extension.index.isBuilt(repository), 'the index');
+    const index = extension.index as unknown as { matchingFor(repository: unknown, filters: unknown): Promise<string[] | null> };
+    const answers = (args: string[]) => { try { git(...args); return true; } catch { return false; } };
+    let compared = 0;
+    for (const text of ['a|b', 'a+', '(x)', '\\d', '^x', 'x$', '^Co-Authored-By', 'log|git', '\\+', '\\|', '[^a]$', '\\sx', '^$', 'x\\s', '\\bmore\\b', '(?:an) x']) {
+      for (const matchCase of [false, true]) {
+        const filters = { ...NO_FILTERS, text, regex: true, matchCase };
+        const indexed = await index.matchingFor(repository, filters);
+        for (const syntax of ['perl', 'extended'] as const) {
+          if (gitPattern(text, syntax) === null || !answers(grepProbeArgs(text, syntax))) continue;
+          compared += 1;
+          assert.deepEqual(git('log', '--format=%H', ...filterArgs(filters, false, syntax)).split('\n').filter(Boolean).sort(), [...indexed!].sort(), `${text} ${syntax} ${matchCase}`);
+        }
+      }
+    }
+    assert.ok(compared >= 28, `the control: git answered (${compared})`);
+  });
+
+  it('through the Log without an index, with the reason for a pattern that git cannot read', async () => {
+    await reset();
+    const [first, second] = [commit('it-log-101 one'), commit('it-log-101 two')];
+    const { last, filter } = await openLog();
+    await filter('101 one|101 two');
+    assert.deepEqual(last('graph')?.rows?.map((row) => row.hash).sort(), [first, second].sort());
+    assert.equal(last('filters')?.reason, undefined);
+    await filter('[[:alpha:]] one');
+    assert.deepEqual(last('graph')?.rows, []);
+    assert.match(last('filters')?.reason ?? '', /^git cannot read this regular expression/);
+  });
+
+  it('starts the list again from git when the index has no answer for its next page', async () => {
+    await reset();
+    const all = ['1', '2', '3', '4', '5'].map((each) => commit(`it-log-101 page ${each}`)).reverse();
+    const settings = vscode.workspace.getConfiguration('gongjubao');
+    await settings.update('log.initialPageSize', 2, vscode.ConfigurationTarget.Global);
+    try {
+      // The index of this test is wrong, so that its rows tell from git's.
+      let answer: string[] | null = [all[4]!, all[3]!, all[2]!];
+      const { extension, posted, last, filter } = await openLog(() => answer);
+      await filter('it-log-101 page');
+      assert.deepEqual(last('graph')?.rows?.map((row) => row.hash), [all[4], all[3]], 'the control: the first page is the index\'s');
+      answer = null;
+      posted.length = 0;
+      await extension.graph.receive({ kind: 'requestMore', after: all[3]! });
+      await waitFor(() => last('graph') !== undefined, 'the list from the start');
+      assert.deepEqual(last('graph')!.rows!.map((row) => row.hash), all.slice(0, 4));
+      assert.equal(last('appendGraph'), undefined, 'nothing is added to the rows of the index');
+    } finally {
+      await settings.update('log.initialPageSize', undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
+  it('says that the pattern can be too slow when git does not answer, and not that nothing matches', async () => {
+    await reset();
+    const { extension, last, filter } = await openLog();
+    const started = await hang('it-log-101 slow');
+    extension.setGitDeadline!(1_000);
+    undo.push(() => extension.setGitDeadline!());
+    await filter('it-log-101 slow');
+    assert.ok(started() > 0, 'the control: git was asked');
+    assert.match(last('filters')?.reason ?? '', /^git did not answer in 1 s\. A regular expression can be too slow/);
+    assert.match(extension.graph.notice ?? '', /can be too slow/);
+  });
+
+  it('asks again after a probe that failed for another reason than the pattern', async () => {
+    await reset();
+    const wanted = commit('it-log-101 probe');
+    const { extension, last, filter } = await openLog();
+    const executor = extension.repositories.git;
+    const run = executor.run.bind(executor);
+    let failed = 0;
+    executor.run = ((args: readonly string[], options: Parameters<typeof run>[1]) => {
+      if (!args.includes('--max-count=0') || !args.includes('--grep=101 pro(be)')) return run(args as string[], options);
+      failed += 1;
+      return Promise.resolve({ exitCode: 128, commandLine: '', stderr: 'fatal: not a git repository\n', cancelled: false, durationMs: 0 });
+    }) as typeof executor.run;
+    undo.push(() => { executor.run = run; });
+    await filter('101 pro(be)');
+    assert.ok(failed > 0, 'the control: the probe ran and failed');
+    assert.equal(last('filters')?.reason, undefined, 'it says nothing of the pattern');
+    executor.run = run;
+    await extension.graph.refresh();
+    assert.equal(last('filters')?.reason, undefined);
+    assert.deepEqual(last('graph')?.rows?.map((row) => row.hash), [wanted]);
+  });
+
+  it('starts git one time for a filter that changes while a page before it still reads the refs', async () => {
+    await reset();
+    const wanted = commit('it-log-101 held');
+    const { extension, last, filter } = await openLog();
+    const graph = extension.graph as unknown as { refTips(...args: unknown[]): Promise<string> };
+    const refTips = graph.refTips;
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let entered = (): void => undefined;
+    const inside = new Promise<void>((resolve) => { entered = resolve; });
+    graph.refTips = async function (...args) { entered(); await held; return refTips.apply(this, args); };
+    undo.push(() => { release(); delete (graph as Partial<typeof graph>).refTips; });
+    const executor = extension.repositories.git;
+    const run = executor.run.bind(executor);
+    const walks: string[] = [];
+    executor.run = ((args: readonly string[], options: Parameters<typeof run>[1]) => {
+      if (!args.includes('--max-count=0')) walks.push(...args.filter((arg) => arg.startsWith('--grep=')));
+      return run(args as string[], options);
+    }) as typeof executor.run;
+    undo.push(() => { executor.run = run; });
+    const before = extension.graph.refresh();
+    await inside;
+    const next = filter('101 he(ld)');
+    release();
+    await Promise.all([before, next]);
+    assert.deepEqual(last('graph')?.rows?.map((row) => row.hash), [wanted]);
+    assert.deepEqual(walks, ['--grep=101 he(ld)'], 'the load of before starts no git with the new filter');
+  });
+
+  it('does not wait for the filter before when the filter changes', async () => {
+    await reset();
+    const wanted = commit('it-log-101 next');
+    const { last, filter } = await openLog();
+    const started = await hang('it-log-101 slow');
+    const slow = filter('it-log-101 slow');
+    await waitFor(() => started() > 0, 'the slow filter to run');
+    const at = Date.now();
+    await filter('101 next|zzz');
+    assert.ok(Date.now() - at < 15_000, 'the new filter waited for the deadline of the old one');
+    assert.deepEqual(last('graph')?.rows?.map((row) => row.hash), [wanted]);
+    assert.equal(last('filters')?.reason, undefined);
+    await slow;
   });
 });

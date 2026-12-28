@@ -1,21 +1,22 @@
 #!/usr/bin/env node
 /**
- * Build-time enforcement of the architectural rules.
+ * Build-time enforcement of the architectural rules. The argument is the root to check; the default is this repository.
  *
- * @covers REQ-ARC-001, REQ-ARC-003, REQ-ARC-011, REQ-ARC-012, REQ-ARC-013
+ * @covers REQ-ARC-001, REQ-ARC-003, REQ-ARC-011, REQ-ARC-012, REQ-ARC-013, REQ-ARC-020
  */
 
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
-import { checkArchitecture, collectSources, reviewExemptions } from './architecture.mjs';
+import { dirname, join, resolve } from 'node:path';
+import { checkArchitecture, checkLayers, collectSources, reviewExemptions } from './architecture.mjs';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = process.argv[2] ? resolve(process.argv[2]) : join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(ROOT, 'src');
 
 const files = existsSync(SRC) ? collectSources(SRC) : [];
 const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const violations = checkArchitecture({ root: ROOT, files, manifest });
+violations.push(...checkLayers(ROOT));
 // REQ-ARC-045: the WSL companion is held to the same rules, against its own manifest.
 const COMPANION = join(ROOT, 'companion');
 if (existsSync(join(COMPANION, 'src'))) {

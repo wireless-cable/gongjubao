@@ -106,6 +106,12 @@ export function subcommandAt(argv: readonly string[]): number {
   return -1;
 }
 
+/** The words that git can read as options: a file, a branch or a tag after `--` or `--end-of-options` can have the name of one. */
+export function optionWords(argv: readonly string[]): readonly string[] {
+  const end = argv.findIndex((arg) => arg === '--' || arg === '--end-of-options');
+  return end < 0 ? argv : argv.slice(0, end);
+}
+
 /** Whether a word can be a git subcommand at all (not a path, not a value): callers fail closed on false. */
 export function isSubcommand(word: string | null): word is string {
   return word !== null && /^[a-z][a-z0-9-]*$/.test(word);
@@ -178,11 +184,17 @@ const has = (words: CommandWords, option: string) => words.options.includes(opti
 /** `git push`'s result, from the Push dialog's command (`pushArgs`): one remote and one `<src>:<dst>`. */
 function pushBranchResult(words: CommandWords): Message | null {
   const [remote, refspec, ...rest] = words.operands;
-  if (!only(words, '--progress', '--tags', '--follow-tags', '--set-upstream', '--force-with-lease', '--force-if-includes')) return null;
+  const lease = attached(words, '--force-with-lease=');
+  if (!okOptions(words, '--progress', '--tags', '--follow-tags', '--set-upstream', '--force-with-lease', '--force-if-includes', /^--force-with-lease=/)) return null;
   const at = refspec?.lastIndexOf(':') ?? -1;
   if (!remote || !refspec || rest.length > 0 || at <= 0) return null;
   const [source, target] = [refspec.slice(0, at), refspec.slice(at + 1)];
-  const moved = has(words, '--force-with-lease')
+  // `<ref>:<commit>`; a ref name has no colon.
+  const [leased, expected] = lease?.split(':') ?? [];
+  if (lease !== undefined && (leased !== target || !expected)) return null;
+  const moved = expected
+    ? message('{0} on {1} points at {2}, even where that drops commits it had, unless it is no longer at {3} (force with lease). Your branches and files do not change.', target, remote, source, shortRev(expected))
+    : has(words, '--force-with-lease')
     ? message('{0} on {1} points at {2}, even where that drops commits it had, unless it changed since your last fetch (force with lease). Your branches and files do not change.', target, remote, source)
     : message('{0} on {1} points at {2}, if that only adds commits to it; otherwise git refuses and nothing changes. Your branches and files do not change.', target, remote, source);
   const more = [
@@ -293,7 +305,7 @@ const restoreResult = (words: CommandWords): Message | null => {
   }
   // Get Version (file history): one file back to an older version.
   const source = attached(words, '--source=');
-  if (source && has(words, '--worktree') && okOptions(words, '--worktree', /^--source=/)) {
+  if (source && has(words, '--worktree') && okOptions(words, '--worktree', '--overlay', /^--source=/)) {
     return message('{0} in the folder {1,choice,1#is|2#are} replaced by {1,choice,1#its|2#their} version in {2}: your uncommitted changes in {1,choice,1#it|2#them} are lost. The index and the branch do not change.', some(words.paths), words.paths.length, shortRev(source));
   }
   return null;
@@ -523,11 +535,13 @@ const revertResult = (words: CommandWords): Message | null => {
 function pushResult(words: CommandWords): Message | null {
   const [remote, ref, ...rest] = words.tail;
   if (has(words, '--delete')) {
-    if (!okOptions(words, '--delete') || !remote || !ref || rest.length > 0) return null;
+    const expected = attached(words, '--force-with-lease=')?.split(':').at(-1);
+    if (!okOptions(words, '--delete', /^--force-with-lease=/) || expected === undefined || !remote || !ref || rest.length > 0) return null;
+    if (expected === '') return message('Git does not delete {0} on {1}: this repository does not know its commit there. Nothing changes.', named(ref), remote);
     return /^refs\/tags\//.test(ref)
-      ? message('The tag {0} is deleted on {1}. Your local tag and files do not change.', named(ref), remote)
+      ? message('The tag {0} is deleted on {1}, only if it is still at {2} there; otherwise git refuses and nothing changes. Your local tag and files do not change.', named(ref), remote, shortRev(expected))
       : /^refs\/heads\//.test(ref)
-        ? message('The branch {0} is deleted on {1}. Your local branches and files do not change.', named(ref), remote)
+        ? message('The branch {0} is deleted on {1}, only if it is still at {2} there; otherwise git refuses and nothing changes. Your local branches and files do not change.', named(ref), remote, shortRev(expected))
         : null;
   }
   const lease = attached(words, '--force-with-lease=');
@@ -983,26 +997,27 @@ export function describeRewrite(rewrite: {
 /** A rewrite step's heading, from its command (`core/rewrite`'s plans). */
 export function rewriteStepTitle(argv: readonly string[]): Message {
   const sub = subcommandOf(argv);
+  const words = optionWords(argv);
   // Paths are what follows `--`; a revision form ends in a bare `--` (`checkout <branch> --`, `reset --mixed <rev> --`).
   const dash = argv.indexOf('--');
   const paths = dash >= 0 && dash < argv.length - 1;
-  if (sub === 'checkout' && argv.includes('--detach')) return message('Detach HEAD at the commit to rewrite');
+  if (sub === 'checkout' && words.includes('--detach')) return message('Detach HEAD at the commit to rewrite');
   // A restore's (`pivotRestore`): `checkout <commit> -- <paths>`, `reset --no-quiet <commit> --`, `clean -f -q`.
   if (sub === 'checkout' && paths && dash > 1) return message('Put the selected files back as the commit has them');
   if (sub === 'checkout' && paths) return message('Put the selected files back as the parent has them');
   if (sub === 'checkout') return message('Check the branch out again');
-  if (sub === 'reset' && argv.includes('--soft')) return message('Move HEAD to the parent, keeping the changes staged');
+  if (sub === 'reset' && words.includes('--soft')) return message('Move HEAD to the parent, keeping the changes staged');
   if (sub === 'reset' && paths) return message('Unstage the selected files');
-  if (sub === 'reset' && argv.includes('--mixed')) return message('Move the branch to the parent, keeping the changes in the working tree');
-  if (sub === 'reset' && argv.includes('--no-quiet')) return message('Move HEAD back to the commit, keeping the files as they are');
+  if (sub === 'reset' && words.includes('--mixed')) return message('Move the branch to the parent, keeping the changes in the working tree');
+  if (sub === 'reset' && words.includes('--no-quiet')) return message('Move HEAD back to the commit, keeping the files as they are');
   if (sub === 'reset') return message('Unstage everything, keeping the files as they are');
-  if (sub === 'update-ref' && argv.includes('-d')) return message('Delete the branch, which leaves it with no commit');
+  if (sub === 'update-ref' && words.includes('-d')) return message('Delete the branch, which leaves it with no commit');
   if (sub === 'update-ref') return message('Keep the commit under a backup reference');
-  if (sub === 'clean' && argv.includes('-q')) return message('Delete the copies of the selected files the commit deleted');
+  if (sub === 'clean' && words.includes('-q')) return message('Delete the copies of the selected files the commit deleted');
   if (sub === 'clean') return message('Delete the selected files the commit added');
   if (sub === 'add') return message('Stage the selected files');
-  if (sub === 'commit') return argv.includes('--amend') ? message('Amend the commit with the new message') : message('Commit');
-  if (sub === 'rebase' && argv.includes('--abort')) return message('Abort the rebase');
-  if (sub === 'rebase' && argv.includes('-i')) return message('Rebase as the plan says');
+  if (sub === 'commit') return words.includes('--amend') ? message('Amend the commit with the new message') : message('Commit');
+  if (sub === 'rebase' && words.includes('--abort')) return message('Abort the rebase');
+  if (sub === 'rebase' && words.includes('-i')) return message('Rebase as the plan says');
   return message('Replay the later commits and move the branch onto them');
 }

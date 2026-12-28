@@ -8,7 +8,9 @@ What the view the change came from was showing, when it is known.
 
 - `interface Seen` — What the view the change came from was showing, when it is known.
 - `unsavedEditorOf(uri: vscode.Uri, effect: 'numbers' | 'writes' = 'numbers'): boolean` — An editor with unsaved changes numbers its lines as the buffer does, and the change's line numbers came from it, while git works on the file on disk: the wrong line was taken.
-- `applyCommitChange(repositories: RepositoryManager, change: { root: string; hash: string; path: string; patch: string; reverse: boolean; lines: boolean }): Promise<void>` — One commit's change to one file, or the selected lines of it, applied or reverted into the working tree only (REQ-LOG-112, REQ-APL-024, REQ-HIS-032): the Log's file menu and the History's row menu both run this, so the same act refuses, ask
+- `refuseFiltered(git: Parameters<typeof conversionOf>[0], target: { root: string; path: string }): Promise<boolean>` — A file with a `filter` in `.gitattributes`, refused and said: its diff has the lines that the filter made, and the editor's line numbers can point at other ones.
+- `refuseChangedBytes(patch: string, path: string): boolean` — A patch made here from a diff that was read as text, refused and said when the diff had bytes that are no UTF-8: they are U+FFFD in it, which git would write into the file or the index in their place.
+- `applyCommitChange(repositories: RepositoryManager, change: { root: string; hash: string; path: string; patch: string; reverse: boolean; lines: boolean }, page?: Asking): Promise<void>` — One commit's change to one file, or the selected lines of it, applied or reverted into the working tree only (REQ-LOG-112, REQ-APL-024, REQ-HIS-032): the Log's file menu and the History's row menu both run this, so the same act refuses, ask
 - `class PartialStaging { stageSelection, stageRanges, unstageRanges }` — Staging part of a file (REQ-CMT-030, REQ-CMT-031, REQ-CMT-032).
 
 Requirements: REQ-APL-024, REQ-CMT-030, REQ-CMT-031, REQ-CMT-032, REQ-DIF-049, REQ-EDT-007, REQ-HIS-032, REQ-HIS-033, REQ-LOG-112

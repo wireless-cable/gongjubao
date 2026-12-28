@@ -125,7 +125,7 @@ describe('UT-TST-010 — a submodule is a pointer, not a file', () => {
 
   it('marks it as a submodule whose recorded commit changed', () => {
     const entry = status.entries.find((e) => e.path === 'vendor/lib');
-    expect(entry.submodule).toEqual({ commitChanged: true, hasModifications: false, hasUntracked: false });
+    expect(entry.submodule).toEqual({ commitChanged: true, hasModifications: false, hasUntracked: false, recorded: { head: true, index: true } });
   });
 
   it('describes the pointer in git status\'s words, which the changes tree shows', () => {
@@ -224,7 +224,18 @@ describe('UT-GIT-032 — the host keeps its submodule pointer, and only that', (
     ]);
     const rows = entriesFor('', status, resolver);
     expect(rows.map((row) => row.path)).toEqual(['vendor/lib', 'app.ts']);
-    expect(rows[0].submodule).toEqual({ commitChanged: true, hasModifications: false, hasUntracked: false });
+    expect(rows[0].submodule).toEqual({ commitChanged: true, hasModifications: false, hasUntracked: false, recorded: { head: true, index: true } });
+  });
+
+  it('knows on which side git records a commit: neither for a repository in the place of a tracked file', () => {
+    const { entries } = parseStatus([
+      '1 .T SC.. 100644 100644 160000 a a file',
+      '1 T. S... 100644 160000 160000 a b staged',
+      'u UU SC.. 160000 160000 160000 160000 a b c conflict',
+    ]);
+    expect(entries.map(({ submodule }) => submodule.recorded)).toEqual([
+      { head: false, index: false }, { head: false, index: true }, { head: true, index: true },
+    ]);
   });
 
   it('does not keep an ordinary entry at a nested root (the control)', async () => {

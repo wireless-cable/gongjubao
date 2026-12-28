@@ -21,6 +21,9 @@ import { sourceFraming } from '../core/conflicts/framing';
 import { read, folderScope } from '../settings';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { gitProgress, safeWindow } from '../notify/messages';
+import { askEither, askedIn, changedMeanwhile, titled } from '../notify/question';
+import type { Asking } from '../core/question';
+import { diskNow, guard, repositoryNow, unchanged } from '../commit/files-now';
 
 type PullRequestShape = { remote: string; branch: string; options: readonly string[] };
 
@@ -57,7 +60,7 @@ export class Puller {
       });
     if (!remote) return undefined;
 
-    const branch = await vscode.window.showInputBox({
+    const branch = await safeWindow.showInputBox({
       title: vscode.l10n.t('Pull from {0}', remote),
       prompt: vscode.l10n.t('Branch to pull'),
       value: tracked?.branch ?? repository.state.branch ?? '',
@@ -108,7 +111,7 @@ export class Puller {
     return chosen;
   }
 
-  async pull(repository?: Repository): Promise<void> {
+  async pull(repository?: Repository, page?: Asking): Promise<void> {
     const target = repository ?? await this.pickRepositoryOrAll();
     if (target === 'all') {
       await vscode.commands.executeCommand('gongjubao.pullAll');
@@ -126,7 +129,7 @@ export class Puller {
     // would be a second mutating command against the same repository for a message we
     // already have — and one that could behave differently the second time.
     if (result.outcome === 'blocked') {
-      await this.resolveLocalChanges(target, { ...where, options }, result.stderr);
+      await this.resolveLocalChanges(target, { ...where, options }, result.stderr, page);
     }
   }
 
@@ -259,28 +262,32 @@ export class Puller {
     repository: Repository,
     request: { remote: string; branch: string; options: readonly string[] },
     stderr: string,
+    page: Asking | undefined,
   ): Promise<void> {
-    if (await this.refusedWhileOpen(repository)) return;
     const files = overwrittenPaths(stderr);
+    const now = async () => {
+      const disk = diskNow(repository.root, files);
+      const rest = await repositoryNow(this.repositories.git, repository.root);
+      return rest === undefined ? undefined : { ...rest, disk };
+    };
+    const asked = await now();
+    const check = guard(async (seen) => unchanged(asked, await now(), seen));
+    if (await this.refusedWhileOpen(repository)) return;
     const prompt = localChangePrompt('Pull', files);
 
     // REQ-SYN-043: only marked files in the way are no question.
     const choice = await markedInTheWay(this.repositories.git, repository, stderr) ? 'smart'
-      : await askLocalChanges('Pull', prompt, files, repository.root, `${request.remote}/${request.branch}`);
+      : await askLocalChanges('Pull', prompt, files, this.repositories.git, repository.root, `${request.remote}/${request.branch}`, undefined, page,
+        (question) => askedIn(this.repositories.all, repository.root, question));
     if (choice === 'cancel') return;
 
     if (choice === 'force') {
       // REQ-BRN-021: force requires a second confirmation that names the loss.
-      const confirmed = await safeWindow.showWarningMessage(
-        // Was a concatenation with a `? 'file' : 'files'` ternary — untranslated, and
-        // invisible to the REQ-A11Y-020 lint, which only sees a *literal* in an argument
-        // position and this was a `+` expression.
-        localise(message('Discard your local changes to {0} {0,choice,1#file|2#files} and'
-          + ' pull? They are put in a stash, staged and unstaged alike, so `git stash pop` can'
-          + ' bring them back.', files.length)),
-        { modal: true },
-        'Discard and Pull',
-      );
+      const { message: says, page: over } = titled(
+        localise(message('Discard your local changes to {0} {0,choice,1#file|2#files} and pull?', files.length)),
+        vscode.l10n.t('They are put in a stash, staged and unstaged alike, so `git stash pop` can bring them back.'));
+      const confirmed = await askEither(page, askedIn(this.repositories.all, repository.root,
+        { message: says, page: { ...over!, list: files }, buttons: ['Discard and Pull'], repository: { git: this.repositories.git, root: repository.root } }));
       if (confirmed !== 'Discard and Pull') return;
 
       // `checkout -- <files>` restored from the index,
@@ -301,7 +308,11 @@ export class Puller {
       const stashOf = async () => (await this.repositories.git.text(['rev-parse', '--verify', '--quiet', 'refs/stash'], { cwd: repository.root })).trim();
       const before = await stashOf();
       const staged = async () => ((await this.repositories.git.textOrNull(['diff', '--cached', '--name-only', '--no-renames', '-z'], { cwd: repository.root })) ?? '').split('\0').filter(Boolean);
-      const set = await this.repositories.git.run(setAside, { cwd: repository.root, intent: 'mutate', review: approved });
+      const set = await this.repositories.git.run(setAside, { cwd: repository.root, intent: 'mutate', review: approved, ...check });
+      if (check.signal.aborted) {
+        changedMeanwhile(vscode.l10n.t('Pull'));
+        return;
+      }
       // Named by its commit, not by `stash@{0}`, which the next stash renumbers.
       const stash = await stashOf();
       if (set.exitCode !== 0) {
@@ -359,7 +370,11 @@ export class Puller {
       putBackStep(repository.root, 'pull'),
     ], 'smart', repository.state.status.entries.filter((entry) => entry.unstaged !== 'ignored').map((entry) => entry.path));
     if (approved === 'cancel' || await this.refusedWhileOpen(repository)) return;
-    const { pushed, ref } = await stashAll(this.repositories.git, repository, named, approved);
+    const { pushed, ref } = await stashAll(this.repositories.git, repository, named, approved, undefined, check);
+    if (check.signal.aborted) {
+      changedMeanwhile(vscode.l10n.t('Pull'));
+      return;
+    }
     if (pushed.exitCode !== 0) {
       // Old git can fail after it has made the entry.
       void stashPushFailed(repository, ref

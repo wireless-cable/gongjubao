@@ -3,10 +3,39 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, reset, write, git, root, waitFor } from '../support/harness';
+import { api, hideChanges, reset, write, git, root, waitFor } from '../support/harness';
 
 const read = (path: string): string => readFileSync(join(root(), path), 'utf8');
 import { HISTORY_NATIVE_MENU, historyContext } from '../../../src/core/history/protocol';
+
+/** Replace `vscode.window` functions for the length of `body`, then put them back. */
+async function withStubs<T>(stubs: Record<string, unknown>, body: () => Thenable<T>): Promise<T> {
+  const window = vscode.window as unknown as Record<string, unknown>;
+  const saved = Object.fromEntries(Object.keys(stubs).map((name) => [name, window[name]]));
+  Object.assign(window, stubs);
+  try {
+    return await body();
+  } finally {
+    Object.assign(window, saved);
+  }
+}
+
+/** A file with two commits, shown in History; the hash of the older one. */
+async function followed(): Promise<{ uri: vscode.Uri; older: string; newer: string }> {
+  write('menu.txt', 'one\n');
+  git('add', '--', 'menu.txt');
+  git('commit', '-q', '--no-gpg-sign', '-m', 'menu one');
+  const older = git('rev-parse', 'HEAD').trim();
+  write('menu.txt', 'two\n');
+  git('commit', '-q', '--no-gpg-sign', '-am', 'menu two');
+  const newer = git('rev-parse', 'HEAD').trim();
+  const extension = await api();
+  await extension.repositories.rescan();
+  const uri = vscode.Uri.file(join(root(), 'menu.txt'));
+  await extension.history.show(uri);
+  await waitFor(() => extension.history.rows().some((row) => row.hash === older), 'the older commit in History');
+  return { uri, older, newer };
+}
 
 /**
  * IT-HIS-005 — a History row's menu runs the specification's commands on that row.
@@ -21,23 +50,6 @@ describe('IT-HIS-005 — the History row menu runs its commands for that row', f
   this.timeout(60_000);
   beforeEach(async () => reset());
   afterEach(async () => vscode.commands.executeCommand('workbench.action.closeAllEditors'));
-
-  /** A file with two commits, shown in History; the hash of the older one. */
-  async function followed(): Promise<{ uri: vscode.Uri; older: string; newer: string }> {
-    write('menu.txt', 'one\n');
-    git('add', '--', 'menu.txt');
-    git('commit', '-q', '--no-gpg-sign', '-m', 'menu one');
-    const older = git('rev-parse', 'HEAD').trim();
-    write('menu.txt', 'two\n');
-    git('commit', '-q', '--no-gpg-sign', '-am', 'menu two');
-    const newer = git('rev-parse', 'HEAD').trim();
-    const extension = await api();
-    await extension.repositories.rescan();
-    const uri = vscode.Uri.file(join(root(), 'menu.txt'));
-    await extension.history.show(uri);
-    await waitFor(() => extension.history.rows().some((row) => row.hash === older), 'the older commit in History');
-    return { uri, older, newer };
-  }
 
   it('copies the row\'s revision, not the newest one', async () => {
     const { older } = await followed();
@@ -127,22 +139,12 @@ describe('IT-HIS-005 — the History row menu runs its commands for that row', f
     assert.equal(vscode.window.tabGroups.all.flatMap((group) => group.tabs).length, 0, 'Compare ran with no second revision');
   });
 
-  /** Replace `vscode.window` functions for the length of `body`, then put them back. */
-  async function withStubs<T>(stubs: Record<string, unknown>, body: () => Thenable<T>): Promise<T> {
-    const window = vscode.window as unknown as Record<string, unknown>;
-    const saved = Object.fromEntries(Object.keys(stubs).map((name) => [name, window[name]]));
-    Object.assign(window, stubs);
-    try {
-      return await body();
-    } finally {
-      Object.assign(window, saved);
-    }
-  }
-
   it('applies the row\'s change to the file from VS Code\'s menu (Apply This File\'s Changes)', async () => {
     const { newer } = await followed();
     write('menu.txt', 'one\n');
     assert.equal(read('menu.txt'), 'one\n', 'the control: the change is not in the file before');
+    // The question then comes in the popup, which the stub answers.
+    await hideChanges();
     await withStubs({ showWarningMessage: async (_text: string, ...rest: unknown[]) => rest.find((item) => item === 'Apply') },
       () => vscode.commands.executeCommand('gongjubao.historyCherryPickChange', fromRow(newer)));
     await waitFor(() => read('menu.txt') === 'two\n', 'the newer change in the working tree');
@@ -174,5 +176,121 @@ describe('IT-HIS-005 — the History row menu runs its commands for that row', f
       showQuickPick: async (items: readonly string[]) => { listed = items; return undefined; },
     }, () => vscode.commands.executeCommand('gongjubao.showAllAffected', fromRow(older)));
     assert.deepEqual(listed, ['menu.txt']);
+  });
+
+  it('shows the whole history when an earlier load of it ends after the next one started', async () => {
+    const { uri, older, newer } = await followed();
+    const extension = await api();
+    const executor = extension.repositories.git;
+    const run = executor.run.bind(executor);
+    let walks = 0;
+    let release: () => void = () => undefined;
+    const firstEnds = new Promise<void>((resolve) => { release = resolve; });
+    executor.run = async (args, options) => {
+      if (args[0] !== 'log' || !args.includes('--follow')) return run(args, options);
+      walks += 1;
+      if (walks === 1) {
+        await firstEnds;
+        return { exitCode: 130, cancelled: true, commandLine: '', stderr: '', durationMs: 0 };
+      }
+      const result = await run(args, options);
+      release();
+      await first;
+      return result;
+    };
+    const first = extension.history.show(uri);
+    try {
+      await waitFor(() => walks === 1, 'the first load');
+      await extension.history.show(uri);
+    } finally {
+      release();
+      executor.run = run;
+    }
+    assert.equal(walks, 2, 'the control: both loads ran');
+    assert.deepEqual(extension.history.rows().map((row) => row.hash), [newer, older]);
+  });
+
+  it('keeps no revision that git was still printing when the history was cancelled', async () => {
+    const { uri, newer } = await followed();
+    const extension = await api();
+    const executor = extension.repositories.git;
+    const run = executor.run.bind(executor);
+    // The real output, cut in the last revision's file name, as a cancelled git leaves it.
+    executor.run = async (args, options) => {
+      if (args[0] !== 'log' || !args.includes('--follow')) return run(args, options);
+      let printed = '';
+      const result = await run(args, { ...options, onStdout: (chunk) => { printed += chunk; } });
+      await options.onStdout?.(printed.slice(0, -3));
+      return { ...result, exitCode: 130, cancelled: true };
+    };
+    try {
+      await extension.history.show(uri);
+    } finally {
+      executor.run = run;
+    }
+    assert.deepEqual(extension.history.rows().map((row) => row.hash), [newer], 'the whole revision only');
+    await extension.history.show(uri);
+    assert.equal(extension.history.rows().length, 2, 'the control: both, when git ends');
+  });
+});
+
+/**
+ * IT-HIS-006 — every file of a commit, not only the one whose history is open.
+ *
+ * @covers REQ-HIS-005
+ */
+describe('IT-HIS-006 — Show All Affected Files lists every path a commit touched', function () {
+  this.timeout(60_000);
+  beforeEach(async () => reset());
+  afterEach(async () => vscode.commands.executeCommand('workbench.action.closeAllEditors'));
+
+  /** What Show All Affected Files lists for a commit. */
+  async function affected(hash: string): Promise<readonly string[]> {
+    let listed: readonly string[] = [];
+    await withStubs({
+      showQuickPick: async (items: readonly string[]) => { listed = items; return undefined; },
+    }, () => vscode.commands.executeCommand('gongjubao.showAllAffected', hash));
+    return listed;
+  }
+
+  it('lists each file of a commit, also those that the history on view does not follow', async () => {
+    const { uri } = await followed();
+    write('menu.txt', 'three\n');
+    write('other.txt', 'three\n');
+    git('add', '--', 'menu.txt', 'other.txt');
+    git('commit', '-q', '--no-gpg-sign', '-m', 'two files');
+    const both = git('rev-parse', 'HEAD').trim();
+    const extension = await api();
+    await extension.history.show(uri);
+    await waitFor(() => extension.history.rows().some((row) => row.hash === both), 'the commit in History');
+    assert.deepEqual(await affected(both), ['menu.txt', 'other.txt']);
+  });
+
+  it('lists the files of a merge with conflicts, one of them renamed on one side', async () => {
+    const lines = (fifth: string) => Array.from({ length: 40 }, (_, line) => (line === 5 ? fifth : `line ${line}`)).join('\n');
+    write('old.txt', lines('base'));
+    write('same.txt', 'base\n');
+    git('add', '--', 'old.txt', 'same.txt');
+    git('commit', '-q', '--no-gpg-sign', '-m', 'base');
+    const base = git('rev-parse', 'HEAD').trim();
+    git('mv', 'old.txt', 'new.txt');
+    write('new.txt', lines('ours'));
+    write('same.txt', 'ours\n');
+    git('commit', '-q', '--no-gpg-sign', '-am', 'ours');
+    const ours = git('rev-parse', 'HEAD').trim();
+    git('reset', '-q', '--hard', base);
+    write('old.txt', lines('theirs'));
+    write('same.txt', 'theirs\n');
+    git('commit', '-q', '--no-gpg-sign', '-am', 'theirs');
+    const theirs = git('rev-parse', 'HEAD').trim();
+    // The merge as its resolution leaves it: neither side's content in either file.
+    git('reset', '-q', '--hard', ours);
+    write('new.txt', lines('both'));
+    write('same.txt', 'both\n');
+    git('add', '--', 'new.txt', 'same.txt');
+    const merge = git('commit-tree', git('write-tree').trim(), '-p', theirs, '-p', ours, '-m', 'the merge').trim();
+    git('reset', '-q', '--hard', merge);
+    assert.match(git('show', '--name-status', '--format=', merge), /^RM\tnew\.txt\nMM\tsame\.txt/, 'the control: git prints a combined diff');
+    assert.deepEqual(await affected(merge), ['new.txt', 'same.txt']);
   });
 });

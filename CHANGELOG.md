@@ -6,6 +6,90 @@ All notable changes to this extension are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-28
+
+### New
+
+- Many confirmations now show inside the view or page where you start the action, not in the popup of VS Code. This
+  applies to the Changes view and its Stashes tab, Branches, Worktrees, the Log and History. It also applies to the
+  rebase editor, the merge view, the comparison, and the pages for a branch switch and a worktree. The question names
+  what it acts on and lists what it changes. An action from the Explorer menu, the editor menu, the status bar or a
+  hidden view still asks in the popup. So does a view that is too low for the question.
+- The keyboard operates such a question completely. Tab and the arrow keys move, Enter presses the button that has the
+  focus, and Escape cancels. **Cancel** is the first button, and it has the focus when the action can lose something.
+- An accidental second click does not confirm. A mouse click, a touch or a pen press counts only half a second after
+  the question opens. A mouse click counts sooner when you moved the mouse first. The button of the action also
+  ignores a key for that half second, and a key that you hold down.
+- An answer counts only for what you saw. When files, commits or the remote change while the question is open, the
+  action does nothing and says so.
+
+### Security
+
+- A repository outside the folders of your workspace is **read-only** until you trust it. The same applies to a
+  repository above the folder that you opened. GongJuBao starts no program that it configures and does not change it.
+  The row in Repositories says so, and a refused action offers to trust it. For a repository that you added before, a
+  message offers the choice.
+- A folder whose `.git` leads to another place is read-only until you trust it, unless git shows that the place was
+  made for this folder. The question names the place.
+- On Windows, git does not run in a repository that you do not trust, also in Restricted Mode, and nothing of it is
+  shown. Before, you could read the Log, diffs and blame there. A message and a button let you trust the folder.
+- Restricted Mode is stricter. More kinds of programs from a repository's configuration are switched off, and a read
+  writes no file. Actions that change files or workspace settings are refused. When GongJuBao cannot switch a program
+  off, it refuses the read and says so.
+- Before git clones a submodule for a worktree from an address that only the commit names, the page shows the
+  address and asks. The page refuses an address when it cannot tell the host for sure.
+- A rebase, a pull with rebase and a dry run of review mode are protected against commands from commit messages and
+  repository settings. When the comment marker of a repository is not safe, a rebase does not start and says why.
+  **Dry Run** now needs git 2.31 or later. It refuses a repository whose objects or references are kept in another
+  folder, which git 2.98 allows.
+- Comparisons, saves and new worktrees stay inside the repository, also with symbolic links. A comparison shows a
+  symbolic link as git does, as the path that it points at.
+- Names of files, branches and tags that look like options of git are now always taken as names, also by review mode.
+  The review of **Push** lists the commits of the branch that it sends.
+- The Log and the histories take each value of a commit, such as its signature and tags, only from git's own field
+  for it. The author link opens a new e-mail only for a plain address.
+- Hidden characters and characters that change the direction of text show as their code, such as `⟨U+202E⟩`, in the
+  comparisons, the merge view, branch names and questions.
+- Passwords and tokens in addresses are masked in messages, questions and logs.
+- GongJuBao no longer takes git from a relative path, and `git.path` in the settings of a workspace has no effect.
+- **Clone** asks for the folder name when the address does not give a plain new one.
+- On Windows, a command that you copy is quoted so that PowerShell, cmd and Git Bash read it the same. When a name
+  cannot be quoted safely, nothing is copied and a message says why.
+
+### Fixed
+
+- **Rollback** names everything on disk that it writes over. It refuses when it would delete a git repository. Its
+  file counts are now right, and **Discard Unstaged Changes Only** says when a staged file loses its staged changes.
+- **Delete Worktree** no longer deletes a worktree with a submodule, and your edits in it, when git cannot read its
+  state.
+- The merge view and the comparison no longer lose typed text: not when you close them or open another file, and not
+  when you type while a save or a load runs.
+- Accepting a side of a conflict now asks before it deletes a submodule that has work in it.
+- **Delete on Remote** refuses when somebody else pushed to the branch after your last fetch. **Checkout Anyway** is
+  gone: git refused each such checkout.
+- **Force Push** stops when a fetch or another change makes its question out of date. A rebase no longer loses a commit
+  that arrived on another branch while the rebase editor was open.
+- **Continue** of a cherry-pick or revert of several commits no longer leaves one out without a message.
+  **Continue** also waits when another program holds git's lock for a moment during a merge, cherry-pick or revert.
+- Staging in the comparison stores a file as `git add` does, with filters, encodings, line ends and symbolic links.
+  When GongJuBao cannot handle a part of a file safely, a message says why.
+- **Get Version** no longer deletes your file when the revision does not have it.
+- A closed and reopened interactive rebase now shows your changed plan.
+- **Apply Patch** previews each file that git will write. Patches with text that is not UTF-8 keep their bytes.
+- The Log and the histories are more accurate. **Show All Affected Files** lists each file. History shows the diff of
+  the file that you selected. A Regex filter finds the same commits with and without the search index.
+- Very large or unusual repository content, such as very long lines or a commit with very many parents, no longer
+  freezes or stops VS Code.
+- When you cancel a push after git sent the commits, GongJuBao asks the remote. It then says that the push is done, or
+  that the remote can already have the commits.
+- A name with unusual characters no longer changes the text of a question. A name with a line break is not added to
+  an ignore list or to the hidden list, and a message says so.
+- On Windows, a repository is listed once and is found however its path is spelled.
+- The Changes view shows git's message when git refuses a repository, instead of showing no changes.
+- With git 2.98, **Initialize Repository** and **Clone** offer the ref format again. The marked default is now the one
+  that your git uses, also with the formats that git 3.0 plans.
+- Ships together with **GongJuBao Companion 1.2.2**, unchanged.
+
 ## [1.2.2] - 2026-12-23
 
 - The commit message is saved completely again when you type while a save is still writing. Before, VS Code could then

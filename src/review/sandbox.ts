@@ -1,18 +1,18 @@
 import { constants, existsSync, readdirSync } from 'node:fs';
-import { cp, lstat, mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, open, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { GitExecutor, ReviewOption, RunResult } from '../git/executor';
+import { DRIVERS_DEADLINE_MS, type GitExecutor, type ReviewOption, type RunOptions, type RunResult } from '../git/executor';
 import { EXEMPT } from '../core/review/scope';
-import { DRIVER_QUERY, parseDriverKeys } from '../core/git/invocation';
 import { classifyGitDir, normalise } from '../core/repository/gitdir';
 import type { Message } from '../core/l10n/message';
+import { nodeFileSystem } from '../repository/filesystem';
 import { renderMessage } from '../core/l10n/render';
 import { isWithin } from '../core/workspace/paths';
 import type { PlanStep } from '../core/review/plan';
 import {
-  alternatesFor, copiedFromGitDir, isolationBlock, nestedRepositoryRefusal, parseUnmerged, persistedIsolation, PROTOCOL_CONFIG_QUERY,
-  REMOTE_CONFIG_QUERY, reroot, rerootsFor, runsInSandbox, sandboxConfigRewrites, sandboxEnvironment, sandboxGitDir, sandboxHooks,
-  notOwnRepositoryRefusal, pathCandidates, sandboxRefusal, sandboxTree, stepRefusal, storageRefusal, symlinkRefusal, worktreeRefusal, UNMERGED_QUERY, WORKING_FILES_QUERY, workingFiles,
+  alternatesFor, configUnreadRefusal, copiedFromGitDir, driversChangedRefusal, gitTooOldRefusal, INCLUDE_QUERY, includedFromTree, includedFromTreeRefusal, isolationBlock, nestedRepositoryRefusal, parseUnmerged, persistedIsolation, PROTOCOL_CONFIG_QUERY,
+  OBJECT_STORAGE_QUERY, REF_STORAGE_QUERY, resultUnreadRefusal, REMOTE_CONFIG_QUERY, reroot, rerootsFor, runsInSandbox, sandboxConfigRewrites, sandboxEnvironment, sandboxGitDir, sandboxHooks,
+  notOwnRepositoryRefusal, pathCandidates, sandboxRefusal, sandboxTree, stepRefusal, storageElsewhere, storageRefusal, symlinkRefusal, worktreeRefusal, driversRefusal, UNMERGED_QUERY, WORKING_FILES_QUERY, workingFiles,
   type ConflictPreimage, type Reroot, type SandboxLayout, type SizeTally,
 } from '../core/review/sandbox';
 
@@ -31,6 +31,8 @@ export interface Sandbox {
   readonly layout: SandboxLayout;
   readonly tree: string;
   readonly env: Record<string, string>;
+  /** The keys of the programs that `env` switches off. */
+  readonly drivers: readonly string[];
   readonly reroots: readonly Reroot[];
 }
 
@@ -54,12 +56,31 @@ export function refusalFor(source: SandboxSource): Message | null {
   const bare = normalise(source.root) === normalise(source.gitDir) || !existsSync(join(source.root, '.git'));
   let linkedWorktrees = false;
   try { linkedWorktrees = readdirSync(join(source.gitDir, 'worktrees')).length > 0; } catch { /* none */ }
-  return sandboxRefusal({ kind: bare ? 'bare' : classifyGitDir(source.gitDir), submodules, linkedWorktrees, trusted: source.trusted });
+  return sandboxRefusal({ kind: bare ? 'bare' : classifyGitDir(source.gitDir), submodules, linkedWorktrees, commonDir: existsSync(join(source.gitDir, 'commondir')), trusted: source.trusted });
 }
 
 /** A refusal as an error: its text in English for the log, the message itself in `reason` for the page. */
-function refused(reason: Message): Error & { reason: Message } {
+export function refused(reason: Message): Error & { reason: Message } {
   return Object.assign(new Error(renderMessage(reason, (pattern) => pattern, 'en')), { reason });
+}
+
+/**
+ * `git` for the reads of the configuration: each run ends at the deadline or with `signal`, because an included file can be a
+ * named pipe. A run that did not end, or a `git config` that failed, rejects: its empty answer would mean "not set".
+ */
+function configReads(git: GitExecutor, signal?: AbortSignal): GitExecutor {
+  return Object.create(git, {
+    run: {
+      value: async (args: readonly string[], options: RunOptions): Promise<RunResult> => {
+        const deadline = AbortSignal.timeout(DRIVERS_DEADLINE_MS);
+        const result = await git.run(args, { ...options, signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+        if (signal?.aborted) throw new Error('cancelled');
+        // 1 is git config's "no such key".
+        if (result.cancelled || (args[0] === 'config' && result.exitCode > 1)) throw refused(configUnreadRefusal());
+        return result;
+      },
+    },
+  }) as GitExecutor;
 }
 
 /** Fails when `path` is a symbolic link; `true` when it exists (as anything else). */
@@ -123,6 +144,9 @@ export async function createSandbox(git: GitExecutor, source: SandboxSource, sto
   progress?: (copied: number, of: number) => void): Promise<Sandbox> {
   const refusal = refusalFor(source);
   if (refusal) throw refused(refusal);
+  const reads = configReads(git, signal);
+  const tooOld = gitTooOldRefusal(await reads.text(['--version'], { cwd: source.root }));
+  if (tooOld) throw refused(tooOld);
   const layout: SandboxLayout = { realRoot: source.root, realGitDir: source.gitDir, dir: sandboxDir(storage, planId) };
   const tree = sandboxTree(layout);
   const gitDir = sandboxGitDir(layout);
@@ -160,7 +184,7 @@ export async function createSandbox(git: GitExecutor, source: SandboxSource, sto
     const link = await firstLink(gitDir);
     if (link !== null) throw refused(symlinkRefusal(link));
     await mkdir(join(gitDir, 'hooks'), { recursive: true }); // empty: no copied hook can run, by any hooksPath
-    const alternates = await readFile(join(source.gitDir, 'objects', 'info', 'alternates'), 'utf8').catch(() => null);
+    const alternates = nodeFileSystem.readFile(join(source.gitDir, 'objects', 'info', 'alternates'));
     await mkdir(join(gitDir, 'objects', 'info'), { recursive: true });
     await writeFile(join(gitDir, 'objects', 'info', 'alternates'), alternatesFor(source.gitDir, alternates), { flag: 'wx' });
     await copyWorkingTree(git, source.root, tree, signal, progress);
@@ -170,20 +194,29 @@ export async function createSandbox(git: GitExecutor, source: SandboxSource, sto
       if ((await lstat(configFile)).isSymbolicLink()) throw refused(symlinkRefusal('config'));
       return ['config', '--file', configFile];
     };
-    const remoteConfig = await git.textOrNull([...await configArgs(), ...REMOTE_CONFIG_QUERY.slice(1)], { cwd: tree });
+    const remoteConfig = await reads.textOrNull([...await configArgs(), ...REMOTE_CONFIG_QUERY.slice(1)], { cwd: tree });
     for (const edit of sandboxConfigRewrites(remoteConfig ?? '', layout)) {
-      const result = await git.run([...await configArgs(), ...edit], { cwd: tree, intent: 'mutate', review: EXEMPT.dryRunSandbox });
+      const result = await reads.run([...await configArgs(), ...edit], { cwd: tree, intent: 'mutate', review: EXEMPT.dryRunSandbox });
       if (result.exitCode !== 0) throw new Error(`could not write the sandbox's config: ${result.stderr.trim()}`);
     }
-    await persistIsolation(git, layout, tree, gitDir);
+    await persistIsolation(reads, layout, tree, gitDir);
     // `core.worktree` from any scope or include points the copy's git at another tree.
-    if (await git.textOrNull(['config', '--get-all', 'core.worktree'], { cwd: tree }) !== null) throw refused(worktreeRefusal());
-    const drivers = parseDriverKeys(await git.textOrNull(DRIVER_QUERY, { cwd: tree }) ?? '');
-    const env = sandboxEnvironment(layout, drivers, process.env);
-    await ownRepository(git, tree, gitDir, env);
+    if (await reads.textOrNull(['config', '--get-all', 'core.worktree'], { cwd: tree }) !== null) throw refused(worktreeRefusal());
+    const stores = async (query: readonly string[]) => await reads.textOrNull(query, { cwd: tree }) ?? '';
+    const elsewhere = storageElsewhere(await stores(REF_STORAGE_QUERY), await stores(OBJECT_STORAGE_QUERY), process.env);
+    if (elsewhere) throw refused(elsewhere);
+    const included = includedFromTree(await reads.textOrNull(INCLUDE_QUERY, { cwd: tree }) ?? '', tree);
+    if (included !== null) throw refused(includedFromTreeRefusal(included));
+    const drivers = await git.driverKeys({ cwd: tree, ...(signal ? { signal } : {}) });
+    if (signal?.aborted) throw new Error('cancelled');
+    // A git that does not read its configuration from the environment runs every program of it.
+    if (drivers === null || !drivers.environment) throw refused(driversRefusal());
+    const env = sandboxEnvironment(layout, drivers.keys, process.env);
+    await ownRepository(reads, tree, gitDir, env);
     // The copies' stat data no longer matches the index: git hashes each file once, here.
-    await git.run(['update-index', '--refresh', '-q'], { cwd: tree, intent: 'mutate', env, review: EXEMPT.dryRunSandbox });
-    return { layout, tree, env, reroots: rerootsFor(layout) };
+    await git.run(['update-index', '--refresh', '-q'], { cwd: tree, intent: 'mutate', env, review: EXEMPT.dryRunSandbox, ...(signal ? { signal } : {}) });
+    if (signal?.aborted) throw new Error('cancelled');
+    return { layout, tree, env, drivers: drivers.keys, reroots: rerootsFor(layout) };
   } catch (error) {
     await rm(layout.dir, { recursive: true, force: true });
     throw error;
@@ -257,16 +290,45 @@ async function persistIsolation(git: GitExecutor, layout: SandboxLayout, tree: s
 }
 
 /**
- * Git in the copy works on the copy: its top level and git directory are the sandbox's own,
- * as git resolves them with everything it reads. Asked before the first step and every one after.
+ * Git in the copy works on the copy: its top level, its git directory and the directory of its references and objects are
+ * the sandbox's own, as git resolves them with everything it reads.
  */
 async function ownRepository(git: GitExecutor, tree: string, gitDir: string, env: Record<string, string>): Promise<void> {
-  const out = await git.textOrNull(['rev-parse', '--show-toplevel', '--absolute-git-dir'], { cwd: tree, env });
-  const [top, dir] = (out ?? '').split('\n');
+  const out = await git.textOrNull(['rev-parse', '--show-toplevel', '--absolute-git-dir', '--git-common-dir'], { cwd: tree, env });
+  const [top, dir, common] = (out ?? '').split('\n');
   const [wantTop, wantDir] = await Promise.all([realpath(tree), realpath(gitDir)]);
-  const [isTop, isDir] = await Promise.all([top ? realpath(top).catch(() => top) : '', dir ? realpath(dir).catch(() => dir) : '']);
+  // Git gives the common directory relative to its own folder.
+  const real = (path: string | undefined) => (path ? realpath(resolve(tree, path)).catch(() => path) : '');
+  const [isTop, isDir, isCommon] = await Promise.all([real(top), real(dir), real(common)]);
   if (isTop !== wantTop) throw refused(notOwnRepositoryRefusal(top ?? ''));
   if (isDir !== wantDir) throw refused(notOwnRepositoryRefusal(dir ?? ''));
+  if (isCommon !== wantDir) throw refused(notOwnRepositoryRefusal(common ?? ''));
+}
+
+/** Fails when git in the copy leaves it, or when its configuration has a program that `sandbox.env` does not switch off. */
+async function contained(git: GitExecutor, sandbox: Sandbox): Promise<void> {
+  const [, now] = await Promise.all([ownRepository(configReads(git), sandbox.tree, sandboxGitDir(sandbox.layout), sandbox.env), git.driverKeys({ cwd: sandbox.tree })]);
+  if (now === null) throw refused(driversRefusal());
+  const added = now.keys.filter((key) => !sandbox.drivers.includes(key));
+  if (added.length > 0) throw refused(driversChangedRefusal(added));
+}
+
+/**
+ * Git for the copy: `git`, where each `run` (so also `text`, `textOrNull` and `records`) first checks that the copy is
+ * contained, and then has the sandbox's environment over its own. Every git run in a finished copy goes through this one,
+ * reads too: `status`, `diff` and `hash-object` start a filter. A run that is not contained rejects with the `reason`.
+ */
+export function gitInCopy(git: GitExecutor, sandbox: Sandbox): GitExecutor {
+  // Reads that start together share one check.
+  let checking: Promise<void> | undefined;
+  return Object.create(git, {
+    run: {
+      value: async (args: readonly string[], options: RunOptions): Promise<RunResult> => {
+        await (checking ??= contained(git, sandbox).finally(() => { checking = undefined; }));
+        return git.run(args, { ...options, env: { ...options.env, ...sandbox.env } });
+      },
+    },
+  }) as GitExecutor;
 }
 
 /** The real path of `path`, or of its nearest existing ancestor with the rest appended. */
@@ -309,7 +371,8 @@ export type SandboxStepRun = Pick<PlanStep, 'argv' | 'cwd' | 'env' | 'network'> 
 
 /**
  * Run one plan step in the sandbox: its directory re-rooted, the sandbox environment over its own.
- * `review` is the step's place on the dry run's re-rooted ticket (`GitExecutor.dryRunTicket`).
+ * `review` is the step's place on the dry run's re-rooted ticket (`GitExecutor.dryRunTicket`). Rejects when the copy is not
+ * contained (`gitInCopy`).
  */
 export async function runInSandbox(git: GitExecutor, sandbox: Sandbox, step: SandboxStepRun, review?: ReviewOption, signal?: AbortSignal): Promise<SandboxRun> {
   if (!runsInSandbox(step)) return { kind: 'skipped' };
@@ -319,22 +382,24 @@ export async function runInSandbox(git: GitExecutor, sandbox: Sandbox, step: San
   if (refusal) return { kind: 'refused', reason: renderMessage(refusal, (pattern) => pattern, 'en') };
   const escaping = await escapingArgument(step.argv, cwd, sandbox.layout.dir);
   if (escaping !== null) return { kind: 'refused', reason: `${escaping} leads outside the sandbox` };
-  try {
-    await ownRepository(git, sandbox.tree, sandboxGitDir(sandbox.layout), sandbox.env);
-  } catch (error) {
-    return { kind: 'refused', reason: (error as Error).message };
-  }
-  const result = await git.run(step.argv, {
-    cwd, intent: 'mutate', env: { ...(step.env ?? {}), ...sandbox.env }, ...(step.stdin !== undefined ? { stdin: step.stdin } : {}),
+  const result = await gitInCopy(git, sandbox).run(step.argv, {
+    cwd, intent: 'mutate', ...(step.env ? { env: { ...step.env } } : {}), ...(step.stdin !== undefined ? { stdin: step.stdin } : {}),
     ...(review ? { review } : {}),
     ...(signal ? { signal } : {}),
   });
   return { kind: 'ran', result };
 }
 
+/** A read of the copy whose failure is no answer: it rejects. */
+export async function readCopy(git: GitExecutor, sandbox: Sandbox, args: readonly string[]): Promise<string> {
+  const out = await gitInCopy(git, sandbox).textOrNull(args, { cwd: sandbox.tree });
+  if (out === null) throw refused(resultUnreadRefusal());
+  return out;
+}
+
 /** The conflicts a step left in the sandbox: read once the step stopped. */
-export async function conflictsIn(git: GitExecutor, cwd: string): Promise<ConflictPreimage[]> {
-  return parseUnmerged(await git.textOrNull(UNMERGED_QUERY, { cwd }) ?? '');
+export async function conflictsIn(git: GitExecutor, sandbox: Sandbox): Promise<ConflictPreimage[]> {
+  return parseUnmerged(await readCopy(git, sandbox, UNMERGED_QUERY));
 }
 
 /** Remove a sandbox; never through a link: a sandbox path that is one is left alone. */

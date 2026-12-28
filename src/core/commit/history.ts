@@ -1,10 +1,12 @@
 /**
  * Recent commit messages, for reuse (REQ-CMT-040).
  */
+import { valueRows, withoutEndLines } from '../git/delimited';
+import { isFullOid } from '../git/object-id';
 
 /** NUL-delimited so a message containing newlines survives, which most do. */
 export function historyArgs(limit = 30): string[] {
-  return ['log', `--max-count=${limit}`, '--format=%H%x00%s%x00%B%x00'];
+  return ['log', `--max-count=${limit}`, '-z', '--format=%H%x00%s%x00%B'];
 }
 
 interface PastMessage {
@@ -21,19 +23,8 @@ interface PastMessage {
  * inserting only the subject would silently drop a carefully written body.
  */
 export function parseHistory(records: readonly string[]): PastMessage[] {
-  const out: PastMessage[] = [];
-  for (let i = 0; i + 2 < records.length + 1; i += 3) {
-    const hash = records[i];
-    const subject = records[i + 1];
-    const body = records[i + 2];
-    if (hash === undefined || hash.trim() === '') continue;
-    out.push({
-      hash: hash.trim(),
-      subject: subject ?? '',
-      body: (body ?? '').replace(/\n+$/, ''),
-    });
-  }
-  return out;
+  return valueRows(records, 3, ([hash = '']) => isFullOid(hash))
+    .map(([hash = '', subject = '', body = '']) => ({ hash, subject, body: withoutEndLines(body) }));
 }
 
 /** Most recent first, and never the same message twice. */

@@ -23,14 +23,16 @@ What produced this conflict, said in the operation's own words (REQ-CNF-030, REQ
 - `stashUnstagedArgs(stashMessage: string, paths: readonly string[]): string[]` — REQ-CNF-050, *Stash and Continue*: the refused files set aside, the index kept, so the staged resolutions stay staged and go into the commit (`--keep-index`; without it `stash push -- <path>` put a resolved file's index entry back to HEAD, 
 - `restoreDiffArgs(entry: string, paths: readonly string[]): string[]` — The named files' unstaged changes as the stash entry `entry` holds them, as a patch: its index (`^2`) to its worktree tree, which differ only in those files.
 - `RESTORE_APPLY` — `git apply` of `restoreDiffArgs`' patch on stdin: the working tree only, all or nothing.
-- `restoreCommand(short: string, root: string, platform: string = process.platform): string` — The command Copy Restore Command gives for restoring the entry by hand: what the code runs (`restoreDiffArgs`, `RESTORE_APPLY`), so no `diff.*` setting changes the patch, with no paths (the entry's two trees differ only in the named files) 
-- `shellQuote(text: string, platform: string = process.platform): string` — A word quoted for the user's shell, as `restoreCommand` gives it.
+- `restoreCommand(entry: string, root: string, gitDir: string, platform: string = process.platform): PasteLine[]` — The commands Copy Restore Command gives for restoring the entry by hand: what the code runs (`restoreDiffArgs`, `RESTORE_APPLY`), so no `diff.*` setting changes the patch, with no paths (the entry's two trees differ only in the named files)
+- `restorePatchName` — The file that the lines of `restoreCommand` leave in the git directory.
+- `sequenceOptions(records: readonly string[], platform?: string): { noCommit: boolean; words: string[] }` — The options a cherry-pick or revert of several commits was started with, for the command that does one of its commits by hand.
 - `continueNeedsStaged(kind: OperationKind): boolean` — Whether git refuses this operation's Continue while files have unstaged changes.
 - `refusedForUnstaged(output: { stdout: string; stderr: string }): boolean` — Whether a Continue that failed was git's refusal for unstaged changes, so a refusal the check above did not foresee is still recognised.
 - `unstagedRefusal(continueLabel: string, paths: readonly string[]): Message` — What a Continue git refuses over unstaged changes says (DESIGN.md's "not started" shape): the files, three named and the rest counted as one more item of the same list, and what to do.
 - `operationNoun(kind: OperationKind): Message` — The operation inside a sentence ("the rebase"), for the messages that follow its Continue.
 - `namedFiles(paths: readonly string[]): string[] | Message[]` — Three paths named, escaped, and the rest counted as one more item of the same list.
 - `markersLeftQuestion(files: readonly { path: string; count: number }[]): Message` — REQ-CNF-036: Stage on a conflicted file whose text still has conflict blocks (`parseConflicts`, the merge view's own test) asks first.
+- `markersLeftParts(files: readonly { path: string; count: number }[]): { title: Message; text: Message }` — `markersLeftQuestion` over the Changes page, in two parts: its question as the title, what it is about below.
 - `actionRow(operation: OperationKind, conflicted: number): { readonly kind: 'resolve'; readonly label: Message } | { readonly kind: 'continue'; readonly label: string } | null` — REQ-CNF-032, REQ-CNF-033: the first row of the Changes tree for one repository.
 
 Requirements: REQ-CNF-010, REQ-CNF-030, REQ-CNF-031, REQ-CNF-032, REQ-CNF-033, REQ-CNF-036, REQ-CNF-050
@@ -79,6 +81,7 @@ The merge view's page data (REQ-CNF-040): shared by the host, which builds it, a
 - `interface MergePageData` — What the page receives: the three stages and how to present them; the page merges them.
 - `type ToWebview` — REQ-ARC-031: what the host posts to the merge page.
 - `type FromWebview` — REQ-ARC-031: what the merge page posts to the host, which checks every field all the same.
+- `isBoxes` — The boxes of an `edit`, which the host gives back to a page (`kept`): data from a page, so checked.
 
 Requirements: REQ-ARC-031, REQ-BLM-031, REQ-CNF-033, REQ-CNF-040, REQ-CNF-042, REQ-CNF-044, REQ-CNF-047, REQ-DIF-055, REQ-DIF-102, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119, REQ-DIF-129
 
@@ -87,7 +90,8 @@ Requirements: REQ-ARC-031, REQ-BLM-031, REQ-CNF-033, REQ-CNF-040, REQ-CNF-042, R
 The merge view's names and its *Resolve Automatically* rule (REQ-CNF-014, REQ-CNF-040, REQ-CNF-042, REQ-CNF-043).
 
 - `autoResolution(ours: readonly string[], theirs: readonly string[]): { lines: string[]; order: ('ours' | 'theirs')[] } | null` — REQ-CNF-014: what *Resolve Automatically* makes of one conflict's two sides — ours when they differ only in whitespace — or `null` when it must stay a decision.
-- `MARKERS_LEFT_PROMPT` — Save and Stage on a text that still has conflict markers (typed, or carried in from a side) asks first: staging them is how markers reach a commit.
+- `MARKERS_LEFT` — Save and Stage on a text that still has conflict markers (typed, or carried in from a side) asks first: staging them is how markers reach a commit.
+- `MARKERS_LEFT_PROMPT`
 - `SAVE_KEEP_CONFLICTED`
 - `CONTINUE_MERGING`
 - `strayMarkerDetail(lines: readonly number[], path: string): Message` — The question's detail: the stray marker lines named, the first five and the rest counted as one more item of the list, so a long list does not read as the whole of it.

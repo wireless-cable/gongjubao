@@ -8,8 +8,8 @@
  */
 
 import ts from 'typescript';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 /** Proposed APIs that are unpublishable to the Marketplace (REQ-ARC-011). */
 const PROPOSED_IDENTIFIERS = new Set(['SourceControlHistoryProvider', 'TabInputTextMerge']);
@@ -182,4 +182,84 @@ export function reviewExemptions({ root, files }) {
     if (/\bexempt\s*:\s*(?!Exemption\b)\S/.test(text)) forged.push(path);
   }
   return { found, forged };
+}
+
+/** The packages src/core may import. `jsonc-parser` is pure JavaScript: no vscode, no DOM. */
+const CORE_PACKAGES = new Set(['node:crypto', 'node:util', 'jsonc-parser']);
+/** The only files that may spawn a process. */
+const SPAWNERS = new Set(['src/git/executor.ts', 'src/diff/external-tools.ts', 'src/log/signature-trust.ts']);
+
+const inside = (path, dir) => path === dir || path.startsWith(`${dir}/`);
+
+/** Why an import of `specifier` breaks a layer rule; null when it does not. `target` is the relative specifier, resolved. */
+function layerViolation(from, specifier, target) {
+  if (/^(node:)?child_process$/.test(specifier) && !SPAWNERS.has(from)) {
+    return `child_process is imported only by ${[...SPAWNERS].join(', ')}`;
+  }
+  if (target === 'src/extension' && from !== 'src/extension.ts') return 'nothing imports src/extension.ts';
+  if (inside(from, 'src/core')) {
+    if (target !== null) return inside(target, 'src/core') ? null : 'src/core imports only src/core';
+    return CORE_PACKAGES.has(specifier) ? null : `src/core imports no package but ${[...CORE_PACKAGES].join(', ')}, not ${specifier}`;
+  }
+  if (inside(from, 'src/webview')) {
+    if (target !== null) return inside(target, 'src/webview') || inside(target, 'src/core') ? null : 'src/webview imports only ./ and ../core';
+    return /^@codemirror\/.+$/.test(specifier) ? null : `src/webview imports no package but @codemirror/*, not ${specifier}`;
+  }
+  if (target !== null && inside(target, 'src/webview')) return 'the host does not import src/webview';
+  return null;
+}
+
+/** `node` without the parentheses around it. */
+const bare = (node) => {
+  while (node && ts.isParenthesizedExpression(node)) node = node.expression;
+  return node;
+};
+
+/** The node that names the module when `node` imports or re-exports one, a type-only import included. */
+function moduleSpecifier(node) {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
+  if (ts.isExternalModuleReference(node)) return node.expression;
+  if (ts.isImportTypeNode(node)) return ts.isLiteralTypeNode(node.argument) ? node.argument.literal : undefined;
+  if (ts.isCallExpression(node)) {
+    const callee = bare(node.expression);
+    const imports = callee.kind === ts.SyntaxKind.ImportKeyword
+      || (ts.isMetaProperty(callee) && callee.keywordToken === ts.SyntaxKind.ImportKeyword && callee.name.text !== 'meta')
+      || (ts.isIdentifier(callee) && callee.text === 'require');
+    if (imports) return bare(node.arguments[0]);
+  }
+  return undefined;
+}
+
+/**
+ * The layer imports of docs/ARCHITECTURE.md, section 1 (REQ-ARC-020): each import in `src/**\/*.ts`, resolved against
+ * the file that has it. It finds its own files, because `collectSources` skips `.d.ts` files and folders such as `out`.
+ * A specifier that is not a string literal (a variable, a template) is not checked. No file to read is a violation.
+ */
+export function checkLayers(root) {
+  const slashed = (path) => relative(root, path).split(sep).join('/');
+  const violations = [];
+  let read = 0;
+  for (const name of existsSync(join(root, 'src')) ? readdirSync(join(root, 'src'), { recursive: true }) : []) {
+    const file = join(root, 'src', name);
+    if (!name.endsWith('.ts') || name.split(sep).includes('node_modules') || !statSync(file).isFile()) continue;
+    read++;
+    const from = slashed(file);
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true);
+    const visit = (node) => {
+      const specifier = moduleSpecifier(node);
+      if (specifier && ts.isStringLiteral(specifier)) {
+        const { text } = specifier;
+        const target = text.startsWith('.') ? slashed(resolve(dirname(file), text)).replace(/\.(ts|js|mjs)$/, '') : null;
+        const reason = layerViolation(from, text, target);
+        if (reason) {
+          const { line } = source.getLineAndCharacterOfPosition(specifier.getStart(source));
+          violations.push({ rule: 'REQ-ARC-020', file: from, line: line + 1, message: `${reason} (docs/ARCHITECTURE.md, section 1)` });
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  if (!read) violations.push({ rule: 'REQ-ARC-020', file: 'src', line: 0, message: 'no .ts file to check for the layer imports' });
+  return violations;
 }

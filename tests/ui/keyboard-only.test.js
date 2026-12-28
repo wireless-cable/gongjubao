@@ -24,8 +24,9 @@ const { execFileSync } = require('node:child_process');
 const { writeFileSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 const { ActivityBar, By, Key, VSBrowser } = require('vscode-extension-tester');
-const { ready, leaveWebview, switchToWebviewWith, closeEditors, openGitPanel } = require('./support/chrome');
+const { ready, closingKeys, leaveWebview, switchToWebviewWith, closeEditors, openGitPanel } = require('./support/chrome');
 const { openMenuLabels, pickFromOpenMenu } = require('./support/native-menu');
+const { over, asked } = require('./support/question');
 
 const REPO = resolve('tests/workspaces/scratch');
 const git = (...args) =>
@@ -40,6 +41,14 @@ describe('E2E-A11Y-001 — a keyboard-only run', function () {
 
   const driver = () => VSBrowser.instance.driver;
   const keys = async (...sequence) => driver().actions().sendKeys(...sequence).perform();
+  const inPage = async (script, ...args) => {
+    await switchToWebviewWith('table.rebase-plan');
+    try {
+      return await driver().executeScript(script, ...args);
+    } finally {
+      await leaveWebview();
+    }
+  };
   const active = async () => driver().executeScript(`
     const element = document.activeElement;
     if (!element) return null;
@@ -221,6 +230,8 @@ describe('E2E-A11Y-001 — a keyboard-only run', function () {
     assert.deepEqual(after, [before[1], before[0], ...before.slice(2)]);
   });
 
+  after(() => over());
+
   it('7 — leaves the panel with Escape, and answers the prompt (REQ-A11Y-002)', async () => {
     // Escape dismisses the innermost transient surface, and it is also the only correct way
     // for this suite to end: `RebaseEditor.open()` returns a promise the operation awaits,
@@ -231,15 +242,12 @@ describe('E2E-A11Y-001 — a keyboard-only run', function () {
     await keys(Key.ESCAPE);
     await leaveWebview();
 
-    const prompt = await driver().wait(async () => {
-      const box = (await driver().findElements(By.css('.monaco-dialog-box')))[0];
-      return box ? (await box.getText()).trim() : false;
-    }, 30_000, 'Escape did not raise the discard prompt');
-    assert.match(prompt, /Discard/, `the prompt reads ${JSON.stringify(prompt)}`);
-
-    // Enter takes the default button, which is `Discard` — the first action passed to
-    // `showWarningMessage`. Still keyboard-only.
-    await keys(Key.ENTER);
+    // The question is over the editor, with the focus on the button that loses nothing.
+    over({ PAGE: 'table.rebase-plan', inPage });
+    const question = await asked('Continue Rebasing');
+    assert.equal(question.title, 'Discard changes and cancel rebase?');
+    await keys(Key.ARROW_RIGHT);
+    await closingKeys(Key.ENTER);
     await driver().wait(async () => (await driver().findElements(
       By.css('.tabs-container .tab[aria-label^="Rebasing Commits"]'))).length === 0,
       30_000, 'the rebase editor did not close');

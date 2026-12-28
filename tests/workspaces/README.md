@@ -9,7 +9,8 @@ that point at the result.
 Everything built here is gitignored. `node tools/test-workspaces.mjs` rebuilds the lot and
 prints what it made; `.vscode-test.mjs` calls the same function before launching.
 
-- `scratch/` — one repository, for `default`, `insiders` and `minimum`.
+- `scratch/` — one repository, for `default` and `minimum`.
+- `insiders/scratch` — the same, made by the upcoming git that `insiders` runs with.
 - `untrusted/` — one repository, for the `untrusted` label. See DEVELOPING.md: that label
   cannot actually open a workspace untrusted.
 - `parent/inj` — one folder, `parent/`, with the repository one directory down, for

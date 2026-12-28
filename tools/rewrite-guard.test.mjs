@@ -266,7 +266,7 @@ describe('UT-RWR-063 — recovery points, and a Restore that refuses to clobber'
     const [from, to] = ['f'.repeat(40), 'a'.repeat(40)];
     // What `from` has that `to` does not: the commits that leave the branch. Revisions after
     // `--end-of-options`, then `--`, so neither can be read as an option or a path.
-    expect(droppedByRestoreArgs(from, to)).toEqual(['log', '--format=%h %s', '--max-count=11', '--end-of-options', `${to}..${from}`, '--']);
+    expect(droppedByRestoreArgs(from, to)).toEqual(['log', '--format=%h%x00%s', '-z', '--max-count=11', '--end-of-options', `${to}..${from}`, '--']);
     expect(render(restoreConfirmation('refs/heads/main', to, []))).toBe('Restore main to aaaaaaaa? Uncommitted changes are kept; if one is in the way, nothing is changed.');
     expect(render(restoreConfirmation('refs/heads/main', to, ['f1 one']))).toBe('Restore main to aaaaaaaa? 1 commit leaves the branch (listed below; the reflog keeps it for a while). Uncommitted changes are kept; if one is in the way, nothing is changed.');
     expect(render(restoreConfirmation('HEAD', to, ['f1 one', 'f2 two']))).toMatch(/^Restore HEAD to aaaaaaaa\? 2 commits leave the branch \(listed below; the reflog keeps them for a while\)/);

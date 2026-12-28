@@ -11,6 +11,7 @@
  */
 
 import { message, type Message } from '../l10n/message';
+import { isInsideRepository } from '../git/containment';
 import { FINGERPRINT_READS, parseStatus } from './fingerprint';
 import { stdinOf, type Plan, type PlanStep } from './plan';
 import { replayArgs, type RecordedResolution } from './sandbox';
@@ -43,7 +44,7 @@ export interface Outcome {
 
 /** The changed paths whose content `OUTCOME_CONTENT_READ` hashes, in this order. */
 export function outcomeContentPaths(status: Readonly<Record<string, string>>): string[] {
-  return Object.entries(status).filter(([path, code]) => code[1] !== 'D' && !path.includes('\n')).map(([path]) => path).sort();
+  return Object.entries(status).filter(([, code]) => code[1] !== 'D').map(([path]) => path).sort();
 }
 
 /**
@@ -65,6 +66,66 @@ export function outcomeOf(reads: { tree: string | null; branch: string | null; r
   const tree = (reads.tree ?? '').trim();
   const branch = (reads.branch ?? '').trim();
   return { tree: tree === '' ? null : tree, branch: branch === '' ? null : branch, refs, index: reads.index, status, contents, unreadable: reads.unreadable === true };
+}
+
+/** `ls-files --stage -z` by path; the entries of an unmerged path joined. */
+function indexEntries(index: string): Record<string, string> {
+  const byPath: Record<string, string> = {};
+  for (const record of index.split('\0')) {
+    const tab = record.indexOf('\t');
+    if (tab > 0) byPath[record.slice(tab + 1)] = `${byPath[record.slice(tab + 1)] ? `${byPath[record.slice(tab + 1)]} ` : ''}${record.slice(0, tab)}`;
+  }
+  return byPath;
+}
+
+/** The working tree before the first step, as the copy reads it and as the real repository does. */
+export interface BeforeSteps {
+  readonly copy: Outcome;
+  readonly real: Outcome;
+}
+
+/**
+ * What the dry run left (`after`), as the real repository would show it.
+ *
+ * No filter runs in the copy, so a file that a filter stores in another form (Git LFS) reads there as changed although no
+ * step touched it. For a file with the same content in the copy as before the steps, the real repository's answer from
+ * before them is the right one: what the content is, and, while the index has the same entry and the copy the same state
+ * against it (a new mode changes only that), whether it differs from it.
+ */
+export function asRealShows(after: Outcome, { copy, real }: BeforeSteps): Outcome {
+  const [indexAfter, indexBefore] = [indexEntries(after.index), indexEntries(copy.index)];
+  // A file that is not listed as changed has the content of its index entry (`<mode> <id> <stage>`).
+  const contentIn = (outcome: Outcome, index: Record<string, string>, path: string) =>
+    (outcome.status[path] === undefined ? index[path]?.split(' ')[1] : outcome.contents[path]);
+  const status: Record<string, string> = {};
+  const contents: Record<string, string> = {};
+  for (const path of new Set([...Object.keys(after.status), ...Object.keys(real.status)])) {
+    const content = contentIn(after, indexAfter, path);
+    const untouched = content === contentIn(copy, indexBefore, path);
+    const sameState = (after.status[path]?.[1] ?? ' ') === (copy.status[path]?.[1] ?? ' ');
+    const code = untouched && sameState && indexAfter[path] === indexBefore[path]
+      ? `${after.status[path]?.[0] ?? ' '}${real.status[path]?.[1] ?? ' '}` : after.status[path];
+    if (code === undefined || code === '  ') continue;
+    status[path] = code;
+    const shown = untouched ? contentIn(real, indexBefore, path) : content;
+    if (shown !== undefined) contents[path] = shown;
+  }
+  return { ...after, status, contents, unreadable: after.unreadable || copy.unreadable || real.unreadable };
+}
+
+/**
+ * The files the dry run changed, from `diff --cached --name-status --no-renames -z <HEAD before>` in the copy and its
+ * outcome: neither reads a file through a filter.
+ */
+export function changedFilesOf(staged: string, outcome: Outcome): { status: string; path: string }[] {
+  const files = new Map<string, string>();
+  const parts = staged.split('\0');
+  for (let index = 0; index + 1 < parts.length; index += 2) files.set(parts[index + 1] as string, parts[index] as string);
+  for (const [path, code] of Object.entries(outcome.status)) {
+    if (code[1] === 'D') files.set(path, 'D');
+    else if (code[1] !== ' ' && code[1] !== '?' && !files.has(path)) files.set(path, 'M');
+  }
+  return [...files].map(([path, status]) => ({ status, path })).filter((each) => replayablePath(each.path)).sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
 /** One way the real run's outcome differs from the dry run's: for the error page's debug block. */
@@ -89,15 +150,7 @@ export function compareOutcomes(dryRun: Outcome, real: Outcome): OutcomeDifferen
     if (dryRun.refs[name] !== real.refs[name]) out.push({ what: 'ref', name, dryRun: dryRun.refs[name] ?? null, real: real.refs[name] ?? null });
   }
   if (dryRun.index !== real.index) {
-    const entries = (index: string) => {
-      const byPath: Record<string, string> = {};
-      for (const record of index.split('\0')) {
-        const tab = record.indexOf('\t');
-        if (tab > 0) byPath[record.slice(tab + 1)] = `${byPath[record.slice(tab + 1)] ? `${byPath[record.slice(tab + 1)]} ` : ''}${record.slice(0, tab)}`;
-      }
-      return byPath;
-    };
-    const [a, b] = [entries(dryRun.index), entries(real.index)];
+    const [a, b] = [indexEntries(dryRun.index), indexEntries(real.index)];
     const paths = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter((path) => a[path] !== b[path]);
     for (const path of paths) out.push({ what: 'index', name: path, dryRun: a[path] ?? null, real: b[path] ?? null });
     if (paths.length === 0) out.push({ what: 'index', dryRun: null, real: null });
@@ -141,8 +194,8 @@ export function stagedResolutions(stdout: string, paths: readonly string[]): Map
  * name from writing outside the repository or into its git directory.
  */
 export function replayablePath(path: string): boolean {
-  if (path === '' || path.startsWith('/') || /^[A-Za-z]:/.test(path) || path.includes('\\')) return false;
-  return path.split('/').every((segment) => segment !== '' && segment !== '..' && segment !== '.' && segment.toLowerCase() !== '.git');
+  if (path.includes('\\') || !isInsideRepository(path)) return false;
+  return path.split('/').every((segment) => segment !== '' && segment !== '..' && segment !== '.');
 }
 
 /**
@@ -201,6 +254,11 @@ export function addedExecLines(before: string | null, now: string | null): strin
 /** Why the dry run is not continued: the todo in the copy runs a command the plan did not. */
 export function execAddedRefusal(lines: readonly string[]): Message {
   return message('Continue the Dry Run was not started: the rebase plan in the copy now has commands the reviewed plan did not: {0}. Remove them from the copy\'s plan, or Cancel.', lines);
+}
+
+/** Why the dry run is not continued: what the todo in the copy runs is not known. */
+export function todoUnreadableRefusal(): Message {
+  return message('Continue the Dry Run was not started: the rebase plan in the copy is not a regular file, or it is too large.');
 }
 
 /** What a status entry says, in words; `null` is a path the run left as committed. */

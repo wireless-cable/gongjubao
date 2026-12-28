@@ -14,6 +14,7 @@ import { commandTokens } from '../core/review/page';
 import { icon, iconButton } from './icons';
 import { WaitingIndicator, announce } from './waiting';
 import { keepSelectAllInFields } from './select-all';
+import { questions } from './question';
 
 keepSelectAllInFields();
 
@@ -89,12 +90,17 @@ document.body.append(page, toolbar);
 const waiting = new WaitingIndicator(page, labels.title, { inline: true });
 waiting.attach(document.body);
 document.addEventListener('keydown', (event) => {
+  // The question over the page has the keyboard.
+  if ((event.target as Element).closest('dialog')) return;
   if (event.key === 'Escape' && !event.defaultPrevented) send({ kind: 'cancel' });
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && result === null) {
     event.preventDefault();
     create.click();
   }
 });
+// A question that the host asks over this page (REQ-NTF-021).
+questions((message) => send({ ...message }), page);
+send({ type: 'questions-ready' });
 
 // ---- (b) the form ----
 

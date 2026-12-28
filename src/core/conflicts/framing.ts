@@ -9,6 +9,7 @@
 import { message, type Message } from '../l10n/message';
 
 import { describeOperation, type OperationKind } from '../repository/operation';
+import { displayArgument, pasteLine, type PasteLine } from '../review/quote';
 import { visibleOnOneLine } from '../review/view';
 
 interface FramingContext {
@@ -233,28 +234,53 @@ export function restoreDiffArgs(entry: string, paths: readonly string[]): string
 export const RESTORE_APPLY = ['apply', '--whitespace=nowarn'] as const;
 
 /**
- * The command Copy Restore Command gives for restoring the entry by hand: what the code runs
+ * The commands Copy Restore Command gives for restoring the entry by hand: what the code runs
  * (`restoreDiffArgs`, `RESTORE_APPLY`), so no `diff.*` setting changes the patch, with no paths (the
- * entry's two trees differ only in the named files) and the revision quoted (`^` is special in some
- * shells). Both halves run at the repository's root (`-C`): run from a
+ * entry's two trees differ only in the named files). Both halves run at the repository's root (`-C`): run from a
  * subdirectory, `diff` lists only the files under it and `apply` skips the rest, exiting 0, so a
  * Drop Stash after it lost the other files' changes.
+ *
+ * The patch goes through a file and not a pipe: Windows PowerShell 5.1 reads a pipe between two programs as lines of text,
+ * and writes them with CRLF and in ASCII. That shell has no `&&` either, so the second line also runs after a first one
+ * that failed. The name of the file has the whole hash of the entry, which alone decides the patch, so what an earlier
+ * paste left for another entry is never applied. In a terminal `git diff` opens its pager also when it writes to a file, and
+ * a pager that waits takes the second line as its keys.
  */
-export function restoreCommand(short: string, root: string, platform: string = process.platform): string {
-  // POSIX shells get single quotes, in which nothing expands (a `'` closed, escaped, reopened), so a
-  // root with a backtick or `$(` is pasted as itself instead of run. Windows gets cmd's form: double
-  // quotes, which no Windows path can contain, and cmd's pipe passes the binary patch byte for byte, where
-  // Windows PowerShell 5.1 re-encodes a pipe between two programs as text and corrupts it.
-  // ponytail: a `%` in a Windows root is still expanded by an interactive cmd (`%name%`); no quoting stops it there.
-  const quote = (text: string) => shellQuote(text, platform);
-  const at = `git -C ${quote(root)}`;
-  const diff = restoreDiffArgs(short, []).filter((arg) => arg !== '--end-of-options' && arg !== '--');
-  return `${at} ${diff.map((arg) => (arg.includes('^') ? quote(arg) : arg)).join(' ')} | ${at} ${RESTORE_APPLY.join(' ')}`;
+export function restoreCommand(entry: string, root: string, gitDir: string, platform: string = process.platform): PasteLine[] {
+  const file = `${gitDir}/${restorePatchName(entry)}`;
+  const [diff, ...args] = restoreDiffArgs(entry, []).filter((arg) => arg !== '--end-of-options' && arg !== '--');
+  return [
+    pasteLine([['git', '-C', root, '--no-pager', diff as string, `--output=${file}`, ...args]], platform),
+    pasteLine([['git', '-C', root, ...RESTORE_APPLY, file]], platform),
+  ];
 }
 
-/** A word quoted for the user's shell, as `restoreCommand` gives it. */
-export function shellQuote(text: string, platform: string = process.platform): string {
-  return platform === 'win32' ? `"${text}"` : `'${text.replace(/'/g, "'\\''")}'`;
+/** The file that the lines of `restoreCommand` leave in the git directory. */
+export const restorePatchName = (entry: string): string => `gongjubao-restore-${entry}.patch`;
+
+/** `sequencer/opts`' settings that change what one commit becomes, as the option of `git cherry-pick` and `git revert`. */
+const SEQUENCE_OPTIONS: Readonly<Record<string, string>> = {
+  'options.record-origin': '-x', 'options.signoff': '-s', 'options.allow-empty': '--allow-empty',
+  'options.allow-empty-message': '--allow-empty-message', 'options.keep-redundant-commits': '--keep-redundant-commits',
+  'options.drop-redundant-commits': '--empty=drop',
+  'options.mainline': '-m ', 'options.strategy': '--strategy=', 'options.strategy-option': '-X', 'options.gpg-sign': '-S',
+};
+
+/**
+ * The options a cherry-pick or revert of several commits was started with, for the command that does one of its commits
+ * by hand. `records` is `git config --null --list` of `sequencer/opts`: a key, a newline and the value.
+ */
+export function sequenceOptions(records: readonly string[], platform?: string): { noCommit: boolean; words: string[] } {
+  const set = records.map((record): [string, string] => {
+    const at = record.indexOf('\n');
+    return at < 0 ? [record, 'true'] : [record.slice(0, at), record.slice(at + 1)];
+  });
+  const words = set.flatMap(([key, value]) => {
+    const option = SEQUENCE_OPTIONS[key];
+    if (option === undefined || value === 'false') return [];
+    return [option + (value === 'true' ? '' : /^[\w.=,-]*$/.test(value) ? value : displayArgument(value, platform))];
+  });
+  return { noCommit: set.some(([key, value]) => key === 'options.no-commit' && value === 'true'), words };
 }
 
 /** Whether git refuses this operation's Continue while files have unstaged changes. */
@@ -312,6 +338,15 @@ export function markersLeftQuestion(files: readonly { path: string; count: numbe
     return message('{0} still has {1} {1,choice,1#conflict|2#conflicts}. Stage it anyway?', visibleOnOneLine(only.path), only.count);
   }
   return message('{0} files still have conflicts: {1}. Stage them anyway?', files.length, namedFiles(files.map((file) => file.path)));
+}
+
+/** `markersLeftQuestion` over the Changes page, in two parts: its question as the title, what it is about below. */
+export function markersLeftParts(files: readonly { path: string; count: number }[]): { title: Message; text: Message } {
+  if (files.length === 1) {
+    const [only] = files as [{ path: string; count: number }];
+    return { title: message('Stage it anyway?'), text: message('{0} still has {1} {1,choice,1#conflict|2#conflicts}.', visibleOnOneLine(only.path), only.count) };
+  }
+  return { title: message('Stage them anyway?'), text: message('{0} files still have conflicts: {1}.', files.length, namedFiles(files.map((file) => file.path))) };
 }
 
 /**

@@ -1,9 +1,10 @@
 import * as vscode from 'vscode';
 import { ignoredIn } from '../blame/ignore-revs';
 import { MessageLog } from '../diagnostics';
+import { changedFilesArgs, parseNameStatus } from '../core/log/files';
 import {
-  historyArgs, parseHistory, affectedPathsTitle, getVersionConfirmation, HISTORY_FORMAT,
-  FIRST_PAGE, EMPTY_HISTORY_STREAM, pushHistoryChunk, finishHistoryStream,
+  historyArgs, affectedPathsTitle, getVersionConfirmation,
+  FIRST_PAGE, HistoryStream,
   nothingChangedHere, outsideScope, repositoryForCommand, repositoryForPath,
   WIDEN_SCOPE_ACTION, restoreFileAtRevisionArgs,
   type HistoryEntry, type HistoryScope,
@@ -18,17 +19,18 @@ import { createNonce, webviewDocument, inlineScript } from '../core/log/csp';
 import { hunkPatchFor } from '../core/patch/build';
 import { applyCommitChange } from '../patch/partial';
 import {
-  rangeArgs, parseRangeLog, TRAIL_END_MARKER, looksLikeContentMove, rangeCostWarning,
+  rangeArgs, RangeStream, TRAIL_END_MARKER, looksLikeContentMove, rangeCostWarning,
   type RangeRevision,
 } from '../core/history/range';
 import { formatDate } from '../core/log/columns';
-import { expandChoices } from '../core/l10n/plural';
+import { message } from '../core/l10n/message';
 import {
   initialTabs, follow, pin, MAX_PINNED_TABS, close as closeTab, activate as activateTab, isFollowing,
   shouldRefollow, type TabState,
 } from '../core/history/tabs';
 import { containedPath } from '../core/git/containment';
 import { gitReason } from '../core/git/delimited';
+import { isFullOid } from '../core/git/object-id';
 import { isCommitHash } from '../core/log/menu';
 import { ancestryArgs, olderFirst } from '../core/diff/hunk-direction';
 import { abortOn, refuseWhenUntrusted } from '../git/operations';
@@ -39,6 +41,9 @@ import { decodeRepositoryRoot } from '../core/history/file-history';
 import type { DiffProvider } from '../diff/content';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { safeWindow } from '../notify/messages';
+import { askedIn, askEither, changedMeanwhile, onOneLine, PageQuestions, titled } from '../notify/question';
+import { pathsNow, runUnchanged, unchanged } from '../commit/files-now';
+import type { Asking } from '../core/question';
 import { pageFile } from '../page-files';
 import { onPageMessage } from '../views/page-focus';
 
@@ -149,6 +154,7 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
         })) return;
         void this.followActive(vscode.window.activeTextEditor);
       }),
+      this.repositories.onDidChangeWithheld(() => this.publish()),
     );
   }
 
@@ -415,8 +421,8 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
       },
       async (_progress, token) => {
         token.onCancellationRequested(() => cancellation.cancel());
-        let buffer = '';
-        let stream = EMPTY_HISTORY_STREAM;
+        const range = new RangeStream();
+        const stream = new HistoryStream();
         const args = subject.kind === 'range'
           ? rangeArgs(subject.path, subject.start, subject.end)
           : historyArgs(subject.path, this.scope, {
@@ -429,7 +435,7 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
               ...(subject.until ? { until: subject.until } : {}),
             });
 
-        await this.repositories.git.run(args, {
+        const result = await this.repositories.git.run(args, {
           cwd: repository.root,
           signal: abortOn(cancellation.token),
           onStdout: (chunk) => {
@@ -438,30 +444,36 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
             //
             // **Incrementally** since WP-5.20: this appended to a buffer and re-parsed all
             // of it on every chunk, which is quadratic in the stream and runs on the
-            // extension-host main thread. `pushHistoryChunk` parses each chunk once.
+            // extension-host main thread. Both streams keep what is parsed.
             if (subject.kind === 'range') {
-              buffer += chunk;
-              this.revisions = parseRangeLog(buffer);
+              this.revisions = range.push(chunk);
             } else {
-              stream = pushHistoryChunk(stream, chunk);
+              stream.push(chunk);
               this.entries = [...stream.entries];
             }
             this.publish();
           },
         });
 
-        if (subject.kind !== 'range') {
-          const all = finishHistoryStream(stream);
+        // A newer load has its own rows by now.
+        if (this.running !== cancellation) return;
+        // What a cancelled or failed git was still printing is cut anywhere, also in the middle of a path.
+        const ended = result.exitCode === 0 && !result.cancelled;
+        if (subject.kind === 'range') {
+          if (!ended) this.revisions = range.whole;
+        } else {
+          const all = ended ? stream.end() : stream.entries;
           // The extra one is the evidence, not a row: it is dropped from what is shown and
           // remembered as "there is more" (REQ-LOG-102 — a partial answer is never
           // presented as a whole one).
-          this.truncated = all.length > this.limit;
+          this.truncated = all.length + stream.refused > this.limit;
           this.entries = this.truncated ? all.slice(0, this.limit) : all;
         }
       },
     );
 
-    this.running = undefined;
+    // Only its own: a newer load that started meanwhile is still running.
+    if (this.running === cancellation) this.running = undefined;
     // Before `publish`, so the rows and the end of the wait land in that order and the
     // indicator never flashes back on over content that has arrived.
     this.post({ kind: 'waiting', waiting: false, key: `history:${key}` });
@@ -479,7 +491,15 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
 
   // --- The webview (REQ-HIS-032) -----------------------------------------------------
 
+  /** The questions over the page (REQ-NTF-021). */
+  readonly questions = new PageQuestions({
+    visible: () => this.visible,
+    post: (message) => void this.view?.webview.postMessage(message),
+    focus: () => this.view?.show(false),
+  });
+
   resolveWebviewView(view: vscode.WebviewView): void {
+    this.questions.gone();
     this.view = view;
     view.webview.options = {
       enableScripts: true,
@@ -487,6 +507,7 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
     };
     view.webview.html = this.html(view.webview);
     onPageMessage(view, (raw: unknown) => {
+      if (this.questions.takes(raw)) return;
       // REQ-ARC-031: a webview restored from an older build can post messages this one never
       // wrote, and this view's actions write to the working tree. Checked against the
       // declared set, never interpolated.
@@ -505,6 +526,7 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
       // back. Restoring first republishes the list as it still stands, and the fresh one
       // streams in over it.
       if (view.visible) this.restore();
+      else this.questions.gone();
       this.setVisible(view.visible);
     });
     this.restore();
@@ -520,13 +542,15 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
    * row is gone, and nothing on the page asks again: from its side that diff was requested
    * long ago. The row therefore reads `Loading…` for ever.
    *
-   * `expanded` here survived, so the answer is to send the diff back with the rows. After
-   * `publish`, because that is what reconciles `expanded` against the rows now being shown.
+   * `expanded` here survived, so the answer is to send the diff back with the rows.
    */
   private restore(): void {
+    this.shownPath = null;
     this.publish();
-    if (this.expanded) void this.sendDiff(this.expanded);
   }
+
+  /** The file whose rows the page has: its open row's diff is this file's change, which Apply and Revert take. */
+  private shownPath: string | null = null;
 
   /** Public so a tier-2 test can drive the view without a rendered webview. */
   /** The last message each way, for Dump Diagnostics. */
@@ -570,6 +594,9 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
       case 'selectTab':
         await this.selectTab(message.index);
         return;
+      case 'trustWithheld':
+        await vscode.commands.executeCommand('gongjubao.trustWithheld');
+        return;
       case 'closeTab':
         this.closeTab(message.index);
         return;
@@ -586,7 +613,7 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
         if (invocation.command === 'gongjubao.annotateRevision') {
           await vscode.window.showTextDocument(file, { preview: true });
         }
-        await vscode.commands.executeCommand(invocation.command, ...invocation.args);
+        await vscode.commands.executeCommand(invocation.command, ...invocation.args, this.questions);
         return;
       }
       case 'action':
@@ -605,8 +632,11 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
     const path = this.subject?.path;
     if (!repository || !path) return;
     const diff = await this.repositories.git.text(changeArgs(hash, path), { cwd: repository.root });
+    // Another file was chosen while git ran; `publish` sends that one's.
+    if (this.subject?.path !== path) return;
     this.post({
       kind: 'diff',
+      path,
       hash,
       diff,
       // A commit that did not touch this path is a state, not a failure — a rename walked
@@ -650,7 +680,7 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
       root: repository.root, hash, path, patch,
       reverse: REVERSES[action === 'revertChange' ? 'revert' : 'cherry-pick'],
       lines: lines !== undefined && lines.length > 0,
-    });
+    }, this.questions);
   }
 
   /**
@@ -693,6 +723,7 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
   /** Send the rows the view should be showing now. */
   private publish(): void {
     const rows = this.rows();
+    const withheld = this.repositories.withheldNotice();
     /**
      * **Only against a finished list.**
      *
@@ -722,10 +753,16 @@ export class HistoryView implements vscode.WebviewViewProvider, vscode.Disposabl
         kind: tab.kind === 'following' ? 'following' : 'pinned',
         active: index === this.tabs.active,
       })),
-      empty: this.emptyMessage(),
+      empty: withheld?.text ?? this.emptyMessage(),
+      ...(withheld ? { trust: withheld.button } : {}),
       path: this.subject?.path ?? null,
       truncated: this.truncated,
     });
+    // The page dropped the other file's diffs with these rows. After them, as `expanded` is reconciled above.
+    const path = this.subject?.path ?? null;
+    if (path === this.shownPath) return;
+    this.shownPath = path;
+    if (this.expanded) void this.sendDiff(this.expanded);
   }
 
   /** The message shown instead of rows, or `null` when there are rows. */
@@ -827,28 +864,23 @@ ${inlineScript(nonce, asset('history.js'))}`);
   async showAllAffected(hash: string): Promise<void> {
     const repository = this.repository();
     if (!repository) return;
-    const entry = this.entries.find((candidate) => candidate.hash === hash);
-    const paths = entry
-      ? entry.paths.map((file) => file.path)
-      : parseHistory(await this.repositories.git.text(
-          ['show', '--name-status', '-z', `--format=${HISTORY_FORMAT}`, '--end-of-options', hash],
-          { cwd: repository.root },
-        )).flatMap((candidate) => candidate.paths.map((file) => file.path));
+    // Asked of git, also for a revision on view: its row knows only the paths the history follows.
+    const paths = parseNameStatus(await this.repositories.git.text(changedFilesArgs(hash), { cwd: repository.root }))
+      .map((file) => file.path);
 
     const picked = await vscode.window.showQuickPick(paths, {
       title: localise(affectedPathsTitle(hash.slice(0, 8))),
-      placeHolder: expandChoices(
-        vscode.l10n.t('{0} {0,choice,0#paths|1#path|2#paths}', paths.length), [paths.length]),
+      placeHolder: localise(message('{0} {0,choice,0#paths|1#path|2#paths}', paths.length)),
     });
     if (picked) await this.show(vscode.Uri.file(`${repository.root}/${picked}`));
   }
 
   /** REQ-HIS-021: overwrite the working-tree copy, after a confirmation naming both. */
-  async getVersion(hash: string, path: string): Promise<void> {
+  async getVersion(hash: string, path: string, page?: Asking): Promise<void> {
     // Writes to the working tree without going through git, so `GitExecutor`'s own trust
     // gate never sees it (REQ-ARC-041).
-    if (refuseWhenUntrusted('Get Version')) return;
     const repository = this.repository();
+    if (refuseWhenUntrusted('Get Version', undefined, repository && { git: this.repositories.git, root: repository.root })) return;
     if (!repository) return;
     // This command is registered, so anything in the window can invoke it with arguments
     // of its choosing — and it writes. `../../../etc/passwd` joined to a repository root
@@ -859,18 +891,35 @@ ${inlineScript(nonce, asset('history.js'))}`);
       void safeWindow.showWarningMessage(vscode.l10n.t('Get Version was not started: {0} is outside the repository. Nothing was changed.', path));
       return;
     }
-    const confirmed = await safeWindow.showWarningMessage(
-      localise(getVersionConfirmation(path, hash.slice(0, 8))), { modal: true }, 'Overwrite',
-    );
+    // Before the question: a row older than a rename, or one that deletes the file, has no version to get.
+    // By the full ID from here on: a short one can come to name another commit while the question is open.
+    const commit = (await this.repositories.git.textOrNull(['rev-parse', '--verify', '--quiet', `${hash}^{commit}`], { cwd: repository.root }))?.trim() ?? '';
+    const there = isFullOid(commit) ? await this.repositories.git.textOrNull(['ls-tree', '-z', commit, '--', contained], { cwd: repository.root }) : null;
+    if (there === null || !/^\d+ blob /.test(there)) {
+      void safeWindow.showWarningMessage(there === null
+        ? vscode.l10n.t('Get Version was not started: git could not read {0} at {1}. Nothing was changed.', contained, hash.slice(0, 8))
+        : vscode.l10n.t('Get Version was not started: there is no file {0} at {1}. Nothing was changed.', contained, hash.slice(0, 8)));
+      return;
+    }
+    const { git } = this.repositories;
+    const { root } = repository;
+    const now = () => pathsNow(git, root, [contained]);
+    const before = await now();
+    const confirmed = await askEither(page, askedIn(this.repositories.all, root, {
+      ...titled(localise(getVersionConfirmation(onOneLine(path), hash.slice(0, 8))), vscode.l10n.t('Local changes to this file will be lost.')),
+      buttons: ['Overwrite'],
+      repository: { git, root },
+    }));
     if (confirmed !== 'Overwrite') return;
 
     // git writes the file, not this extension. `show` into `writeFile` accepted
     // `.git/hooks/pre-commit` and followed a checked-out symlink out of the repository;
-    // `restore` refuses both, and a failed read — the path absent at that revision, a
-    // corrupt object — leaves the file alone instead of truncating it.
-    const restored = await this.repositories.git.run(restoreFileAtRevisionArgs(hash, contained), {
-      cwd: repository.root, intent: 'mutate',
-    });
+    // `restore` refuses both, and a failed read, such as a corrupt object, leaves the file alone.
+    const restored = await runUnchanged(git, restoreFileAtRevisionArgs(commit, contained), { cwd: root }, async (seen) => unchanged(before, await now(), seen));
+    if (restored === null) {
+      changedMeanwhile(vscode.l10n.t('Get Version'));
+      return;
+    }
     // Cancel on its review page ran nothing and is not an error.
     if (restored.cancelled) return;
     if (restored.exitCode !== 0) {

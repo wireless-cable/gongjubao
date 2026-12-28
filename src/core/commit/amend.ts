@@ -6,6 +6,7 @@
  * rather than overwritten by it.
  */
 
+import { wild } from '../changes/path-filter';
 import { message, type Message, type MessageArg } from '../l10n/message';
 
 export interface AmendState {
@@ -94,11 +95,11 @@ export function pushedProbeArgs(): string[] {
 /** Glob match for `gongjubao.protectedBranches`, e.g. `release/*`. */
 export function isProtected(branch: string | null, patterns: readonly string[]): boolean {
   if (branch === null) return false;
+  // A star stays in its segment. Not a regular expression: a folder's own `*a*a*a…b` kept it busy for hours.
+  const names = branch.split('/');
   return patterns.some((pattern) => {
-    const source = pattern
-      .split('*')
-      .map((part) => part.replace(/[.+^${}()|[\]\\?]/g, '\\$&'))
-      .join('[^/]*');
-    return new RegExp(`^${source}$`).test(branch);
+    const parts = pattern.split('/');
+    return parts.length === names.length
+      && parts.every((part, at) => wild([...part], [...names[at]!], (char) => char === '*', (char, own) => char === own));
   });
 }

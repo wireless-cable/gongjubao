@@ -19,17 +19,20 @@ export interface Tracking {
   readonly behind: boolean;
 }
 
-/** The branches that have an upstream; one with none draws nothing extra. */
+/**
+ * The branches that have an upstream; one with none draws nothing extra. The upstream comes from the repository's own
+ * fetch refspec, whose right side is any text (`--output=<file>`): one that is not a ref is no upstream.
+ */
 export function parseUpstreams(stdout: string): Tracking[] {
   return stdout.split('\n').flatMap((line) => {
     const [branch, upstream, track = ''] = line.split('\0');
-    return branch && upstream ? [{ branch, upstream, behind: track.includes('behind') }] : [];
+    return branch && upstream?.startsWith('refs/') ? [{ branch, upstream, behind: track.includes('behind') }] : [];
   });
 }
 
-/** `<branch>..<upstream>`, spelled as two revisions so neither can be read as an option. */
+/** `<branch>..<upstream>`, spelled as two revisions after the terminator, so neither can be read as an option. */
 export function incomingArgs(tracking: Tracking): string[] {
-  return ['rev-list', `--max-count=${INCOMING_LIMIT}`, tracking.upstream, `^${tracking.branch}`, '--'];
+  return ['rev-list', `--max-count=${INCOMING_LIMIT}`, '--end-of-options', tracking.upstream, `^${tracking.branch}`, '--'];
 }
 
 /** The upstream as the row names it: `origin/main`, not `refs/remotes/origin/main`. */

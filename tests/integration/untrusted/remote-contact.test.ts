@@ -43,7 +43,7 @@ describe('IT-ARC-041 — an untrusted read contacts no remote, runs no submodule
   const ran = (names: readonly string[]): string[] => names.filter((name) => existsSync(join(dir, `ran-${name}`)));
 
   async function through(trusted: boolean, cwd: string, args: readonly string[]): Promise<{ exitCode: number; stderr: string }> {
-    const result = await new GitExecutor('git', undefined, () => trusted).run([...args], { cwd });
+    const result = await new GitExecutor('git', undefined, () => trusted, undefined, () => false).run([...args], { cwd });
     return { exitCode: result.exitCode, stderr: result.stderr };
   }
 

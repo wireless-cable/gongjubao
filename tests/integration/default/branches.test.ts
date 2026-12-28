@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, reset, git } from '../support/harness';
+import { api, reset, git, hideBranches } from '../support/harness';
 import { branchListArgs, parseBranchRefs } from '../../../src/core/branches/popup';
 import { tagListArgs, parseTags } from '../../../src/core/branches/manage';
 import { mergedProbeArgs } from '../../../src/core/branches/remove';
@@ -18,6 +18,7 @@ import { mergedProbeArgs } from '../../../src/core/branches/remove';
  */
 describe('IT-BRN-001 — the branches popup opens', function () {
   this.timeout(30_000);
+  before(hideBranches);
 
   beforeEach(async () => {
     await reset();
@@ -119,6 +120,7 @@ describe('IT-BRN-001 — the branches popup opens', function () {
  */
 describe('IT-BRN-030 — the branch argument lists, against real git', function () {
   this.timeout(30_000);
+  before(hideBranches);
 
   beforeEach(async () => {
     await reset();
@@ -151,7 +153,7 @@ describe('IT-BRN-030 — the branch argument lists, against real git', function 
 
   it('lists tags, which carried the same `-z` and reported "no tags" on a git failure', () => {
     const tags = parseTags(
-      git(...tagListArgs()).split('\0').map((record) => record.replace(/^\n/, '')).filter(Boolean),
+      git(...tagListArgs()).split('\0'),
     );
     assert.ok(tags.some((tag) => tag.name === 'v9.9'), 'the annotated tag is listed');
   });

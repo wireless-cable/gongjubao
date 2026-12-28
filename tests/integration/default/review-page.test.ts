@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { api, reset, git, root, waitFor, write, cancellingPages, editorFor } from '../support/harness';
+import { api, hideChanges, reset, git, root, waitFor, write, cancellingPages, editorFor } from '../support/harness';
 import { oneStepPlan } from '../../../src/core/review/plan';
 import type { GitExecutor } from '../../../src/git/executor';
 import { DiffProvider } from '../../../src/diff/content';
@@ -137,6 +137,8 @@ describe('IT-RVW-006 — the review page holds a reviewed command until it is an
       await extension.repositories.rescan();
       await vscode.commands.executeCommand('gongjubao.showHistory', vscode.Uri.file(join(root(), 'subject.txt')));
       const hash = extension.history.rows().find((row) => row.hash !== '')?.hash ?? '';
+      // The question is then in the popup, which `cancellingPages` answers.
+      await hideChanges();
       const { pages, said } = await cancellingPages(cancel, () => extension.history.receive({ kind: 'action', action: 'revertChange', hash }), 'Revert');
       assert.ok(pages.some((page) => cancel(page.split(' '))), `the page was reached: ${JSON.stringify(pages)}`);
       assert.equal(content('subject.txt'), 'after\n');

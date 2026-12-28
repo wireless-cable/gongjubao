@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
+import { readOnlyRefusal } from '../core/git/invocation';
 import {
-  blockingGuards, repositoryStateGuard, crlfGuard, largeFileGuard, filenameGuard, CRLF_FIX, crlfToLf,
+  blockingGuards, repositoryStateGuard, crlfGuard, COMMIT_ANYWAY, largeFileGuard, filenameGuard, CRLF_FIX, crlfToLf,
   oversizedFiles, problematicFilenames,
   type CommitContext, type GuardResult, type SizedPath,
 } from '../core/commit/guards';
@@ -10,7 +11,7 @@ import { commitArgsFor, amendWarning, isProtected } from '../core/commit/amend';
 import { shouldReviewPush, upstreamPushArgs, PUSH_TARGET_FORMAT, type PushDialog } from '../core/sync/push';
 import { pushDialog } from '../core/renamed-settings';
 import {
-  planRollback, confirmationMessage, affectedPaths, rollbackChanges, rollbackSteps, type RollbackTarget,
+  planRollback, confirmationMessage, affectedPaths, deleteButton, nothingToRollBack, NOTHING_TO_ROLL_BACK, POINTER_NOTE, rollbackChanges, rollbackSteps, type RollbackTarget,
 } from '../core/commit/rollback';
 import {
   affectedRepositories, describeIntent, commitLabel, summarise, amendRefusal, rollbackFailed,
@@ -18,7 +19,7 @@ import {
 } from '../core/commit/multi';
 import { ACTIONS } from '../core/notify/notification';
 import { present } from '../notify/present';
-import { abortOn, publishedCheck } from '../git/operations';
+import { abortOn, publishedCheck, runPush } from '../git/operations';
 import { read, readMigrated, protectedBranchPatterns, folderScope } from '../settings';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import type { CommitMessageEditor } from './message-editor';
@@ -28,13 +29,17 @@ import { modifyWaits } from '../core/rewrite/modify';
 // Aliased: `message` is the commit message throughout this file, and the shadowing was
 // a type error rather than a silent one only because the local is a string.
 import { message as phrase } from '../core/l10n/message';
-import { nulPaths, lastLine, progressLines } from '../core/git/delimited';
+import { nulPaths, lastLine, progressLines, withoutPeriod } from '../core/git/delimited';
 import { gitProgress, safeWindow, type GitProgress } from '../notify/messages';
+import type { Asking } from '../core/question';
+import { askEither, changedMeanwhile, type EitherQuestion } from '../notify/question';
+import { repositoryNow, unchanged, type Now } from './files-now';
 import { createNonce } from '../core/log/csp';
-import { describeRollback, rollbackStepTitle, describeCommit } from '../core/review/describe';
+import { describeRollback, optionWords, rollbackStepTitle, describeCommit } from '../core/review/describe';
 import { touchesOf, stdinOf, type PlanStep } from '../core/review/plan';
 import { planHooks, remoteUrl } from '../review/hooks';
 import { crlfOffenders } from './crlf';
+import { conversionOf } from '../git/conversion';
 import { mapWithConcurrency } from '../core/workspace/pool';
 import { hiddenChangesOf } from './hidden';
 import { hiddenStaged, notCommitted } from '../core/changes/hidden';
@@ -97,12 +102,37 @@ export class CommitRunner {
     // Cancelling a commit guard by accepting it is a data-loss shape, not an inconvenience.
     const choices = guard.choices ?? ['Cancel', 'Continue'];
     const labels = choices.map((choice) => vscode.l10n.t(choice));
-    const picked = await busy.pause(() => safeWindow.showWarningMessage(
-      localise(guard.message), { modal: true }, ...labels.slice(1)));
+    const picked = await this.question(busy, {
+      message: localise(guard.message), page: { title: localise(COMMIT_ANYWAY), text: localise(guard.text ?? guard.message) }, buttons: labels.slice(1),
+    });
     const index = picked === undefined ? -1 : labels.indexOf(picked);
     if (index <= 0) return null;
-    busy.resume();
     return choices[index] as string;
+  }
+
+  /**
+   * One of Commit's questions: over the page where Commit was started, else in the popup. The page leaves the message box and
+   * the other views usable, so an answer counts only while all that Commit was asked about is as it was at its first question.
+   */
+  private async question(busy: Busy, asked: Omit<EitherQuestion, 'repository'>): Promise<string | undefined> {
+    const over = busy.page?.canAsk === true;
+    if (over) busy.asked ??= await this.about(busy.repositories);
+    const picked = await busy.pause(() => askEither(busy.page, { ...asked, repository: null }));
+    if (picked === undefined) return undefined;
+    if (over && !unchanged(busy.asked, await this.about(busy.repositories))) {
+      changedMeanwhile(vscode.l10n.t('Commit'));
+      return undefined;
+    }
+    busy.resume();
+    return picked;
+  }
+
+  /** The message and the repositories of a commit; for an amend, also whether its commit is pushed. */
+  private async about(repositories: readonly Repository[]): Promise<Now | undefined> {
+    const { git } = this.repositories;
+    const amend = this.message.amendState.enabled;
+    const states = await Promise.all(repositories.map(async (each) => [await repositoryNow(git, each.root), amend ? (await publishedCheck(git, each)).pushed : null] as const));
+    return states.some(([state]) => state === undefined) ? undefined : { commit: JSON.stringify([this.message.committableMessage, amend, states]) };
   }
 
   private async confirm(guard: GuardResult | null, busy: Busy, scope: vscode.Uri): Promise<boolean> {
@@ -131,6 +161,8 @@ export class CommitRunner {
       // decoded as UTF-8, which replaced a non-UTF-8 byte with U+FFFD and corrupted the file.
       const numstat = await this.repositories.git.text(['diff', '--cached', '--numstat', '-z', '--', path], { cwd: repository.root });
       if (numstat.startsWith('-\t-\t')) continue;
+      // What a filter made (an encrypted text, a pointer) is the filter's own form: other line ends can break it.
+      if ((await conversionOf(this.repositories.git, repository.root, path))?.filter !== false) continue;
       const entry = await this.repositories.git.text(['ls-files', '-s', '--', path], { cwd: repository.root });
       const mode = entry.split(' ')[0];
       if (!mode) continue;
@@ -194,7 +226,7 @@ export class CommitRunner {
   /** The commit a Modify waits to amend, abbreviated, while one does; set by `activate`. */
   modifyWaiting: (() => string | null) | undefined;
 
-  async commit(options: { push: boolean; allowEmpty?: boolean; noVerify?: boolean }): Promise<boolean> {
+  async commit(options: { push: boolean; allowEmpty?: boolean; noVerify?: boolean; page?: Asking | undefined }): Promise<boolean> {
     // While a Modify waits, `commit --amend` here would fold the parent into the Modify's commit.
     const waiting = this.modifyWaiting?.() ?? null;
     if (waiting !== null) {
@@ -204,7 +236,7 @@ export class CommitRunner {
     // On a large repository the checks below took minutes with nothing on screen, and
     // Commit looked as if it did nothing. The progress is up from the first moment and down on every
     // way out, and an error nothing else reported is said here rather than lost.
-    const busy = new Busy();
+    const busy = new Busy(options.page);
     try {
       return await this.commitAll(options, busy);
     } catch (error) {
@@ -278,6 +310,13 @@ export class CommitRunner {
       }
       affected = [target];
     }
+    const readOnly = affected.find(({ repository }) => vscode.workspace.isTrusted && !this.repositories.git.trusts(repository.root));
+    if (readOnly) {
+      void safeWindow.showErrorMessage(vscode.l10n.t('Nothing was committed. {0}.', readOnlyRefusal(readOnly.repository.root)));
+      return false;
+    }
+
+    busy.repositories = affected.map(({ repository }) => repository);
 
     // REQ-CMT-074: amend applies to every affected repository or to none, naming which
     // objected. Amending some and plain-committing to others would produce a set of
@@ -307,13 +346,13 @@ export class CommitRunner {
       // The button says it too — "Commit to 3 Repositories", not "Commit" — so nothing on the
       // dialog reads as one operation (`commitLabel`).
       const label = localise(commitLabel(all));
-      const proceed = await busy.pause(() => safeWindow.showWarningMessage(
-        localise(describeIntent(all)),
-        { modal: true, detail: 'Each repository gets its own commit with the same message.' },
-        label,
-      ));
+      const intent = localise(describeIntent(all));
+      const each = vscode.l10n.t('Each repository gets its own commit with the same message.');
+      const proceed = await this.question(busy, {
+        message: intent, detail: each, page: { title: vscode.l10n.t('{0}?', label), text: `${intent}\n\n${each}` }, buttons: [label],
+        safe: label, sign: 'question',
+      });
       if (proceed !== label) return false;
-      busy.resume();
     }
 
     // REQ-CMT-074: every guard is evaluated against the repository it concerns.
@@ -442,7 +481,7 @@ export class CommitRunner {
     const remote = pushArgs ? { remote: pushArgs[3] as string, branch: (pushArgs[4] as string).split(':refs/heads/')[1] ?? '' } : null;
 
     // Review mode: the commit, and the push that follows it, on one page.
-    const amend = args.includes('--amend');
+    const amend = optionWords(args).includes('--amend');
     const git = this.repositories.git;
     const found = await planHooks(git, repository.root, [{ argv: args }, ...(pushArgs ? [{ argv: pushArgs }] : [])]);
     // REQ-CMT-095: the hooks before the commit run on the page's Resume, then the commit.
@@ -460,7 +499,7 @@ export class CommitRunner {
       ];
       // The review page is what the person sees while it is open; a progress beside it would say Commit
       // is working when it is waiting for them.
-      if (git.reviewing()) busy.done();
+      if (git.reviewing(repository.root)) busy.done();
       const ticket = await git.review({
         id: createNonce(),
         operation: 'commit',
@@ -538,7 +577,7 @@ export class CommitRunner {
         busy.done();
         const pushed = await gitProgress(
           { title: vscode.l10n.t('Pushing {0} to {1}', remote?.branch ?? '', remote?.remote ?? ''), cancellable: true },
-          (progress, token) => this.repositories.git.run(pushArgs, {
+          (progress, token) => runPush(this.repositories.git, pushArgs, {
             cwd: repository.root,
             intent: 'mutate',
             review: { ticket, step: at + 1 },
@@ -548,8 +587,14 @@ export class CommitRunner {
           }),
         );
         // REQ-CMT-075: a push failure never undoes the commit that succeeded. A Cancel after git finished
-        // cancels nothing (the executor keeps git's result), so a push git made is reported as made.
-        if (pushed.exitCode !== 0) result.pushError = pushed.cancelled ? vscode.l10n.t('the push was cancelled') : pushed.stderr.trim();
+        // cancels nothing (the executor keeps git's result), so a push git made is reported as made, also when Cancel
+        // stopped git after the remote had moved (`afterCancel`).
+        if (pushed.exitCode !== 0 && pushed.afterCancel !== 'pushed') {
+          result.pushError = pushed.afterCancel === 'unknown' ? vscode.l10n.t('the push was cancelled, but {0} may already have the commits', remote?.remote ?? '')
+            : pushed.cancelled ? vscode.l10n.t('the push was cancelled') : pushed.stderr.trim();
+        } else {
+          result.pushed = true;
+        }
       }
 
       return result;
@@ -616,21 +661,18 @@ export class CommitRunner {
   async rollback(targets: readonly RollbackTarget[]): Promise<void> {
     if (targets.length === 0) return;
 
-    // Rollback fans out like everything else: each file is restored in the repository
-    // that owns it (REQ-GIT-034), but the user is asked once about the whole selection.
-    const byRepository = new Map<string, RollbackTarget[]>();
-    for (const target of targets) {
-      const owner = target.owner ?? this.repositories.resolver.resolve(target.path)?.root ?? '';
-      byRepository.set(owner, [...(byRepository.get(owner) ?? []), target]);
-    }
-
     const whole = planRollback(targets);
+    if (nothingToRollBack(whole)) {
+      void safeWindow.showInformationMessage(localise(NOTHING_TO_ROLL_BACK));
+      return;
+    }
     let deleteUntracked = false;
 
     if (whole.deleteUntracked.length > 0) {
-      const option = `Delete local copies of added files (${whole.deleteUntracked.length})`;
+      const { label, text } = deleteButton(whole);
+      const option = localise(label);
       const picked = await safeWindow.showWarningMessage(
-        localise(confirmationMessage(whole, false)),
+        localise(text),
         { modal: true, detail: rollbackDetail(whole, true, targets) },
         'Rollback',
         option,
@@ -645,6 +687,18 @@ export class CommitRunner {
         'Rollback',
       );
       if (picked !== 'Rollback') return;
+    }
+    await this.rollbackConfirmed(targets, deleteUntracked);
+  }
+
+  /** The rollback itself, once a confirmation has named `targets` and said yes: `rollback`'s, or the Changes view's own. */
+  async rollbackConfirmed(targets: readonly RollbackTarget[], deleteUntracked: boolean): Promise<void> {
+    // Rollback fans out like everything else: each file is restored in the repository
+    // that owns it (REQ-GIT-034), but the user is asked once about the whole selection.
+    const byRepository = new Map<string, RollbackTarget[]>();
+    for (const target of targets) {
+      const owner = target.owner ?? this.repositories.resolver.resolve(target.path)?.root ?? '';
+      byRepository.set(owner, [...(byRepository.get(owner) ?? []), target]);
     }
 
     const failures: string[] = [];
@@ -678,15 +732,17 @@ export class CommitRunner {
 
       approved();
       for (const [step, args] of steps.entries()) {
-        const result = await this.repositories.git.run(args, { cwd: repository.root, intent: 'mutate', review: { ticket, step } });
-        // A failure in one repository does not stop the others (REQ-CMT-072's principle).
+        // A failure in one repository does not stop the others (REQ-CMT-072's principle), nor does a git that did not
+        // start: the system refuses a command line that is too long.
+        const result = await this.repositories.git.run(args, { cwd: repository.root, intent: 'mutate', review: { ticket, step } })
+          .catch((error: unknown) => ({ exitCode: null, stderr: error instanceof Error ? error.message : String(error) }));
         if (result.exitCode !== 0) {
           failures.push(`${repository.identity.label}: ${result.stderr.trim()}`);
           return 'failed';
         }
       }
       return 'done';
-    }, this.repositories.git.reviewing());
+    }, owners.some(({ repository }) => this.repositories.git.reviewing(repository.root)));
     if (failures.length > 0) {
       void safeWindow.showErrorMessage(localise(rollbackFailed(failures)));
     }
@@ -702,13 +758,13 @@ export class CommitRunner {
 function rollbackDetail(plan: Parameters<typeof affectedPaths>[0], deleteUntracked: boolean, targets: readonly RollbackTarget[]): string {
   const paths = affectedPaths(plan, deleteUntracked).join('\n');
   return targets.some((target) => target.pointer)
-    ? `${paths}\n\n${vscode.l10n.t('For a submodule, only the commit the repository records for it is reset; the submodule\'s checkout and its changes are not changed.')}`
+    ? `${paths}\n\n${localise(POINTER_NOTE)}`
     : paths;
 }
 
 /** The first line of an error or of git's output, without the full stop the sentence around it adds. */
 function reasonOf(text: string): string {
-  return (text.trim().split('\n')[0] ?? '').replace(/[\s.]+$/, '');
+  return withoutPeriod(text.trim().split('\n')[0] ?? '');
 }
 
 /**
@@ -719,6 +775,12 @@ class Busy {
   private shown: { end: () => void; progress?: GitProgress } | null = null;
   private message = '';
   private readonly cancel = new AbortController();
+  /** The repositories to commit to, and what they and the message were at the first question over the page. */
+  repositories: readonly Repository[] = [];
+  asked: Now | undefined;
+
+  /** `page`: the view where Commit was started, which asks its questions. */
+  constructor(readonly page?: Asking) {}
 
   /**
    * Cancel on the notification. It stops the commit git runs (its hooks with it, as

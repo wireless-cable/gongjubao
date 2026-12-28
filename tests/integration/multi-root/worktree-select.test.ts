@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, waitFor } from '../support/harness';
+import { api, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-LOG-106 — a worktree of another repository: the Changes switch at once, the Log keeps its rows
@@ -17,6 +17,7 @@ import { api, waitFor } from '../support/harness';
  * is that it shows what it had until the new page is ready, and that the Changes do not blank.
  */
 describe('IT-LOG-106 — selecting a worktree of another repository', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   const git = (cwd: string, ...args: string[]): string =>
     execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } });
@@ -72,7 +73,7 @@ describe('IT-LOG-106 — selecting a worktree of another repository', function (
       show: () => undefined,
     };
     resolved = view;
-    extension.graph.resolveWebviewView(view);
+    showStub(extension.graph, view);
     await extension.graph.receive({ kind: 'ready' });
 
     await extension.worktrees.refresh();

@@ -665,6 +665,17 @@ describe('UT-LOG-091 — a menu context the Log cannot vouch for runs nothing', 
     expect(asked).toEqual([['gongjubao.graph2', 2], ['gongjubao.graph', 1]]);
   });
 
+  it('tells which Log it was started in before it runs, for a commit and for a ref, and none for a Log that is not there', async () => {
+    const steps = [];
+    const owner = (webviewId) => ({ webviewId, owns: () => true, refusal: async () => null });
+    const deps = { owners: [owner('gongjubao.graph'), owner('gongjubao.graph2')], warn: () => undefined, refused: () => undefined, from: (from) => steps.push(from?.webviewId) };
+    const run = () => { steps.push('ran'); };
+    await runFromLogMenu('gongjubao.cherryPick', [{ ...commitContext({ hash, selection: [hash], merge: false, tip: null }), webview: 'gongjubao.graph2' }], run, deps);
+    await runFromLogMenu('gongjubao.deleteTag', [{ ...refContext('v1', 'tag'), webview: 'gongjubao.graph2' }], run, deps);
+    await runFromLogMenu('gongjubao.deleteTag', [{ ...refContext('v1', 'tag'), webview: 'elsewhere' }], run, deps);
+    expect(steps).toEqual(['gongjubao.graph2', 'ran', 'gongjubao.graph2', 'ran', undefined, 'ran']);
+  });
+
   // The changed-files pane's and the column header's items run as the page message the drawn
   // menu posted, in the Log the menu was opened in; a context neither would have sent runs nothing.
   it('hands a changed file\'s or a column header\'s item to its Log as the page message, and refuses a malformed one', async () => {

@@ -309,13 +309,18 @@ describe('IT-DIF-103 — staging by checkbox, the host\'s half', function () {
     await withSideBySideStyle(() => withGatedGit(async (gate) => {
       await pendingOnE(extension);
       const from = gate.calls().length;
-      await vscode.commands.executeCommand('gongjubao.showDiff', file('e.txt'));
+      gate.hold('update-index');
+      const again = vscode.commands.executeCommand('gongjubao.showDiff', file('e.txt'));
+      await waitFor(() => gate.reached('update-index'), 'the write of e.txt held');
+      // Asked of the comparison itself: a refresh after the writes above can read the index too, and drops what it read.
+      await waitFor(() => extension.sideBySide.waiting === 1, 'the comparison to wait, before it reads anything');
+      gate.release('update-index');
+      await again;
       calls = gate.calls().slice(from);
     }));
     const written = calls.findIndex((call) => call.includes('update-index'));
     const read = calls.findIndex((call, at) => at > written && / :(0:)?e\.txt$/.test(call));
     assert.ok(written >= 0 && read > written, `the write, then the index read: ${JSON.stringify(calls)}`);
-    assert.ok(!calls.slice(0, written).some((call) => / :(0:)?e\.txt$/.test(call)), `no index read before the write: ${JSON.stringify(calls)}`);
     assert.equal(indexOf('e.txt'), 'e1\nE2\n');
   });
 

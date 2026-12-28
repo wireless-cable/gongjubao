@@ -4,6 +4,8 @@ import {
 } from '../core/tree-page';
 import { createNonce, inlineScript, scriptPayload, webviewDocument } from '../core/log/csp';
 import { pageFile } from '../page-files';
+import { PageQuestions } from '../notify/question';
+import type { Asking, Confirmed, Question, ToQuestion } from '../core/question';
 import { onPageMessage } from './page-focus';
 import { repositoryNames } from '../theme/repository-colour';
 
@@ -49,7 +51,7 @@ const GLYPHS: Record<string, string> = {
  * selection, the focus, the right-click menu (VS Code's webview menu over each row's `data-vscode-context`) and the
  * row actions on hover.
  */
-export class TreePage<T, R extends TreeRow = TreeRow> implements vscode.WebviewViewProvider, vscode.Disposable {
+export class TreePage<T, R extends TreeRow = TreeRow> implements vscode.WebviewViewProvider, vscode.Disposable, Asking {
   protected view: vscode.WebviewView | undefined;
   /** Rows the user opened or closed, by id; any other row is as the tree item says. */
   protected readonly opened = new Map<string, boolean>();
@@ -81,11 +83,20 @@ export class TreePage<T, R extends TreeRow = TreeRow> implements vscode.WebviewV
   /** The selection the host set (a reveal), sent with the next draw. */
   private pushSelection: { focus: string | null } | null = null;
 
+  /** The questions over the page. Two pages on one view share them, as they share the page's script. */
+  protected questions = new PageQuestions({
+    visible: () => this.visible,
+    post: (message) => void this.view?.webview.postMessage(message),
+    focus: () => this.view?.show(false),
+  });
+
   constructor(
     protected readonly extensionUri: vscode.Uri,
     protected readonly source: TreeSource<T>,
     protected readonly options: TreePageOptions,
   ) {
+    // Also on a show: the page is a new one, and no question is asked before its own `ready`, which would cancel it.
+    this.subscriptions.push(this.onDidChangeVisibility(() => this.questions.gone()));
     this.subscriptions.push(source.onDidChangeTreeData(() => this.publish()));
   }
 
@@ -103,6 +114,29 @@ export class TreePage<T, R extends TreeRow = TreeRow> implements vscode.WebviewV
     return this.view?.visible ?? false;
   }
 
+  /**
+   * The page that asks what an action asks: this one, when the action started here. That is on `row`, a row of this page,
+   * or on nothing (a key, the title bar or the Command Palette).
+   */
+  asks(row: unknown): Asking | undefined {
+    return row === undefined || [...this.byId.values()].includes(row as T) ? this : undefined;
+  }
+
+  /** REQ-NTF-021: whether a question can be asked over this page: the user sees it, with the rows the question is about. */
+  get canAsk(): boolean {
+    return this.showing && this.questions.canAsk;
+  }
+
+  /** REQ-NTF-021: asks over the page, which takes the keyboard focus. Undefined on Cancel, and when the page goes away. */
+  ask(question: Question): Promise<Confirmed | 'low' | undefined> {
+    return this.questions.ask(question);
+  }
+
+  /** Tier 2, which cannot read the page: the question last posted. */
+  get question(): ToQuestion | undefined {
+    return this.questions.last;
+  }
+
   get description(): string {
     return this.descriptionText;
   }
@@ -113,6 +147,7 @@ export class TreePage<T, R extends TreeRow = TreeRow> implements vscode.WebviewV
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
+    this.questions.gone();
     this.view = view;
     view.description = this.descriptionText;
     view.webview.options = { enableScripts: true, localResourceRoots: [] };
@@ -149,9 +184,14 @@ ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
 
   /** The page's messages; public for tier 2, which cannot click inside a webview. */
   async receive(message: FromTreePage): Promise<void> {
+    if (message.type === 'answer') {
+      this.questions.answer(message);
+      return;
+    }
     if (message.type !== 'ready') this.fresh();
     switch (message.type) {
       case 'ready':
+        this.questions.ready();
         // The page asked, so it shows: drawn whether or not VS Code has said it is visible yet.
         this.draw();
         return;
@@ -280,7 +320,7 @@ ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
    * Coalesced: a refresh fires the tree's event for many rows. Not drawn while no page shows (the Commit view
    * closed, another view on top): one draw when it shows, or when a command reads the rows.
    */
-  protected publish(): void {
+  publish(): void {
     if (!this.view?.visible || !this.showing) {
       this.stale = true;
       return;
@@ -296,7 +336,11 @@ ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
   /** The view shows this page's rows, with the selection they had; or the rows of the page it shares the view with. */
   setShowing(on: boolean): void {
     this.showing = on;
-    if (!on) return;
+    if (!on) {
+      // It is about the rows that go.
+      this.questions.close();
+      return;
+    }
     this.pushSelection = { focus: this.selectedIds[0] ?? null };
     this.draw();
   }
@@ -368,6 +412,9 @@ ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
     return repositoryNames.provideFileDecoration(uri, NO_CANCEL) as vscode.FileDecoration | undefined;
   }
 
+  /** Comes before the page's own empty state: why no repository is read (`RepositoryManager.withheldNotice`). */
+  instead: () => EmptyText | null = () => null;
+
   /** The page's empty state, else null. */
   protected empty(): EmptyText | null {
     return null;
@@ -412,7 +459,7 @@ ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
     const expandable = (node: T) => this.itemOf(node).collapsibleState !== vscode.TreeItemCollapsibleState.None;
     this.drawn = visibleRows(roots, (node) => this.isOpen(node), children, expandable).map(({ node, ...place }) =>
       this.rowFor(node, place, this.itemOf(node), ids.get(node) ?? this.idOf(node)));
-    this.emptyState = this.drawn.length === 0 ? this.empty() : null;
+    this.emptyState = this.drawn.length === 0 ? this.instead() ?? this.empty() : null;
     // No prototype: a view item named `constructor` or `toString` is not already in it.
     this.actionTable = Object.create(null);
     for (const { viewItem } of this.drawn) {
@@ -432,6 +479,7 @@ ${inlineScript(nonce, pageFile(this.extensionUri, `${script}.js`))}`,
   }
 
   dispose(): void {
+    this.questions.gone();
     for (const subscription of this.subscriptions) subscription.dispose();
     this.subscriptions.length = 0;
     this.visibility.dispose();

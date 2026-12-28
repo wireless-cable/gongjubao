@@ -9,10 +9,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   createPlan, branchSource, sparseSetArgs, nestedAddArgs, shown, folderTree, boxOf, toggleFolder, coneFolders, pageCommands, createTally, defaultPath,
-  outcomeNote, createdNote, resultTally, browsedPath, isFromWorktreePage, formOf, retryCommands, sparseUnavailable,
+  outcomeNote, createdNote, resultTally, browsedPath, isFromWorktreePage, formOf, pasted, retryCommands, sparseUnavailable, withAddresses,
 } from '../src/core/branches/worktree-create.ts';
 import { runCreate, runChange } from '../src/branches/worktree-create.ts';
-import { failureReason } from '../src/core/git/delimited.ts';
+import { failureReason, gitReason } from '../src/core/git/delimited.ts';
 import { render } from './render.mjs';
 
 const nested = [
@@ -27,7 +27,7 @@ const form = { root: '/w/src', branch: 'feature/ASDF-001', from: 'main', path: '
 describe('UT-BRN-064 — the commands Create runs, from the form', () => {
   it('sparse: add without a checkout, the cone set, the checkout, then each nested repository kept', () => {
     const plan = createPlan(form, new Map([['vendor/sdk', 'tracking'], ['tools/gen', 'new']]));
-    expect(plan.map((command) => shown(command, '/w/src'))).toEqual([
+    expect(plan.map((command) => shown(command, '/w/src', 'linux'))).toEqual([
       'git worktree add --no-checkout -b feature/ASDF-001 --end-of-options /w/src-feature-ASDF-001 main',
       'git -C /w/src-feature-ASDF-001 sparse-checkout set --cone --end-of-options app/core app/ui docs vendor/sdk tools/gen',
       'git -C /w/src-feature-ASDF-001 checkout',
@@ -100,11 +100,25 @@ describe('UT-BRN-064 — the commands Create runs, from the form', () => {
     const plan = createPlan(form);
     const outcome = (command, ok) => ({ args: command.args, cwd: command.cwd, ok, ...(command.nested ? { nested: command.nested } : {}) });
     const stopped = [outcome(plan[0], true), outcome(plan[1], false)];
-    expect(retryCommands(plan, stopped).map((command) => shown(command, '/w/src'))).toEqual(plan.slice(1).map((command) => shown(command, '/w/src')));
+    expect(retryCommands(plan, stopped).map((command) => shown(command, '/w/src', 'linux'))).toEqual(plan.slice(1).map((command) => shown(command, '/w/src', 'linux')));
     // A nested repository that fails does not stop the others: only it is named.
     const nestedFailed = plan.map((command, index) => outcome(command, index !== 4));
     expect(retryCommands(plan, nestedFailed)).toEqual([plan[4]].map(({ cwd, args }) => ({ cwd, args })));
     expect(retryCommands(plan, plan.map((command) => outcome(command, true)))).toEqual([]);
+    // The step that writes the address of a submodule, before the clone; neither of them when the address is refused.
+    const clone = plan.findIndex((command) => command.args[0] === 'submodule');
+    const path = plan[clone].nested;
+    const lines = (addresses) => withAddresses(plan, new Map(addresses)).map((command) => shown(command, '/w/src', 'linux'));
+    expect(lines([])).toEqual(plan.map((command) => shown(command, '/w/src', 'linux')));
+    expect(lines([[path, { name: 'n', address: 'https://user:secret@h.example/r' }]])[clone]).toMatch(/ config -- submodule\.n\.url '?https:\/\/user:\*\*\*@h\.example\/r'?$/);
+    expect(lines([[path, { name: 'n', address: 'a' }]]).length).toBe(plan.length + 1);
+    // A paste of the hidden form would write `***` into the configuration.
+    const copied = (address) => pasted(withAddresses(plan, new Map([[path, { name: 'n', address }]]))[clone], '/w/src');
+    expect(copied('https://user:secret@h.example/r')).toEqual({ hidden: 'https://user:***@h.example/r' });
+    expect(copied('https://h.example/r')).toHaveProperty('line');
+    expect(lines([[path, null]]).length).toBe(plan.length - 1);
+    // A paste of a command that a check stopped would go around the check.
+    expect(retryCommands(plan, plan.map((command) => (command.nested ? { ...outcome(command, false), notStarted: true } : outcome(command, true))))).toEqual([]);
   });
 
   it('full checkout runs no sparse step (acceptance (4)); an existing branch is checked out, not made', () => {
@@ -137,8 +151,8 @@ describe('UT-BRN-064 — the commands Create runs, from the form', () => {
   });
 
   it('quotes an argument the shell would split, and keeps it whole', () => {
-    expect(shown({ cwd: '/w/a b', args: ['checkout'] }, '/w/src')).toBe("git -C '/w/a b' checkout");
-    expect(shown({ cwd: '/w/src', args: ['x', "it's"] }, '/w/src')).toBe("git x 'it'\\''s'");
+    expect(shown({ cwd: '/w/a b', args: ['checkout'] }, '/w/src', 'linux')).toBe("git -C '/w/a b' checkout");
+    expect(shown({ cwd: '/w/src', args: ['x', "it's"] }, '/w/src', 'linux')).toBe("git x 'it'\\''s'");
   });
 
   // The page (REQ-BRN-064, mockup (b)): the tree, its boxes, Space on a folder, the code box and the tally.
@@ -210,7 +224,7 @@ describe('UT-BRN-064 — the commands Create runs, from the form', () => {
   });
 
   it('numbers the code box\'s comments, names a nested repository left out, and counts in the tally', () => {
-    const lines = pageCommands(createPlan(form, new Map([['vendor/sdk', 'tracking'], ['tools/gen', 'new']])), form);
+    const lines = pageCommands(createPlan(form, new Map([['vendor/sdk', 'tracking'], ['tools/gen', 'new']])), form, 'linux');
     expect(lines.map((line) => render(line.comment))).toEqual([
       '1. The worktree on a new branch from main, nothing checked out yet',
       // Cone mode also takes the files directly in each parent of a listed folder.
@@ -279,5 +293,13 @@ describe('UT-BRN-064 — the commands Create runs, from the form', () => {
     expect(failureReason({ stderr: '', exitCode: 128 })).toBe('git exited 128');
     // A hook's or a remote's line is not git's.
     expect(failureReason({ stderr: 'remote: error: policy\nhook: fatal: x\nlast\n', exitCode: 1 })).toBe('last');
+  });
+
+  it('gives the reason without the periods and spaces at its end, also when a server writes a long run of them', () => {
+    expect(gitReason({ stderr: 'fatal: no such ref. . \n', exitCode: 128 })).toBe('no such ref');
+    expect(gitReason({ stderr: 'fatal: a. b.. c\n', exitCode: 128 })).toBe('a. b.. c');
+    // One read of the text for each period would be 20 000 000 000 steps: the test then ends at its time limit.
+    const run = '.'.repeat(200_000);
+    expect(gitReason({ stderr: `fatal: ${run}x${run}\n`, exitCode: 128 }) === `${run}x`).toBe(true);
   });
 });

@@ -9,3 +9,11 @@ The Git console (REQ-TW-010, REQ-TW-011, REQ-TW-012, REQ-NTF-020).
 - `class GitConsole { follow, lastEntryId, reveal, revealFailed, clear, copyToClipboard, dispose }` — The Git console (REQ-TW-010, REQ-TW-011, REQ-TW-012, REQ-NTF-020).
 
 Requirements: REQ-NTF-020, REQ-TW-010, REQ-TW-011, REQ-TW-012
+
+## redacted-log.ts
+
+One entry of the log.
+
+- `redactedLog(channel: LogOutputChannel): LogOutputChannel` — `channel`, with the secrets masked in each line (REQ-GIT-023), as VS Code keeps a log in a file, and each text in one entry.
+
+Requirements: REQ-GIT-023

@@ -1,11 +1,11 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { api, git, quiesce, remove, reset, root, waitFor, withSideBySideStyle, write } from '../support/harness';
+import { api, git, quiesce, remove, reset, root, skipBecause, waitFor, withSideBySideStyle, write } from '../support/harness';
 
 /**
  * IT-DIF-125 — Compare with Worktree… on a folder lists what differs from the same folder of another worktree.
@@ -120,6 +120,34 @@ describe('IT-DIF-125 — a folder compared with the same folder of another workt
       }
     });
     assert.deepEqual(said, []);
+  });
+
+  it('lists a symbolic link by its target path and opens it so, also one to a folder or to nowhere', async function () {
+    if (process.platform === 'win32') skipBecause(this, 'on win32: the checkout makes no symbolic links by default');
+    const extension = await api();
+    const names = ['same', 'other', 'folder', 'nowhere'].map((name) => `src/ui/l-${name}`);
+    for (const name of ['one', 'two']) writeFileSync(join(parent, name), 'behind\n');
+    symlinkSync(join(parent, 'one'), join(other, 'src/ui/l-other'));
+    symlinkSync(join(parent, 'two'), join(root(), 'src/ui/l-other'));
+    for (const at of [other, root()]) symlinkSync(join(parent, 'one'), join(at, 'src/ui/l-same'));
+    symlinkSync(parent, join(other, 'src/ui/l-folder'));
+    symlinkSync('no/where', join(root(), 'src/ui/l-nowhere'));
+    try {
+      await compare('src/ui');
+      assert.deepEqual((await files()).filter((row) => row.path.startsWith('src/ui/l-')).map((row) => `${row.path}:${row.status}`).sort(),
+        ['src/ui/l-folder:deleted', 'src/ui/l-nowhere:added', 'src/ui/l-other:modified']);
+      await withSideBySideStyle(async () => {
+        for (const [path, texts] of [
+          ['src/ui/l-other', [join(parent, 'one'), join(parent, 'two')]], ['src/ui/l-folder', [parent, '']], ['src/ui/l-nowhere', ['', 'no/where']],
+        ] as const) {
+          await vscode.commands.executeCommand('gongjubao.openComparedFile', (await files()).find((row) => row.path === path)!.node);
+          await waitFor(() => JSON.stringify(extension.sideBySide.texts) === JSON.stringify(texts), `${path} side by side: ${JSON.stringify(extension.sideBySide.texts)}`);
+        }
+      });
+      assert.deepEqual(said, []);
+    } finally {
+      for (const name of names) { rmSync(join(other, name), { force: true }); remove(name); }
+    }
   });
 
   it('compares the whole repository from its root', async () => {

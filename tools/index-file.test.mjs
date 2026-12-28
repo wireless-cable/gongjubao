@@ -9,7 +9,8 @@ import { Worker } from 'node:worker_threads';
 import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readHeaderLine, replaceHeadWith, resumePointOf } from '../src/log/index-file.ts';
+import { open } from 'node:fs/promises';
+import { batchWriter, readHeaderLine, replaceHeadWith, resumePointOf } from '../src/log/index-file.ts';
 
 /** The head as one string, as the extend path wrote it before it streamed. */
 const replaceHead = (path, head) => replaceHeadWith(path, async (target) => { await target.write(head); });
@@ -132,6 +133,22 @@ describe('UT-PERF-118 — the commit index file is read and rewritten a block at
     expect(statSync(path).size).toBeGreaterThan(96 * 1048576);
   }, 60_000);
 
+  /** @covers REQ-LOG-101, REQ-LOG-102 */
+  it('says at once that the walk is of no use, when a commit of it cannot be indexed', async () => {
+    const handle = await open(join(dir, 'refused.index'), 'w');
+    try {
+      const writer = batchWriter(handle, () => undefined);
+      writer.push(`\0${'a'.repeat(40)}\0A\0a@b\0text\0\nsrc/a.ts\0`);
+      expect(writer.refused.aborted).toBe(false);
+      writer.push(`\0no id\0A\0a@b\0text\0\nsrc/a.ts\0\0`);
+      expect(writer.refused.aborted).toBe(true);
+      expect(writer.whole()).toBe(false);
+      await writer.settled();
+    } finally {
+      await handle.close();
+    }
+  });
+
   /** @covers REQ-LOG-101 */
   it('resumes after the last whole record, read a block at a time, a newline inside a name included', async () => {
     const path = join(dir, 'cut.index');
@@ -174,7 +191,7 @@ describe('UT-PERF-118 — the commit index file is read and rewritten a block at
           }
         };
         for (let i = 0; i < 400; i++) {
-          await send('\\x1e' + String(i).padStart(40, '0') + '\\x1fA\\x1fa@b\\x1fchange ' + i + '\\0', false);
+          await send('\\0' + String(i).padStart(40, '0') + '\\0A\\0a@b\\0change ' + i + '\\0', false);
           const wide = i % 50 === 49 ? 200000 : 1;
           for (let k = 0; k < wide; k++) await send((k === 0 ? '\\n' : '') + 'third_party/vendored/generated/c' + (k % 97) + '/module_' + k + '/Generated' + k + '.java\\0', false);
         }

@@ -7,15 +7,16 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { readFileSync, readdirSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
-  isInsideRepository, containedPath, isSafeExternalUrl, mailtoHref,
+  isInsideRepository, containedPath, isPlainOnWindows, isSafeExternalUrl, mailtoHref,
 } from '../src/core/git/containment.ts';
-import { containedOnDisk, followsLink } from '../src/git/working-tree.ts';
+import { containedOnDisk, followsLink, isFileOrLink, landing, workingEntry, writeNoFollow } from '../src/git/working-tree.ts';
 import { ignoreFileBase } from '../src/core/ignore/pattern.ts';
+import { replayablePath } from '../src/core/review/apply.ts';
 
 /** @covers REQ-GIT-022 */
 describe('UT-GIT-022 — a path from a command argument stays inside the repository', () => {
@@ -36,8 +37,8 @@ describe('UT-GIT-022 — a path from a command argument stays inside the reposit
     expect(isInsideRepository('/etc/shadow')).toBe(false);
     expect(isInsideRepository('C:/Windows/System32')).toBe(false);
     expect(isInsideRepository('//server/share')).toBe(false);
-    // Backslashes are separators too, so the same escape must not work spelled that way.
-    expect(isInsideRepository('..\\..\\etc\\passwd')).toBe(false);
+    // Backslashes are separators on Windows, so the same escape must not work spelled that way.
+    expect(isInsideRepository('..\\..\\etc\\passwd', true)).toBe(false);
     // A NUL is a classic truncation trick and never appears in a path git reports.
     expect(isInsideRepository('a.ts\u0000/../../etc')).toBe(false);
   });
@@ -52,6 +53,11 @@ describe('UT-GIT-022 — a path from a command argument stays inside the reposit
     expect(containedPath('dir/sub/../file.ts')).toBe('dir/file.ts');
     expect(containedPath('./a.ts')).toBe('a.ts');
     expect(containedPath('../escape')).toBeNull();
+    // A backslash is a character of the name where it is no separator: another file than `dir/a.ts`.
+    expect(containedPath('dir\\a.ts', false)).toBe('dir\\a.ts');
+    expect(containedPath('dir\\a.ts', true)).toBe('dir/a.ts');
+    // git takes no such name on any system.
+    expect(containedPath('sub\\.git\\hooks\\pre-commit', false)).toBeNull();
   });
 
   it('does not let a climb be absorbed into something that looks contained', () => {
@@ -73,6 +79,20 @@ describe('UT-GIT-022 — the repository\'s own directory is never a place to wri
     expect(isInsideRepository('sub/.git/HEAD')).toBe(false);
     expect(isInsideRepository('GIT~1/config')).toBe(false);
     expect(containedPath('a/../.git/x')).toBeNull();
+  });
+
+  it('refuses the names NTFS and HFS+ open as .git', () => {
+    for (const name of ['.git::$INDEX_ALLOCATION', '.git:x', '.git.', '.git ', '.git. .', 'GIT~1::$INDEX_ALLOCATION', 'git~1.', '.g\u200cit', '\ufeff.git']) {
+      expect(isInsideRepository(`${name}/hooks/pre-commit`), JSON.stringify(name)).toBe(false);
+      expect(replayablePath(`${name}/hooks/pre-commit`), JSON.stringify(name)).toBe(false);
+    }
+    // The control: names that only look like them, and a colon elsewhere, which Linux and macOS allow.
+    for (const name of ['.gitx', '.git.d', 'git~2', '.git~', 'ab:c']) expect(isInsideRepository(`${name}/f`), name).toBe(true);
+  });
+
+  it('knows the names Windows would open as another file', () => {
+    for (const name of ['a.ts:stream', 'dir::$INDEX_ALLOCATION/a.ts', 'dir./a.ts', 'a.ts ', 'D:\\x']) expect(isPlainOnWindows(name), name).toBe(false);
+    for (const name of ['a.ts', '.gitignore', 'a b/c.d.ts', 'dir\\a.ts']) expect(isPlainOnWindows(name), name).toBe(true);
   });
 
   it('still accepts a name that merely contains it', () => {
@@ -146,10 +166,97 @@ describe('UT-GIT-022 — a write lands where the path says, not where a symlink 
     expect(ignoreFileBase('gitignore', root, gitDir)).toBe(root);
   });
 
-  it('refuses what the pure check refuses, and a parent that does not exist', () => {
+  it('refuses a link that leads nowhere, which a write would create the target of', () => {
+    symlinkSync(join(outside, 'absent'), join(root, 'dangling'));
+    symlinkSync(join(outside, 'absent-folder'), join(root, 'dangling-folder'));
+    symlinkSync('src/later.ts', join(root, 'dangling-inside'));
+    symlinkSync('loop', join(root, 'loop'));
+    for (const path of ['dangling', 'dangling-folder/a.ts', 'dangling-folder/deeper/a.ts', 'dangling-inside', 'loop', 'loop/a.ts']) {
+      expect(landing(join(root, path)), path).toBeNull();
+      expect(containedOnDisk(root, path), path).toBeNull();
+    }
+    expect(followsLink(root, join(root, 'dangling'))).toBe(true);
+    expect(followsLink(root, join(root, 'dangling-folder', 'exclude'))).toBe(true);
+    // The control: the plain write that the refusal stands for does create the target.
+    writeFileSync(join(root, 'dangling'), 'x');
+    expect(existsSync(join(outside, 'absent'))).toBe(true);
+    rmSync(join(outside, 'absent'));
+  });
+
+  it('judges a file in folders that do not exist yet by the deepest one that does', () => {
+    expect(containedOnDisk(root, 'missing/dir/file.ts')).toBe(join(root, 'missing/dir/file.ts'));
+    // A file where a folder should be is no way out; the write itself fails.
+    expect(containedOnDisk(root, 'src/a.ts/file.ts')).toBe(join(root, 'src/a.ts/file.ts'));
+    expect(() => writeNoFollow(join(root, 'src/a.ts/file.ts'), 'x')).toThrow();
+    expect(containedOnDisk(root, 'alias/new/file.ts')).toBe(join(root, 'alias/new/file.ts'));
+    expect(containedOnDisk(root, 'lnk/new/dir/file.ts')).toBeNull();
+    expect(containedOnDisk(root, 'g/new/file.ts')).toBeNull();
+  });
+
+  it('works in a repository that is itself reached through a link', () => {
+    const through = join(scratch, 'through');
+    symlinkSync(root, through);
+    expect(containedOnDisk(through, 'src/a.ts')).toBe(join(through, 'src/a.ts'));
+    expect(containedOnDisk(through, 'src/new.ts')).toBe(join(through, 'src/new.ts'));
+    expect(containedOnDisk(through, 'lnk/a.ts')).toBeNull();
+    expect(workingEntry(through, 'src/a.ts')).toEqual({ file: join(through, 'src/a.ts') });
+  });
+
+  it('refuses on Windows a name that opens another file, and takes it elsewhere', () => {
+    expect(containedOnDisk(root, 'src/a.ts:stream', 'win32')).toBeNull();
+    expect(containedOnDisk(root, 'src./a.ts', 'win32')).toBeNull();
+    expect(containedOnDisk(root, 'src/a.ts', 'win32')).toBe(join(root, 'src/a.ts'));
+    expect(containedOnDisk(root, 'src/a.ts:stream', 'linux')).toBe(join(root, 'src/a.ts:stream'));
+    expect(workingEntry(root, 'src/a.ts:stream', 'win32')).toBeNull();
+  });
+
+  it('sees a link as git does: its own text, and nothing behind a link that leaves', () => {
+    symlinkSync('../outside/secret', join(root, 'src', 'leaves'));
+    symlinkSync('a.ts', join(root, 'src', 'stays'));
+    expect(workingEntry(root, 'src/leaves')).toEqual({ link: '../outside/secret', bytes: Buffer.from('../outside/secret') });
+    expect(workingEntry(root, 'src/stays')).toEqual({ link: 'a.ts', bytes: Buffer.from('a.ts') });
+    // A target that is not UTF-8 keeps its bytes; the text to show cannot hold them.
+    // Only Linux has file systems that take such a name.
+    if (process.platform === 'linux') {
+      const latin = Buffer.from('m\xe9', 'latin1');
+      symlinkSync(latin, join(root, 'src/latin'));
+      expect(workingEntry(root, 'src/latin')).toEqual({ link: 'm\uFFFD', bytes: latin });
+    }
+    expect(workingEntry(root, 'lnk/secret')).toBeNull();
+    expect(workingEntry(root, 'g/config')).toBeNull();
+    expect(workingEntry(root, '../outside/secret')).toBeNull();
+    expect(workingEntry(root, '.git/config')).toBeNull();
+    // The control: a file, one that is not there, and one below a folder linked inside the repository.
+    for (const path of ['src/a.ts', 'src/none.ts', 'none/none.ts', 'alias/a.ts', 'top.ts']) expect(workingEntry(root, path), path).toEqual({ file: join(root, path) });
+  });
+
+  it('takes a file or a link as there, and not a folder in its place', () => {
+    mkdirSync(join(root, 'folder'));
+    symlinkSync('src', join(root, 'to-folder'));
+    for (const path of ['src/a.ts', 'to-folder']) expect(isFileOrLink(root, path), path).toBe(true);
+    for (const path of ['folder', 'src/none.ts', 'src/a.ts/none.ts', '.git', '../outside']) expect(isFileOrLink(root, path), path).toBe(false);
+  });
+
+  it('never writes through a link at the file itself, and makes missing folders', (ctx) => {
+    if (process.platform === 'win32') {
+      ctx.task.meta.skipReason = 'on win32: Windows has no open flag that refuses a link';
+      ctx.skip();
+    }
+    writeFileSync(join(outside, 'kept'), 'kept\n');
+    symlinkSync(join(outside, 'kept'), join(root, 'to-kept'));
+    symlinkSync(join(outside, 'made'), join(root, 'to-made'));
+    expect(() => writeNoFollow(join(root, 'to-kept'), 'x')).toThrow(/ELOOP/);
+    expect(() => writeNoFollow(join(root, 'to-made'), 'x')).toThrow(/ELOOP/);
+    expect(readFileSync(join(outside, 'kept'), 'utf8')).toBe('kept\n');
+    expect(existsSync(join(outside, 'made'))).toBe(false);
+    writeNoFollow(join(root, 'fresh', 'dir', 'a.ts'), 'one, longer\n');
+    writeNoFollow(join(root, 'fresh', 'dir', 'a.ts'), 'two\n');
+    expect(readFileSync(join(root, 'fresh', 'dir', 'a.ts'), 'utf8')).toBe('two\n');
+  });
+
+  it('refuses what the pure check refuses, and a root that does not exist', () => {
     expect(containedOnDisk(root, '../x')).toBeNull();
     expect(containedOnDisk(root, '')).toBeNull();
-    expect(containedOnDisk(root, 'missing/dir/file.ts')).toBeNull();
     expect(containedOnDisk(resolve(scratch, 'nowhere'), 'a.ts')).toBeNull();
   });
 });
@@ -223,7 +330,53 @@ describe('UT-ARC-041 — writers that bypass git are still gated on trust', () =
     expect(operations).toContain('vscode.workspace.isTrusted');
     // It must return true to *stop* the caller, so a caller that forgets to branch on it
     // fails open rather than closed — checked below at each site.
-    expect(operations).toMatch(/if \(vscode\.workspace\.isTrusted\) return false;/);
+    expect(operations).toMatch(/if \(vscode\.workspace\.isTrusted\) \{\s+if \(at === undefined \|\| at\.git\.trusts\(at\.root\)\) return false;/);
+  });
+
+  it('asks for the repository, and not only for the workspace, when the action is for one', () => {
+    // An action on a setting of the workspace has no repository.
+    const workspace = /refuseWhenUntrusted\('Changing a workspace setting'\)/g;
+    // The first check of these two is before the files are known; each repository is asked about after it.
+    const first = { 'src/extension.ts': "refuseWhenUntrusted('Delete')", 'src/ignore/ignore-file.ts': "refuseWhenUntrusted('Add to .gitignore')" };
+    const paths = readdirSync(join(ROOT, 'src'), { recursive: true }).map((path) => `src/${path.replaceAll('\\', '/')}`).filter((path) => path.endsWith('.ts'));
+    const alone = paths.flatMap((path) => (read(path).replace(workspace, '').replace(first[path] ?? '', '')
+      .match(/refuseWhenUntrusted\((?:'[^']*'|[a-zA-Z]+)\)/g) ?? []).map((call) => `${path}: ${call}`));
+    expect(alone).toEqual([]);
+  });
+
+  it('listens for the trust before the extension stops because git was not found', () => {
+    const activation = read('src/extension.ts');
+    const missing = activation.slice(activation.indexOf('if (!located.found) {'), activation.indexOf('output.info(`Using git at ${located.path}'));
+    const listens = missing.indexOf('onDidGrantWorkspaceTrust(() => void offerStart())');
+    expect(listens).toBeGreaterThan(0);
+    // The message waits for an answer.
+    expect(missing.indexOf('await reportResolutionFailure(')).toBeGreaterThan(listens);
+  });
+
+  it('refuses before a question that leads to an action, in either form, and not one that only informs', () => {
+    const source = read('src/notify/question.ts');
+    const asks = source.slice(source.indexOf('export async function askEither('));
+    const refusal = asks.indexOf('if (acts !== undefined && !asked.local && refuseWhenUntrusted(acts, undefined, asked.repository ?? undefined)) return undefined;');
+    expect(refusal).toBeGreaterThan(0);
+    expect(asks).toContain('const acts = primary ?? buttons[0];');
+    // The popup and both forms over the page come after it.
+    const forms = [...asks.matchAll(/showWarningMessage\(|page\.ask\(/g)].map((found) => found.index);
+    expect(forms).toHaveLength(4);
+    for (const at of forms) expect(at).toBeGreaterThan(refusal);
+  });
+
+  it('asks without trust only what loses the work that a view holds, or opens a view, and writes nothing', () => {
+    const from = (folder) => readdirSync(join(ROOT, folder), { recursive: true }).map((name) => `${folder}/${String(name).replaceAll('\\', '/')}`).filter((name) => name.endsWith('.ts'));
+    const local = from('src').flatMap((name) => [...read(name).matchAll(/.*\blocal: true.*/g)].map(([line]) => [name, /buttons: \[([^\]]+)\]/.exec(line)?.[1]]));
+    expect(local.sort()).toEqual([
+      ['src/conflicts/merge-editor.ts', 'discardAndSwitch'],
+      ['src/conflicts/merge-editor.ts', 'view, other'],
+      ['src/conflicts/merge-editor.ts', "vscode.l10n.t('Exit')"],
+      ['src/diff/side-by-side.ts', 'discardEdits'],
+      ['src/diff/side-by-side.ts', 'discardEdits'],
+      ['src/rewrite/rebase-editor.ts', 'CANCEL_REWORD_TITLE'],
+      ['src/rewrite/rebase-editor.ts', 'DISCARD'],
+    ]);
   });
 
   /**
@@ -236,6 +389,7 @@ describe('UT-ARC-041 — writers that bypass git are still gated on trust', () =
    * guards will eventually disagree with it; this one fails closed when they do.
    */
   const NOT_A_WORKING_TREE = new Map([
+    ['src/git/working-tree.ts', 'writeNoFollow, the write itself: each file that calls it is found by its name and asks'],
     ['src/log/indexer.ts', 'the commit index, under a storage URI the extension owns'],
     ['src/log/index-file.ts', 'the commit index file the indexer names, under the same'],
     ['src/repository/registry-store.ts', 'the repository registry, under the same'],
@@ -269,6 +423,7 @@ describe('UT-ARC-041 — writers that bypass git are still gated on trust', () =
     /writeFileSync\(/,
     /fs\.writeFile\(/,
     /writeFile\(/,
+    /writeNoFollow\(/,
     /appendFileSync\(|appendFile\(/,
     /createWriteStream\(/,
     /truncate\(|ftruncate\(/,
@@ -322,6 +477,93 @@ describe('UT-ARC-041 — writers that bypass git are still gated on trust', () =
     }
   });
 
+  /**
+   * Each place in `src/` that changes a file, a document or a workspace setting, or starts a program, with no git
+   * command: how many there are in a file, and what answers for them while the workspace is untrusted. `asks`: the
+   * action calls `refuseWhenUntrusted` before the change. Git commands need no entry: the executor refuses each one that
+   * is not on its read-only list (`untrustedAllows`), whatever its caller says.
+   *
+   * A new place fails here, also in a file that already asks for another action: put the check before it, or give the
+   * reason, then change the number.
+   */
+  const CHANGES = {
+    'src/blame/ignore-revs.ts': [1, 'asks'],
+    'src/branches/submodules.ts': [3, 'takes away what a git command of this run left; the executor refuses that command'],
+    'src/commit/message-editor.ts': [6, 'asks'],
+    'src/conflicts/merge-editor.ts': [4, 'asks'],
+    'src/diff/external-tools.ts': [12, 'asks'],
+    'src/diff/local-files.ts': [6, 'asks'],
+    // Two of the three are a temporary folder for an index of its own, which git fills.
+    'src/diff/side-by-side.ts': [3, 'asks'],
+    'src/diff/view-switch.ts': [2, 'opens the merge editor of the built-in Git, which VS Code turns off in an untrusted workspace'],
+    'src/extension.ts': [5, 'asks'],
+    'src/git/executor.ts': [1, 'git itself'],
+    'src/git/operations.ts': [1, 'a lock file that a cancelled git command of this run left; the executor refuses that command'],
+    'src/git/repository-list.ts': [2, 'asks'],
+    'src/git/working-tree.ts': [3, 'writeNoFollow, the write itself; each caller is counted here and asks'],
+    'src/history/revision-fs.ts': [2, 'throws'],
+    'src/ignore/ignore-file.ts': [1, 'asks'],
+    'src/log/index-file.ts': [3, 'storage of the extension'],
+    'src/log/indexer.ts': [4, 'storage of the extension'],
+    'src/log/signature-trust.ts': [14, 'storage of the extension; builds nothing while untrusted'],
+    'src/log/view.ts': [2, 'asks'],
+    'src/repository/manager.ts': [1, 'asks'],
+    'src/repository/new-repository.ts': [2, 'an empty temporary folder'],
+    'src/repository/registry-store.ts': [2, 'storage of the extension'],
+    'src/review/apply.ts': [4, 'asks'],
+    'src/review/commit-hooks.ts': [4, 'only with the review page, which needs a trusted workspace'],
+    'src/review/sandbox.ts': [15, 'only in a trusted workspace (sandboxRefusal)'],
+    'src/scalar.ts': [1, 'the folder of a clone that failed in this run; the executor refuses the clone'],
+    'src/sequencer/helper.ts': [3, 'runs only as the editor of a rebase, which the executor refuses'],
+    'src/sequencer/sequencer.ts': [6, 'storage of the extension'],
+    'src/stash/operations.ts': [2, 'a patch file at a path the user named in a save dialog'],
+    'src/stash/partial.ts': [2, 'a temporary folder'],
+    'src/sync/publish.ts': [2, 'asks'],
+    'src/views/first-run.ts': [1, 'asks'],
+  };
+  const CHANGE = new RegExp([
+    /\b(?:writeFile|writeNoFollow|appendFile|rm|rmdir|unlink|rename|copyFile|cp|symlink|link|truncate|ftruncate|mkdir|mkdtemp)(?:Sync)?\(/,
+    /\b(?:createWriteStream|applyEdit|spawn|execFile|fork)\(|\bfs\.(?:delete|copy|createDirectory)\(|documents\.apply\(|\.save\(\)/,
+    /ConfigurationTarget\.Workspace|executeCommand\('git\./,
+  ].map((each) => each.source).join('|'), 'g');
+  const changesIn = (source) => (source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '').match(CHANGE) ?? []).length;
+
+  it('has an answer for each place that changes something without git', () => {
+    // The control: comments do not count, a second place in one file does.
+    expect(changesIn('/* rm(x) */ rm(a);\nawait vscode.workspace.fs.delete(uri); // cp(a, b)')).toBe(2);
+    const found = Object.fromEntries(readdirSync(join(ROOT, 'src'), { recursive: true }).map((path) => `src/${path.replaceAll('\\', '/')}`)
+      // A page has no file system.
+      .filter((path) => path.endsWith('.ts') && !path.startsWith('src/webview/'))
+      .map((path) => [path, changesIn(read(path))]).filter(([, count]) => count > 0));
+    expect(found).toEqual(Object.fromEntries(Object.entries(CHANGES).map(([path, [count]]) => [path, count])));
+    for (const [path, [, why]] of Object.entries(CHANGES)) {
+      if (why === 'asks') expect(read(path), path).toMatch(/if \(.*refuseWhenUntrusted\([^)]*\)\) return/);
+    }
+  });
+
+  it('asks before the question or the change, and greys the command out', () => {
+    const { commands } = JSON.parse(read('package.json')).contributes;
+    for (const command of ['deleteUntracked', 'acceptYours', 'acceptTheirs', 'keepModified', 'keepDeleted', 'resolveChunk', 'disableBuiltInGit']) {
+      expect(commands.find((each) => each.command === `gongjubao.${command}`).enablement, command).toBe('isWorkspaceTrusted');
+    }
+    for (const [path, start] of [
+      ['src/extension.ts', /'deleteUntracked', node, selected, async \(rows\) => \{/],
+      ['src/extension.ts', /async function resolveChunkInEditor\(.*\{/],
+      ['src/conflicts/operations.ts', /private async accept\(.*\{/],
+      ['src/conflicts/operations.ts', /private async refusedToLeaveOut\(.*\{/],
+      ['src/extension.ts', /async function disableBuiltInGit\(.*\{/],
+      ['src/extension.ts', /const setChangesLayout = .*\{/],
+      ['src/log/view.ts', /if \(choice === never\) \{/],
+      ['src/repository/manager.ts', /if \(chosen !== raise\) return;/],
+      ['src/diff/side-by-side.ts', /private async handOver\(.*\{/],
+    ]) {
+      const body = read(path).split(start)[1] ?? '';
+      const asks = body.indexOf('refuseWhenUntrusted(');
+      expect(asks, `${path} ${start}`).toBeGreaterThan(-1);
+      expect(body.slice(0, asks), `${path} ${start}: something is awaited before the check`).not.toContain('await ');
+    }
+  });
+
   it('leaves the writers that do not touch the working tree alone', () => {
     // Gating these would disable the log and the commit message in a workspace the
     // requirement says read-only surfaces must keep working in.
@@ -368,6 +610,8 @@ describe('UT-LOG-107 — an author link is built only from an address that is on
 
   it('refuses the other shapes a mailto should not carry', () => {
     for (const bad of [
+      '?attach=/home/u/.ssh/id_rsa&to=x@evil.example', 'a?subject=x@evil.example', 'a@evil.example?x=.y', 'a&b@example.com', 'a=b@example.com',
+      'a#b@example.com', 'a@exa/mple.com',
       'a@b,c@d', 'a@b;c@d', 'two words@example.com', 'no-at-sign', 'a@b',
       '<a@b.com>', 'a@b.com?body=x', '', '   ', `${'a'.repeat(300)}@example.com`,
     ]) {

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, fileRows, git, quiesce, reset, root, waitFor } from '../support/harness';
+import { api, hideChanges, fileRows, git, quiesce, reset, root, waitFor } from '../support/harness';
 
 /**
  * IT-GIT-032 — a submodule bump is one row in its host, labelled as a pointer.
@@ -22,7 +22,10 @@ describe('IT-GIT-032 — a submodule bump is one row in its host, labelled as a 
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t.invalid' },
   });
 
-  beforeEach(async () => reset());
+  beforeEach(async () => {
+    await hideChanges();
+    await reset();
+  });
   afterEach(async () => {
     rmSync(join(root(), 'vendor'), { recursive: true, force: true });
     await reset();

@@ -11,6 +11,9 @@
 
 import { message, type Message } from '../l10n/message';
 
+/** The title of a confirm over a page. */
+export const COMMIT_ANYWAY = message('Commit anyway?');
+
 type GuardSeverity = 'block' | 'confirm';
 
 export interface GuardResult {
@@ -18,6 +21,8 @@ export interface GuardResult {
   severity: GuardSeverity;
   /** A pattern and its arguments; `src/l10n.ts` turns it into text (REQ-A11Y-020). */
   message: Message;
+  /** For a confirm over a page, whose title is `COMMIT_ANYWAY`: `message` without that question, when it has it. */
+  text?: Message;
   /**
    * For a confirm: the buttons, in order. **The first is the cancel choice**: a modal draws
    * its own Cancel, so the adapter shows only the rest and reads a dismissed dialog as the
@@ -99,6 +104,9 @@ export function repositoryStateGuard(context: CommitContext): GuardResult | null
     id: 'repository-state',
     severity: 'confirm',
     message: what,
+    text: context.detached
+      ? message('HEAD is detached, so this commit will not update any branch and is easily lost.')
+      : message('A {0} is in progress, so this commit becomes part of it.', context.operation),
     choices: ['Cancel', 'Commit'],
     suppressedBy: 'warnAboutDetachedHead',
   };

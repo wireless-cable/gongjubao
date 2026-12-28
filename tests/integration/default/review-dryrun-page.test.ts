@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { api, waitFor } from '../support/harness';
+import { api, skipBecause, waitFor } from '../support/harness';
+import { runUnchanged } from '../../../src/commit/files-now';
 import { GitExecutor } from '../../../src/git/executor';
 import type { Plan, ReviewActions, ReviewAnswer } from '../../../src/core/review/plan';
 import type { DryRunView, FromReviewPage, ToReviewPage } from '../../../src/core/review/protocol';
@@ -63,7 +64,7 @@ describe('review mode: the dry run and its Apply behind the page', function () {
         }
       },
     };
-    executor = new GitExecutor(path, undefined, () => true, reviewer);
+    executor = new GitExecutor(path, undefined, () => true, reviewer, () => false);
     executor.sandboxStorage(storage);
     return { executor, views, pages, storage };
   }
@@ -101,6 +102,90 @@ describe('review mode: the dry run and its Apply behind the page', function () {
     assert.ok(views.some((view) => view.phase === 'running'));
     assert.deepEqual(sandboxes(storage), [], 'the copy is gone');
   });
+
+  it('offers no Apply when the list of the changed files cannot be read', async () => {
+    const root = repository(false);
+    const { executor } = gated(async (session, seen) => {
+      const run = executor.run.bind(executor);
+      executor.run = (args, options) => (args[0] === 'diff' && args.includes('--name-status')
+        ? Promise.resolve({ exitCode: 128, commandLine: 'git', stderr: '', cancelled: false, durationMs: 0 }) : run(args, options));
+      await session.start();
+      const view = last(seen);
+      assert.equal(view.phase, 'failed', JSON.stringify(view.banner));
+      assert.equal(view.can.apply, false);
+      assert.match(view.banner.join(' '), /could not read its result/);
+      return 'cancel';
+    });
+    await executor.run(['merge', '--no-edit', 'other'], { cwd: root, intent: 'mutate' });
+  });
+
+  it('runs no filter in the copy, also not to read the result, and the files of the filter do not count as changed', async () => {
+    made += 1;
+    const root = join(base, `repo${made}`);
+    const marker = join(base, `filter-ran-${made}`);
+    sh(base, 'init', '-q', '-b', 'main', root);
+    // The filter's program is a file of the repository, and what it stores is not what is in the working tree.
+    sh(root, 'config', 'filter.up.clean', 'sh ./tool.sh');
+    sh(root, 'config', 'filter.up.smudge', 'tr a-z A-Z');
+    writeFileSync(join(root, 'tool.sh'), 'tr A-Z a-z\n');
+    writeFileSync(join(root, '.gitattributes'), '*.up filter=up\n');
+    writeFileSync(join(root, 'still.up'), 'STILL\n');
+    writeFileSync(join(root, 'edited.up'), 'EDITED\n');
+    sh(root, 'add', '.');
+    sh(root, 'commit', '-qm', 'base');
+    sh(root, 'checkout', '-qb', 'other');
+    writeFileSync(join(root, 'tool.sh'), `touch '${marker}'\ntr A-Z a-z\n`);
+    writeFileSync(join(root, 'new.up'), 'NEW\n');
+    sh(root, 'add', '.');
+    sh(root, 'commit', '-qm', 'theirs');
+    sh(root, 'checkout', '-q', 'main');
+    writeFileSync(join(root, 'edited.up'), 'EDITED TWICE\n');
+    rmSync(marker, { force: true });
+    const { executor } = gated(async (session, seen) => {
+      await session.start();
+      const done = last(seen);
+      assert.equal(done.phase, 'done', JSON.stringify(done.banner));
+      assert.equal(existsSync(marker), false, 'the program of the other branch did not run');
+      assert.deepEqual(done.files, [{ status: 'M', path: 'edited.up' }, { status: 'A', path: 'new.up' }, { status: 'M', path: 'tool.sh' }]);
+      // The control: a git in the copy without the isolation runs it.
+      sh(done.copy as string, 'hash-object', 'still.up');
+      assert.ok(existsSync(marker));
+      const answer = await session.apply();
+      assert.ok('finish' in answer, JSON.stringify(last(seen)));
+      return { applied: answer.finish };
+    });
+    const result = await executor.run(['merge', '--no-edit', 'other'], { cwd: root, intent: 'mutate' });
+    assert.equal(result.exitCode, 0, result.stderr);
+  });
+  });
+
+  /** @covers REQ-RVW-012, REQ-NTF-021 */
+  describe('IT-RVW-012 — Apply after a dry run makes the comparison of the question before it', () => {
+    for (const edited of [true, false]) {
+      it(edited ? 'an ignored file edited while the page is open, which the dry run does not compare, stops it' : 'without an edit it runs once', async () => {
+        const root = repository(false);
+        writeFileSync(join(root, '.git/info/exclude'), 'mine\n');
+        writeFileSync(join(root, 'mine'), 'as the question said\n');
+        const before = sh(root, 'rev-parse', 'HEAD').trim();
+        let compared = 0;
+        const { executor } = gated(async (session, seen) => {
+          await session.start();
+          assert.equal(last(seen).phase, 'done', JSON.stringify(last(seen).banner));
+          if (edited) writeFileSync(join(root, 'mine'), 'my edit\n');
+          const answer = await session.apply();
+          const ran = 'finish' in answer ? answer.finish : answer.stay;
+          return ran ? { applied: ran } : 'cancel';
+        });
+        const result = await runUnchanged(executor, ['merge', '--no-edit', 'other'], { cwd: root }, async () => {
+          compared += 1;
+          return readFileSync(join(root, 'mine'), 'utf8') === 'as the question said\n';
+        });
+        assert.equal(compared, 1);
+        if (edited) assert.equal(result, null);
+        else assert.equal(result?.exitCode, 0);
+        assert.equal(sh(root, 'rev-parse', 'HEAD').trim() === before, edited);
+      });
+    }
   });
 
   /** @covers REQ-RVW-014 */
@@ -242,7 +327,7 @@ describe('review mode: the dry run and its Apply behind the page', function () {
     const context = { extensionUri: vscode.extensions.getExtension('wireless-cable.gongjubao')!.extensionUri, globalStorageUri: vscode.Uri.file(storage), extension: { packageJSON: { version: 'test' } } } as unknown as vscode.ExtensionContext;
     let executor: GitExecutor;
     const panel = new ReviewPanel(context, () => executor, { warn: () => undefined });
-    executor = new GitExecutor(path, undefined, () => true, { level: () => 'some', review: (...args) => panel.review(...args) });
+    executor = new GitExecutor(path, undefined, () => true, { level: () => 'some', review: (...args) => panel.review(...args) }, () => false);
     executor.sandboxStorage(storage);
     const page = () => pages.at(-1) as (typeof pages)[number];
     const first = () => JSON.parse(/id="review-data">(.*?)<\/script>/s.exec(page().html())?.[1] ?? '{}').view as { planId: string; nonce: string };
@@ -254,11 +339,11 @@ describe('review mode: the dry run and its Apply behind the page', function () {
     const phase = () => views().at(-1)?.phase;
     const decide = (decision: 'continue' | 'cancel' | 'dryRun' | 'again' | 'close') => page().send({ kind: 'decide', planId: first().planId, nonce: nonce(), decision });
     const resolve = (index: number, stale = false) => page().send({ kind: 'file', planId: first().planId, nonce: stale ? 'an-earlier-load' : nonce(), list: 'conflicts', index, action: 'resolve' });
-    const merge = (conflict = false) => {
+    const merge = (conflict = false, check: { signal?: AbortSignal; onStart?: () => Promise<void> } = {}) => {
       const root = repository(conflict);
-      return { root, done: executor.run(['merge', '--no-edit', 'other'], { cwd: root, intent: 'mutate' }) };
+      return { root, done: executor.run(['merge', '--no-edit', 'other'], { cwd: root, intent: 'mutate', ...check }) };
     };
-    return { pages, page, views, phase, decide, resolve, merge, storage, restore: () => { window.createWebviewPanel = saved; } };
+    return { executor, pages, page, views, phase, decide, resolve, merge, storage, restore: () => { window.createWebviewPanel = saved; } };
   }
 
   /** @covers REQ-RVW-005 */
@@ -299,6 +384,90 @@ describe('review mode: the dry run and its Apply behind the page', function () {
     });
   });
 
+  /** @covers REQ-RVW-005 */
+  describe('IT-RVW-005 — an edit is seen beside a file that git reads only with care, and a failed read is said', () => {
+    /** The page of a merge beside a changed `f.txt` and `other`, opened when its read of their content ended. */
+    async function opened(other: string, mode: number) {
+      const on = onPages();
+      const prototype = GitExecutor.prototype as unknown as { textOrNull: (args: readonly string[], options: { cwd: string }) => Promise<string | null> };
+      const textOrNull = prototype.textOrNull;
+      let read = 0;
+      prototype.textOrNull = async function (this: unknown, args, options) {
+        const text = await textOrNull.call(this, args, options);
+        if (args[0] === 'hash-object' && options.cwd.startsWith(base)) read += 1;
+        return text;
+      };
+      const root = repository(false);
+      writeFileSync(join(root, 'f.txt'), 'changed before the page\n');
+      writeFileSync(join(root, other), 'x\n');
+      chmodSync(join(root, other), mode);
+      /** What the command gets as named by the page. */
+      const named: string[] = [];
+      const done = on.executor.run(['merge', '--no-edit', 'other'], { cwd: root, intent: 'mutate', onStart: async (seen) => { named.push(...(seen?.keys() ?? [])); } });
+      const restore = () => { prototype.textOrNull = textOrNull; on.restore(); };
+      await waitFor(() => on.pages.length === 1 && read >= 1, 'the review page and its first read of the content');
+      /** The notes of the page after Continue, which ran nothing. */
+      const held = async () => {
+        const head = sh(root, 'rev-parse', 'HEAD').trim();
+        await on.decide('continue');
+        assert.equal(sh(root, 'rev-parse', 'HEAD').trim(), head, 'the merge ran on this Continue');
+        const noted = on.page().posted.at(-1);
+        return noted?.kind === 'plan' ? noted.view.notes : [];
+      };
+      /** Continue, which runs the merge. */
+      const runs = async () => {
+        await on.decide('continue');
+        assert.equal((await done).exitCode, 0);
+        assert.equal(sh(root, 'rev-list', '--merges', '--count', 'HEAD').trim(), '1', 'merged once');
+      };
+      return { root, named, held, runs, restore };
+    }
+
+    for (const [name, edited] of [['"a name that starts with a quote', 'f.txt'], ['a name that ends with a return\r', 'f.txt'], ['a name\nof two lines', 'a name\nof two lines']] as const) {
+      it(`beside ${JSON.stringify(name)}, an edit of ${JSON.stringify(edited)}`, async function () {
+        if (process.platform === 'win32') skipBecause(this, 'Windows does not allow such a name');
+        const page = await opened(name, 0o644);
+        try {
+          writeFileSync(join(page.root, edited), 'edited while the page was open\n');
+          assert.deepEqual(await page.held(), [
+            'The repository changed while this page was open. Check the steps again, then Continue.', 'The content of changed files is different.',
+          ]);
+          await page.runs();
+        } finally {
+          page.restore();
+        }
+      });
+    }
+
+    it('a move of HEAD that the page names is known to the command, beside a file without the permission to read it', async function () {
+      if (process.platform === 'win32' || process.getuid?.() === 0) skipBecause(this, 'the permission does not stop this user');
+      const page = await opened('locked', 0o000);
+      try {
+        assert.deepEqual(await page.held(), failed);
+        sh(page.root, 'commit', '-q', '--allow-empty', '-m', 'moved');
+        assert.match((await page.held()).join('\n'), /HEAD moved from/);
+        await page.runs();
+        assert.deepEqual(page.named, ['head', 'refs/heads/main']);
+      } finally {
+        page.restore();
+      }
+    });
+    const failed = ['Could not check whether the repository changed while this page was open. Check it yourself, then Continue.'];
+    for (const later of [0o000, 0o644]) {
+      it(`a file without the permission to read it${later === 0 ? '' : ', which comes back'}: said one time, then Continue runs`, async function () {
+        if (process.platform === 'win32' || process.getuid?.() === 0) skipBecause(this, 'the permission does not stop this user');
+        const page = await opened('locked', 0o000);
+        try {
+          chmodSync(join(page.root, 'locked'), later);
+          assert.deepEqual(await page.held(), failed);
+          await page.runs();
+        } finally {
+          page.restore();
+        }
+      });
+    }
+  });
+
   /** @covers REQ-RVW-012 */
   describe('IT-RVW-012 — on the page: Apply\'s answer survives closing the tab, and Review Again after the repository moved', () => {
     it('the tab closed while Apply runs hands the feature what Apply ran, not a cancel, once Apply ends', async () => {
@@ -325,6 +494,24 @@ describe('review mode: the dry run and its Apply behind the page', function () {
         assert.equal(sh(root, 'log', '-1', '--format=%P').trim().split(' ').length, 2, 'the merge commit Apply made');
         assert.equal(sh(root, 'rev-list', '--count', 'HEAD').trim(), '4', 'merged once, not run again');
         await waitFor(() => sandboxes(on.storage).length === 0, 'the copy to be removed');
+      } finally {
+        on.restore();
+      }
+    });
+
+    it('says that nothing ran when the comparison of the caller stops Apply', async () => {
+      const on = onPages();
+      try {
+        const stop = new AbortController();
+        const { root, done } = on.merge(false, { signal: stop.signal, onStart: async () => stop.abort() });
+        const head = sh(root, 'rev-parse', 'HEAD').trim();
+        await waitFor(() => on.pages.length === 1, 'the review page');
+        await on.decide('dryRun');
+        await on.decide('continue');
+        assert.deepEqual([on.phase(), on.views().at(-1)?.banner], ['applyFailed', ['Apply ran nothing: the files or the repository changed, or it was cancelled.']]);
+        await on.decide('close');
+        assert.equal((await done).cancelled, true);
+        assert.equal(sh(root, 'rev-parse', 'HEAD').trim(), head);
       } finally {
         on.restore();
       }

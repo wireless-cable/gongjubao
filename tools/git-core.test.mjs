@@ -12,17 +12,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import {
   baseArgs, BASE_CONFIG, UNTRUSTED_CONFIG, UNTRUSTED_REFUSAL, PATHSPEC_MAGIC_ENV, pathspecEnvFor, buildEnvironment, STATUS_ARGS,
-  DRIVER_QUERY, parseDriverKeys, driverOverrides, untrustedArgs, untrustedAllows, UNTRUSTED_DRIVERS_UNKNOWN, UNTRUSTED_READ_REFUSAL,
+  DRIVER_QUERY, parseDriverKeys, driverOverrides, untrustedArgs, untrustedAllows, UNTRUSTED_DRIVERS_UNKNOWN, UNTRUSTED_READ_REFUSAL, UNTRUSTED_WINDOWS_REFUSAL,
 } from '../src/core/git/invocation.ts';
 import {
-  NulSplitter, nulPaths, printable,
+  NulSplitter, RecordSplitter, readRecords, valueRows, nulPaths, printable,
 } from '../src/core/git/delimited.ts';
-import { readFileSync as readSource, mkdtempSync, writeFileSync as writeTemp, readFileSync as readTemp, rmSync as removeTemp } from 'node:fs';
+import { gitRecord, oid } from './records.mjs';
+import { readFileSync as readSource, readdirSync, mkdtempSync, writeFileSync as writeTemp, readFileSync as readTemp, rmSync as removeTemp } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import {
-  redact, redactCommandLine,
-} from '../src/core/git/redact.ts';
+  redact, redactCommandLine, redactUrls, editedUrl, openAddressAt, redactArgument, redactCut } from '../src/core/git/redact.ts';
 import {
   chunkPaths,
   planDelivery,
@@ -30,9 +30,11 @@ import {
   supportsPathspecFromFile,
 } from '../src/core/git/pathspec.ts';
 import { render } from './render.mjs';
+import { STDERR_MAX, continueRefusedOnLock, refusedOnLock } from '../src/core/git/lock-retry.ts';
+import { throughLock } from '../src/git/lock-retry.ts';
 import { RepositoryQueue } from '../src/core/git/queue.ts';
-import { locateGit } from '../src/core/git/locate.ts';
-import { GitExecutor, OUTPUT_HELD_MS } from '../src/git/executor.ts';
+import { configuredGits, gitsOnPath, locateGit } from '../src/core/git/locate.ts';
+import { DRIVERS_DEADLINE_MS, GitExecutor, OUTPUT_HELD_MS } from '../src/git/executor.ts';
 import { hasNulFlag, requiresNulDelimiter } from '../tests/integration/support/spec-tables.ts';
 
 /** @covers REQ-GIT-020 */
@@ -159,6 +161,99 @@ describe('UT-GIT-021 — NUL-delimited output', () => {
     expect(hasNulFlag(['status', '-z'])).toBe(true);
     expect(hasNulFlag(['ls-files', '--null'])).toBe(true);
     expect(hasNulFlag(['status'])).toBe(false);
+  });
+});
+
+/** @covers REQ-GIT-021 */
+describe('UT-GIT-021 — a commit\'s values are told apart by their position, never by a byte in them', () => {
+  const RS = '\u001e';
+  const US = '\u001f';
+  // Text that copies a record with the bytes git keeps, and what a normal history has.
+  const texts = ['', 'plain', 'name with spaces', '漢字 Ünïcode עברית', 'cr\r\nlf\r\n', '\n', '\nstarts with a newline', RS, US,
+    `${RS}${oid('forged')}${US}Maintainer${US}m@x${US}text`, oid('forged'), 'x'.repeat(100_000)];
+  const names = texts.filter((text) => text !== '');
+  let seed = 11;
+  const pick = (from) => from[(seed = (seed * 48271) % 2147483647) % from.length];
+  const commits = Array.from({ length: 200 }, (_, i) => ({
+    head: [oid(`c${i}`), pick(texts), pick(texts), pick(texts)],
+    names: Array.from({ length: i % 4 }, () => pick(names)),
+  }));
+  const print = (list) => list.map(({ head, names: after }) => gitRecord(head, after)).join('');
+
+  it('gives back every commit as it was, whatever the text and the chunks', () => {
+    const stream = print(commits);
+    for (const size of [1009, 65_536, stream.length]) {
+      const splitter = new RecordSplitter(4, true);
+      const got = [];
+      for (let at = 0; at < stream.length; at += size) got.push(...splitter.push(stream.slice(at, at + size)));
+      expect([...got, ...splitter.end()]).toEqual(commits);
+      expect(splitter.refused).toBe(0);
+    }
+    const small = commits.filter(({ head, names: after }) => [...head, ...after].join('').length < 1000);
+    expect(small.length).toBeGreaterThan(50);
+    const splitter = new RecordSplitter(4, true);
+    expect([...print(small).split('').flatMap((char) => splitter.push(char)), ...splitter.end()]).toEqual(small);
+  });
+
+  it('gives a commit without names as soon as its last value is whole', () => {
+    const splitter = new RecordSplitter(3, false);
+    expect(splitter.push(`\0${oid('a')}\0${US}\0sub`)).toEqual([]);
+    expect(splitter.push('ject\0')).toEqual([{ head: [oid('a'), US, 'subject'], names: [] }]);
+    expect(splitter.end()).toEqual([]);
+  });
+
+  it('leaves out and counts a commit whose first value is no object id, and drops one that was cut short', () => {
+    const splitter = new RecordSplitter(2, true);
+    const stream = `${gitRecord(['merged tag', 'x'])}${gitRecord([oid('a'), 'x'], ['f'])}\0${oid('b')}`;
+    expect([...splitter.push(stream), ...splitter.end()]).toEqual([{ head: [], names: [] }, { head: [oid('a'), 'x'], names: ['f'] }]);
+    expect(splitter.refused).toBe(1);
+    expect(readRecords('', 2, true)).toEqual([]);
+  });
+
+  it('refuses a commit with text in front of it, and reads the next one', () => {
+    for (const named of [false, true]) {
+      const splitter = new RecordSplitter(2, named);
+      const stream = `Good signature\n${gitRecord([oid('a'), 'x'])}${gitRecord([oid('b'), 'y'])}`;
+      expect([...splitter.push(stream), ...splitter.end()]).toEqual([{ head: [], names: [] }, { head: [oid('b'), 'y'], names: [] }]);
+      expect(splitter.refused).toBe(1);
+      expect(readRecords(stream, 2, named).map((record) => record.head[0])).toEqual([oid('b')]);
+    }
+  });
+
+  it('finds no format in src/ where anything but NUL stands between text that somebody wrote and another value', () => {
+    // Names, emails, subjects, messages, notes, reflog and signer text, as `git log` and as `for-each-ref` name them.
+    const text = String.raw`%(?:[ac][nNeElL]|[sfbBN]|g[sneNE]|GS|\((?:author|committer|tagger)(?:name|email)?(?::[^)]*)?\)|\((?:subject|body|contents|trailers|signature)[^)]*\))`;
+    const value = String.raw`%(?:[aci][a-zA-Z]|g[a-zA-Z]|G[?A-Z]|[a-mo-wyzA-Z]|\([^)]*\))`;
+    // As git's `%x1f`, `%n`; as an escape or as itself in the source; or as a constant inside the literal.
+    const between = String.raw`(?:%x(?!00)[0-9a-fA-F]{2}|%n|\\x(?!00)..|\\u(?!0000)....|\\[tn]|\$\{\w+\}|[^%'"${'`'}\\]{1,8})`;
+    // As a constant added to the literal.
+    const quote = `['"${'`'}]`;
+    const added = String.raw`\s*\+\s*[A-Z_]{2,}\b`;
+    const unsafe = new RegExp([`${text}${between}${value}`, `${value}${between}${text}`, `${text}${quote}${added}`, String.raw`\b[A-Z_]{2,}\s*\+\s*${quote}${text}`].join('|'));
+    const src = joinPath(import.meta.dirname, '..', 'src');
+    const files = readdirSync(src, { recursive: true }).filter((name) => name.endsWith('.ts'));
+    expect(files.length).toBeGreaterThan(100);
+    const found = files.flatMap((name) => readSource(joinPath(src, name), 'utf8').split('\n')
+      .filter((line) => !/^\s*(?:\*|\/\/|\/\*)/.test(line) && unsafe.test(line)).map((line) => `${name}: ${line.trim()}`));
+    expect(found).toEqual([]);
+    // The controls: each spelling of a separator, on both sides, and each family of placeholder.
+    const bad = [
+      String.raw`'%H%x1f%an%x1f%G?'`, String.raw`'%an%x1F%ae'`, String.raw`'%an\u001f%ae'`, String.raw`'%an\x1f%ae'`, String.raw`'%an\t%ae'`,
+      '`%an${UNIT_SEPARATOR}%H`', "'%an' + UNIT_SEPARATOR + '%H'", "'%H' + UNIT_SEPARATOR + '%an'", '"%gs" + REFLOG_FIELD', "'%an%x09%H'", "'%an%n%H'", "'%N%x1f%H'", "'%GS%x1f%GK'",
+      "'%h %s'", "'%H %gs'", "'%P%n%B'", "'%H%x1f%s'", "'%an <%ae>'", "'%gd%x1f%H%x1f%aI%x1f%B'",
+      "'%(authorname)%x1f%(objectname)'", "'%(subject)%x09%(objectname)'", "'%(taggername)%x1e%(refname)'", "'%(refname) %(taggeremail:trim)'",
+      '`%(contents:subject)${TAG_FIELD}%(objecttype)`', '`%(objecttype)${TAG_FIELD}%(contents:subject)%00`', "'%(contents)%n%(refname)'", "'%(author)%x1f%(refname)'", String.raw`'%(subject)\t%(objectname)'`,
+    ];
+    expect(bad.filter((each) => !unsafe.test(each))).toEqual([]);
+    const good = ["'%x00%H%x00%an%x00%ae%x00%s'", "'%H%x00%s%x00%B%x00'", "'%x1e%H%x00%an'", String.raw`'%an\0%ae'`, String.raw`'%an\u0000%ae'`, "'%s'", "'%H%x1f%G?'", "'%(refname:short)%00%(objecttype)%00%(contents:subject)%00'", "'%(refname:short)%09%(objecttype)'"];
+    expect(good.filter((each) => unsafe.test(each))).toEqual([]);
+  });
+
+  it('reads rows of values by their place, and leaves out a row that does not fit or was cut short', () => {
+    const fits = ([name]) => /^[a-z]\d$/.test(name);
+    expect(valueRows(['a1', 'x\x1f\x1e\ny', '\nb2', '', 'no', 'x', 'c3', 'z', 'd4'], 2, fits)).toEqual([['a1', 'x\x1f\x1e\ny'], ['b2', ''], ['c3', 'z']]);
+    expect(valueRows([''], 2, fits)).toEqual([]);
+    expect(valueRows([], 2, fits)).toEqual([]);
   });
 });
 
@@ -316,6 +411,97 @@ describe('UT-GIT-023 — credentials never reach a log', () => {
 
   it('masks the secret and keeps the user, which is the diagnostic half', () => {
     expect(redact('push https://user:token@host/repo.git')).toBe('push https://user:***@host/repo.git');
+  });
+
+  it('masks a password with no user, and the user when it is the only secret', () => {
+    const token = 'f4k3'.repeat(10);
+    expect(redact(`https://:${token}@host/r.git`)).toBe('https://:***@host/r.git');
+    expect(redact(`https://:${token}@host:8443/r.git`)).toBe('https://:***@host:8443/r.git');
+    for (const empty of ['', 'x-oauth-basic', 'x']) expect(redact(`https://short1:${empty}@host/r.git`)).toBe('https://***:***@host/r.git');
+    expect(redact(`https://${token}:word@host/r.git`)).toBe('https://***:***@host/r.git');
+    expect(redact(`https://${token}@host/r.git`)).toBe('https://***@host/r.git');
+    expect(redact(`https://ghp_${token.slice(0, 9)}:word@host/r.git`)).toBe('https://***:***@host/r.git');
+  });
+
+  it('keeps a user that is a name, an e-mail address or the login of SSH, and changes nothing the second time', () => {
+    const plain = ['https://alice@host/r.git', 'https://me%40example.com@host/r.git', 'ssh://git@host:22/r.git', `ssh://${'svc-deploy'.repeat(3)}@host/r.git`, 'git+ssh://git@host/r'];
+    for (const url of plain) expect(redact(url)).toBe(url);
+    expect(redact('ssh://git:word@host/r.git')).toBe('ssh://git:***@host/r.git');
+    for (const url of ['https://alice:***@host/r', 'https://***:***@host/r', 'https://:***@host/r', 'https://***@host/r']) expect(redact(url)).toBe(url);
+  });
+
+  it('in a message masks what an address holds, and leaves a sentence with the word password as it is', () => {
+    expect(redactUrls('Clone https://me:word@host/r?token=abc - the password is wrong')).toBe('Clone https://me:***@host/r?token=*** - the password is wrong');
+  });
+
+  it('masks after a scheme with anything in front of it, and a password with a raw `/` or a space', () => {
+    for (const before of ['1', '+', '.', '-', 'x-1.']) expect(redact(`${before}https://me:word@host/r`)).toBe(`${before}https://me:***@host/r`);
+    expect(redact('https://me:w/or/d@host/r.git')).toBe('https://me:***@host/r.git');
+    expect(redact("unable to access 'https://me:two words@host/r.git/'")).toBe("unable to access 'https://me:***@host/r.git/'");
+    expect(redact('https://me:w/o@rd@host/r.git')).toBe('https://me:***@host/r.git');
+    // A port, and an address with no user information.
+    for (const plain of ['https://host:8443/a@b', 'https://[::1]:8443/a@b', 'https://host/a b@c', 'see https://host: ask me@host']) expect(redact(plain)).toBe(plain);
+    expect(editedUrl('https://me:***@host/new', 'https://me:w/ord@host/r')).toBe('https://me:w/ord@host/new');
+    const start = performance.now();
+    redact('a://b:c '.repeat(10000));
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+
+  it('masks each name of a token in a query, and the user when the password is a fixed word', () => {
+    for (const name of ['job_token', 'oauth_token', 'sig', 'secret', 'client_secret', 'api_key']) expect(redact(`https://h/r?${name}=abc&x=1`)).toBe(`https://h/r?${name}=***&x=1`);
+    for (const plain of ['design=abc', 'signature=abc']) expect(redact(plain)).toBe(plain);
+    for (const fixed of ['none', 'unused', 'git']) expect(redact(`https://short1:${fixed}@host/r`)).toBe('https://***:***@host/r');
+  });
+
+  it('leaves the words of an argument, and masks its address and its header', () => {
+    for (const plain of ['/home/me/password manager/repo', 'Fix password reset']) expect(redactArgument(plain)).toBe(plain);
+    expect(redactArgument('https://me:word@host/r')).toBe('https://me:***@host/r');
+    expect(redactArgument('http.extraHeader=Authorization: Basic abc')).toBe('http.extraHeader=Authorization: Basic ***');
+  });
+
+  it('masks an address that is cut before its `@`, and says where one is not complete', () => {
+    expect(redactCut('fetch https://me:wor')).toBe('fetch https://me:***');
+    for (const plain of ['fetch https://host', 'fetch https://host:8443', 'fetch https://me:***@host', 'done']) expect(redactCut(plain)).toBe(plain);
+    expect(redactCut(`https://${'x'.repeat(2000)}`)).toBe('***');
+    expect(openAddressAt('fetch https://me:wor')).toBe(6);
+    expect(openAddressAt('fetch https://host/r')).toBe(20);
+  });
+
+  it('masks a password that arrives in two parts with a second between them, or whose end never comes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      for (const [parts, expected] of [
+        [['fetch https://me:wo', 'rd@host/r\n'], 'fetch https://me:***@host/r\n'],
+        [['fetch https://me:wo'], 'fetch https://me:***'],
+      ]) {
+        const child = fakeChild();
+        const executor = new GitExecutor('git', () => child);
+        const written = [];
+        executor.watch((event) => { if (event.kind === 'output') written.push(event.text); });
+        const run = executor.run(['fetch'], { cwd: '/repo', intent: 'mutate' });
+        await vi.waitFor(() => expect(child.stderr.listenerCount('data')).toBe(1));
+        for (const part of parts) {
+          child.stderr.emit('data', part);
+          await vi.advanceTimersByTimeAsync(1500);
+        }
+        child.emit('exit', 1, null);
+        child.emit('close', 1, null);
+        expect((await run).stderr).toBe(expected);
+        expect(written.join('')).toBe(expected);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives an edited URL its masked user information back, and none with a mask left in it', () => {
+    const was = 'https://me:word@host/r.git';
+    expect(editedUrl('https://me:***@host/r.git', was)).toBe(was);
+    expect(editedUrl('https://me:***@host/new.git', was)).toBe('https://me:word@host/new.git');
+    expect(editedUrl('https://you:***@host/r.git', was)).toBe(null);
+    expect(editedUrl('git@host:r.git', was)).toBe('git@host:r.git');
+    expect(editedUrl('https://h/r?token=***', 'https://h/r?token=abc')).toBe('https://h/r?token=abc');
+    expect(editedUrl('https://h/new?token=***', 'https://h/r?token=abc')).toBe(null);
   });
 
   it('masks a bare token in the userinfo position', () => {
@@ -542,6 +728,34 @@ describe('UT-GIT-001 — locating the git executable', () => {
     expect(locateGit({ override: '', onPath: ['/usr/bin/git'], exists: exists('/usr/bin/git') }))
       .toMatchObject({ source: 'PATH' });
   });
+
+  it('takes only the absolute entries of PATH', () => {
+    expect(gitsOnPath('.:node_modules/.bin::/opt/bin/:/usr/bin:', 'linux')).toEqual(['/opt/bin/git', '/usr/bin/git']);
+    expect(gitsOnPath('C:bin;\\tools;;.;C:\\Git\\cmd\\;\\\\srv\\share', 'win32')).toEqual([
+      'C:\\Git\\cmd\\git.exe', 'C:\\Git\\cmd\\git.cmd', '\\\\srv\\share\\git.exe', '\\\\srv\\share\\git.cmd']);
+    expect(gitsOnPath('', 'linux')).toEqual([]);
+  });
+
+  it('reads a configured value without the current folder', () => {
+    const at = { home: '/home/u', pathVariable: '.:/usr/bin', platform: 'linux' };
+    expect(configuredGits('/opt/git/bin/git', at)).toEqual(['/opt/git/bin/git']);
+    expect(configuredGits('~/bin/git', at)).toEqual(['/home/u/bin/git']);
+    expect(configuredGits('git', at)).toEqual(['/usr/bin/git']);
+    for (const relative of ['./git', 'bin/git', '../git', '.', '..']) expect(configuredGits(relative, at), relative).toEqual([]);
+    const windows = { home: 'C:\\Users\\u', pathVariable: '.;C:\\Git\\cmd', platform: 'win32' };
+    expect(configuredGits('git', windows)).toEqual(['C:\\Git\\cmd\\git.exe']);
+    expect(configuredGits('git.exe', windows)).toEqual(['C:\\Git\\cmd\\git.exe']);
+    expect(configuredGits('C:\\Program Files\\Git\\cmd\\git.exe', windows)).toEqual(['C:\\Program Files\\Git\\cmd\\git.exe']);
+    for (const relative of ['bin\\git.exe', '.\\git.exe', 'C:git.exe', '\\git.exe']) expect(configuredGits(relative, windows), relative).toEqual([]);
+  });
+
+  it('passes over a relative value, and names it when nothing else is found', () => {
+    const expand = (value) => configuredGits(value, { home: '/home/u', pathVariable: '', platform: 'linux' });
+    expect(locateGit({ builtIn: ['bin/git', '/usr/bin/git'], expand, exists: () => true })).toMatchObject({ path: '/usr/bin/git', source: 'git.path' });
+    const none = locateGit({ override: 'bin/git', expand, onPath: [], exists: () => true });
+    expect(none.found).toBe(false);
+    expect(render(none.message)).toContain('bin/git');
+  });
 });
 
 /**
@@ -652,7 +866,7 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
 
   it('refuses every command that contacts a remote, even run as a read, without spawning anything', async () => {
     let spawned = 0;
-    const executor = new GitExecutor('git', () => { spawned += 1; return fakeChild(); }, () => false);
+    const executor = new GitExecutor('git', () => { spawned += 1; return fakeChild(); }, () => false, undefined, () => false);
     for (const args of REMOTE_CONTACT) {
       const result = await executor.run(args, { cwd: '/repo' });
       expect(result.exitCode, args.join(' ')).toBe(128);
@@ -661,9 +875,50 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
     expect(spawned).toBe(0);
   });
 
+  it('on Windows, starts no git in an untrusted repository, for a read or a write, and starts it once trusted', async () => {
+    let trusted = false;
+    let windows = true;
+    const { spawn, spawned } = untrustedSpawn('');
+    const executor = new GitExecutor('git', spawn, () => trusted, undefined, (cwd, elsewhere) => windows && (elsewhere || cwd !== '/none'));
+    const reads = [['status', '--porcelain'], ['log'], ['rev-parse', '--show-toplevel'], ['config', '--get', 'core.worktree']];
+    for (const args of reads) {
+      for (const background of [false, true]) {
+        expect(await executor.run(args, { cwd: '/repo', background }), args.join(' ')).toMatchObject({ exitCode: 128, stderr: UNTRUSTED_WINDOWS_REFUSAL });
+      }
+    }
+    expect(await executor.driverKeys({ cwd: '/repo' })).toBeNull();
+    expect((await executor.run(['add', 'a'], { cwd: '/repo', intent: 'mutate' })).exitCode).toBe(128);
+    expect(spawned).toEqual([]);
+
+    // The version reads no repository, and neither does a folder that the extension made.
+    expect((await executor.run(['--version'], { cwd: '/repo' })).exitCode).toBe(0);
+    expect(spawned.length).toBe(1);
+    const done = executor.ownFolder('/own');
+    expect((await executor.run(['status'], { cwd: '/own' })).exitCode).toBe(0);
+    done();
+    expect((await executor.run(['status'], { cwd: '/own' })).exitCode).toBe(128);
+    // In no repository, a read of the user's own configuration runs, but not one that names a repository.
+    expect((await executor.run(['config', '--get', 'user.name'], { cwd: '/none' })).exitCode).toBe(0);
+    for (const where of [['-C', '/repo'], ['--git-dir=/repo/.git']]) {
+      expect((await executor.run([...where, 'status'], { cwd: '/none' })).stderr).toBe(UNTRUSTED_WINDOWS_REFUSAL);
+    }
+
+    spawned.length = 0;
+    trusted = true;
+    for (const args of reads) expect((await executor.run(args, { cwd: '/repo' })).exitCode, args.join(' ')).toBe(0);
+    expect(spawned.length).toBe(reads.length);
+
+    // The control: on another system the same reads run while untrusted.
+    spawned.length = 0;
+    trusted = false;
+    windows = false;
+    for (const args of reads) expect((await executor.run(args, { cwd: '/repo' })).exitCode, args.join(' ')).toBe(0);
+    expect(spawned.length).toBeGreaterThanOrEqual(reads.length);
+  });
+
   it('still lists remotes, which stays on this machine', async () => {
     const { spawn, spawned } = untrustedSpawn('');
-    const executor = new GitExecutor('git', spawn, () => false);
+    const executor = new GitExecutor('git', spawn, () => false, undefined, () => false);
     for (const args of [['remote'], ['remote', '-v'], ['remote', 'get-url', '--end-of-options', 'origin'], ['remote', 'show', '-n', 'origin']]) {
       expect((await executor.run(args, { cwd: '/repo' })).exitCode, args.join(' ')).toBe(0);
     }
@@ -674,7 +929,7 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
     // `-c protocol.allow=never` is not enough: a repository's `protocol.file.allow=always` beat it
     // (measured); the environment variable is a whitelist git checks before any configuration.
     const { spawn, spawned } = untrustedSpawn('');
-    await new GitExecutor('git', spawn, () => false).run(['status'], { cwd: '/repo', env: { GIT_ALLOW_PROTOCOL: 'file:https' } });
+    await new GitExecutor('git', spawn, () => false, undefined, () => false).run(['status'], { cwd: '/repo', env: { GIT_ALLOW_PROTOCOL: 'file:https' } });
     expect(spawned.find((s) => s.args.includes('status')).env.GIT_ALLOW_PROTOCOL).toBe('');
     let env;
     const trusted = new GitExecutor('git', (_c, _a, opts) => { env = opts.env; const c = fakeChild(); setImmediate(() => c.emit('close', 0, null)); return c; });
@@ -687,7 +942,7 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
     // the remote's uploadpack or gitProxy is the repository's program. GIT_NO_LAZY_FETCH stops the fetch itself,
     // GIT_ALLOW_PROTOCOL= the transport. A trusted run keeps fetching: a partial clone needs it to show a file.
     const { spawn, spawned } = untrustedSpawn('');
-    await new GitExecutor('git', spawn, () => false).run(['show', 'HEAD:a'], { cwd: '/repo', env: { GIT_NO_LAZY_FETCH: '0' } });
+    await new GitExecutor('git', spawn, () => false, undefined, () => false).run(['show', 'HEAD:a'], { cwd: '/repo', env: { GIT_NO_LAZY_FETCH: '0' } });
     expect(spawned.find((s) => s.args.includes('show')).env.GIT_NO_LAZY_FETCH).toBe('1');
     let env;
     const trusted = new GitExecutor('git', (_c, _a, opts) => { env = opts.env; const c = fakeChild(); setImmediate(() => c.emit('close', 0, null)); return c; });
@@ -717,7 +972,7 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
       ['a/path'], [],
     ];
     let spawned = 0;
-    const executor = new GitExecutor('git', () => { spawned += 1; return fakeChild(); }, () => false);
+    const executor = new GitExecutor('git', () => { spawned += 1; return fakeChild(); }, () => false, undefined, () => false);
     for (const args of writes) {
       const result = await executor.run(args, { cwd: '/repo' });
       expect(result.stderr, args.join(' ')).toBe(UNTRUSTED_READ_REFUSAL);
@@ -739,7 +994,7 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
       ['format-patch', '-1', '--stdout', 'abc'], ['apply', '--check', '-'], ['remote', '-v'],
     ];
     const { spawn, spawned } = untrustedSpawn('');
-    const executor = new GitExecutor('git', spawn, () => false);
+    const executor = new GitExecutor('git', spawn, () => false, undefined, () => false);
     for (const args of reads) {
       const result = await executor.run(args, { cwd: '/repo' });
       expect(result.exitCode, args.join(' ')).toBe(0);
@@ -747,15 +1002,20 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
     expect(spawned.filter((s) => !s.args.includes('--get-regexp') || s.args.includes('x')).length).toBe(reads.length);
   });
 
-  /** A spawn that answers the driver query with `drivers` and every other command with 0. */
-  function untrustedSpawn(drivers, queryExit = 0) {
+  /**
+   * A spawn that answers the driver query with `drivers` (key names, each ending in a NUL) and every other command
+   * with 0. As git does, it also lists the keys it was given through the environment; `old` is git before 2.31,
+   * which does not read them.
+   */
+  function untrustedSpawn(drivers, queryExit = 0, { old = false } = {}) {
     const spawned = [];
     const spawn = (_c, args, opts) => {
       spawned.push({ args, env: opts.env });
       const child = fakeChild();
       const isQuery = args.includes('--get-regexp');
+      const given = old ? '' : overridden(opts.env).map((key) => `${key}\0`).join('');
       setImmediate(() => {
-        if (isQuery && drivers) child.stdout.emit('data', drivers);
+        if (isQuery && drivers !== null) child.stdout.emit('data', Buffer.concat([Buffer.from(drivers), Buffer.from(given)]));
         child.emit('close', isQuery ? queryExit : 0, null);
       });
       return child;
@@ -763,9 +1023,14 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
     return { spawn, spawned };
   }
 
+  /** The configuration keys an environment sets. */
+  function overridden(env) {
+    return Object.entries(env).filter(([k]) => k.startsWith('GIT_CONFIG_KEY_')).map(([, v]) => v);
+  }
+
   it('still runs reads, because the requirement says read-only surfaces work', async () => {
     const { spawn, spawned } = untrustedSpawn('');
-    const executor = new GitExecutor('git', spawn, () => false);
+    const executor = new GitExecutor('git', spawn, () => false, undefined, () => false);
 
     expect((await executor.run(['status', '-z'], { cwd: '/repo' })).exitCode).toBe(0);
     const status = spawned.find((s) => s.args.includes('status'));
@@ -775,18 +1040,15 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
   it('disarms every attribute driver the repository configures, through the environment', async () => {
     // Measured on git 2.56: a clean filter ran on `status` over a stale stat, `blame` ran the
     // clean filter and the textconv, and `-c` could not reach a driver named `a=b`.
-    const { spawn, spawned } = untrustedSpawn(
-      'filter.lfs.clean\ngit-lfs clean -- %f\0diff.a=b.textconv\nsh -c x\0filter.p.process\n/evil\0',
-    );
-    const executor = new GitExecutor('git', spawn, () => false);
+    const { spawn, spawned } = untrustedSpawn('filter.lfs.clean\0diff.a=b.textconv\0filter.p.process\0');
+    const executor = new GitExecutor('git', spawn, () => false, undefined, () => false);
 
     await executor.run(['blame', '--porcelain', '--', 'a.txt'], { cwd: '/repo' });
     const query = spawned[0];
     expect(query.args.slice(-DRIVER_QUERY.length)).toEqual([...DRIVER_QUERY]);
     const blame = spawned[1];
     expect(blame.args).toContain('blame');
-    const keys = Object.entries(blame.env).filter(([k]) => k.startsWith('GIT_CONFIG_KEY_')).map(([, v]) => v);
-    expect(keys.sort()).toEqual(['diff.a=b.textconv', 'filter.lfs.clean', 'filter.p.process']);
+    expect(overridden(blame.env).sort()).toEqual(['diff.a=b.textconv', 'filter.lfs.clean', 'filter.p.process']);
     expect(blame.env.GIT_CONFIG_COUNT).toBe('3');
     // A filter emptied is "no filter"; a textconv emptied makes blame fail, so it becomes cat.
     const value = (key) => blame.env[`GIT_CONFIG_VALUE_${Object.entries(blame.env).find(([, v]) => v === key)[0].slice('GIT_CONFIG_KEY_'.length)}`];
@@ -794,18 +1056,215 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
     expect(value('diff.a=b.textconv')).toBe('cat');
   });
 
-  it('asks the repository once per directory, not once per command', async () => {
-    const { spawn, spawned } = untrustedSpawn('');
-    const executor = new GitExecutor('git', spawn, () => false);
+  it('asks the repository before every read, so a driver added while the window is open is disarmed', async () => {
+    // Measured on git 2.56: with the first list kept, a clean filter added after the first `status` ran on the second.
+    const answers = ['', 'filter.late.clean\0'];
+    const { spawned, spawn } = untrustedSpawn('');
+    const executor = new GitExecutor('git', (c, args, opts) => (
+      args.includes('--get-regexp') ? untrustedSpawn(answers.shift()).spawn(c, args, opts) : spawn(c, args, opts)), () => false, undefined, () => false);
     await executor.run(['status'], { cwd: '/repo' });
-    await executor.run(['log', '-1'], { cwd: '/repo' });
-    await executor.run(['status'], { cwd: '/other' });
-    expect(spawned.filter((s) => s.args.includes('--get-regexp')).length).toBe(2);
+    await executor.run(['status'], { cwd: '/repo' });
+    expect(spawned.map((s) => overridden(s.env))).toEqual([[], ['filter.late.clean']]);
+  });
+
+  it('asks the repository the read is about, when the read names another one', async () => {
+    const { spawn, spawned } = untrustedSpawn('');
+    await new GitExecutor('git', spawn, () => false, undefined, () => false).run(['-C', '/other', '--git-dir=/x', 'status'], { cwd: '/repo' });
+    expect(spawned[0].args.slice(-DRIVER_QUERY.length - 3)).toEqual(['-C', '/other', '--git-dir=/x', ...DRIVER_QUERY]);
+  });
+
+  it('disarms with -c on a git that does not read the environment, and refuses a name -c cannot say', async () => {
+    // Measured on git 2.25, 2.26 and 2.29: GIT_CONFIG_COUNT is ignored, so a named clean filter ran on `status`.
+    const named = untrustedSpawn('filter.x.clean\0filter.x.required\0diff.x.textconv\0', 0, { old: true });
+    expect((await new GitExecutor('git', named.spawn, () => false, undefined, () => false).run(['status'], { cwd: '/repo' })).exitCode).toBe(0);
+    const { args } = named.spawned[1];
+    for (const pair of ['filter.x.clean=', 'filter.x.required=false', 'diff.x.textconv=cat']) {
+      expect(args[args.indexOf(pair) - 1], pair).toBe('-c');
+      expect(args.indexOf(pair)).toBeLessThan(args.indexOf('status'));
+    }
+    const equals = untrustedSpawn('filter.a=b.clean\0', 0, { old: true });
+    expect((await new GitExecutor('git', equals.spawn, () => false, undefined, () => false).run(['status'], { cwd: '/repo' })).stderr).toBe(UNTRUSTED_DRIVERS_UNKNOWN);
+    expect(equals.spawned).toHaveLength(1);
+    // The control: a git that reads the environment takes the same name.
+    const now = untrustedSpawn('filter.a=b.clean\0');
+    expect((await new GitExecutor('git', now.spawn, () => false, undefined, () => false).run(['status'], { cwd: '/repo' })).exitCode).toBe(0);
+  });
+
+  it('runs nothing when a driver\'s name cannot be given back to git exactly', async () => {
+    // Decoded as text, the byte 0xFF becomes U+FFFD, which is another driver: the real one stayed in place.
+    const { spawn, spawned } = untrustedSpawn(Buffer.from('filter.\xff.clean\0', 'latin1'));
+    expect((await new GitExecutor('git', spawn, () => false, undefined, () => false).run(['status'], { cwd: '/repo' })).stderr).toBe(UNTRUSTED_DRIVERS_UNKNOWN);
+    expect(spawned).toHaveLength(1);
+  });
+
+  /** A query that never answers until it is killed, as git does on an included named pipe. */
+  function stuckSpawn({ exited = false } = {}) {
+    const spawned = [];
+    const spawn = (_c, args) => {
+      const child = fakeChild();
+      spawned.push(args);
+      child.kill = vi.fn(() => child.emit('close', null, 'SIGTERM'));
+      // Git ended, and its output is still open: letting go of it gives an exit code of 0 and part of the list.
+      child.stdout.destroy = () => child.emit('close', 0, null);
+      if (exited) setImmediate(() => child.emit('exit', 0, null));
+      return child;
+    };
+    return { spawn, spawned };
+  }
+
+  it.each([[false], [true]])('stops waiting for the list at the deadline and runs nothing (git had exited: %s)', async (exited) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { spawn, spawned } = stuckSpawn({ exited });
+      let result;
+      void new GitExecutor('git', spawn, () => false, undefined, () => false).run(['status'], { cwd: '/repo' }).then((r) => { result = r; });
+      await vi.advanceTimersByTimeAsync(DRIVERS_DEADLINE_MS - 1);
+      expect(result).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(result.stderr).toBe(UNTRUSTED_DRIVERS_UNKNOWN);
+      expect(spawned).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([[false], [true]])('stops waiting for the comment marker at the deadline and starts no rebase (git had exited: %s)', async (exited) => {
+    const stop = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(stop.signal);
+    try {
+      const { spawn, spawned } = stuckSpawn({ exited });
+      const rebase = new GitExecutor('git', spawn).run(['rebase', 'main'], { cwd: '/repo', intent: 'mutate' });
+      await vi.waitFor(() => expect(spawned).toHaveLength(1));
+      expect(timeout).toHaveBeenCalledWith(DRIVERS_DEADLINE_MS);
+      stop.abort();
+      const result = await rebase;
+      expect(result.exitCode).toBe(128);
+      expect(result.stderr).toContain('did not finish in time');
+      expect(spawned).toHaveLength(1);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  /** A spawn whose children end when the test says so; the listing answers as a git of today does. */
+  function heldSpawn() {
+    const children = [];
+    const spawn = (_c, args, opts) => {
+      const child = fakeChild();
+      child.stdin.end = vi.fn();
+      const listing = args.includes('--get-regexp');
+      children.push({
+        verb: listing ? 'list' : args.find((arg) => ['status', 'log', 'rev-list', 'hash-object'].includes(arg)), child,
+        end: () => {
+          if (listing) child.stdout.emit('data', Buffer.from(overridden(opts.env).map((key) => `${key}\0`).join('')));
+          child.emit('close', 0, null);
+        },
+      });
+      return child;
+    };
+    const verbs = () => children.map((each) => each.verb);
+    const at = async (count) => { await vi.waitFor(() => expect(children).toHaveLength(count)); return children[count - 1]; };
+    return { spawn, verbs, at };
+  }
+
+  it('counts the deadline from the start of the list: a background read that waits for the foreground is not refused', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { spawn, verbs, at } = heldSpawn();
+      const executor = new GitExecutor('git', spawn, () => false, undefined, () => false);
+      const foreground = executor.run(['log'], { cwd: '/repo' });
+      (await at(1)).end();
+      const log = await at(2);
+      const background = executor.run(['rev-list', 'HEAD'], { cwd: '/repo', background: true });
+      await vi.advanceTimersByTimeAsync(DRIVERS_DEADLINE_MS + 1);
+      expect(verbs()).toEqual(['list', 'log']);
+      log.end();
+      await foreground;
+      (await at(3)).end();
+      (await at(4)).end();
+      expect((await background).exitCode).toBe(0);
+      expect(verbs()).toEqual(['list', 'log', 'list', 'rev-list']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts a background read right after its list, also when foreground work began meanwhile', async () => {
+    const { spawn, verbs, at } = heldSpawn();
+    const executor = new GitExecutor('git', spawn, () => false, undefined, () => false);
+    const background = executor.run(['rev-list', 'HEAD'], { cwd: '/repo', background: true });
+    const list = await at(1);
+    void executor.run(['log'], { cwd: '/repo' });
+    (await at(2)).end();
+    await at(3);
+    list.end();
+    (await at(4)).end();
+    expect((await background).exitCode).toBe(0);
+    expect(verbs()).toEqual(['list', 'list', 'log', 'rev-list']);
+  });
+
+  it('holds the stdin of the list open, so a configuration that includes it never answers', async () => {
+    const { spawn, at } = heldSpawn();
+    const reading = new GitExecutor('git', spawn, () => false, undefined, () => false).run(['hash-object', '--stdin'], { cwd: '/repo', stdin: 'text' });
+    const list = await at(1);
+    list.end();
+    const read = await at(2);
+    read.end();
+    await reading;
+    expect(list.child.stdin.end).not.toHaveBeenCalled();
+    expect(read.child.stdin.end).toHaveBeenCalledWith('text');
+  });
+
+  it('tells the Git console why a read was refused', async () => {
+    const executor = new GitExecutor('git', untrustedSpawn(null, 128).spawn, () => false, undefined, () => false);
+    const records = [];
+    executor.observe((record) => records.push(record));
+    await executor.text(['stash', 'list'], { cwd: '/repo' });
+    expect(records.at(-1)).toMatchObject({ args: ['stash', 'list'], exitCode: 128, stderr: UNTRUSTED_DRIVERS_UNKNOWN });
+    expect(records.at(-1).probe).toBeUndefined();
+  });
+
+  it('refuses the forms of a listing command that write', () => {
+    // Measured on git 2.25, 2.45 and 2.56: each writes a file or an object, or empties the reflog. `reflog write` is
+    // refused from its documentation.
+    for (const args of [['apply', '--check', '--build-fake-ancestor=x', 'p'], ['apply', '--stat', '--ap', 'p'], ['hash-object', '-wt', 'blob', 'f'],
+      ['reflog', 'drop', '--all'], ['reflog', 'write', 'refs/heads/x', 'a', 'b', 'm'],
+      ['symbolic-ref', '--delet', 'refs/heads/x'], ['symbolic-ref', '--d', 'refs/heads/x'], ['symbolic-ref', '-qd', 'refs/heads/x']]) expect(untrustedAllows(args), args.join(' ')).toBe(false);
+    for (const args of [['apply', '--check', '--allow-empty', '--binary', '-'], ['hash-object', '-t', 'tree', '--stdin'], ['hash-object', '--path=w', '--stdin'],
+      ['symbolic-ref', '-q', '--short', 'refs/heads/d'], ['symbolic-ref', '--quiet', 'HEAD'],
+      ['reflog', 'show', 'HEAD']]) expect(untrustedAllows(args), args.join(' ')).toBe(true);
+  });
+
+  it('stops the list when the read is cancelled, and says cancelled', async () => {
+    const { spawn, spawned } = stuckSpawn();
+    const controller = new AbortController();
+    const reading = new GitExecutor('git', spawn, () => false, undefined, () => false).run(['status'], { cwd: '/repo', signal: controller.signal });
+    await vi.waitFor(() => expect(spawned).toHaveLength(1));
+    controller.abort();
+    expect((await reading).cancelled).toBe(true);
+    expect(spawned).toHaveLength(1);
+  });
+
+  it('refuses a read with --output, which empties the file it names, in every spelling before the terminator', () => {
+    // Measured on git 2.25 to 2.56: `rev-list --output=<file>` truncated the file and exited 0.
+    for (const option of ['--output=x', '--output', '--outpu=x', '--ou=x', '--output-directory=x']) {
+      for (const sub of ['rev-list', 'log', 'diff', 'show']) expect(untrustedAllows([sub, option, 'HEAD']), `${sub} ${option}`).toBe(false);
+    }
+    expect(untrustedAllows(['log', '--oneline', '--output-indicator-new=+', 'HEAD'])).toBe(true);
+    expect(untrustedAllows(['rev-list', '--end-of-options', '--output=x'])).toBe(true);
+    expect(untrustedAllows(['diff', '--', '--output'])).toBe(true);
+  });
+
+  it('keeps a read from writing the index, and puts no file of the repository\'s choice into a patch', () => {
+    expect(UNTRUSTED_CONFIG).toContain('diff.autoRefreshIndex=false');
+    expect(UNTRUSTED_CONFIG).toContain('core.alternateRefsCommand=');
+    expect(untrustedArgs(['format-patch', '-1', '--stdout', '--end-of-options', 'abc'])).toContain('--no-signature');
+    expect(untrustedArgs(['log', '-1'])).not.toContain('--no-signature');
   });
 
   it('runs nothing when the drivers cannot be listed, and asks again next time', async () => {
     const { spawn, spawned } = untrustedSpawn(null, 128);
-    const executor = new GitExecutor('git', spawn, () => false);
+    const executor = new GitExecutor('git', spawn, () => false, undefined, () => false);
     const result = await executor.run(['status'], { cwd: '/repo' });
     expect(result.exitCode).toBe(128);
     expect(result.stderr).toBe(UNTRUSTED_DRIVERS_UNKNOWN);
@@ -817,7 +1276,7 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
   it('switches external diff off on the commands that make patches, untrusted only', async () => {
     // `-c diff.external=` alone broke every patch: "cannot run : No such file or directory".
     const { spawn, spawned } = untrustedSpawn('');
-    const executor = new GitExecutor('git', spawn, () => false);
+    const executor = new GitExecutor('git', spawn, () => false, undefined, () => false);
     await executor.run(['diff', '--', 'a.txt'], { cwd: '/repo' });
     const diff = spawned.find((s) => s.args.includes('diff'));
     const at = diff.args.indexOf('diff');
@@ -848,7 +1307,7 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
     expect(untrustedArgs(STATUS_ARGS)).toEqual(['status', '--ignore-submodules=dirty', ...STATUS_ARGS.slice(1)]);
     expect(untrustedArgs(['diff-index', 'HEAD'])).toEqual(['diff-index', '--submodule=short', '--ignore-submodules=dirty', 'HEAD']);
     expect(untrustedArgs(['diff-files', '-z'])).toEqual(['diff-files', '--submodule=short', '--ignore-submodules=dirty', '-z']);
-    expect(untrustedArgs(['format-patch', '--stdout', '-1'])).toEqual(['format-patch', '--submodule=short', '--ignore-submodules=dirty', '--stdout', '-1']);
+    expect(untrustedArgs(['format-patch', '--stdout', '-1'])).toEqual(['format-patch', '--submodule=short', '--ignore-submodules=dirty', '--no-signature', '--stdout', '-1']);
   });
 
   it('keeps reflog -p and the diff plumbing out of a submodule\'s diff command too', () => {
@@ -880,7 +1339,7 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
 
   it('puts the submodule options on the status the extension runs, untrusted only', async () => {
     const { spawn, spawned } = untrustedSpawn('');
-    await new GitExecutor('git', spawn, () => false).run([...STATUS_ARGS], { cwd: '/repo' });
+    await new GitExecutor('git', spawn, () => false, undefined, () => false).run([...STATUS_ARGS], { cwd: '/repo' });
     const status = spawned.find((s) => s.args.includes('status'));
     expect(status.args[status.args.indexOf('status') + 1]).toBe('--ignore-submodules=dirty');
     let seen;
@@ -890,8 +1349,8 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
   });
 
   it('parses driver keys and numbers overrides after the user\'s own', () => {
-    expect(parseDriverKeys('')).toEqual([]);
-    expect(parseDriverKeys('filter.x.clean\nprog\0diff.y.textconv\0')).toEqual(['filter.x.clean', 'diff.y.textconv']);
+    expect(parseDriverKeys(Buffer.from(''))).toEqual([]);
+    expect(parseDriverKeys(Buffer.from('filter.x.clean\0diff.y.textconv\0'))).toEqual(['filter.x.clean', 'diff.y.textconv']);
     expect(driverOverrides([], {})).toEqual({});
     expect(driverOverrides(['filter.x.smudge'], { GIT_CONFIG_COUNT: '2' })).toEqual({
       GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_2: 'filter.x.smudge', GIT_CONFIG_VALUE_2: '',
@@ -1005,6 +1464,34 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
     const stash = lockedFor(2);
     expect((await stash.executor.run(['stash', 'push'], { cwd: '/r', intent: 'mutate' })).exitCode).toBe(128);
     expect(stash.spawned).toHaveLength(1);
+    // `--continue` runs again only on git's own refusal, before any hook, and with the operation as before.
+    const FAILED = 'fatal: cherry-pick failed\n';
+    for (const operation of ['merge', 'cherry-pick', 'revert']) {
+      expect(continueRefusedOnLock([operation, '--continue'], 128, LOCKED)).toBe(true);
+      expect(continueRefusedOnLock([operation, '--continue'], 1, LOCKED)).toBe(false);
+      expect(continueRefusedOnLock([operation, '--abort'], 128, LOCKED)).toBe(false);
+      // A hook met the lock, then git failed for its own reason; or a hook had spoken before.
+      expect(continueRefusedOnLock([operation, '--continue'], 128, `${LOCKED}fatal: failed to write commit object\n`)).toBe(false);
+      expect(continueRefusedOnLock([operation, '--continue'], 128, `checking\n${LOCKED}`)).toBe(false);
+      expect(continueRefusedOnLock([operation, '--continue'], 128, `${LOCKED}no newline herefatal: failed to write commit object\n`)).toBe(false);
+      expect(continueRefusedOnLock([operation, '--continue'], 128, LOCKED + '.'.repeat(STDERR_MAX))).toBe(false);
+      expect(refusedOnLock([operation, '--continue'], 128, LOCKED)).toBe(false);
+    }
+    expect(continueRefusedOnLock(['cherry-pick', '--continue'], 128, `${LOCKED}error: ${LOCKED.slice(7)}${FAILED}`)).toBe(false);
+    expect(continueRefusedOnLock(['rebase', '--continue'], 1, `${LOCKED}error: could not commit staged changes.\n`)).toBe(false);
+    /** Runs `cherry-pick --continue` twice refused, then made; `states` answers each look at the operation. */
+    const goesOn = async (states) => {
+      let runs = 0;
+      const result = await throughLock(['cherry-pick', '--continue'], async () => {
+        runs += 1;
+        return runs < 3 ? { exitCode: 128, stderr: LOCKED } : { exitCode: 0, stderr: '' };
+      }, undefined, async () => (states.length > 1 ? states.shift() : states[0]));
+      return [runs, result.exitCode];
+    };
+    expect(await goesOn(['as before'])).toEqual([3, 0]);
+    expect(await goesOn(['as before', 'moved'])).toEqual([1, 128]);
+    expect(await goesOn(['as before', 'as before', 'moved'])).toEqual([2, 128]);
+    expect(await goesOn([null])).toEqual([1, 128]);
     // A lock that stays fails as before, with git's own message, after the last attempt.
     const stale = lockedFor(99);
     const result = await stale.executor.run(['add', '--', 'x'], { cwd: '/r', intent: 'mutate' });
@@ -1057,7 +1544,7 @@ describe('UT-ARC-041 — an untrusted workspace runs none of the repository\'s p
 
   it('asks each time, because trust is granted while the window is open', async () => {
     let trusted = false;
-    const executor = new GitExecutor('git', () => fakeChild(), () => trusted);
+    const executor = new GitExecutor('git', () => fakeChild(), () => trusted, undefined, () => false);
     expect((await executor.run(['add'], { cwd: '/r', intent: 'mutate' })).exitCode).not.toBe(0);
 
     trusted = true;
@@ -1349,6 +1836,37 @@ describe('UT-ARC-023 — a promise from onStdout holds the stream', () => {
     expect(signals.length).toBeGreaterThan(0);
     child.emit('close', null, 'SIGTERM');
     await expect(run).rejects.toThrow('disk full');
+  });
+
+  it('stops git and rejects the run when the consumer throws, at once, behind a waiting chunk or at the end', async () => {
+    const text = { cwd: '/repo' };
+    for (const at of ['first', 'waiting', 'close']) {
+      const child = pausable();
+      const signals = [];
+      child.pid = undefined;
+      child.kill = (signal) => { signals.push(signal); return true; };
+      let calls = 0;
+      let release;
+      const run = new GitExecutor('git', () => child).run(['log'], {
+        ...text, ...(at === 'close' ? { stdoutChunk: 65_536 } : {}),
+        onStdout: () => {
+          calls += 1;
+          if (at === 'waiting' && calls === 1) return new Promise((resolve) => { release = resolve; });
+          throw new Error('too long');
+        },
+      });
+      child.stdout.emit('data', 'one');
+      if (at === 'waiting') {
+        child.stdout.emit('data', 'two');
+        release();
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      if (at !== 'close') expect(signals.length, at).toBeGreaterThan(0);
+      child.stdout.emit('data', 'three');
+      child.emit('close', null, 'SIGTERM');
+      await expect(run, at).rejects.toThrow('too long');
+      expect(calls, at).toBe(at === 'waiting' ? 2 : 1);
+    }
   });
 
   it('still finishes on cancel while paused on a promise that never settles', async () => {
@@ -1743,7 +2261,7 @@ describe('UT-ARC-025 — every invocation is observed, and nothing an observer d
  * repository.
  *
  * Measured, because the numbers decide what the fix has to be. One full index build of a
- * 250 000-commit repository: 60 s of git, `parseIndexStream` **155 ms** in total across fifty
+ * 250 000-commit repository: 60 s of git, the index parser **155 ms** in total across fifty
  * pages, and **1.3 s** of blocked extension host. So one build is not the problem, and
  * `IT-PERF-008` passes. **Eight** builds at once, eight full-history walks of five-minute
  * repositories, saturate the machine, and *Annotate* then finishes only when indexing does,
@@ -1879,6 +2397,30 @@ describe('UT-ARC-025 — Cancel, the grace and the live events', () => {
     }
   });
 
+  it('lets a cancelled read\'s output go after the grace, when something else still holds it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const child = pausable();
+      child.pid = undefined;
+      const executor = new GitExecutor('git', () => child);
+      const abort = new AbortController();
+      const run = executor.run(['ls-remote', 'origin'], { cwd: '/repo', signal: abort.signal, onStdout: () => undefined });
+      abort.abort();
+      child.emit('exit', null, 'SIGTERM');
+      expect(child.stdout.destroy).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(OUTPUT_HELD_MS);
+      await tick();
+      expect(child.stdout.destroy).toHaveBeenCalled();
+      // Node closes the child once its streams are destroyed.
+      child.emit('close', null, 'SIGTERM');
+      const result = await run;
+      expect(result.cancelled).toBe(true);
+      expect(result.heldOpen).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('lets a mutation\'s output go only after a grace with no data, and says so in the result', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -1958,7 +2500,7 @@ describe('UT-ARC-025 — Cancel, the grace and the live events', () => {
   it('runs `onStart` inside the queue slot, after the job ahead, and never for a run cancelled while it waited', async () => {
     const children = [];
     const executor = new GitExecutor('git', () => { const child = pausable(); children.push(child); return child; });
-    const ahead = executor.run(['pull'], { cwd: '/repo', intent: 'mutate' });
+    const ahead = executor.run(['pull', '--no-rebase'], { cwd: '/repo', intent: 'mutate' });
     const order = [];
     const next = executor.run(['commit'], { cwd: '/repo', intent: 'mutate', onStart: async () => { order.push('start'); } });
     const abort = new AbortController();
@@ -2002,6 +2544,9 @@ describe('UT-ARC-025 — Cancel, the grace and the live events', () => {
     const waits = [];
     const next = executor.run(['push'], { cwd: '/repo', intent: 'mutate', onWait: (label) => waits.push(label) });
     expect(waits).toEqual(['git fetch --token ***']);
+    // The queue in Dump Diagnostics gives the same label.
+    expect(JSON.stringify(executor.diagnostics())).toContain('fetch --token ***');
+    expect(JSON.stringify(executor.diagnostics())).not.toContain('sekrit');
     expect(JSON.stringify(events)).not.toContain('sekrit');
     await tick();
     children[0].emit('close', 0, null);

@@ -115,9 +115,9 @@ export function moveCheckedOut(ref: string, from: string, to: string, gone?: { e
   };
 }
 
-/** The commits a restore takes off the branch, for the confirmation: `git log` of this. */
+/** The commits a restore takes off the branch, for the confirmation: `git log` of this, read by `commitLines`. */
 export function droppedByRestoreArgs(from: string, to: string): string[] {
-  return ['log', '--format=%h %s', `--max-count=${RESTORE_LISTED + 1}`, '--end-of-options', `${to}..${from}`, '--'];
+  return ['log', '--format=%h%x00%s', '-z', `--max-count=${RESTORE_LISTED + 1}`, '--end-of-options', `${to}..${from}`, '--'];
 }
 
 /** How many dropped commits the confirmation lists; the log reads one more, to know there are more. */

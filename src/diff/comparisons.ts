@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { lstat, realpath, stat } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { HEAD, INDEX, WORKING, isOptionLike, type Revision } from '../core/diff/revision';
 import {
@@ -21,6 +21,7 @@ import { remoteChoices } from '../core/sync/remote-choices';
 import { comparisonId } from '../core/compare/stack';
 import { otherWorktrees, parseWorktrees, worktreeDescription, worktreeListArgs, type Worktree } from '../core/branches/manage';
 import { WorktreeListingError } from '../core/compare/worktree';
+import { comparedEntry } from '../compare/worktree-files';
 import { failureNotification } from '../core/notify/notification';
 import { message } from '../core/l10n/message';
 import { present as notify } from '../notify/present';
@@ -153,7 +154,7 @@ async function pickRevision(
   if (!picked) return undefined;
 
   if (picked.label.startsWith('$(edit)')) {
-    const typed = await vscode.window.showInputBox({
+    const typed = await safeWindow.showInputBox({
       title,
       prompt: vscode.l10n.t('Revision'),
       validateInput: (value) => (value.trim() === '' ? 'Enter a revision' : null),
@@ -276,8 +277,6 @@ export function registerComparisons(context: Context): vscode.Disposable[] {
   };
 
   const present = async (path: string) => lstat(path).then(() => true, () => false);
-  // Regular files only, symbolic links followed: a FIFO or a device would block or never end when read.
-  const isFile = async (path: string) => stat(path).then((each) => each.isFile(), () => false);
 
   /**
    * REQ-DIF-124: a worktree of `root`'s repository other than its own, picked by the user; undefined when there is
@@ -334,9 +333,7 @@ export function registerComparisons(context: Context): vscode.Disposable[] {
    * (`row`, REQ-DIF-125) a side the file is not on is empty; from the command both must be there.
    */
   const openWorktreeFile = async (root: string, picked: { worktree: { path: string }; label: string }, path: string, row: boolean): Promise<void> => {
-    const theirs = join(picked.worktree.path, path);
-    const ours = join(root, path);
-    const [left, right] = [await isFile(theirs), await isFile(ours)];
+    const [left, right] = [await comparedEntry(picked.worktree.path, path) !== undefined, await comparedEntry(root, path) !== undefined];
     const missing = !await present(join(picked.worktree.path, '.git'))
       ? vscode.l10n.t('The worktree {0} no longer exists at {1}.', picked.label, picked.worktree.path)
       : !left && (!row || !right) ? vscode.l10n.t('The worktree {0} has no file {1}.', picked.label, path)
@@ -346,7 +343,7 @@ export function registerComparisons(context: Context): vscode.Disposable[] {
       return;
     }
     const name = path.split('/').at(-1) ?? path;
-    await diffs.openFiles({ left: left ? theirs : null, leftRoot: picked.worktree.path, root, path, right, title: `${name} (${picked.label} ↔ Local)` });
+    await diffs.openFiles({ left, leftRoot: picked.worktree.path, root, path, right, title: `${name} (${picked.label} ↔ Local)` });
   };
 
   return [

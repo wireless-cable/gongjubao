@@ -40,6 +40,28 @@ Which of the extension's view pages has the keyboard focus (REQ-CMD-031).
 
 Requirements: REQ-CMD-031
 
+## question.ts
+
+A confirmation inside a view's own page: the question the host sends, the answer it takes back, and where a key moves the focus.
+
+- `interface QuestionFile` — A line of the question's list.
+- `interface QuestionOption` — One of the choices, or the whole question when there is only one: what it does, in words and as the files.
+- `interface Question`
+- `interface ToQuestion`
+- `interface ToQuestionEnd` — The host has answered the question itself: the page closes it.
+- `interface FromQuestion` — `choice` is the option's index; `more`, with `confirm`, the index of the other button that was pressed.
+- `isAnswer(value: unknown): value is FromQuestion` — Whether a message from a page is an answer, exactly.
+- `interface Confirmed` — What the user confirmed; `more` is there only when it was one of those buttons.
+- `interface Asking` — A page that can ask over its content: `canAsk` while the user sees it.
+- `isAsking` — Whether a command's argument is a page to ask over.
+- `class OpenQuestion { ask, answer, cancel, close }` — The one question that a page can have open.
+- `DEAD_TIME_MS` — From the opening of the question: before this, a click can be the second of a double click, and a key one typed for an editor.
+- `MOVED_PX` — More than a hand moves between the two clicks of a double click.
+- `class PressGuard { moved, pressed, see, press, takes }` — Which presses of the question's controls count.
+- `opensFind({ key, code, ctrlKey, metaKey, altKey, shiftKey }: Record<'key' | 'code', string> & Record<'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey', boolean>): boolean` — Whether VS Code opens the Find or the Replace of a text editor for a key that the page leaves alone: Ctrl+F and Ctrl+H, on macOS Cmd+F and Cmd+Option+F.
+- `interface Stop` — A control of the question that takes the focus.
+- `questionStep(stops: readonly Stop[], at: number, key: string, shift: boolean): number | 'stay' | null` — Where a key takes the focus from the stop `at` (-1: on none of them): the index of a stop, `stay`, or null when the key is the control's own.
+
 ## renamed-settings.ts
 
 Settings that were merged or reshaped, and what a user's value of the old keys means for the new one.

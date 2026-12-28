@@ -392,7 +392,7 @@ describe('UT-LOG-137 — the executor hands the keys to signature reads only', (
 
   it('adds nothing while the workspace is untrusted', async () => {
     const { spawned, spawn } = recorder();
-    const executor = new GitExecutor('git', spawn, () => false);
+    const executor = new GitExecutor('git', spawn, () => false, undefined, () => false);
     executor.useSignatureTrust(Promise.resolve(keyed()));
     await executor.run(lookup, { cwd: '/repo', privateKeyring: true });
     const read = spawned.find((each) => each.argv.includes('--no-walk=unsorted'));

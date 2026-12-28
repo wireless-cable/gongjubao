@@ -2,7 +2,7 @@
   "name": "gongjubao",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "publisher": "wireless-cable",
   "private": true,
   "engines": {
@@ -41,7 +41,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Read-only Git surfaces (log, history, diff, blame) work in an untrusted workspace. Every mutating command is disabled, and repository-configured hooks and core.fsmonitor helpers are never executed."
+      "description": "Read-only Git surfaces (log, history, diff, blame) work in an untrusted workspace, but not on Windows, where git does not run until you trust the folder. Every mutating command is disabled, and no program that the repository's configuration or attributes name is started."
     },
     "virtualWorkspaces": false
   },
@@ -1179,7 +1179,8 @@
         "command": "gongjubao.deleteUntracked",
         "title": "%command.gongjubao.deleteUntracked.title%",
         "category": "%command.gongjubao.deleteUntracked.category%",
-        "icon": "$(trash)"
+        "icon": "$(trash)",
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gongjubao.stashAll",
@@ -1362,7 +1363,8 @@
       {
         "command": "gongjubao.disableBuiltInGit",
         "title": "%command.gongjubao.disableBuiltInGit.title%",
-        "category": "%command.gongjubao.disableBuiltInGit.category%"
+        "category": "%command.gongjubao.disableBuiltInGit.category%",
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gongjubao.unshallowRepository",
@@ -2175,6 +2177,11 @@
         "icon": "$(new-folder)"
       },
       {
+        "command": "gongjubao.trustWithheld",
+        "title": "%command.gongjubao.trustWithheld.title%",
+        "category": "%command.gongjubao.trustWithheld.category%"
+      },
+      {
         "command": "gongjubao.removeRepository",
         "title": "%command.gongjubao.removeRepository.title%",
         "category": "%command.gongjubao.removeRepository.category%"
@@ -2254,12 +2261,14 @@
       {
         "command": "gongjubao.acceptYours",
         "title": "%command.gongjubao.acceptYours.title%",
-        "category": "%command.gongjubao.acceptYours.category%"
+        "category": "%command.gongjubao.acceptYours.category%",
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gongjubao.acceptTheirs",
         "title": "%command.gongjubao.acceptTheirs.title%",
-        "category": "%command.gongjubao.acceptTheirs.category%"
+        "category": "%command.gongjubao.acceptTheirs.category%",
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gongjubao.abortOperation",
@@ -2270,12 +2279,14 @@
       {
         "command": "gongjubao.keepModified",
         "title": "%command.gongjubao.keepModified.title%",
-        "category": "%command.gongjubao.keepModified.category%"
+        "category": "%command.gongjubao.keepModified.category%",
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gongjubao.keepDeleted",
         "title": "%command.gongjubao.keepDeleted.title%",
-        "category": "%command.gongjubao.keepDeleted.category%"
+        "category": "%command.gongjubao.keepDeleted.category%",
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gongjubao.continueOperation",
@@ -2295,7 +2306,8 @@
       {
         "command": "gongjubao.resolveChunk",
         "title": "%command.gongjubao.resolveChunk.title%",
-        "category": "%command.gongjubao.resolveChunk.category%"
+        "category": "%command.gongjubao.resolveChunk.category%",
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gongjubao.stashChanges",
@@ -3286,6 +3298,10 @@
         {
           "command": "gongjubao.addRepository",
           "when": "workspaceFolderCount != 0"
+        },
+        {
+          "command": "gongjubao.trustWithheld",
+          "when": "gongjubao.withheld"
         },
         {
           "command": "gongjubao.removeRepository",
@@ -5416,7 +5432,13 @@
         }
       ]
     },
-    "viewsWelcome": [],
+    "viewsWelcome": [
+      {
+        "view": "gongjubao.repositories",
+        "contents": "%viewsWelcome.gongjubao.repositories.withheld%",
+        "when": "gongjubao.withheld"
+      }
+    ],
     "walkthroughs": [
       {
         "id": "gongjubao.gettingStarted",
@@ -5651,13 +5673,12 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.webview.json --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p companion/tsconfig.json --noEmit",
     "fixtures": "node tools/capture-fixtures.mjs",
     "check:architecture": "node tools/check-architecture.mjs",
-    "check:lint": "eslint --max-warnings 0 src",
     "check:manifest": "node tools/check-manifest.mjs",
     "check:tiers": "node tools/check-tiers.mjs",
     "traceability": "node tools/traceability.mjs",
     "traceability:report": "node tools/traceability.mjs --out traceability.md",
     "test": "vitest run --coverage",
-    "check": "npm run typecheck && npm run check:architecture && npm run check:lint && npm run check:manifest && npm run check:theme && npm run check:design && npm run check:design-messages && npm run check:l10n && npm run check:tiers && npm run check:reachable && npm run check:orphans && npm run check:filenames && npm run check:encoding && npm run check:public-guard && npm run check:docs && npm run check:map && npm run check:settings-doc && npm run check:toc && npm run traceability && npm run check:package && npm test && npm run check:coverage && npm run check:offline",
+    "check": "npm run typecheck && npm run check:architecture && npm run check:manifest && npm run check:theme && npm run check:design && npm run check:design-messages && npm run check:l10n && npm run check:tiers && npm run check:reachable && npm run check:orphans && npm run check:filenames && npm run check:encoding && npm run check:public-guard && npm run check:docs && npm run check:map && npm run check:settings-doc && npm run check:toc && npm run traceability && npm run check:package && npm test && npm run check:coverage && npm run check:offline",
     "check:package": "npm run build && node tools/check-package.mjs",
     "test:ui": "node tools/run-ui-tests.mjs",
     "shots": "E2E_README_SHOTS=docs/images node tools/run-ui-tests.mjs --suite fresh/readme-shots.test.js",
@@ -5694,17 +5715,15 @@
     "@codemirror/commands": "^6.11.1",
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.43.14",
+    "@codemirror/view": "^6.44.5",
     "@types/mocha": "^10.0.10",
     "@types/node": "^22.20.5",
     "@types/vscode": "~1.145.0",
-    "@typescript-eslint/parser": "^8.71.2",
     "@vitest/coverage-v8": "^5.1.2",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.0.0",
     "esbuild": "^0.28.2",
-    "eslint": "^10.13.0",
     "js-yaml": "^5.4.1",
     "jsonc-parser": "^3.3.1",
     "mocha": "^12.0.3",

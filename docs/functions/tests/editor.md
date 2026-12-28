@@ -74,7 +74,7 @@ flowchart LR
 <a id="it-edt-007"></a>
 ## IT-EDT-007 — the change widget stages exactly its own change
 
-**Where:** `tests/integration/default/partial-staging.test.ts:29` · **Covers:** REQ-EDT-007
+**Where:** `tests/integration/default/partial-staging.test.ts:29`, `tests/integration/default/file-conversion.test.ts:293` · **Covers:** REQ-EDT-007
 
 Calls the commands the way VS Code's inline widget does, with `(uri, changes, index)`, on a 15-line file with three separate edits (lines 2, 8 and 14). A further case (patchsafe, `diff.noprefix`): `sub/f.txt` and a root `f.txt` with the same lines, the repository set to `diff.noprefix=true`; Stage This Change on `sub/f.txt` stages it there and nowhere else, and the root `f.txt` stays clean in the index and on disk. The pair rule, against the second review's fixtures, each asserting the exact index: `abc`→`aBC` B alone gives `a B c`; `abc`→`aXYZ` X gives `a X c` and Z (no partner) is refused, leaving `a b c`; `abcd`→`aXY` X gives `a X c d`; `abcd`→`aBCd` B gives `a B c d` and C gives `a b C d`; unstaging B gives `a b C d` and `a b C`; and a line with no partner after a last line without a newline is refused with "select the whole change", staging nothing. Two earlier review cases: `a b c` become `a B C`, neither with a final newline, and Stage This Change on line 3 alone stages `a b C` (the first version staged `B` and lost `c`); and with `diff.external=false` and `color.ui=always` in the repository's config, Stage This Change still stages the change (it read "nothing unstaged"). The patchstale cases: the rollback's question names "line 3 in neighbours.txt" (before: "1 change", the git hunk of both). From the gutter's invocation (`mapping`, `originalUri` the index document, `modifiedUri`), a change shown against the current index is staged (the control); after another program stages line 2 behind the view, the same invocation is refused with "the staged version of three.txt changed since this change was read" and the index stays as that program left it. The review of patchstale: an intent-to-add file stages one line (refused before); an unstage lens carrying the index blob it was built from is refused after another program staged five lines on top, and the index stays as that program left it, while a lens built against the current index unstages its line and only it (U2c and U1); with two unsaved lines in the editor, Stage This Change and Rollback are refused, naming the unsaved changes, and index and disk are unchanged; with another program's `index.lock` that goes once our apply is refused, the line is staged, and when that program also moves the index the stage is refused; a deleted line is rolled back from VS Code's deletion change and named "the removed line after line 2" (before, "covers no change").
 
@@ -82,7 +82,9 @@ Calls the commands the way VS Code's inline widget does, with `(uri, changes, in
 - **Rollback This Change** with index 2 does not revert anything until the confirmation is answered. The modal is refused by the test host, and the unstaged diff must be unchanged.
 - **Stage This Change** with an index that names no change (7) does nothing: the index stays as it was.
 
-Clicking the real widget is not possible from this tier.
+Clicking the real widget is not possible from this tier. In `file-conversion.test.ts`, Stage, Unstage and Rollback This Change on a file with a filter change nothing and say why, and so does Stage This Change on a line that is not UTF-8; the control is a change of an ordinary file, which is staged.
+
+A filtered file: Apply This Hunk in a comparison of two commits, Revert This Hunk in HEAD ↔ index, and the selected lines of a commit change nothing and say why. A file that gets a filter after the first check is not staged in part. When git cannot answer, the message says that.
 
 <a id="ut-edt-007"></a>
 ## UT-EDT-007 — the inline change widget: its arguments, its buttons and its keys
@@ -170,11 +172,11 @@ Pure check on the decoration table: the badge for an ignored file differs from t
 <a id="ut-edt-030"></a>
 ## UT-EDT-030 — deriving the pattern; writing the pattern into the file
 
-**Where:** `tools/ignore.test.mjs:17`, `tools/ignore.test.mjs:65`, `tools/ignore.test.mjs:103` · **Covers:** REQ-EDT-030
+**Where:** `tools/ignore.test.mjs:17`, `tools/ignore.test.mjs:78`, `tools/ignore.test.mjs:116` · **Covers:** REQ-EDT-030
 
-Pure checks on the line written by **Add to .gitignore…** and **Add to .git/info/exclude…**.
+Pure checks on the line written by **Add to .gitignore…** and **Add to .git/info/exclude…**. Long runs of slashes, spaces and line breaks are read one time.
 
-- **Derivation:** paths are anchored with a leading `/` (`build/out.log` becomes `/build/out.log`; `out.log` becomes `/out.log` so namesakes elsewhere are not ignored); directories end in `/`; `./` and leading `/` are normalised; an empty path is refused; `[ ] * ? \` are escaped; a trailing space is escaped; leading `#` or `!` stay harmless behind the anchor.
+- **Derivation:** paths are anchored with a leading `/` (`build/out.log` becomes `/build/out.log`; `out.log` becomes `/out.log` so namesakes elsewhere are not ignored); directories end in `/`; `./` and leading `/` are normalised; an empty path is refused; a name with a line break has no pattern (red before: its rest, for example `!.env`, was a second rule); `[ ] * ? \` are escaped; a trailing space is escaped; leading `#` or `!` stay harmless behind the anchor.
 - **Writing:** appends to existing content keeping it; writes the first line of a missing file; adds a missing final newline; does not add a pattern that is already present but reports where it is; keeps CRLF files CRLF; collapses trailing blank lines; reads patterns ignoring comments and blank lines.
 - **Targets (third block):** the two targets are distinct and complete (`.gitignore` in the working tree, shared with everyone who clones; `info/exclude` in the git directory, private and never committed). The tracked-file refusal in the same file is [UT-EDT-031](#ut-edt-031).
 
@@ -188,7 +190,7 @@ The comment says this test needs a running host and belongs to the integration t
 <a id="ut-edt-031"></a>
 ## UT-EDT-031 — refusing a tracked file
 
-**Where:** `tools/ignore.test.mjs:112` · **Covers:** REQ-EDT-031
+**Where:** `tools/ignore.test.mjs:125` · **Covers:** REQ-EDT-031
 
 Pure checks on the refusal message, which is built before any dialog. For one tracked file the text contains `git rm --cached src/app.ts`, so the fix is in the sentence, and says the file is tracked. For several files it is one sentence, "3 of the selected files" followed by "a.ts, b.ts, and c.ts", with no `git rm --cached` command. The plural form is built here, as its own message, so that the translation lint can see it. The message appearing in a running host is [IT-EDT-032](#it-edt-032).
 
@@ -202,14 +204,14 @@ Again a comment only. What exists instead: the manifest test [UT-EDT-040](#ut-ed
 <a id="ut-edt-060"></a>
 ## UT-EDT-060 — which .gitignore takes the pattern
 
-**Where:** `tools/ignore.test.mjs:130` · **Covers:** REQ-EDT-060
+**Where:** `tools/ignore.test.mjs:143` · **Covers:** REQ-EDT-060
 
 `gitignoreChoices` with an existence check: for `a/b/x.log` with `a/.gitignore` and the root one, `a/.gitignore` (relative `b/x.log`), `.gitignore` (`a/b/x.log`), then a new `a/b/.gitignore` (`x.log`); for `a/x.log` with none, a new root one and a new `a/.gitignore`; for `x.log` one choice, new or existing, so nothing to pick. All three failed before the helper existed.
 
 <a id="it-edt-060"></a>
 ## IT-EDT-060 — Add to .gitignore picks which .gitignore
 
-**Where:** `tests/integration/default/ignore.test.ts:94` · **Covers:** REQ-EDT-060
+**Where:** `tests/integration/default/ignore.test.ts:121` · **Covers:** REQ-EDT-060
 
 `a/b/x.log` with `a/.gitignore` and a root `.gitignore`, the command run on the file with the quick pick and the input box answered by stubs: the pick offers `a/.gitignore`, `.gitignore`, `a/b/.gitignore` in that order; choosing `a/.gitignore` shows `/b/x.log` and writes it there, and the root file is unchanged. Before the change the pick never showed (*Expected values to be strictly deep-equal*). The after hook removes `a/` and the root `.gitignore` before resetting: `git clean -fd` keeps `a/b/x.log`, ignored by `a/.gitignore` when the clean starts, and the next suite's reset then never sees an empty tree.
 
@@ -218,10 +220,11 @@ Again a comment only. What exists instead: the manifest test [UT-EDT-040](#ut-ed
 
 **Where:** `tests/integration/default/ignore.test.ts:16` · **Covers:** REQ-EDT-032
 
-Three checks in a running host, all before any prompt can be answered.
+Four checks in a running host.
 
 - **Tracked file:** `Add to .gitignore…` on tracked `README.md` shows a warning that contains `git rm --cached README.md` (the test captures the message text so it is the sentence that is asserted, not a refused-dialog error) and `.gitignore` is not changed.
 - **Several files:** called the way the Explorer calls it (clicked URI plus the whole selection) for two untracked files, it asks for one confirmation (the modal is refused by the host) and writes nothing unconfirmed.
+- **Line break:** a file named `cache`, a line break, `!.env` beside two others: the warning names it with the break as `\n`, the confirmation is for two patterns, and `.gitignore` has those two lines (red before: three patterns, with the rule `!.env`).
 - **Locations:** a sanity check that `.git/info` exists and both ignore files start empty.
 
 ```mermaid
@@ -289,7 +292,7 @@ Manifest checks on `editor/lineNumber/context`.
 <a id="ut-edt-050"></a>
 ## UT-EDT-050 — the remote URL, and never guessing one
 
-**Where:** `tools/history.test.mjs:250` · **Covers:** REQ-EDT-050 (also REQ-EDT-051 by its `@covers` tag)
+**Where:** `tools/history.test.mjs:316` · **Covers:** REQ-EDT-050 (also REQ-EDT-051 by its `@covers` tag)
 
 Pure checks on URL building, one case per host.
 
@@ -303,14 +306,14 @@ Pure checks on URL building, one case per host.
 <a id="ut-edt-055"></a>
 ## UT-EDT-055 — a self-hosted server named by its URL, one link per forge
 
-**Where:** `tools/history.test.mjs:344` · **Covers:** REQ-EDT-055
+**Where:** `tools/history.test.mjs:410` · **Covers:** REQ-EDT-055
 
 Pure checks. It configures `{"https://git.example.com/": "bitbucketServer"}` and checks four URLs exactly, each with `?at=<sha>`, from an https `/scm/` clone, an `ssh://…:7999` clone and an upper-case key: `…/projects/SPACEA/repos/project_a/browse/file.ext`, `…/SPACEA/repos/project_c/…`, `…/SPACEB/repos/project_b/…` and `…/PROJ/repos/repo/browse/file.ext#38-45,57-58,66`. One line is `#66`, one range `#38-45`; a context path and a `~user` repository are kept. A table builds one link per configured kind (`bitbucketServer`, `bitbucketCloud`, `github`, `gitlab`, `azureDevOps`, `gitea`) under `https://h.example/ctx/`, only Bitbucket Server with both selections; the kinds equal the setting's enum. An unnamed hostname, an unknown kind or a server that is not a URL is not matched (REQ-EDT-051); Bitbucket Cloud keeps `#lines-38:45`; an `ssh://` remote opens over https without its port.
 
 <a id="ut-edt-056"></a>
 ## UT-EDT-056 — a commit on its remote host
 
-**Where:** `tools/history.test.mjs:609` · **Covers:** REQ-EDT-056
+**Where:** `tools/history.test.mjs:683` · **Covers:** REQ-EDT-056
 
 Pure checks. From a real remote URL, through `remoteLocation` (the same host detection and `openOnRemote.hosts` lookup as the file links), `commitUrl` gives one link per host: GitHub `…/commit/<sha>`, GitLab `…/-/commit/<sha>`, Bitbucket Cloud `…/commits/<sha>`, Azure DevOps (cloud, and a server under a `/tfs/` context path) and Gitea `…/commit/<sha>`, Bitbucket Server `…/projects/PROJ/repos/repo/commits/<sha>` from an https and an ssh clone, and a `~jdoe` repository under `users/jdoe`. A remote that is not a URL, an empty one and an unknown host give no location (REQ-EDT-051). The commit template fills `{revision}`, an empty one gives nothing, and the unknown-host message names `gongjubao.openOnRemote.commitTemplate` for a commit and still the file template for a file. Review notes N1–N3: an scp remote `git@github.com:o r/x?y#z.git` is escaped per segment for commit and file links (and agrees with the escaped `https://` spelling, nothing escaped twice; Bitbucket Server with a space and `~jdoe`); `linkRefusal` refuses `javascript:` and `file:` and passes https; `remoteCommitHash` takes 40 or 64 hex and refuses an abbreviation, 39 or 41 characters, `HEAD` and a non-string.
 
@@ -326,7 +329,7 @@ Pure checks. The pull request page on each of the six hosts, from cmt200's `remo
 
 **Where:** `tools/branch-link.test.mjs:26` · **Covers:** REQ-EDT-058
 
-Pure checks. The branch page and the create-pull-request page on each of the six hosts, from `remoteLocation` (a branch name with a slash and a space keeps its slashes and escapes the rest); GitHub with and without the default branch. A remote-tracking name is split at the longest remote it starts with (`team/a/feat` with remotes `team` and `team/a`), and one of no remote is none. The upstream is read with `for-each-ref --format=%(upstream:remotename)%00%(upstream:remoteref) --end-of-options refs/heads/<branch>`; an empty answer is none. Remote URLs are read from a config file's `[remote "…"]` sections; an upstream on GitHub is linkable, one on an unknown host or none is not. The manifest puts both commands on Repositories rows matching `:linkable` and on the Log's local and remote branch chips with `gongjubao.remoteLinkable`.
+Pure checks. The branch page and the create-pull-request page on each of the six hosts, from `remoteLocation` (a branch name with a slash and a space keeps its slashes and escapes the rest); GitHub with and without the default branch. A remote-tracking name is split at the longest remote it starts with (`team/a/feat` with remotes `team` and `team/a`), and one of no remote is none. The upstream is read with `for-each-ref --format=%(upstream:remotename)%00%(upstream:remoteref) --end-of-options refs/heads/<branch>`; an empty answer is none. Remote URLs are read from a config file's `[remote "…"]` sections; an upstream on GitHub is linkable, one on an unknown host or none is not. The manifest puts both commands on Repositories rows matching `:linkable` and on the Log's local and remote branch chips with `gongjubao.remoteLinkable`. `remoteUrlsInConfig` reads an address with 200 000 spaces inside one time, and it cuts the spaces, the CRLF and the quotes around an address.
 
 <a id="it-edt-058"></a>
 ## IT-EDT-058 — a branch on its remote, and its pull request
@@ -338,7 +341,7 @@ Multi-root. `docs` gets a second remote `gh` at `git@github.com:o/r.git` (never 
 <a id="ut-edt-051"></a>
 ## UT-EDT-051 — only a web link may be opened externally
 
-**Where:** `tools/containment.test.mjs:188` · **Covers:** REQ-EDT-051
+**Where:** `tools/containment.test.mjs:295` · **Covers:** REQ-EDT-051
 
 `isSafeExternalUrl` accepts http and https, and refuses `javascript:`, `file:`, `vscode:`, `data:`, a non-URL and an empty string. This is the guard between a user-configured URL template (or a remote URL) and the browser. Note that this tests the scheme guard, while the "never guess a host" half of REQ-EDT-051 is tested in UT-EDT-050.
 
@@ -392,9 +395,9 @@ Checks `package.json` against the table in `src/core/commands/explorer-git.ts`. 
 <a id="it-edt-053"></a>
 ## IT-EDT-053 — the Explorer submenu's commands all exist at runtime
 
-**Where:** `tests/integration/default/explorer-menu.test.ts:16` · **Covers:** REQ-EDT-053
+**Where:** `tests/integration/default/explorer-menu.test.ts:18` · **Covers:** REQ-EDT-053
 
-In a running host, every command the Explorer submenu names is registered (so no row would fail on click with "command not found"); the control asserts the extension did activate. A second test asserts that the four absent rows (`commitFile`, `showCurrentRevision`, `resetHead`, `clone`) are still not registered, so the day one is built this test fails and tells you to add its row.
+In a running host, every command the Explorer submenu names is registered (so no row would fail on click with "command not found"); the control asserts the extension did activate. A second test asserts that the four absent rows (`commitFile`, `showCurrentRevision`, `resetHead`, `clone`) are still not registered, so the day one is built this test fails and tells you to add its row. A third test runs each command with a file, as the Explorer gives it, cancels each question, and asserts that none throws. Stage has its own case in IT-NTF-022. Annotate, Pull, Push, Fetch and Open on Remote are not in it.
 
 <a id="ut-edt-054"></a>
 ## UT-EDT-054 — a menu opened on a file acts on that file's repository

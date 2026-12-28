@@ -44,6 +44,7 @@ Requirements: REQ-CMT-048, REQ-GIT-050
 
 What must be checked before a commit (REQ-CMT-051…058).
 
+- `COMMIT_ANYWAY` — The title of a confirm over a page.
 - `interface GuardResult`
 - `interface CommitContext`
 - `untrustedWorkspaceGuard(context: CommitContext): GuardResult | null` — REQ-CMT-058: hooks must not run in an untrusted workspace, and the acceptance is explicit that commit is disabled entirely rather than run with `--no-verify`.
@@ -93,6 +94,7 @@ The commit message itself (REQ-CMT-041, REQ-CMT-042, REQ-CMT-044).
 - `COMMENT_STRING_SINCE` — `core.commentString` is read from git 2.45 (measured on built 2.44.4 and 2.45.0: 2.44.4 ignores it in `commit --cleanup=strip` and in the rebase todo, 2.45.0 honours both; 2.29 and 2.26 ignore it too, measured).
 - `commentStringFrom(stdout: string, honoursString = true): string` — git's comment marker from `COMMENT_QUERY` output (`key\nvalue` records): the last one set wins, whichever of `core.commentChar` and `core.commentString` it is (measured, git 2.56), and `#` when neither is.
 - `commentMarkerFor(config: string, version: GitVersion | null): string | null` — The marker for the installed git, from `COMMENT_QUERY` output and its parsed `git --version` (an unknown version does not fall back to commentChar alone).
+- `commentMarkerRefusal(config: string | null): Message | null` — Why a rebase does not start with the comment marker of this configuration, or null.
 - `CLEANUP_ARGS: readonly string[]` — The cleanup mode a non-interactive commit must ask for (REQ-CMT-041).
 - `interface Identity`
 - `IDENT_ARGS: readonly string[]` — `git var GIT_AUTHOR_IDENT` — the *effective* identity, which is what REQ-CMT-044 wants.
@@ -130,13 +132,26 @@ Requirements: REQ-CMT-070, REQ-CMT-071, REQ-CMT-072, REQ-CMT-073, REQ-CMT-074, R
 Discarding local changes (REQ-CMT-060, REQ-CMT-061).
 
 - `interface RollbackTarget`
+- `interface Replaced` — Something on disk in the place of a file that a restore writes, or of one of its folders.
+- `writtenBy(target: RollbackTarget): string | null` — The file that a rollback of `target` writes to disk, repository-relative; null for none.
+- `repositoryIn` — The folder of a git repository that a rollback of these would delete.
+- `repositoryRefusal`
+- `interface RollbackPlan`
 - `planRollback(targets: readonly RollbackTarget[]): RollbackPlan` — Split a selection by what rolling it back actually does.
+- `namedPath(path: string, max = 80): string` — The file that a message names: on one line, and a long path cut in the middle, so that the file's name stays.
+- `unstagedOnlyDetail({ revert }: RollbackPlan): Message[]` — What *Discard Unstaged Changes Only* keeps, and the staged changes it does not keep: those of the files staged whole.
+- `nothingToRollBack` — Whether a rollback of these would change nothing: there are ignored files only.
+- `NOTHING_TO_ROLL_BACK`
 - `confirmationMessage(plan: RollbackPlan, deleteUntracked: boolean): Message` — The confirmation (REQ-CMT-061).
+- `partlyStagedQuestion(partly: number, files: number): Message` — REQ-CMT-092: how many of the files are partly staged, and the question about them.
 - `affectedPaths(plan: RollbackPlan, deleteUntracked: boolean): string[]` — The files a confirmation should list, so the user sees what they are losing.
+- `POINTER_NOTE` — For a submodule pointer, what Rollback does to it: `restore` resets the commit the host records, in the index and HEAD's tree.
+- `rollbackQuestion(options: readonly (readonly RollbackTarget[])[], partly: number, subject: string | null, say: (text: Message) => string): Question` — The confirmation as a question inside the Changes view (REQ-NTF-021): the one that `confirmationMessage` and, for partly staged files, the choice before it ask in two popups.
+- `deleteButton(plan: RollbackPlan): { label: Message; text: Message }` — The popup's button that also deletes, which counts as the check box does, and the popup's text with it: `confirmationMessage` says what Rollback leaves on disk, so a sentence more says how this button differs.
 - `rollbackChanges(plan: RollbackPlan, deleteUntracked: boolean): ExpectedChange[]` — What `rollbackSteps` leaves of the files, for their rows while git works.
 - `rollbackSteps(plan: RollbackPlan, deleteUntracked: boolean): string[][]` — The git invocations, in order.
 
-Requirements: REQ-CMT-023, REQ-CMT-060, REQ-CMT-061
+Requirements: REQ-CMT-023, REQ-CMT-060, REQ-CMT-061, REQ-CMT-092, REQ-NTF-021
 
 ## signing.ts
 
@@ -153,7 +168,7 @@ Where `commit.template` may point (REQ-CMT-041; REQ-ARC-041).
 
 - `TEMPLATE_QUERY: readonly string[]` — Where `commit.template` may point (REQ-CMT-041; REQ-ARC-041).
 - `parseScopedValue(out: string): { scope: string; value: string } | null` — `<scope>\tfile:<origin>\t<value>`, as `TEMPLATE_QUERY` prints it; null when there is none.
-- `templateSource(scope: string, value: string, root: string): TemplateSource`
+- `templateSource(scope: string, value: string): TemplateSource`
 - `templateQueryFailure(exitCode: number | null, stderr: string): 'unset' | 'unsupported'` — Why `TEMPLATE_QUERY` failed: `unset` is the ordinary answer (exit 1, nothing to read); `unsupported` is a git before 2.26, which has no `--show-scope` and exits 129 naming the option — REQ-CI-003 asks that a feature an old git cannot carry 
 - `TEMPLATE_UNSUPPORTED`
 

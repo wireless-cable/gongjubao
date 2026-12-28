@@ -2154,6 +2154,9 @@ four-commit repository with a bare remote. The transcripts are in each requireme
 > — because unlike a local delete this has no [REQ-BRN-031](../../REQUIREMENTS.md#114-deleting-branches) restore
 > behind it. Any local branch tracking it MUST be left alone, and the confirmation MUST say
 > which local branches will be left with a gone upstream.
+> **Requirement:** Delete on Remote MUST refuse when somebody else pushed to the branch after the last fetch, or when this
+> repository does not know the commit of the branch. The message MUST tell the user to fetch first. This applies to each way
+> to delete a remote branch.
 > **Constraint:** the remote's default branch — the one `refs/remotes/<remote>/HEAD` points at
 > — MUST be refused rather than confirmed. Servers reject it anyway; refusing before the
 > network call turns a raw server error into a sentence.
@@ -2712,6 +2715,8 @@ therefore keeps the published artifact clean by construction rather than by trus
 > The report MUST give the `npm audit` findings of `tools/dev-env` from its lockfile, also when `tools/dev-env` is
 > not installed. When `npm outdated` or `npm audit` fails, the report MUST say that the check did not run, with the
 > reason, and MUST NOT give a count of 0.
+> A version or an action release younger than 3 days MUST NOT be reported as an update. `min-release-age=3` MUST stand
+> in the `.npmrc` of each folder with a lockfile, so that npm does not install such a version either.
 > **Acceptance:** fixtures give an in-range update and a major update apart; an `@types/vscode` above the minimum
 > is held and is no update, one at or below it is an update; audit counts and the high and critical list with
 > their fixes; a SHA pin with a tag comment is read, a tag-only pin is not; a companion with no dependencies, one
@@ -2719,6 +2724,21 @@ therefore keeps the published artifact clean by construction rather than by trus
 > above the `engines.node` major and a version outside a peer range are held; a `node_modules` that differs from
 > the lockfile in either direction is found, one that matches is not.
 > **Tests:** `UT-TST-064`
+
+> **REQ-TST-065 (MUST)** — The tests run with the upcoming git
+> *"we should make sure that we can work with upcoming versions of git"*
+> **Requirement:** The tier 2 label `insiders` MUST run with the upcoming git. This is the newest commit of the branch
+> `next` of `https://github.com/git/git`. It MUST have the breaking changes (`WITH_BREAKING_CHANGES`), so that it behaves
+> as Git 3.0 will. The extension under test, the tests and the builder of their repositories MUST all use this git. The run
+> MUST fail when the extension or the tests use another one. The label MUST NOT set a default of git by name. The build
+> MUST happen once for each commit, in the shared test cache under its lock. It MUST NOT change the system. The output
+> MUST name the git that ran. Without a network, or when the build fails, the label MUST run with the git of the
+> system. One line MUST then say so and give the reason. The label is a signal and not a gate (REQ-CI-002). A red case
+> there is an item before the next release. The other labels MUST keep the git of the system.
+> **Acceptance:** Two runs on one commit build it one time. A new commit causes a new build. A listing without a commit
+> for `next`, no network and a failed build each give the git of the system with the reason. A run whose PATH lost the
+> upcoming git fails and names the git that it found.
+> **Tests:** `UT-TST-065`
 
 #### 29.16.2 Staging what is selected
 
@@ -2774,10 +2794,11 @@ choices made in a dry run are replayed, not asked again; first focus on the page
 Ctrl+Enter continues.
 
 > **REQ-RVW-001 (MUST)** — The review page shows each command as it would run
-> **Requirement:** The review page MUST show every step of a plan as the command line a POSIX shell would
-> read: the executable by its basename, each argument that is not plain single-quoted, every control,
-> format, bidi or line-separator character drawn as a visible escape, and every credential (a URL's
-> password or token, an `Authorization` header, the argument after `--token`) masked. Its input is shown
+> **Requirement:** The review page MUST show every step of a plan in a form that the shells of the system
+> read as the same words; on Windows PowerShell, cmd and Git Bash. A command with no such form MUST NOT be
+> copied, and a message says why. The step has the executable by its basename, each argument that is not plain
+> quoted, every control, format, bidi or line-separator character drawn as a visible escape, and every
+> credential (a URL's password or token, an `Authorization` header, the argument after `--token`) masked. Its input is shown
 > as at most 64 KiB with its full size and sha256; its environment is shown.
 > **Acceptance:** an argument with a space, a quote, `$(…)` or an empty argument is shown quoted; a
 > right-to-left override in an argument is visible as an escape and not raw; a push URL with a token shows
@@ -2942,11 +2963,16 @@ Ctrl+Enter continues.
 > **REQ-RVW-010 (MUST)** — A dry run refuses what it cannot contain
 > **Requirement:** A dry run MUST be refused, with the reason on the page and nothing copied, for an
 > untrusted workspace, a repository with linked worktrees, submodules or a nested or bare layout, a git
-> directory containing a symbolic link or `core.worktree`, a storage that is a link, a step that is not
+> directory containing a symbolic link or `core.worktree`, a `commondir` file, a reference store at a path of
+> its own, a configuration that includes a file of the working tree, a git that does not read its
+> configuration from the environment, a storage that is a link, a step that is not
 > one of the commands a dry run is for, and a step whose arguments or options name a path outside the copy
 > or move or configure git. A step in the copy MUST NOT leave the copy through a tracked link. A rebase
 > continued in the copy MUST NOT run a command the plan did not: an `exec` line the copy's todo gained
-> stops it and is named.
+> stops it and is named. Each git command in the copy, reads too, MUST have the isolation. The dry run MUST
+> stop when a step switches on a program that the copy did not have, and MUST fail when its result cannot be
+> read. The message of a commit MUST NOT add a command to a rebase. The comment marker of a repository MUST NOT
+> add a command to a rebase.
 > **Acceptance:** each case above produces a refusal that says why, and writes nothing outside the copy.
 > **Tests:** `UT-RVW-010`, `IT-RVW-010`
 
@@ -3049,7 +3075,7 @@ Ctrl+Enter continues.
 > **Rollback** and **Unstage** (`$(remove)`); an unversioned file **Delete…** (`$(trash)`) and **Stage**; a folder or
 > section row the same for its descendants. **Delete…** MUST ask before it acts, as the Explorer's Delete does,
 > and move the file to the trash; it is also in the row's context menu. Where the file system has no trash (a WSL
-> or SSH window), it MUST ask once more, modal, whether to delete the files the trash refused
+> or SSH window), it MUST ask once more, over the view as REQ-NTF-021 tells or modal, whether to delete the files the trash refused
 > permanently, and delete them only on **Delete Permanently**; declined, every file stays.
 > **Acceptance:** hovering an unstaged modified file shows Rollback, Stash… and Stage, and Stage moves it to
 > Staged; hovering an unversioned file shows Delete… and Stage, and Delete… asks before the file goes; a `.ts`
@@ -3716,6 +3742,7 @@ Ctrl+Enter continues.
 > **Cause (measured, git 2.56):** `git rebase --continue` refuses while any tracked file has unstaged changes,
 > even with every conflict staged, and its message names no file; merge, cherry-pick and revert continue in the
 > same state. The check runs before git and is read-only (`git status --porcelain=v2`, landed in 39f580f5).
+> Before git 2.98, a difference only in line endings under `core.autocrlf` counts as a change.
 > **Requirement:**
 > 1. **Continue by itself (D1 B).** When Save and Stage has staged the last conflict of an operation, the
 >    operation MUST continue without a click (*Continue Rebase*, *Continue Merge*, *Continue Cherry-Pick*,
@@ -3742,7 +3769,7 @@ Ctrl+Enter continues.
 > actions, and each does what it says (Stage and Continue includes the file in the replayed commit; Stash
 > and Continue leaves it out and back in the working tree afterwards, also when the operation stops at a later
 > conflict first and ends with a later Continue).
-> **Tests:** `UT-CNF-050`, `IT-CNF-050` (landed, 39f580f5: the refusal, the file names, no command run), `IT-CNF-052` (cnfauto: the three actions and the automatic continue; branch `cnfrestore`: the restore at the end, the entry dropped meanwhile, Abort)
+> **Tests:** `UT-CNF-050`, `IT-CNF-050` (landed, 39f580f5: the refusal, the file names, no command run), `IT-CNF-055` (the copied restore, pasted), `IT-CNF-052` (cnfauto: the three actions and the automatic continue; branch `cnfrestore`: the restore at the end, the entry dropped meanwhile, Abort)
 
 > **REQ-CNF-051 (SHOULD)** — A multi-commit operation runs through while nothing needs the user
 > the multi-step jobs run straight through, as
@@ -3893,7 +3920,8 @@ Ctrl+Enter continues.
 > blame reads (REQ-BLM-006): git's `blame.ignoreRevsFile` when it is set, `.git-blame-ignore-revs` at the root
 > otherwise, created when missing; what the file held is kept byte for byte, its line endings followed, and a hash
 > it already lists (as git reads it: up to `#`, trimmed) is not written again. A file outside the repository, in
-> `.git`, or reached through a symbolic link that leaves the repository is refused, with nothing written. The
+> `.git`, or reached through a symbolic link that leaves the repository is refused, with nothing written. A link that
+> leads nowhere is refused. Blame does not use a file that a link takes out. The
 > second adds the commits to REQ-BLM-011's session list. Either way, every annotated editor on screen MUST be blamed
 > again at once, and the commit stays in both lists. **Consistency:** every blame the extension runs, the side-by-side, three-pane and
 > merge views' strips (REQ-BLM-030/031) as well as the editor's annotations, MUST pass the same ignore-revs file and
@@ -4001,10 +4029,11 @@ Ctrl+Enter continues.
 > ticked as the worktree's cone set is now, or every top-level folder for a full checkout, folders set by hand deeper
 > than the tree's two levels kept as they are; each nested repository already in the worktree shown on and not
 > unticked; one not there unticked, and ticking it adds it as Create does (a plain one a worktree of its own
-> repository on the worktree's branch, a submodule `submodule update --init`), none added while the worktree is
+> repository on the worktree's branch, a submodule `submodule update --init`, with the question of REQ-BRN-061 and,
+> before it, the `git config` step that writes the accepted address), none added while the worktree is
 > detached. The page shows the exact commands **Apply** runs: `sparse-checkout add` when folders only join a sparse
 > worktree, `sparse-checkout set --cone` when one leaves or a full worktree is made sparse, with the plain nested
-> repositories kept listed in the set (REQ-BRN-064's reason). A full worktree is made sparse only after a modal
+> repositories kept listed in the set (REQ-BRN-064's reason). A full worktree is made sparse only after a
 > confirmation that the rest leaves the disk. Apply MUST be refused, naming the files, while any file it would take
 > off the disk is modified, staged, untracked or ignored: measured on git 2.56, narrowing leaves a modified file in
 > place but deletes an ignored one without a word, so "untracked" here is read to include ignored
@@ -4274,13 +4303,16 @@ Ctrl+Enter continues.
 > Diff, which shows the part not staged as well as the staged part. **Rollback** on it MUST ask *Discard Unstaged
 > Changes Only* (the default, first) or *Discard All Changes* (A): the first puts
 > the working tree back to the index and keeps what is staged, the second puts both back to HEAD; dismissing it
-> discards nothing.
+> discards nothing. The first keeps the staged part of the partly staged files only. When a file of the selection is
+> staged whole, the confirmation MUST say that its staged changes go, with the number of such files. In the question of [REQ-NTF-021](#2944-a-confirmation-inside-its-view) these are the two choices
+> *Unstaged changes only* (the default, first) and *All changes*, in the same question as the confirmation.
 > **Acceptance:** a file staged and then edited shows once, under Staged, with –; ticking it stages the edit and
 > shows ✓.
 > ✓ and – are no longer drawn in a box: a partly staged file is
 > shown by its band, its mark and its hover ([REQ-CMT-096](#2924-changes-refining)); ✓, – and empty stay what Space does on the row
 > and what `aria-checked` says (`true`, `mixed`, `false`). Ticking is now the row's + (or Space), unticking its −.
-> **Tests:** `UT-CMT-090`, `UT-CMT-020`, `IT-CMT-023`, `IT-CMT-060`
+> **Tests:** `UT-CMT-090`, `UT-CMT-020`, `IT-CMT-023`, `IT-CMT-060`, `UT-NTF-021`, `IT-NTF-021`,
+> `E2E-NTF-021`
 
 > **REQ-CMT-093 (SHOULD)** — The Changes page draws the user's file icon theme
 > icons from the user's file icon theme, as REQ-CMT-081 asked of the
@@ -4488,14 +4520,14 @@ Ctrl+Enter continues.
 > **Approved**.
 > **Requirement:** When a file git reports unmerged is staged from Changes, by its own box or by **Stage** on its
 > row or a selection, and its working file still holds one or more conflict blocks (`<<<<<<<` … `>>>>>>>` lines as
-> git writes them, the merge view's own test), VS Code's modal MUST ask first: *README.md still has 2
+> git writes them, the merge view's own test), a question MUST come first (over the view as REQ-NTF-021 tells, else the modal dialog): *README.md still has 2
 > conflicts. Stage it anyway?* (one block: *1 conflict*; several files: *3 files still have conflicts: a, b and c.
-> Stage them anyway?*), with **Stage Anyway** and **Open Three-Way Merge**. Stage Anyway stages every asked file as
-> it is; Open Three-Way Merge opens the first in the merge view and stages nothing; Cancel stages nothing. A
+> Stage them anyway?*), with **Stage Anyway** and **Open in Merge View**. Stage Anyway stages every asked file as
+> it is; Open in Merge View opens the first in the merge view and stages nothing; Cancel stages nothing. A
 > conflicted file without blocks, and a file that is not conflicted, is staged without asking.
 > **Acceptance:** a merge conflicting in `one.txt` and `two.txt`: ticking `one.txt` asks *one.txt still has 1
 > conflict. Stage it anyway?*; declined, it stays unmerged; Stage Anyway stages it with its markers; Stage on
-> both asks once and Open Three-Way Merge opens the merge view with both still unmerged; `one.txt` rewritten
+> both asks once and Open in Merge View opens the merge view with both still unmerged; `one.txt` rewritten
 > without markers is staged without a question.
 > **Tests:** `UT-CNF-036`, `IT-CNF-036`
 
@@ -5056,8 +5088,8 @@ end yet is written, redacted as one line, after 1 s without output (a prompt), a
 > unless `gongjubao.diff.viewer` is `native` or the file is not text; a save from the right-hand side is confined to
 > this repository, as Compare with Branch or Tag…'s. In VS Code's own diff the left side is a copy read when the
 > diff opens and does not follow later edits; a binary file, or one over `diffEditor.maxFileSize`, is not read and
-> VS Code is given the file itself, and a file that cannot be read MUST give the extension's own error message. Both sides MUST be regular files (a symbolic link to one
-> counts). With no other worktree the command MUST say so and show no picker; a file that is not there in the chosen
+> VS Code is given the file itself, and a file that cannot be read MUST give the extension's own error message. Both sides MUST be regular files. A symbolic link is
+> compared by its target path, as git does. With no other worktree the command MUST say so and show no picker; a file that is not there in the chosen
 > worktree or in this one, or a worktree folder that has gone, MUST say which with no diff, the worktree's folder name
 > first; paths with spaces MUST work. The command MUST change nothing in the repository: refs, reflog, index,
 > worktree records and config.
@@ -5080,7 +5112,7 @@ end yet is written, redacted as one line, after 1 s without output (a prompt), a
 > `<worktree folder name> ↔ Local`, with the folder and count as its description, listing the files that differ
 > between that folder in the chosen worktree and in this one, both as they are on disk. Each side's files are git's
 > tracked and untracked ones, ignored ones left out (`git ls-files -c -o --exclude-standard -z -- [<folder>]`, run in
-> that side's worktree), regular files only (a symbolic link to one counts); a file only in the other worktree is
+> that side's worktree), regular files only; a file only in the other worktree is
 > deleted (D), only here added (A), on both with different contents modified (M); files with the same contents are
 > not listed. Opening a row MUST open REQ-DIF-124's comparison of that file, the side the file is not on empty. The
 > root MUST be listed again on a refresh of its repository, one listing at a time; a refresh that fails keeps the last
@@ -5090,7 +5122,7 @@ end yet is written, redacted as one line, after 1 s without output (a prompt), a
 > root. The root MUST offer Close and, narrowed to a folder, Widen to Repository, but not Change Ref…. The command MUST
 > change nothing in the repository.
 > A submodule is one path, and is not compared (skipped).
-> A symbolic link to a regular file is followed, and its target's contents are compared.
+> A symbolic link is compared by its target path, as git does.
 > An edit in the other worktree shows at this repository's next refresh: no watcher covers that tree.
 > **Acceptance:** with `src/ui` holding same.ts, kept.ts (edited there) and gone.ts (deleted here), theirs.ts
 > untracked there, new.ts untracked here and x.log ignored here, the root reads `other tree ↔ Local | src/ui · 4
@@ -5246,3 +5278,160 @@ end yet is written, redacted as one line, after 1 s without output (a prompt), a
 > before the stash, and a text filter for the stash's message finds nothing. A stash commit that a branch or tag also
 > reaches is a row. History's *All Branches* scope (REQ-HIS-003) is not changed. The walk costs no extra git process.
 > **Tests:** `UT-LOG-141`, `IT-LOG-141`
+
+### 29.44 A confirmation inside its view
+
+> **REQ-NTF-021 (MUST)** — A confirmation inside the view where the action started
+> **Requirement:** When an action of this list starts in the Changes view and the tab with its rows shows, the confirmation MUST
+> cover the rows of that view:
+> - The tab Changes:
+>   - Rollback.
+>   - Delete of unversioned files.
+>   - Stage of files with conflict markers.
+>   - Accept Yours, Accept Theirs, Keep Modified and Keep Deleted, over a file that changed after the conflict.
+>   - Abort and Skip of the operation row.
+>   - Each question before a commit.
+> - The tab Stashes: Drop Stash, Clear All Stashes, and Apply Selected Files over partly staged files.
+>
+> The same applies to an action of this list that starts in the Branches view or the Worktrees view while that view shows. A
+> start from the title bar of the view, a key or the Command Palette is a start in the view:
+> - The Branches view:
+>   - Checkout of a remote branch whose local branch is at another commit.
+>   - Checkout of a branch that a worktree has, and of a tag or a revision.
+>   - Checkout over local changes, with the second question of Force Checkout.
+>   - New Branch over a branch that exists.
+>   - Delete of branches, of remote branches, and of a tag on a remote. Delete Merged and Gone Branches.
+>   - A push that replaces a tag. Remove Remote. Prune of remote-tracking branches.
+>   - The warning that the repositories are on different branches.
+>   - Rebase of commits on a protected branch, and Rebase over local changes.
+>   - Force Push. Pull over local changes, with the second question of Force Pull.
+> - The Worktrees view: Delete Worktree and Prune Worktrees, with the messages that they refuse.
+>
+> The same applies to an action of this list that starts in the Log or in the History view while that view shows. A key that acts
+> on the selected commit is a start in the Log:
+> - The Log:
+>   - Undo Commit, Drop Commits, Modify Commit, Reset, Edit Commit Message, the actions that squash commits, and Interactive
+>     Rebase, with Stash and Continue and the warning about commits that are pushed.
+>   - Restore and Force Push from the message after one of these actions.
+>   - Drop Selected Changes. Revert and Apply of the changes to a file.
+>   - Add Commits to Remote Branch, and Force Push after a rejected Push All up to Here.
+>   - Each action of a branch label or a tag label that asks over the Branches view.
+> - The History view: Get Version, and Revert and Apply of the changes to a file.
+>
+> A question of these pages in the editor covers its page:
+> - The rebase editor: the cancel of a Reword, and the discard of a changed plan with **Escape**. When the user closes the tab, the
+>   question is the modal dialog, because there is no page.
+> - The page of a branch switch: the replacement of local changes.
+> - The pages of a worktree: Make Sparse, Remove This Worktree, and Clone of a submodule whose address only the commit names.
+> - The merge view: the exit with work that is not saved (**Cancel**, **Escape**, or another file for the view), a text with conflict
+>   markers, a file that was edited after git wrote the conflict, and Switch to VS Code's Merge Editor. When the user closes the
+>   tab, the question is the modal dialog. When the edited file is not the file in the view, the question is also the modal dialog.
+> - The side-by-side comparison: another file for the tab while it has unsaved edits.
+> - The save of the merge view or of the comparison, when the editor of the file has other unsaved text.
+>
+> Another requirement can name a modal dialog for one of these actions. Then this requirement gives its form.
+>
+> The tabs of the view MUST stay in sight, unless the view is very low. In each other case the confirmation MUST be the
+> modal dialog of VS Code. Such cases are:
+> - A hidden view, or the other tab.
+> - An action from the Explorer menu or the editor menu.
+> - Abort and Skip from the status bar.
+> - The Resolve Conflicts list.
+> - Questions about VS Code's own editors: Switch to GongJuBao's Merge View, and Revert This Hunk.
+> - The question after an external merge tool.
+>
+> A commit can start from the title bar of the view, a key, the Command Palette, or the Commit button of the Message view. Its
+> questions cover the Changes view in each of these cases, while the tab Changes shows.
+>
+> When the window has more than one repository, the question of an action on commits MUST name the repository. When it is about
+> several, it MUST name each of them.
+> For each action other than Rollback, the two forms MUST have the same words and the same result. A sentence that is too
+> long for a title becomes a title and a text over the view. A list of more than 500 names shows the first 500, and the
+> text MUST then give the full number and tell that the action is for all of them. No other confirmation covers a view.
+> When something that such a question is about changes while it is open, the action MUST NOT run. A message MUST tell this.
+> This applies to the files with their content, the index, HEAD, the operation in progress and the commit message. When a
+> commit amends, it applies also to a push of the amended commit. For a question about branches, remotes or worktrees it applies to:
+> - The commit of the branch or the tag, and the upstream of the branch.
+> - HEAD and the operation in progress.
+> - The URL of the remote.
+> - For a worktree, also its changes, its ignored files and its lock.
+>
+> For a question about commits it applies to:
+> - HEAD, its branch and the operation in progress.
+> - The upstream, and the commits of the branch that it has. A fetch that brings other commits does not stop the action.
+> - For Reset Hard, also each change of a tracked file, and what is on disk at a path that the commit writes over. Another
+>   untracked file does not stop it. For Pull over local changes, also the files in the way.
+> - For a rebase that the user edits first, the editor counts as a question.
+> - For Force Push, the commit of the branch, the last known commit of the remote branch, and the URL of the remote. A first known
+>   commit of the remote branch is also a change.
+> - For Add Commits to Remote Branch, the last known commit of the remote branch.
+> - For a rebase, also the branch that the user selected, and each branch that the edited plan moves.
+>
+> For a question of the merge view or the comparison it applies to:
+> - The text and the decisions in the merge view.
+> - For a save, the unsaved text of the editor, the file on disk, and the conflict in the index.
+>
+> When git cannot read the commits that a Force Push drops, the push MUST NOT start. When the commit of the remote branch is
+> not known, the question MUST tell this.
+>
+> With review mode on, a change of HEAD, a reference, the index or the operation in progress does not stop the action when the
+> review page named it and the user then pressed **Continue**. A change that the page did not name, or that comes after the last
+> **Continue**, MUST stop the action. These changes MUST stop it also when the page named them:
+> - A change of a file on disk.
+> - A move of a branch or a tag that the action deletes, or of a branch that New Branch moves, or of HEAD in a worktree that it deletes. The action
+>   keeps a copy of the commits, and this copy is from before the page.
+> - A move of the start point, when New Branch replaces a branch that is already there.
+> - For Force Push, a rewrite of commits, Reset, a rebase with an edited plan, and a rebase in several repositories: each of these
+>   changes. The action uses commits from before the page.
+>
+> The action MUST NOT do a later step after this, also not
+> in another repository. A delete of several branches in one repository is the exception, because each branch has a check of its own:
+> a branch that changed stays, a message names it, and the action deletes the others.
+> The question of Rollback MUST name the object, state the number of files and each consequence, and list the files with their status.
+> The text and the list MUST agree with the selected choice. The check box MUST count each file that it deletes. When the action
+> writes over something else on disk, the text MUST name it, and MUST NOT say that it stays. When the space is small, the list MUST go away before the
+> question and the buttons. A long title MUST then show less of itself, so that the first line of the text and each button stay in view.
+> When the page has no room for these, the modal dialog MUST ask.
+> The keyboard MUST operate the question fully:
+> - The question takes the keyboard focus when it opens. The focus is on **Cancel**, with a visible ring. If the primary
+>   button loses nothing, the focus is on that button. A message without an action has one button, which has the focus.
+> - **Tab** and **Shift+Tab** go through the controls and stay in the question. The choices are one stop. A list that
+>   scrolls is a stop, and the arrow keys scroll it.
+> - **Cancel** is the first button in every question.
+> - **Left** and **Right** go between the buttons. **Up** and **Down** go between the choices, the check box and the
+>   buttons.
+> - **Space** changes the check box. **Enter** presses the button that has the focus, and does nothing on a choice or a
+>   check box.
+> - **Escape** is Cancel.
+> - When the question closes, the focus goes back to the page.
+>
+> An accidental click, for example the second click of a double-click, MUST press nothing. A mouse press on a button, a
+> choice or the check box MUST count only if one of these conditions is true when the press starts:
+> - 500 ms passed after the question opened.
+> - The mouse is, or was, 8 px or more from the first position that the page saw after the question opened. This is the straight
+>   distance, not the sum of small movements.
+>
+> For touch and pen, only the time counts. For the keyboard and a screen reader, the action's button MUST do nothing in
+> the first 500 ms, also when the mouse moved. The same applies to each other button that acts. A key that is held down MUST NOT
+> press a button that acts. **Cancel** and **Escape** work at once.
+> The dimmed sign behind the question MUST be a warning when the action can lose work. Another question or a message has a
+> sign in the information colour.
+> While the question is open, the page behind it MUST NOT react to the pointer or the keyboard. **Ctrl+F** and **Ctrl+H** (Cmd+F
+> and Cmd+Option+F on macOS) MUST do nothing and leave the focus in the question, also when a text editor is open. This MUST NOT
+> depend on the keyboard layout. A screen reader MUST
+> read the question as an alert dialog, with its title and its text.
+> The action MUST NOT run without the answer to the open question. When the view hides, closes or loads again, or shows
+> its other tab, the answer is Cancel. When a second Rollback starts in the view, the first question MUST stay open and the second Rollback
+> MUST change nothing. When HEAD, the index or the
+> disk changed for a file of the answer while the question was open, Rollback MUST NOT run, and a message MUST tell this.
+> The same applies to each thing on disk that the action writes over, and to each file in a folder that it replaces.
+> This check MUST work for a selection of any size, and MUST pair renames and copies as the view does.
+> An untracked file that stays is not a file of the answer. When nothing can be rolled back, a message MUST tell this in
+> place of the question.
+> The page that shows the question can also answer it. The content security policy of the page, and that it draws names as
+> text only, are the protection.
+> **Acceptance:** Rollback on a folder with four changed files asks *Roll back src/auth?* over the Changes page and lists
+> the four files. **Enter** then changes nothing. **Right** and **Enter** roll the files back. A double-click on the row's icon leaves the question open. With the view hidden, the
+> same command asks in the modal dialog. Drop Stash on a stash asks over the Stashes page. When the tab Changes opens, the question
+> goes away and the stash stays.
+> **Tests:** `UT-NTF-021`, `IT-NTF-021`, `IT-NTF-022`, `IT-NTF-023`, `IT-NTF-024`, `IT-NTF-025`, `E2E-NTF-021`, `E2E-NTF-022`, `E2E-NTF-023`, `E2E-NTF-024`, `E2E-NTF-025`

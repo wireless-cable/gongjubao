@@ -15,9 +15,10 @@ import {
   PUSH_TAG_MODES, PUSH_TAG_MODE_LABELS, tagPushArgs, pushArgs,
   parseProtectedPatterns, skippedPatternMessage, forcePushAllowed,
   forcePushConfirmation, REJECTION_ACTIONS, rejectionChoices, isNonFastForward,
-  outgoingArgs, parseOutgoing, describePush, FIELD_SEPARATOR, shouldReviewPush, upstreamPushArgs,
+  outgoingArgs, parseOutgoing, describePush, commitLines, shouldReviewPush, upstreamPushArgs,
   forceIfIncludesUnavailable, forceRefusal, forceRefusalMessage, trackingRefFor, rejectionReason, remoteLines, pushedBranch, upstreamArgs, hasUpstream, notCheckedOutRejection,
 } from '../src/core/sync/push.ts';
+import { batchSsh } from '../src/core/sync/push.ts';
 import { buildEnvironment } from '../src/core/git/invocation.ts';
 import { lastLine, progressLines } from '../src/core/git/delimited.ts';
 import { collectSources } from './architecture.mjs';
@@ -44,6 +45,17 @@ describe('UT-SYN-031 — pushing tags', () => {
 
 /** @covers REQ-SYN-030, REQ-SYN-032 */
 describe('UT-SYN-030 — what a push would send, and where', () => {
+  it('asks the remote after a late Cancel through the user\'s ssh, so that it fails where it would ask', () => {
+    expect(batchSsh('ssh', '')).toBe('ssh -o BatchMode=yes');
+    expect(batchSsh('ssh -i ~/.ssh/plink_key', '')).toBe('ssh -i ~/.ssh/plink_key -o BatchMode=yes');
+    expect(batchSsh('"C:\\Program Files\\PuTTY\\plink.exe" -v', 'auto')).toBe('"C:\\Program Files\\PuTTY\\plink.exe" -v -batch');
+    expect(batchSsh("'/opt/my tools/TortoisePlink'", '')).toBe("'/opt/my tools/TortoisePlink' -batch");
+    // The variant the user set wins over the name; a `simple` program takes no option.
+    expect(batchSsh('/opt/wrap', 'putty')).toBe('/opt/wrap -batch');
+    expect(batchSsh('/opt/plink', 'ssh')).toBe('/opt/plink -o BatchMode=yes');
+    expect(batchSsh('/opt/wrap', 'simple')).toBe('false');
+  });
+
   it('keeps a branch whose name starts with refs/ under refs/heads/, so it never names a tag or another branch', () => {
     // Kept as it was, `refs/tags/v9` pushed the tag and `refs/heads/zzz` the branch zzz past its protection.
     expect(pushArgs({ remote: 'origin', branch: 'refs/tags/v9' }).at(-1)).toBe('refs/heads/refs/tags/v9:refs/heads/refs/tags/v9');
@@ -77,37 +89,36 @@ describe('UT-SYN-030 — what a push would send, and where', () => {
   it('asks git for the outgoing commits, options terminated', () => {
     const argv = outgoingArgs('origin/main..main');
     expect(argv).toContain('--end-of-options');
-    expect(argv.indexOf('--end-of-options')).toBeLessThan(argv.indexOf('origin/main..main'));
+    // The `--` at the end: a file with the name of the branch is no other reading of it.
+    expect(argv.slice(-3)).toEqual(['--end-of-options', 'origin/main..main', '--']);
   });
 
   it('leaves out what a remote already has when there is no tracking ref to compare with', () => {
-    expect(outgoingArgs('abc123', 'origin')).toEqual(['log', '--format=%h%x1f%s', '-z', '--not', '--remotes=origin', '--not', '--end-of-options', 'abc123']);
+    expect(outgoingArgs('abc123', 'origin')).toEqual(['log', '--format=%h%x00%s', '-z', '--not', '--remotes=origin', '--not', '--end-of-options', 'abc123', '--']);
     expect(outgoingArgs('abc123')).not.toContain('--not');
   });
 
   it('reads hash and subject from git own records', () => {
-    // Real `git log --format=%h%x1f%s -z -3` output, git 2.55, NUL-split into records:
-    //   three `<hash><US><subject>` records, the second subject with a colon and two spaces in a row.
-    const records = [
-      `adeca36${FIELD_SEPARATOR}third`,
-      `3d0d8a3${FIELD_SEPARATOR}second: with a colon and  spaces`,
-      `d092573${FIELD_SEPARATOR}first commit`,
-    ];
-    expect(parseOutgoing(records)).toEqual([
+    // `git log --format=%h%x00%s -z -3` output: the second subject with a colon and two spaces in a row.
+    const output = 'adeca36\x00third\x003d0d8a3\x00second: with a colon and  spaces\x00d092573\x00first commit\x00';
+    expect(commitLines(output)).toEqual(['adeca36 third', '3d0d8a3 second: with a colon and  spaces', 'd092573 first commit']);
+    expect(parseOutgoing(output.split('\0'))).toEqual([
       { hash: 'adeca36', subject: 'third' },
       { hash: '3d0d8a3', subject: 'second: with a colon and  spaces' },
       { hash: 'd092573', subject: 'first commit' },
     ]);
   });
 
-  it('keeps a subject that contains the field separator’s neighbours', () => {
-    // A subject may contain anything; only the *first* separator divides the record.
-    const record = `abc1234${FIELD_SEPARATOR}fix: a:b, and a | pipe`;
-    expect(parseOutgoing([record])[0].subject).toBe('fix: a:b, and a | pipe');
+  it('keeps a subject whole, whatever is in it, and an empty one in its place', () => {
+    const forged = 'fix\x1fabc1235\x1f\x1e a:b | c\nabc1236 forged';
+    expect(parseOutgoing(['abc1234', forged, 'abc1235', '', 'abc1236', 'last', ''])).toEqual([
+      { hash: 'abc1234', subject: forged }, { hash: 'abc1235', subject: '' }, { hash: 'abc1236', subject: 'last' },
+    ]);
   });
 
-  it('ignores an empty trailing record, which -z always leaves', () => {
-    expect(parseOutgoing([`abc1234${FIELD_SEPARATOR}one`, ''])).toHaveLength(1);
+  it('leaves out what is no commit and what was cut short', () => {
+    expect(parseOutgoing([''])).toEqual([]);
+    expect(parseOutgoing(['Good signature\nabc1234', 'x', 'abc1235', 'y', 'abc1236'])).toEqual([{ hash: 'abc1235', subject: 'y' }]);
   });
 
   it('says how many commits and where they are going', () => {
@@ -196,6 +207,9 @@ describe('UT-SYN-034 — force push is safe by default', () => {
     expect(pushArgs({ remote: 'o', branch: 'b', force: true, safeForce: false })).toContain('--force-with-lease');
     expect(pushArgs({ remote: 'o', branch: 'b', force: true, safeForce: false })).not.toContain('--force');
     expect(pushArgs({ remote: 'o', branch: 'b', force: true, safeForce: false })).not.toContain('--force-if-includes');
+    // The commit that was agreed to: only there, as git ignores `--force-if-includes` beside it.
+    expect(pushArgs({ remote: 'o', branch: 'b', target: 't', force: true, safeForce: false, expected: 'abc' })).toContain('--force-with-lease=refs/heads/t:abc');
+    expect(pushArgs({ remote: 'o', branch: 'b', force: true, expected: 'abc' })).toEqual(expect.arrayContaining(['--force-with-lease', '--force-if-includes']));
   });
 
   it('ships the safe default in the manifest too', () => {
@@ -223,6 +237,9 @@ describe('UT-SYN-034 — force push is safe by default', () => {
     expect(render(forcePushConfirmation('o', 'b', true))).toContain('--force-with-lease --force-if-includes');
     expect(render(forcePushConfirmation('o', 'b', true))).toContain('does not include');
     expect(render(forcePushConfirmation('o', 'b', false))).toContain('without --force-if-includes');
+    // With a commit in the lease a fetch changes nothing.
+    expect(render(forcePushConfirmation('o', 'b', false, true))).toContain('refuses if the remote branch is at another commit');
+    expect(render(forcePushConfirmation('o', 'b', false, true))).not.toMatch(/fetch|\{/);
   });
 });
 
@@ -276,6 +293,8 @@ describe('UT-SYN-036 — a rejected push', () => {
     expect(rejectionReason(' ! [remote rejected] main -> main (non-fast-forward)\nerror: failed to push')).toBe('main -> main (non-fast-forward)');
     expect(rejectionReason(' ! [rejected]        main -> main (stale info)')).toBe('main -> main (stale info)');
     expect(rejectionReason('fatal: could not read from remote repository')).toBeNull();
+    // A server can write very many empty lines: they are read one time, not again from each line.
+    expect(rejectionReason(`${'\n'.repeat(200_000)}x\n ! [rejected] main -> main (fetch first)`)).toBe('main -> main (fetch first)');
     // The review's case 12, as git 2.56 prints it: a pre-receive hook's own lines, padded.
     const hook = 'remote: POLICY: no rewrites on main        \nremote: second line        \nTo ../r.git\n ! [remote rejected] main -> main (pre-receive hook declined)\n';
     expect(remoteLines(hook)).toEqual(['POLICY: no rewrites on main', 'second line']);
@@ -287,17 +306,19 @@ describe('UT-SYN-036 — a rejected push', () => {
   });
 
   it('finds the tracking ref by git\'s mapping, not by assuming refs/remotes/<remote>/<branch>', () => {
-    const none = () => false;
-    const all = () => true;
     const standard = '+refs/heads/*:refs/remotes/origin/*\n';
     // A fetch refspec that maps origin's main to refs/remotes/up/main: git's upstream says so.
-    expect(trackingRefFor('origin\trefs/heads/main\trefs/remotes/up/main', 'origin', 'main', '+refs/heads/*:refs/remotes/up/*', none)).toBe('refs/remotes/up/main');
-    // Another target than the upstream: the default name, only with the default refspec and if it exists.
-    expect(trackingRefFor('origin\trefs/heads/main\trefs/remotes/origin/main', 'origin', 'other', standard, (ref) => ref === 'refs/remotes/origin/other')).toBe('refs/remotes/origin/other');
-    expect(trackingRefFor('origin\trefs/heads/main\trefs/remotes/origin/main', 'origin', 'other', standard, none)).toBeNull();
-    // The review's case 5: with another refspec that name can hold another remote's branch, so no guess.
-    expect(trackingRefFor('', 'origin', 'other', '+refs/heads/*:refs/remotes/mirror/*', all)).toBeNull();
-    expect(trackingRefFor('', 'fork', 'main', '', all)).toBeNull();
+    expect(trackingRefFor('origin\trefs/heads/main\trefs/remotes/up/main', 'origin', 'main', '+refs/heads/*:refs/remotes/up/*')).toBe('refs/remotes/up/main');
+    // Another target than the upstream: where the refspec puts it.
+    expect(trackingRefFor('origin\trefs/heads/main\trefs/remotes/origin/main', 'origin', 'other', standard)).toBe('refs/remotes/origin/other');
+    expect(trackingRefFor('', 'origin', 'other', '+refs/heads/*:refs/remotes/mirror/*')).toBe('refs/remotes/mirror/other');
+    expect(trackingRefFor('', 'origin', 'team/a$&b', '+refs/heads/team/*:refs/remotes/t/*/x')).toBe('refs/remotes/t/a$&b/x');
+    expect(trackingRefFor('', 'origin', 'main', '+refs/heads/dev:refs/remotes/origin/dev\nrefs/heads/main:refs/remotes/one')).toBe('refs/remotes/one');
+    // No refspec has it, or one leaves it out: no guess, as that name can hold a branch of another remote.
+    expect(trackingRefFor('', 'fork', 'main', '')).toBeNull();
+    expect(trackingRefFor('', 'origin', 'other', '+refs/heads/dev:refs/remotes/origin/dev')).toBeNull();
+    expect(trackingRefFor('', 'origin', 'tmp/a', `${standard}^refs/heads/tmp/*\n`)).toBeNull();
+    expect(trackingRefFor('', 'origin', 'main', 'refs/heads/main')).toBeNull();
   });
 
   it('does not mistake another failure for one', () => {
@@ -382,7 +403,7 @@ describe('UT-SYN-040 — credentials are the platform s business, not ours', () 
     // The value typed is read once, checked, and handed to the secret storage, and goes nowhere else.
     const uses = [...exception.matchAll(/^.*\bentered\b.*$/gm)].map((line) => line[0].trim());
     expect(uses).toEqual([
-      'const entered = await vscode.window.showInputBox({',
+      'const entered = await safeWindow.showInputBox({',
       'if (!entered?.trim()) return;',
       'await this.secrets.store(tokenKey(origin), entered.trim());',
     ]);

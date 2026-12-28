@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { createNonce, webviewDocument, scriptPayload } from '../core/log/csp';
+import { createNonce, inlineScript, webviewDocument, scriptPayload } from '../core/log/csp';
 import { isTypedMessage } from '../core/log/protocol';
 import {
   TODO_ACTIONS, REBASE_TITLE, REBASE_COLUMNS, START_REBASING, VIEW_GIT_COMMANDS, RESET_PLAN,
@@ -8,7 +8,8 @@ import {
   CANCEL_REWORD_PROMPT, CANCEL_REWORD_TITLE, KEEP_EDITING,
   type TodoRow,
 } from '../core/rewrite/todo';
-import { safeWindow } from '../notify/messages';
+import { safeWindow, shownMessage } from '../notify/messages';
+import { askEither, PanelQuestions } from '../notify/question';
 import { pageFile } from '../page-files';
 
 /**
@@ -25,10 +26,15 @@ import { pageFile } from '../page-files';
  */
 export class RebaseEditor {
   private panel: vscode.WebviewPanel | undefined;
+  /** Marks the answers of the panel's page. It stays the same when the page is drawn again. */
+  private nonce = '';
+  questions: PanelQuestions | undefined;
   private rows: TodoRow[] = [];
   private original: readonly TodoRow[] = [];
+  private base = '';
   private messages = new Map<string, string>();
   private resolve: ((value: RebasePlan | undefined) => void) | undefined;
+  private busy = false;
 
   constructor(private readonly context: vscode.ExtensionContext) {}
 
@@ -36,27 +42,47 @@ export class RebaseEditor {
    * Show the editor and wait for the user to start or cancel.
    *
    * Resolves with the todo and the reworded messages, in todo order, or `undefined` if the
-   * user backed out.
+   * user backed out, or when the editor is open already.
    */
   async edit(rows: readonly TodoRow[], base: string): Promise<RebasePlan | undefined> {
-    this.rows = [...rows];
+    if (this.showOpen()) return undefined;
+    this.busy = true;
     this.original = rows;
-    this.messages = new Map();
+    this.base = base;
+    try {
+      return await this.show([...rows], new Map());
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Brings the editor to the front when a plan is open in it: it holds one plan at a time, and another would leave the first without an answer. */
+  showOpen(): boolean {
+    if (this.busy) this.panel?.reveal();
+    return this.busy;
+  }
+
+  private show(rows: TodoRow[], messages: Map<string, string>): Promise<RebasePlan | undefined> {
+    this.rows = rows;
+    this.messages = messages;
 
     const panel = vscode.window.createWebviewPanel(
       'gongjubao.rebaseEditor',
-      `${REBASE_TITLE} — ${base}`,
+      `${REBASE_TITLE} — ${this.base}`,
       vscode.ViewColumn.Active,
       { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'out')] },
     );
     this.panel = panel;
+    this.nonce = createNonce();
+    const questions = new PanelQuestions(panel, this.nonce);
+    this.questions = questions;
 
     return new Promise<RebasePlan | undefined>((resolve) => {
       this.resolve = resolve;
-      panel.webview.onDidReceiveMessage((event) => void this.handle(event));
+      panel.webview.onDidReceiveMessage((event) => { if (!questions.takes(event)) void this.handle(event); });
       // REQ-RWR-045: closing the panel is a cancellation like any other, and an edited plan
       // is confirmed before it is thrown away.
-      panel.onDidDispose(() => void this.cancelled());
+      panel.onDidDispose(() => { if (this.panel === panel) void this.cancelled(); });
       this.render();
     });
   }
@@ -64,12 +90,15 @@ export class RebaseEditor {
   private render(): void {
     const panel = this.panel;
     if (!panel) return;
+    // The page that runs now goes away: it cannot ask until the new one says that it runs.
+    this.questions?.gone();
     const nonce = createNonce();
-    // Every commit subject goes in as text, never as markup: the script assigns
+    // Every commit subject goes in as text, never as markup: the script (`src/webview/rebase.ts`) assigns
     // `textContent`, so a commit message containing `<script>` is a message. That is only half of it — the
     // payload is embedded *in* a script element, and `JSON.stringify` would have let a
     // subject containing `</script>` close it. `scriptPayload` is the other half.
     const payload = scriptPayload({
+      nonce: this.nonce,
       rows: this.rows.map((row) => ({
         action: row.action,
         hash: row.hash ?? row.ref ?? '',
@@ -83,107 +112,8 @@ export class RebaseEditor {
     });
 
     panel.webview.html = webviewDocument({ cspSource: panel.webview.cspSource, nonce, title: REBASE_TITLE, style: pageFile(this.context.extensionUri, 'webview.css') }, `<div id="rebase"></div>
-<script nonce="${nonce}">
-const vscodeApi = acquireVsCodeApi();
-const data = ${payload};
-const root = document.getElementById('rebase');
-
-function post(type, payload) { vscodeApi.postMessage(Object.assign({ type }, payload)); }
-
-const table = document.createElement('table');
-table.className = 'rebase-plan';
-const head = document.createElement('tr');
-for (const column of data.columns) {
-  const cell = document.createElement('th');
-  cell.textContent = column;
-  head.appendChild(cell);
-}
-table.appendChild(head);
-
-data.rows.forEach((row, index) => {
-  const tr = document.createElement('tr');
-  tr.draggable = true;
-  tr.tabIndex = 0;
-  tr.dataset.index = String(index);
-  if (row.isRef) tr.className = 'update-ref';
-
-  const action = document.createElement('td');
-  if (row.isRef) {
-    action.textContent = 'Update Ref';
-  } else {
-    const select = document.createElement('select');
-    for (const choice of data.actions) {
-      if (choice.id === 'update-ref') continue;
-      const option = document.createElement('option');
-      option.value = choice.id;
-      option.textContent = choice.label;
-      if (choice.id === row.action) option.selected = true;
-      select.appendChild(option);
-    }
-    select.addEventListener('change', () => post('action', { index: index, action: select.value }));
-    action.appendChild(select);
-  }
-  tr.appendChild(action);
-
-  const hash = document.createElement('td');
-  hash.textContent = row.hash;
-  hash.className = 'hash';
-  tr.appendChild(hash);
-
-  const subject = document.createElement('td');
-  subject.textContent = row.subject + (row.reworded ? ' (edited)' : '');
-  tr.appendChild(subject);
-
-  tr.addEventListener('dragstart', (event) => {
-    event.dataTransfer.setData('text/plain', String(index));
-  });
-  tr.addEventListener('dragover', (event) => event.preventDefault());
-  tr.addEventListener('drop', (event) => {
-    event.preventDefault();
-    post('move', { from: Number(event.dataTransfer.getData('text/plain')), to: index });
-  });
-  // REQ-RWR-042: by keyboard as well as by drag. Alt is used because the bare arrows have
-  // to keep moving the focus, which is how a keyboard user reaches the row to move.
-  tr.addEventListener('keydown', (event) => {
-    if (!event.altKey) return;
-    if (event.key === 'ArrowUp') { event.preventDefault(); post('move', { from: index, to: index - 1 }); }
-    if (event.key === 'ArrowDown') { event.preventDefault(); post('move', { from: index, to: index + 1 }); }
-  });
-  table.appendChild(tr);
-});
-root.appendChild(table);
-
-const bar = document.createElement('div');
-bar.className = 'rebase-actions';
-for (const [type, label] of [['start', data.buttons.start], ['view', data.buttons.view], ['reset', data.buttons.reset]]) {
-  const button = document.createElement('button');
-  button.textContent = label;
-  button.addEventListener('click', () => post(type, {}));
-  bar.appendChild(button);
-}
-root.appendChild(bar);
-
-// REQ-A11Y-002: focus lands on a sensible first element, and Escape leaves. Without this the
-// panel opens with focus nowhere in particular, which for a keyboard user means tabbing in
-// from the workbench before anything can be done.
-//
-// No type assertion here, and that is not a style choice: this script is a *string* in a
-// TypeScript file, so nothing compiles it. A cast shipped verbatim to the browser, which
-// stopped at the word "as" with a SyntaxError and ran none of the file; the panel then
-// rendered an empty container and said nothing. tools/architecture.test.mjs parses every
-// embedded script now. No backticks in this comment either, for the reason stated above it.
-const firstFocusable = table.querySelector('tr[tabindex]');
-if (firstFocusable) firstFocusable.focus();
-
-// REQ-A11Y-002: Escape dismisses the innermost transient surface. Focus is not trapped —
-// nothing here intercepts Tab — so Escape is the way out rather than the only way out.
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    post('escape', {});
-  }
-});
-</script>`);
+<script type="application/json" id="rebase-data">${payload}</script>
+${inlineScript(nonce, pageFile(this.context.extensionUri, 'rebase.js'))}`);
   }
 
   private async handle(raw: unknown): Promise<void> {
@@ -232,8 +162,9 @@ document.addEventListener('keydown', (event) => {
       }
       case 'escape':
         // REQ-A11Y-002: Escape leaves, through the same disposal path as closing the tab —
-        // so REQ-RWR-045's "confirm before discarding an edited plan" still applies.
-        this.panel?.dispose();
+        // so REQ-RWR-045's "confirm before discarding an edited plan" still applies. Asked over the page, which stays.
+        if (this.edited && !(await this.discards())) return;
+        this.finish(undefined);
         return;
       default:
         return;
@@ -252,19 +183,21 @@ document.addEventListener('keydown', (event) => {
   private async askForMessage(row: TodoRow): Promise<void> {
     const hash = row.hash as string;
     const value = this.messages.get(hash) ?? row.rest.replace(/^#\s*/, '');
-    const edited = await vscode.window.showInputBox({
-      title: vscode.l10n.t('Reword {0}', hash),
-      value,
-      prompt: vscode.l10n.t('The message this commit will carry.'),
-    });
-    if (edited === undefined) {
+    const { text, accepted } = await this.typeMessage(hash, value);
+    // Also the text left with Escape: Keep Editing shows it again, and so does the plan when the tab is closed meanwhile.
+    if (accepted || text !== value) this.messages.set(hash, text);
+    if (!accepted) {
       // REQ-RWR-045's `Cancel Reword` / `Keep Editing`, but only when there is typed text to
       // lose. Asking about an untouched field would be a dialog with no content.
       if (this.messages.has(hash)) {
-        const picked = await safeWindow.showWarningMessage(
-          CANCEL_REWORD_PROMPT, { modal: true, detail: CANCEL_REWORD_TITLE }, KEEP_EDITING,
-        );
-        if (picked === KEEP_EDITING) {
+        const panel = this.panel;
+        const picked = await askEither(this.questions, {
+          message: CANCEL_REWORD_PROMPT, detail: CANCEL_REWORD_TITLE, page: { title: CANCEL_REWORD_TITLE, text: CANCEL_REWORD_PROMPT },
+          buttons: [CANCEL_REWORD_TITLE], cancel: KEEP_EDITING, local: true, repository: null,
+        });
+        // The tab was closed meanwhile, which has a question of its own.
+        if (this.panel !== panel) return;
+        if (picked !== CANCEL_REWORD_TITLE) {
           await this.askForMessage(row);
           return;
         }
@@ -273,9 +206,26 @@ document.addEventListener('keydown', (event) => {
       // The row falls back to Pick: a reword with no message is not a plan git can run.
       const index = this.rows.findIndex((entry) => entry.hash === hash);
       if (index >= 0) this.rows[index] = { ...(this.rows[index] as TodoRow), action: 'pick' };
-      return;
     }
-    this.messages.set(hash, edited);
+  }
+
+  /** `showInputBox` does not give the text that the user typed and left with Escape. */
+  private typeMessage(hash: string, value: string): Promise<{ text: string; accepted: boolean }> {
+    const box = vscode.window.createInputBox();
+    box.title = vscode.l10n.t('Reword {0}', hash);
+    box.prompt = shownMessage(vscode.l10n.t('The message this commit will carry.'));
+    box.value = value;
+    return new Promise((resolve) => {
+      box.onDidAccept(() => {
+        resolve({ text: box.value, accepted: true });
+        box.hide();
+      });
+      box.onDidHide(() => {
+        resolve({ text: box.value, accepted: false });
+        box.dispose();
+      });
+      box.show();
+    });
   }
 
   /** The edited message of each `reword` row, by hash; a row without one keeps git's. */
@@ -286,25 +236,22 @@ document.addEventListener('keydown', (event) => {
     });
   }
 
+  private get edited(): boolean {
+    return !isDefaultPlan(this.rows, this.original) || this.messages.size > 0;
+  }
+
   /** REQ-RWR-045: a non-default plan is confirmed before it is discarded. */
+  private async discards(): Promise<boolean> {
+    return (await askEither(this.questions, { message: DISCARD_PLAN_PROMPT, buttons: [DISCARD], cancel: CONTINUE_REBASING, local: true, repository: null })) === DISCARD;
+  }
+
+  /** The tab was closed: the question is in the popup, and Continue Rebasing opens the plan again as it was. */
   private async cancelled(): Promise<void> {
-    if (this.resolve === undefined) return;
-    if (isDefaultPlan(this.rows, this.original) && this.messages.size === 0) {
-      this.finish(undefined);
-      return;
-    }
-    const picked = await safeWindow.showWarningMessage(
-      DISCARD_PLAN_PROMPT, { modal: true }, DISCARD, CONTINUE_REBASING,
-    );
-    if (picked === CONTINUE_REBASING) {
-      // Reopening is the only way back: the panel is already gone by the time this resolves.
-      const rows = this.rows;
-      const plan = await this.edit(this.original, '');
-      this.rows = rows;
-      this.finish(plan);
-      return;
-    }
-    this.finish(undefined);
+    const resolve = this.resolve;
+    if (resolve === undefined) return;
+    this.resolve = undefined;
+    this.panel = undefined;
+    resolve(this.edited && !(await this.discards()) ? await this.show(this.rows, this.messages) : undefined);
   }
 
   private finish(plan: RebasePlan | undefined): void {

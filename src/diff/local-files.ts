@@ -1,11 +1,27 @@
 import * as vscode from 'vscode';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { relative } from 'node:path';
 import { refuseWhenUntrusted } from '../git/operations';
+import { landing, READ_NO_FOLLOW, workingEntry, writeNoFollow } from '../git/working-tree';
+import type { Asking } from '../core/question';
 import { safeWindow } from '../notify/messages';
+import { askEither, changedMeanwhile, onOneLine, titled } from '../notify/question';
 
-/** A file's size on disk, or `null` when it cannot be read (absent is not large). */
-export async function sizeOnDisk(file: string): Promise<number | null> {
+/**
+ * A file's text on disk as git sees it: a symbolic link's own text, never the file it points at. '' when there is
+ * none, or when a link takes its folder out of the repository.
+ */
+export async function diskText(root: string, path: string): Promise<string> {
+  const at = workingEntry(root, path);
+  if (at === null) return '';
+  return 'link' in at ? at.link : readFile(at.file, { encoding: 'utf8', flag: READ_NO_FOLLOW }).catch(() => '');
+}
+
+/** A file's size on disk, or `null` when it cannot be read (absent is not large). With `root`, as `diskText` reads it. */
+export async function sizeOnDisk(file: string, root: string | null = null): Promise<number | null> {
+  const at = root === null ? { file } : workingEntry(root, relative(root, file));
+  if (at === null || 'link' in at) return null;
   return stat(file).then((info) => info.size, () => null);
 }
 
@@ -14,10 +30,17 @@ export async function sizeOnDisk(file: string): Promise<number | null> {
  * unsaved edits is not asked: VS Code reloads it from disk some time after the file changes, and until then
  * it holds the old text (IT-DIF-103 showed `local`, which an earlier suite had
  * written to s.txt, for the file the test had just rewritten).
+ *
+ * `root`: the repository whose working tree the file is in, read as git sees it (`diskText`; an editor on a link shows
+ * the file it points at, so it is not asked). Null: read as VS Code's own documents are, through a link.
  */
-export async function localText(file: string): Promise<string> {
-  const open = vscode.workspace.textDocuments.find((document) => document.uri.scheme === 'file' && document.uri.fsPath === file);
-  return open?.isDirty ? open.getText() : readFile(file, 'utf8').catch(() => '');
+export async function localText(file: string, root: string | null): Promise<string> {
+  const path = root === null ? '' : relative(root, file);
+  const at = root === null ? { file } : workingEntry(root, path);
+  const open = at !== null && 'file' in at
+    ? vscode.workspace.textDocuments.find((document) => document.uri.scheme === 'file' && document.uri.fsPath === file) : undefined;
+  if (open?.isDirty) return open.getText();
+  return root === null ? readFile(file, 'utf8').catch(() => '') : diskText(root, path);
 }
 
 /**
@@ -32,6 +55,11 @@ export const documents = {
 /** The text without a leading byte order mark and with `\n` line ends: what two texts of one file are compared as. */
 const plain = (text: string): string => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
 
+/** The user told that a save was not started, as a link took the place of the file (`name`) or of its folder meanwhile. */
+export function saidMoved(name: string): void {
+  void safeWindow.showWarningMessage(vscode.l10n.t('Saving was not started: {0} is no longer the file that was opened. A symbolic link is in its place or in the place of its folder. Nothing was written, and your text stays in the view.', name));
+}
+
 /**
  * REQ-DIF-120, REQ-CNF-054: `text` saved into `file` as VS Code's own Save does, through the file's
  * document, so the save participants the user's settings turn on run (`editor.formatOnSave` with its language overrides
@@ -44,13 +72,33 @@ const plain = (text: string): string => text.replace(/^\uFEFF/, '').replace(/\r\
  * `shown`, from `text`) is replaced only when the user says so; that question also comes when the text was typed while
  * the save waited for VS Code to read the file. `kept`: the user kept it, nothing was written. `failed`: VS Code did not
  * save; the document is shown, and the user is told that its text is not saved.
+ *
+ * `allowed`: whether the file is still one the caller may write. VS Code's save follows a symbolic link, and the waits
+ * here (the question above lasts as long as the user takes) leave time for another program to put one there, so it is
+ * asked again right before each write. No longer allowed: `kept`, with the reason said, or `failed` once the document
+ * has the text.
+ *
+ * `over`: the page that the question is over, and whether what else the caller compared is the same after it; `at`: the repository of the file. The editors
+ * are usable while it is open, so the answer counts only for the text that it was about.
  */
-export async function saveAsVsCode(file: string, text: string, shown?: string): Promise<'saved' | 'kept' | 'failed'> {
+export async function saveAsVsCode(file: string, text: string, shown: string | undefined, allowed: () => boolean,
+  over: { page?: Asking | undefined; same?: () => Promise<boolean>; at?: Parameters<typeof refuseWhenUntrusted>[2] } = {}): Promise<'saved' | 'kept' | 'failed'> {
   // REQ-ARC-041: the callers ask first; asked here too, as every write outside git is.
-  if (refuseWhenUntrusted('Saving')) return 'kept';
-  if (!existsSync(file)) await writeFile(file, '');
+  if (refuseWhenUntrusted('Saving', undefined, over.at)) return 'kept';
   const uri = vscode.Uri.file(file);
   const name = vscode.workspace.asRelativePath(file);
+  const moved = (): 'kept' => {
+    saidMoved(name);
+    return 'kept';
+  };
+  // Checked and written with no wait between; false when nothing was written.
+  const write = (content: string): boolean => {
+    const real = allowed() ? landing(file) : null;
+    if (real === null) return false;
+    writeNoFollow(real, content);
+    return true;
+  };
+  if (!allowed() || (!existsSync(file) && !write(''))) return moved();
   let document = await liveDocument(await documents.open(uri));
   // A document with no unsaved text can still hold the file as it was before another program (git) changed it: VS Code
   // reloads it some time after the change, and a save before that fails as "modified since". Wait for the reload; a
@@ -58,21 +106,30 @@ export async function saveAsVsCode(file: string, text: string, shown?: string): 
   // participants.
   if (!document.isDirty) {
     const current = await reloaded(document, file);
-    if (!current) {
-      await writeFile(file, text, 'utf8');
-      return 'saved';
-    }
+    if (!current) return write(text) ? 'saved' : moved();
     document = current;
   }
   // The document's text before the edit below, when it had no unsaved text: then it is the file's text (`reloaded`).
   const before = document.isDirty ? undefined : document.getText();
   if (document.isDirty && plain(document.getText()) !== plain(shown ?? text)) {
     const replace = vscode.l10n.t('Save and Replace');
-    const picked = await safeWindow.showWarningMessage(
-      vscode.l10n.t('{0} has unsaved changes in its editor. This comparison does not show them. If you continue, the save replaces them. To get them back, use Undo in that editor.', name),
-      { modal: true }, replace);
+    const onDisk = () => readFile(file, 'latin1').catch(() => null);
+    const [version, bytes] = [document.version, await onDisk()];
+    const picked = await askEither(over.page, {
+      ...titled(vscode.l10n.t('{0} has unsaved changes in its editor.', onOneLine(name)),
+        vscode.l10n.t('This comparison does not show them. If you continue, the save replaces them. To get them back, use Undo in that editor.')),
+      buttons: [replace], repository: over.at ?? null,
+    });
     if (picked !== replace) return 'kept';
+    if (!allowed()) return moved();
+    const unchanged = await onDisk() === bytes && (await over.same?.() ?? true);
+    // Last, with no wait after it: the user can type in the editor at any moment.
+    if (!unchanged || document.isClosed || document.version !== version) {
+      changedMeanwhile(replace);
+      return 'kept';
+    }
   }
+  if (!allowed()) return moved();
   // The document writes the file's own byte order mark; one in the text would be a second.
   const body = text.replace(/^\uFEFF/, '');
   if (document.getText() !== body) {
@@ -83,9 +140,11 @@ export async function saveAsVsCode(file: string, text: string, shown?: string): 
   }
   // The edit keeps the document open (VS Code closes no document with unsaved text), unless it closed before the edit.
   const saving = await liveDocument(document);
-  if (!saving.isDirty || await saving.save()) return 'saved';
+  if (!saving.isDirty) return 'saved';
+  if (!allowed()) return failed(saving, name);
+  if (await saving.save()) return 'saved';
   // The refused save ran the participants on our edit: this version is that text, and a later one has other edits.
-  if (before !== undefined && await savedAfterReadingAgain(saving, file, body, before, saving.version)) return 'saved';
+  if (before !== undefined && await savedAfterReadingAgain(saving, file, body, before, saving.version, allowed)) return 'saved';
   return failed(saving, name);
 }
 
@@ -98,7 +157,7 @@ export async function saveAsVsCode(file: string, text: string, shown?: string): 
  * refused save left), the document is read again (Revert File, forced), the edit made again, and the document saved. Revert File works on the active editor,
  * so the document is shown, as the failed save shows it.
  */
-async function savedAfterReadingAgain(document: vscode.TextDocument, file: string, body: string, before: string, version: number): Promise<boolean> {
+async function savedAfterReadingAgain(document: vscode.TextDocument, file: string, body: string, before: string, version: number, allowed: () => boolean): Promise<boolean> {
   const bytes = await readFile(file).catch(() => undefined);
   if (bytes === undefined || plain(await vscode.workspace.decode(bytes, { encoding: document.encoding })) !== plain(before)) return false;
   const editor = await vscode.window.showTextDocument(document, { preview: false }).then((shown) => shown, () => undefined);
@@ -118,7 +177,7 @@ async function savedAfterReadingAgain(document: vscode.TextDocument, file: strin
   if (document.isDirty) return false;
   const edit = new vscode.WorkspaceEdit();
   edit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), body);
-  return await documents.apply(edit) && document.save();
+  return await documents.apply(edit) && allowed() && document.save();
 }
 
 /**

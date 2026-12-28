@@ -43,7 +43,7 @@ The commits pane's columns (REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-023).
 - `DATE_FORMATS` — REQ-LOG-023: absolute or relative, with the full timestamp always in the tooltip.
 - `formatDate(iso: string, format: DateFormat, now: number = Date.now()): string` — Render a commit date.
 - `dateTooltip(iso: string): string` — The tooltip is always the full ISO-8601 value, whatever the cell shows.
-- `isMergeCommit(row: { readonly edges: readonly { readonly parentIndex: number }[] }): boolean` — Whether a row is a merge (REQ-LOG-001).
+- `isMergeCommit(row: { readonly edges: readonly { readonly parentIndex: number }[]; readonly undrawnLabel?: string }): boolean` — Whether a row is a merge (REQ-LOG-001).
 
 Requirements: REQ-LOG-001, REQ-LOG-020, REQ-LOG-021, REQ-LOG-022, REQ-LOG-023, REQ-LOG-140
 
@@ -64,13 +64,13 @@ Requirements: REQ-ARC-041, REQ-PERF-001, REQ-PERF-007, REQ-PERF-011
 The commit index (REQ-LOG-101, REQ-LOG-102, REQ-LOG-103).
 
 - `interface IndexRecord` — One indexed commit.
-- `INDEX_FORMAT` — What `git log` is asked for.
-- `parseIndexStream(stdout: string): IndexRecord[]` — Parse the stream.
 - `streamIndexArgs(skip = 0): string[]` — The whole walk as one process, the tips on stdin instead of `--all`, so the set walked is exactly the set the header records.
 - `extendIndexArgs(): string[]` — Only what a moved ref brought, `log <new tips> ^<indexed tips>`.
 - `extendIndexStdin(tips: readonly string[], indexed: readonly string[]): string` — `extendIndexArgs`'s stdin: the current tips, and every indexed tip negated.
 - `droppedTipsStdin(indexed: readonly string[], tips: readonly string[]): string | null` — The stdin of `rev-list --count --stdin` that counts the indexed commits no current tip reaches: the indexed tips that are gone, minus the current ones.
-- `class IndexStreamSplitter { push, end }` — Records out of a `log -z` stream as it arrives.
+- `class IndexStreamSplitter { push, end, whole }` — Records out of the walk's stream as it arrives.
+- `interface IndexHeader` — What a saved index says about itself, without its records.
+- `parseIndexHeader(line: string): IndexHeader | null` — The header in `line`, or null for anything else, also a file of another version: it is built again.
 - `indexHeaderLine(tips: readonly string[], complete: boolean): string` — The index file's first line (REQ-LOG-101).
 - `serialiseIndex(records: readonly IndexRecord[]): string` — One record per line, so an interrupted write loses only its last line (REQ-LOG-101).
 - `parseIndex(text: string): IndexRecord[]` — Read an index back, skipping anything unreadable.
@@ -128,9 +128,8 @@ Requirements: REQ-ARC-030
 
 The commit details pane (REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053).
 
-- `DETAILS_FORMAT` — The details record, one `git show --no-patch`.
-- `MESSAGE_FIELD` — Index of `%B` in `DETAILS_FORMAT`.
-- `SIGNATURE_FIELD` — Index of `%G?` in `DETAILS_FORMAT`; `%GS` and `%GK` follow it.
+- `detailsArgs(hash: string): string[]`
+- `parseDetails(stdout: string): Record<(typeof DETAILS_FIELDS)[number], string> | null` — What `detailsArgs` printed, or null when it is not one commit's record.
 - `SIGNATURE_STATES` — Signature state, from `%G?` (REQ-LOG-050).
 - `parseSignature(code: string, signer: string, key: string): Signature | null`
 - `signatureCopy(signature: { readonly signer: string; readonly key: string }): string` — REQ-LOG-107: what Copy Signature puts on the clipboard, the signer and the key on one line (`Robert Meier <…> key ABCD1234…`).
@@ -186,14 +185,20 @@ Log filters (REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-036).
 - `withoutDimension(filters: LogFilters, dimension: FilterChip['dimension']): LogFilters` — Remove one dimension, for a chip's close button.
 - `onlyClears(before: LogFilters, after: LogFilters): boolean` — REQ-LOG-138: whether `after` lists every commit `before` listed, because every condition of `after` was already a condition of `before`: a bound or the text removed, an excluded ref taken out, or a union widened (`git log --author=a --autho
 - `textFilterError(text: string, regex: boolean): string | null` — Validate the text filter (REQ-LOG-031).
+- `type GrepSyntax` — How git reads a `--grep`: `--perl-regexp`, which git has only when it was built with it, or `--extended-regexp`.
+- `gitPattern(text: string, syntax: GrepSyntax): string | null` — The pattern of the text filter as `syntax` spells it, or null when git would read another pattern in it.
+- `grepProbeArgs` — Asks git, without a walk, whether it has `syntax` and can read the pattern: it fails when not.
+- `patternRefused` — Whether the probe failed for the pattern or the syntax itself, and not because git could not run or read the repository.
+- `notReadByGit` — Why a regex filter shows nothing when only git can answer it and `gitPattern` has no form for it.
 - `HIDDEN_REFS` — REQ-LOG-136: VS Code's agent host (1.133 and later) keeps a checkpoint of every chat turn as `refs/agents/<session>/checkpoints/turn/<n>`, or `refs/agents/chats/<key>/checkpoints/turn/<n>` for a peer chat: `git commit-tree` commits, from a 
 - `NEVER_WALKED_REFS` — A Pull All Repositories run holds each repository's uncommitted changes, a `git stash create` snapshot, by `refs/gongjubao/run/<ms>-<n>` while it runs or stays stopped.
 - `hiddenRefArgs(showAgentCheckpoints: boolean): string[]` — REQ-LOG-136: what goes before `--all` so that the agent checkpoint refs, and always the run refs and the stash, are no tips.
 - `isHiddenRef(refName: string, showAgentCheckpoints = false): boolean` — REQ-LOG-136: whether `hiddenRefArgs` leaves this ref out of the walk; the commit index's tips and the Log's use it.
-- `filterArgs(filters: LogFilters, showAgentCheckpoints = false): string[]` — Build the `git log` arguments for a filter set (REQ-LOG-030).
+- `filterArgs(filters: LogFilters, showAgentCheckpoints = false, syntax: GrepSyntax = 'extended'): string[]` — Build the `git log` arguments for a filter set (REQ-LOG-030).
 - `RESET_FILTERS_ACTION`
 - `restoredNotice(filters: LogFilters): Message | null` — REQ-LOG-036: a restored filter must be visible.
-- `authorsFrom(records: readonly string[]): LogAuthor[]`
+- `authorSampleArgs(count: number): string[]`
+- `authorsFrom(stdout: string): LogAuthor[]` — `authorSampleArgs`' output, read by position (`RecordSplitter`): a name cannot move into the email.
 - `dateBound(typed: string | undefined): string | null` — A date bound as the user typed it, or `null` (REQ-LOG-118).
 
 Requirements: REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-033, REQ-LOG-034, REQ-LOG-036, REQ-LOG-115, REQ-LOG-118, REQ-LOG-136, REQ-LOG-138, REQ-LOG-141, REQ-TW-033
@@ -221,7 +226,7 @@ Incoming commits: what each local branch's upstream has and the branch does not 
 - `INCOMING_LIMIT` — At most this many incoming commits are marked per branch; past it they draw as ordinary.
 - `interface Tracking`
 - `parseUpstreams(stdout: string): Tracking[]` — The branches that have an upstream; one with none draws nothing extra.
-- `incomingArgs(tracking: Tracking): string[]` — `<branch>..<upstream>`, spelled as two revisions so neither can be read as an option.
+- `incomingArgs(tracking: Tracking): string[]` — `<branch>..<upstream>`, spelled as two revisions after the terminator, so neither can be read as an option.
 - `upstreamName(upstream: string): string` — The upstream as the row names it: `origin/main`, not `refs/remotes/origin/main`.
 - `upstreamsFor(filtered: readonly string[], tracking: readonly Tracking[]): string[]` — The upstreams a branch-filtered Log adds to its revisions, so a filtered branch's incoming commits are still drawn: the upstream of each local branch in the filter.
 
@@ -242,6 +247,7 @@ Graph layout (REQ-LOG-001, REQ-LOG-002).
 
 - `interface CommitNode` — One commit, as little of it as the layout needs.
 - `interface LayoutRow`
+- `MAX_LANES` — The lanes that second and later parents can open, and the parents of one commit that are drawn.
 - `layout(commits: readonly CommitNode[]): Layout` — Assign lanes and edges.
 
 Requirements: REQ-LOG-001, REQ-LOG-002, REQ-LOG-100
@@ -265,12 +271,12 @@ What the log's webview is allowed to ask the extension to do.
 - `pageInvocation(sent: Parameters<typeof invocationFor>[0], selection: readonly string[] = []): Invocation | null` — What the page's own `invoke` may run: Compare Versions, the one command it still posts.
 - `interface LogMenuOwner` — A Log view, as the menu's commands need it.
 - `notListed` — The commit is not a row of any Log now (a reload went back to the first page while the menu was open).
-- `runFromLogMenu(id: string, args: readonly unknown[], run: (...args: any[]) => unknown, deps: { readonly owners: Iterable<LogMenuOwner>; readonly warn: (text: Message | string) => void; /** A context this build does not accept (REQ-ARC-031: a restored older page), for the log. */ readonly refused: (id: string) => void; }): unknown` — Run `run` with the arguments the call carried, or, from the Log's menu, with the row's: only when the Log that lists the commit allows it; otherwise the reason is shown as a warning and nothing runs.
+- `runFromLogMenu(id: string, args: readonly unknown[], run: (...args: any[]) => unknown, deps: { readonly owners: Iterable<LogMenuOwner>; readonly warn: (text: Message | string) => void; /** A context this build does not accept (REQ-ARC-031: a restored older page), for the log. */ readonly refused: (id: string) => void; /** The Log that the menu was opened in, told before `run`: it asks what the command asks. */ readonly from?: (owner: LogMenuOwner | undefined) => void; }): unknown` — Run `run` with the arguments the call carried, or, from the Log's menu, with the row's: only when the Log that lists the commit allows it; otherwise the reason is shown as a warning and nothing runs.
 - `commitHashes(value: unknown, max: number): string[]` — The hashes in a webview message: an array, hashes only, at most `max` (REQ-ARC-031).
 - `revisionChoices(value: unknown, max: number): { label: string; description: string; hash: string }[]` — REQ-LOG-139: the page's list of commits for the bundle's Quick Pick, as items: the first `max` entries, of those only the ones whose hash is a commit hash; the subject one line with no controls, bidirectional marks or `$(` icon syntax, at m
 - `menuStep(key: string, at: number, count: number): number | null` — DESIGN §7.4, every webview menu (REQ-LOG-131): the item a key moves focus to, from item `at` of `count` (-1 when none has focus).
 
-Requirements: REQ-ARC-031, REQ-CMD-012, REQ-LOG-004, REQ-LOG-020, REQ-LOG-091, REQ-LOG-121, REQ-LOG-131, REQ-LOG-139
+Requirements: REQ-ARC-031, REQ-CMD-012, REQ-LOG-004, REQ-LOG-020, REQ-LOG-091, REQ-LOG-121, REQ-LOG-131, REQ-LOG-139, REQ-NTF-021
 
 ## model.ts
 
@@ -309,8 +315,10 @@ Requirements: REQ-LOG-033, REQ-LOG-034, REQ-LOG-040, REQ-LOG-080, REQ-LOG-081
 
 What the graph asks git for (REQ-LOG-009), and what it does with collapsible runs once it has the answer (REQ-LOG-008).
 
-- `GRAPH_FORMAT` — The record format the graph reads.
-- `GRAPH_FIELDS` — The fields of `GRAPH_FORMAT`, in order, for a parser that cannot drift from it.
+- `GRAPH_FORMAT` — The record format the graph reads, in `RecordSplitter`'s form: NUL before each value, which no value can hold, so a name or a subject with any other byte in it cannot move the refs or the signature.
+- `GRAPH_FIELDS` — The values of `GRAPH_FORMAT`, in order, for a parser that cannot drift from it.
+- `type GraphRecord` — One commit as the graph's `git log` printed it: a value for each of `GRAPH_FIELDS`.
+- `class GraphSplitter { push, end }` — The graph's commits as they arrive, each as soon as its last value is whole.
 - `interface GraphQuery`
 - `graphArgs(query: GraphQuery): string[]` — Build the `git log` argument vector.
 - `streamGraphArgs(query: GraphQuery): string[]` — The same walk as `graphArgs`, unbounded — no `--max-count`, no `--skip` — for one process that the Log reads a page at a time.
@@ -331,7 +339,7 @@ What the graph asks git for (REQ-LOG-009), and what it does with collapsible run
 - `hashPageArgs(query: GraphQuery, hashes: readonly string[]): string[]` — Ask git for exactly these commits, in the order given.
 - `signatureLookupArgs(hashes: readonly string[]): string[]` — REQ-LOG-115: git's signature state for these commits, and nothing else.
 
-Requirements: REQ-GIT-021, REQ-LOG-008, REQ-LOG-009, REQ-LOG-030, REQ-LOG-100, REQ-LOG-114, REQ-LOG-115, REQ-LOG-118, REQ-LOG-134, REQ-LOG-136, REQ-LOG-139, REQ-PERF-006, REQ-TW-021
+Requirements: REQ-LOG-008, REQ-LOG-009, REQ-LOG-030, REQ-LOG-100, REQ-LOG-114, REQ-LOG-115, REQ-LOG-118, REQ-LOG-134, REQ-LOG-136, REQ-LOG-139, REQ-PERF-006, REQ-TW-021
 
 ## placement.ts
 

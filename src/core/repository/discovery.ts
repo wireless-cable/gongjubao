@@ -5,6 +5,7 @@
  * handling — is provable at tier 1 without a real directory tree.
  */
 
+import { withSlashes } from '../workspace/paths';
 import { ExcludeMatcher } from './glob';
 import { classifyGitDir, joinPath, normalise, resolveGitdirPointer, resolveCommonDir, type RepositoryKind } from './gitdir';
 
@@ -19,6 +20,11 @@ export interface FileSystemPort {
   readDirectory(path: string): DirectoryEntry[];
   readFile(path: string): string | null;
   exists(path: string): boolean;
+  /**
+   * Whether nothing in the repository at `root` may be opened, `gitEntry` being its `.git`. The walk then says only that it is
+   * there. Asked before the first read.
+   */
+  withholds?(root: string, gitEntry: DirectoryEntry): boolean;
 }
 
 export interface DiscoveredRepository {
@@ -27,6 +33,8 @@ export interface DiscoveredRepository {
   gitDir: string;
   commonDir: string;
   kind: RepositoryKind;
+  /** Only its folder is known (`FileSystemPort.withholds`): the other fields are where git keeps them in most repositories. */
+  withheld?: true;
 }
 
 export interface DiscoveryOptions {
@@ -199,7 +207,9 @@ export function* discovery(
         continue;
       }
 
-      yield* walk(joinPath(directory, entry.name), childRelative, depth + 1);
+      // The name as it is, not as a path to join: on Linux a name can start with two backslashes, which would be the
+      // root of a Windows share there and take the walk out of the folder.
+      yield* walk(`${joinPath(directory)}/${entry.name}`, childRelative, depth + 1);
     }
   }
 
@@ -272,10 +282,12 @@ export function resolveRepository(
   gitEntry: DirectoryEntry,
 ): DiscoveredRepository | null {
   const dotGit = joinPath(workingTree, '.git');
+  if (fs.withholds?.(workingTree, gitEntry)) return { root: workingTree, gitDir: dotGit, commonDir: dotGit, kind: 'ordinary', withheld: true };
 
-  if (gitEntry.isDirectory) {
-    return { root: workingTree, gitDir: dotGit, commonDir: dotGit, kind: 'ordinary' };
-  }
+  // git takes a `commondir` file in any git directory, so also here the branches can be another repository's.
+  const asDirectory = (): DiscoveredRepository =>
+    ({ root: workingTree, gitDir: dotGit, commonDir: resolveCommonDir(dotGit, fs.readFile(joinPath(dotGit, 'commondir'))), kind: 'ordinary' });
+  if (gitEntry.isDirectory) return asDirectory();
 
   /**
    * **A symlinked `.git` is followed, or it resolves to nothing, silently.**
@@ -295,9 +307,7 @@ export function resolveRepository(
   // A worktree or submodule: `.git` is a file holding `gitdir: <path>`.
   const pointer = fs.readFile(dotGit);
   if (pointer === null) {
-    return gitEntry.isSymbolicLink && fs.exists(joinPath(dotGit, 'HEAD'))
-      ? { root: workingTree, gitDir: dotGit, commonDir: dotGit, kind: 'ordinary' }
-      : null;
+    return gitEntry.isSymbolicLink && fs.exists(joinPath(dotGit, 'HEAD')) ? asDirectory() : null;
   }
   const gitDir = resolveGitdirPointer(workingTree, pointer);
   if (gitDir === null) return null;
@@ -316,43 +326,65 @@ export function resolveRepository(
  * directory if that is what was named (measured). A `.git` *file* holding
  * `gitdir: <somebody's real .git>` makes the folder a second working tree of that repository:
  * its files show as deleted, and Stage All + Commit would commit the deletion there
- * (measured). Both are lures; both need the user to act; neither should be possible.
+ * (measured). A `.git` that is a link, a `.git` directory with a `commondir` file, and one whose `refs` is a link do the
+ * same. All are lures; all
+ * need the user to act; none should be possible unseen.
  *
  * The first is caught by asking git where the working tree is (`rev-parse --show-toplevel`)
  * and comparing with the folder, under either of its spellings — the workspace may name it
- * through a symlink, and git answers with the real path. The second by asking the git dir
- * which working tree it was made for: `--separate-git-dir` and a submodule both record it in
- * `core.worktree`, and a linked worktree says it through its `worktrees/` path, so only a
- * pointer file that is none of those has to match.
+ * through a symlink, and git answers with the real path. The others by the real paths: a git directory that is not
+ * `<folder>/.git` must say that it was made for the folder. git keeps the folder of a linked worktree in the `gitdir` file
+ * of `<repository>/worktrees/<name>`, and the folder of a submodule in `core.worktree`. The path alone proves nothing: a
+ * link can give each path. `git init --separate-git-dir` keeps nothing (measured, git 2.56). Which directories these are,
+ * git says too: it reads a `commondir` of each size, and follows a link in it before a `..`.
  *
- * `null` for the toplevel is not a mismatch: a bare repository, or git that would not answer,
- * is unknown rather than wrong, and unknown keeps today's behaviour.
+ * `null` for the toplevel is not a mismatch: git names none for a repository without a working tree.
  */
 export type Placement = 'inPlace' | 'worktreeElsewhere' | 'gitDirElsewhere';
 
-export function placementOf(
-  repository: Pick<DiscoveredRepository, 'root' | 'gitDir' | 'kind'>,
-  toplevel: string | null,
-  coreWorktree: string | null,
-  realRoot: string = repository.root,
-): Placement {
-  const same = (a: string, b: string): boolean => canonical(a) === canonical(b);
-  const isRoot = (path: string): boolean => same(path, repository.root) || same(path, realRoot);
-  if (toplevel !== null && !isRoot(toplevel)) return 'worktreeElsewhere';
-  const pointer = !same(repository.gitDir, joinPath(repository.root, '.git'));
-  if (pointer && repository.kind === 'ordinary') {
-    // `resolveCommonDir` is "absolute, or relative to the git dir" — the same rule git uses
-    // for `core.worktree`. A missing value resolves to the git dir itself, which is never the
-    // folder, so it fails this check as it should.
-    if (!isRoot(resolveCommonDir(repository.gitDir, coreWorktree))) return 'gitDirElsewhere';
-  }
-  return 'inPlace';
+/** Where a repository is, by real paths. */
+export interface RealPlaces {
+  readonly root: string;
+  readonly gitDir: string;
+  readonly commonDir: string;
+  /** The folder that the git directory says it was made for; null when it does not say. */
+  readonly madeFor: string | null;
 }
 
-/** One spelling for a path: separators, `.`/`..`, a trailing slash, and a drive letter's case. */
-function canonical(path: string): string {
-  const n = normalise(path.replace(/\\/g, '/').replace(/\/+$/, ''));
-  return /^[A-Za-z]:/.test(n) ? n[0]!.toLowerCase() + n.slice(1) : n;
+export function placementOf(root: string, toplevel: string | null, at: RealPlaces): Placement {
+  if (toplevel !== null && !samePath(toplevel, root) && !samePath(toplevel, at.root)) return 'worktreeElsewhere';
+  const own = samePath(at.gitDir, at.commonDir);
+  if (own && samePath(at.gitDir, joinPath(at.root, '.git'))) return 'inPlace';
+  // Another's `commondir` can be in each directory, with a `gitdir` file beside it: a worktree's is in the repository itself.
+  const known = own || samePath(joinPath(at.gitDir, '..'), joinPath(at.commonDir, 'worktrees'));
+  return known && at.madeFor !== null && samePath(at.madeFor, at.root) ? 'inPlace' : 'gitDirElsewhere';
+}
+
+/**
+ * One spelling for a path: separators, `.`/`..`, a trailing slash, and a drive letter's case. The case of the names stays:
+ * in WSL and on a share, two folders can differ in it only. The root stays too: `//server/share` is not `/server/share`, and
+ * `C:x` is below the current folder of the drive. A `\` is a letter of a name, except on Windows and after a root that
+ * only Windows has.
+ */
+export function canonical(path: string): string {
+  const slashed = withSlashes(path, /^(?:[A-Za-z]:|\\\\)/.test(path) || undefined);
+  const root = /^(?:[A-Za-z]:|\/(?=\/[^/]))/.exec(slashed)?.[0] ?? '';
+  return root.toLowerCase() + normalise(slashed.slice(root.length) || '/');
+}
+
+export const samePath = (a: string, b: string): boolean => canonical(a) === canonical(b);
+
+/**
+ * `found` with each folder once, in the spelling found first: of two workspace folders, one in the other, both walks find
+ * the repositories of the inner one.
+ */
+export function onePerPath<T extends { readonly root: string }>(found: readonly T[]): T[] {
+  const first = new Map<string, T>();
+  for (const repository of found) {
+    const key = canonical(repository.root);
+    if (!first.has(key)) first.set(key, repository);
+  }
+  return [...first.values()];
 }
 
 /**

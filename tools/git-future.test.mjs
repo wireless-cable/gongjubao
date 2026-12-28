@@ -6,6 +6,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMMENT_QUERY, commentStringFrom, commentMarkerFor, stripComments } from '../src/core/commit/message.ts';
+import { emptyState } from '../src/core/changes/rows.ts';
 import { parseTodo, verbShadowedBy, swallowedLine, buildTodo } from '../src/core/rewrite/todo.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,6 +43,20 @@ describe('UT-GIT-052 — what the extension does not know is never rejected or c
   it('the scan can fail: it matches a planted write', () => {
     expect(EXTENSIONS_KEY[0][1].test("['config', 'extensions.objectFormat', 'sha256']")).toBe(true);
     expect(EXTENSIONS_KEY[0][1].test('vscode.extensions.all')).toBe(false);
+  });
+
+  it('says on an empty Changes page that git did not read a repository, in the words of git, and not that nothing changed', () => {
+    const unread = { label: 'shared', why: "fatal: detected dubious ownership in repository at '//localhost/shared'" };
+    const state = emptyState(false, true, 0, false, unread);
+    expect([state.text.message, state.text.args]).toEqual(['The changes of {0} could not be read: {1}', [unread.label, unread.why]]);
+    expect(state.links.map((link) => link.command)).toEqual(['gongjubao.showGitPanel']);
+    // What git says can hold the name of a folder that somebody else chose.
+    const hostile = emptyState(false, true, 0, false, { label: 'a\u202eb', why: `fatal: \u001b[31m\u2066x\u2069${'y'.repeat(5000)}` }).text.args;
+    expect(hostile[0]).toBe('a⟨U+202E⟩b');
+    expect(hostile[1].startsWith('fatal: [31m⟨U+2066⟩x⟨U+2069⟩yyy')).toBe(true);
+    expect(hostile[1]).toHaveLength(2000);
+    // The filter hides rows that git did read.
+    expect(emptyState(false, true, 1, false, unread).text.message).toBe('No conflicted files. The filter hides 1 changed file.');
   });
 });
 

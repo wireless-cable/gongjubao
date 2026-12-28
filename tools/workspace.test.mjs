@@ -5,9 +5,11 @@
  * separators", so resolution is driven from exactly such a table below.
  */
 
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
-  normalisePath, contains, relativeTo, depth,
+  folderPrefixes, normalisePath, contains, isWithin, relativeTo, depth, withoutEndSlashes,
 } from '../src/core/workspace/paths.ts';
 import { PathResolver, workspacePathOf } from '../src/core/workspace/resolve.ts';
 import { entriesFor } from '../src/core/changes/from-status.ts';
@@ -18,6 +20,14 @@ import {
 } from '../src/core/workspace/fanout.ts';
 import { mapWithConcurrency } from '../src/core/workspace/pool.ts';
 import { render } from './render.mjs';
+
+// A small seeded generator, so a failure names a tree that can be replayed.
+const seeded = (seed) => () => {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  return seed / 2147483648;
+};
+
+const ROOT = join(import.meta.dirname, '..');
 
 /** @covers REQ-GIT-030 */
 describe('UT-GIT-030 — one unified path space', () => {
@@ -35,9 +45,54 @@ describe('UT-GIT-030 — one unified path space', () => {
   });
 
   it('normalises separators, trailing slashes and a leading ./', () => {
-    expect(normalisePath('app\\vendor\\sdk\\')).toBe('app/vendor/sdk');
+    expect(normalisePath('app\\vendor\\sdk\\', true)).toBe('app/vendor/sdk');
     expect(normalisePath('./app/src/')).toBe('app/src');
     expect(normalisePath('app')).toBe('app');
+  });
+
+  it('cuts the slashes at the end only, and reads a long run inside the path one time', () => {
+    expect(['/w/a//', '/w//a', '//', '', 'a/'].map(withoutEndSlashes)).toEqual(['/w/a', '/w//a', '', '', 'a']);
+    const run = '/'.repeat(200_000);
+    expect(normalisePath(`/w${run}x/`) === `/w${run}x`).toBe(true);
+    // The same result as the plain pattern on many short texts.
+    const random = seeded(7);
+    for (let round = 0; round < 5_000; round += 1) {
+      const text = Array.from({ length: Math.floor(random() * 9) }, () => '/a.\\'[Math.floor(random() * 4)]).join('');
+      expect(withoutEndSlashes(text)).toBe(text.replace(/\/+$/, ''));
+    }
+  });
+
+  it('has no pattern in src/ that starts with a repeat and must end the text, or that takes line breaks from each line', () => {
+    // `x+$` starts again at each character of a run, and `^\\s*` with the flag m at each empty line. A lookbehind in front, as
+    // in `withoutEndSlashes`, or `[ \\t]*` reads the run one time.
+    const atom = String.raw`(?:\\.|\[(?:\\.|[^\]\\\n])+\]|\((?:\?:)?[^()\n]*\)|[^\\[()|/^$.\s])`;
+    const slow = new RegExp(String.raw`(?:(?<=[(,=:?&|!\s[]\/)|(?<=\|))${atom}[+*]\$(?=[/|)])|\/\^\\s[+*](?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])*\/[a-z]*m`);
+    const found = (source) => source.split('\n').filter((line) => !/^\s*(?:\*|\/[/*])/.test(line) && slow.test(line));
+    for (const line of ["x.replace(/\\n+$/, '')", 'x.replace(/(\\r?\\n)+$/, y)', "x.replace(/^[\\\\/]+|[\\\\/]+$/g, '')", 'a.match(/=+$/)', '/^\\s*\\[remote/gm.exec(x)']) expect(found(line), line).toEqual([line]);
+    for (const line of ['/^0+$/.test(x)', 'x.replace(/(?<!\\n)\\n+$/, y)', '/^\\s*x$/.test(y)', '/a(b|c)+$/.test(x)', 'const half = a / b+$;']) expect(found(line), line).toEqual([]);
+    for (const folder of ['src', 'companion/src']) {
+      for (const name of readdirSync(join(ROOT, folder), { recursive: true }).filter((each) => each.endsWith('.ts'))) {
+        expect(found(readFileSync(join(ROOT, folder, name), 'utf8')), name).toEqual([]);
+      }
+    }
+  });
+
+  it('takes a backslash as a separator on Windows only: elsewhere it is a character of the name', () => {
+    expect(normalisePath('app\\b.txt', false)).toBe('app\\b.txt');
+    expect(contains('app', 'app\\b.txt', true, false)).toBe(false);
+    expect(contains('app', 'app\\b.txt', true, true)).toBe(true);
+    // An absolute path says itself that it is one of Windows.
+    expect(isWithin('C:\\w\\app', 'c:\\W\\app\\b.txt')).toBe(true);
+    expect(isWithin('/w/app', '/w/app\\b.txt')).toBe(false);
+  });
+
+  it('gives each workspace folder a prefix of its own, also for a repeated name and a name that is no segment', () => {
+    expect(folderPrefixes(['app', 'docs'], true)).toEqual(['app', 'docs']);
+    expect(folderPrefixes(['app', 'app', 'app (2)', 'app'], true)).toEqual(['app', 'app (2)', 'app (2) (2)', 'app (3)']);
+    expect(folderPrefixes(['App', 'app'], true)).toEqual(['App', 'app']);
+    expect(folderPrefixes(['App', 'app'], false)).toEqual(['App', 'app (2)']);
+    // `a/b` would be the folder `b` of `a`; `..` and the empty name would be another folder or none.
+    expect(folderPrefixes(['a', 'a/b', '..', '', '.'], true)).toEqual(['a', 'a_b', '_..', '_', '_.']);
   });
 
   it('respects segment boundaries, so a shared prefix is not containment', () => {
@@ -114,7 +169,7 @@ describe('UT-GIT-031 — innermost repository wins', () => {
     ['a sibling repository', 'docs/readme.md', 'docs'],
     ['a deeply nested file under the inner repository', 'app/vendor/sdk/a/b/c/d.ts', 'app/vendor/sdk'],
     ['a trailing separator does not change the answer', 'app/vendor/sdk/', 'app/vendor/sdk'],
-    ['backslash separators resolve the same', 'app\\vendor\\sdk\\client.ts', 'app/vendor/sdk'],
+    ['a backslash resolves as this system reads it', 'app/vendor\\sdk/client.ts', process.platform === 'win32' ? 'app/vendor/sdk' : 'app'],
     ['a shared prefix is not containment', 'app-legacy/src/main.ts', null],
     ['a path outside every repository', 'scratch/notes.txt', null],
   ])('%s', (_name, path, expected) => {
@@ -216,17 +271,12 @@ class LinearResolver {
 
 /** @covers REQ-GIT-031, REQ-GIT-032 */
 describe('UT-GIT-031 — the indexed resolver agrees with the linear one', () => {
-  // A small seeded generator, so a failure names a tree that can be replayed.
-  const random = (seed) => () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed / 2147483648;
-  };
   const NAMES = ['app', 'app-legacy', 'App', 'vendor', 'sdk', 'lib', 'a', 'a.b', 'src'];
   // Paths may also step back up; roots stay plain, as discovery hands them over.
   const STEPS = [...NAMES, '..', '.'];
 
   it.each([true, false])('on 200 random trees of 1–300 repositories, case-sensitive %s', (caseSensitive) => {
-    const next = random(caseSensitive ? 7 : 11);
+    const next = seeded(caseSensitive ? 7 : 11);
     const pick = (list) => list[Math.floor(next() * list.length)];
     const pathOf = (segments) => Array.from({ length: segments }, () => pick(NAMES)).join('/');
     for (let tree = 0; tree < 200; tree += 1) {

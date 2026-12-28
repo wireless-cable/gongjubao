@@ -2,7 +2,7 @@
 
 **Requirements:** REQ-HIS-001, REQ-HIS-002, REQ-HIS-003, REQ-HIS-004, REQ-HIS-005, REQ-HIS-006, REQ-HIS-007, REQ-HIS-010, REQ-HIS-011, REQ-HIS-012, REQ-HIS-013, REQ-HIS-020, REQ-HIS-021, REQ-HIS-022, REQ-HIS-023, REQ-HIS-024, REQ-HIS-025, REQ-HIS-026, REQ-HIS-027, REQ-HIS-028, REQ-HIS-029, REQ-HIS-030, REQ-HIS-031, REQ-HIS-032, REQ-HIS-033, REQ-HIS-034, REQ-HIS-035
 
-**Tests:** UT-HIS-002, IT-HIS-002, UT-HIS-003, UT-HIS-006, UT-HIS-010, UT-HIS-020, UT-HIS-022, IT-HIS-022, UT-HIS-023, E2E-HIS-023, UT-HIS-024, UT-HIS-025, IT-HIS-025, UT-HIS-026, IT-HIS-026, IT-HIS-027, UT-HIS-028, IT-HIS-028, IT-HIS-020, IT-HIS-029, UT-HIS-029, IT-HIS-030, UT-HIS-032, IT-HIS-032, E2E-HIS-032, IT-HIS-033, UT-HIS-034, IT-HIS-035, UT-PERF-012, IT-HIS-005, IT-HIS-003, IT-HIS-004
+**Tests:** UT-HIS-002, IT-HIS-002, UT-HIS-003, UT-HIS-006, UT-HIS-010, UT-HIS-020, UT-HIS-022, IT-HIS-022, UT-HIS-023, E2E-HIS-023, UT-HIS-024, UT-HIS-025, IT-HIS-025, UT-HIS-026, IT-HIS-026, IT-HIS-027, UT-HIS-028, IT-HIS-028, IT-HIS-020, IT-HIS-029, UT-HIS-029, IT-HIS-030, UT-HIS-032, IT-HIS-032, E2E-HIS-032, IT-HIS-033, UT-HIS-034, IT-HIS-035, UT-PERF-012, IT-HIS-005, IT-HIS-006, IT-HIS-003, IT-HIS-004
 
 The History view answers "what happened to this file, directory or block of lines". It lives in the Commit container, next to Changes, and is a webview rather than a tree: each revision is a row that expands its own diff in place. The same area also covers browsing a whole repository as it was at a commit, and writing a file's old content back into the working tree.
 
@@ -69,7 +69,7 @@ flowchart TD
 
 ### Reading a history: the accordion
 
-- **Click a row** (or Enter or Space) to expand that commit's diff against its first parent for the file shown, directly beneath the row. Click it again, or press Escape, to collapse. Opening another row closes the open one, so at most one is open. A commit that did not touch the file shows "<path> was not changed by <hash>." instead of an empty panel.
+- **Click a row** (or Enter or Space) to expand that commit's diff against its first parent for the file shown, directly beneath the row. Click it again, or press Escape, to collapse. Opening another row closes the open one, so at most one is open. A commit that did not touch the file shows "<path> was not changed by <hash>." instead of an empty panel. When the view goes to another file and that file's history has the open commit too, the row stays open and shows the change to that file.
 - The diff is `git diff <hash>^1 <hash> -- <path>`, so a merge row shows what the merged branch brought in.
 - **Right-click a row** (or the Menu key, or Shift+F10) to open the context menu. Since it is VS Code's own menu, so it can reach past the view's edge and looks like every other: `webview/context` contributions over the row's `data-vscode-context` (`historyContext`: the row, whether lines are selected, the second revision marked), in groups VS Code separates, each item with its command's title and key. An item the row cannot run is hidden (Compare without a second revision; Fixup… and Squash Into… while a rebase, merge, cherry-pick or revert is in progress). It first expands the row, then offers:
   - **Apply This File's Changes** and **Revert This File's Changes** (the Log's file menu's word for the same revert): apply the commit's change to the file, or its reverse, into the working tree. With lines selected in the expanded diff they read **Apply Selected Lines** and **Revert Selected Lines**, and only those lines are applied. They run the Log's file menu's implementation (`applyCommitChange`, `src/patch/partial.ts`), so they behave as there: refused while an editor holds unsaved changes to the file (its next save would overwrite what git wrote), the patch checked with `git apply --check` ("Cannot apply <path>: <git's line>"), then a modal asks "Apply the changes <hash> made to <path> to the working tree? …" or "Revert the changes <hash> made to <path>? …" ("the selected lines of the changes" with lines selected), and only Apply or Revert writes: an **unstaged** working-tree change, never a commit. The refresh of the Changes tree, gutter and open comparisons happens before the status bar says "Reverted this change in <path>" or "Applied this change to <path>" (REQ-HIS-033); the Log's two items say the same since I44.
@@ -98,7 +98,7 @@ flowchart TD
 
 ### Show All Affected Files
 
-**Show All Affected Files** lists every path a commit touched in a Quick Pick titled "Paths Affected by Commit <hash>"; picking one opens that path's history. Palette title, or Alt+Shift+A while the History view is focused. The commit is the argument if one is given, otherwise the Log's selected commit.
+**Show All Affected Files** lists every path a commit touched in a Quick Pick titled "Paths Affected by Commit <hash>"; picking one opens that path's history. Palette title, or Alt+Shift+A while the History view is focused. The commit is the argument if one is given, otherwise the Log's selected commit. For a merge with conflicts, the list has the files whose result is not the content of a parent, as in the Log's changed files.
 
 ### A commit in its own window
 
@@ -124,8 +124,10 @@ flowchart LR
 
 - Refused in an untrusted workspace.
 - The path must stay inside the repository and the hash must be a commit hash; otherwise it warns "Get Version was not started: … is outside the repository. Nothing was changed."
-- A **modal** confirmation names both the file and the revision and warns that local changes will be lost; the only button is **Overwrite**.
-- The content is read with `git show <rev>:<path>`. A non-zero exit shows "Could not read <path> at <rev>" and the file is left untouched, so a missing path never truncates the file. Then the repositories are rescanned.
+- A confirmation over the History, else a **modal** (REQ-NTF-021), names both the file and the revision and warns that local changes will be lost. The only button is **Overwrite**. When the file or HEAD changed while it was open, the file stays.
+- Before the question, `git ls-tree` says if the revision has a file at the path. If not, or if git cannot say, a warning names the path and the revision, and nothing is changed. A row that is older than a rename has no file at the new path.
+- A short hash is resolved to its full ID once, before the check and the question.
+- git writes the file: `git restore --source=<rev> --worktree --overlay`. The index stays. If git fails, "Could not read <path> at <rev>" is shown and the file is left untouched. Then the repositories are rescanned.
 
 ```mermaid
 flowchart TD
@@ -133,11 +135,13 @@ flowchart TD
   B -->|"no"| X["Refuse"]
   B -->|"yes"| C{"Path inside the repository, valid hash?"}
   C -->|"no"| W["Warn: Get Version was not started"]
-  C -->|"yes"| D["Modal: Overwrite file with its content at revision?"]
+  C -->|"yes"| H{"A file there at the revision?"}
+  H -->|"no, or git cannot say"| W
+  H -->|"yes"| D["Question: Overwrite file with its content at revision?"]
   D -->|"cancel"| Y["Nothing changes"]
-  D -->|"Overwrite"| E["git show revision:path"]
+  D -->|"Overwrite"| E["git restore --source=revision --worktree --overlay"]
   E -->|"fails"| F["Error, file untouched"]
-  E -->|"ok"| G["Write the file, rescan"]
+  E -->|"ok"| G["File written, rescan"]
 ```
 
 ### Settings

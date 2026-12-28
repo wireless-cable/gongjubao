@@ -1,9 +1,9 @@
 import * as assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { api } from '../support/harness';
+import { api, skipBecause, trustFolder } from '../support/harness';
 import { GitExecutor } from '../../../src/git/executor';
 import { oneStepPlan, ticketFor, type Plan, type PlanStep, type ReviewActions } from '../../../src/core/review/plan';
 import { createSandbox, removeSandbox, runInSandbox, type Sandbox } from '../../../src/review/sandbox';
@@ -80,6 +80,7 @@ describe('review mode: Apply re-runs the plan, replays the dry run\'s resolution
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'gongjubao-apply-'));
     git = (await api()).repositories.git as unknown as GitExecutor;
+    await trustFolder(base);
   });
 
   after(async () => {
@@ -247,11 +248,42 @@ describe('review mode: Apply re-runs the plan, replays the dry run\'s resolution
       assert.equal(sh(root, 'status', '--porcelain').trim(), '', 'no mode change left behind');
     });
 
+    it('N7: replays a file as git checks it out, with the line ends its attributes ask for', async () => {
+      const root = repository(true);
+      writeFileSync(join(root, '.gitattributes'), 'f.txt text eol=crlf\n');
+      sh(root, 'add', '.gitattributes');
+      sh(root, 'commit', '-qm', 'line ends');
+      rmSync(join(root, 'f.txt'));
+      sh(root, 'checkout', '-q', '--', 'f.txt');
+      assert.equal(readFileSync(join(root, 'f.txt'), 'utf8'), 'a\r\nB-O\r\nc\r\n', 'the control');
+      const { applied } = await applyResolution(root, (tree) => {
+        writeFileSync(join(tree, 'f.txt'), 'a\r\nB-RESOLVED\r\nc\r\n');
+        sh(tree, 'add', '--', 'f.txt');
+      });
+      assert.equal(applied.kind, 'same', JSON.stringify(applied));
+      assert.equal(sh(root, 'show', 'HEAD:f.txt'), 'a\nB-RESOLVED\nc\n');
+      assert.equal(readFileSync(join(root, 'f.txt'), 'utf8'), 'a\r\nB-RESOLVED\r\nc\r\n');
+    });
+
+    it('N7: replays a link whose target is not UTF-8 with its bytes', async function () {
+      if (process.platform !== 'linux') skipBecause(this, 'the file system takes only names that are Unicode');
+      const root = repository(true);
+      const target = Buffer.from('m\xe9', 'latin1');
+      const { applied } = await applyResolution(root, (tree) => {
+        rmSync(join(tree, 'f.txt'));
+        symlinkSync(target, join(tree, 'f.txt'));
+        sh(tree, 'add', '--', 'f.txt');
+      });
+      assert.equal(applied.kind, 'same', JSON.stringify(applied));
+      assert.deepEqual(readlinkSync(join(root, 'f.txt'), { encoding: 'buffer' }), target);
+      assert.equal(sh(root, 'status', '--porcelain').trim(), '');
+    });
+
     it('at review level some: one page for the plan, one for Apply\'s plan with the replay added, and no other (no page asked twice)', async () => {
       const root = repository(true);
       const pages: Plan[] = [];
       const reviewer: ReviewActions = { level: () => 'some', review: async (plan, executable) => { pages.push(plan); return ticketFor(plan, executable); } };
-      const gated = new GitExecutor(git.path, undefined, () => true, reviewer);
+      const gated = new GitExecutor(git.path, undefined, () => true, reviewer, () => false);
       const plan = mergePlan(root);
       const ticket = await gated.review(plan);
       assert.notEqual(ticket, 'cancel');
@@ -308,6 +340,23 @@ describe('review mode: Apply re-runs the plan, replays the dry run\'s resolution
       // The control: git itself runs the added line on continue.
       const control = spawnSync('git', ['rebase', '--continue'], { cwd: sandbox.tree, env: { ...process.env, ...env, GIT_EDITOR: 'true' }, encoding: 'utf8' });
       assert.ok(existsSync(marker), `the control: rebase --continue runs the exec line (${control.stderr})`);
+    });
+
+    it('does not continue a rebase whose todo in the copy cannot be read', async () => {
+      const root = repository(true);
+      const sandbox = await sandboxFor(root);
+      const steps = plainSteps(git, sandbox);
+      const plan = oneStepPlan({ id: `rebase${made}`, executable: 'git', argv: ['rebase', 'other'], cwd: root, repository: { root, label: 'repo' } });
+      const first = await dryRun(git, sandbox, steps, plan);
+      if (first.kind !== 'stopped') return assert.fail(JSON.stringify(first));
+      writeFileSync(join(sandbox.tree, 'f.txt'), 'a\nB-RESOLVED\nc\n');
+      sh(sandbox.tree, 'add', '--', 'f.txt');
+      const todo = join(sandbox.tree, '.git', 'rebase-merge', 'git-rebase-todo');
+      rmSync(todo);
+      mkdirSync(todo);
+      const resumed = await resumeDryRun(git, sandbox, steps, first.stopped, [{ executable: 'git', argv: ['rebase', '--continue'], cwd: root, network: false }]);
+      assert.equal(resumed.kind, 'refused', JSON.stringify(resumed));
+      if (resumed.kind === 'refused') assert.match(resumed.reason.message, /not a regular file/);
     });
   });
 });

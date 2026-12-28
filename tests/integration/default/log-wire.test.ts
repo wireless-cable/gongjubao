@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { unpackEdges } from '../../../src/core/log/order';
-import { api, git, gitWithEnv, reset } from '../support/harness';
+import { api, git, gitWithEnv, reset, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-PERF-117 — the Log's page under many open branches is posted without the segments the row above implies.
@@ -13,6 +13,7 @@ import { api, git, gitWithEnv, reset } from '../support/harness';
  * branches, each one commit newer than main and forked off one of 80 main commits, so their lines pass the main rows.
  */
 describe('IT-PERF-117 — a Log page under open branches, without the implied segments', function () {
+  after(giveBackViews);
   this.timeout(120_000);
 
   const BRANCHES = 40;
@@ -67,7 +68,7 @@ describe('IT-PERF-117 — a Log page under open branches, without the implied se
   it('posts O(rows) segments, and the page puts back every one', async () => {
     const extension = await api();
     const stub = stubView();
-    extension.graph.resolveWebviewView(stub.view as unknown as vscode.WebviewView);
+    showStub(extension.graph, stub.view as unknown as vscode.WebviewView);
     await extension.graph.reload();
 
     const graph = stub.posted.filter((message) => message.kind === 'graph').at(-1) as
@@ -87,7 +88,7 @@ describe('IT-PERF-117 — a Log page under open branches, without the implied se
   it('paints the cached page on show as it was packed at load, not packed again', async () => {
     const extension = await api();
     const stub = stubView();
-    extension.graph.resolveWebviewView(stub.view as unknown as vscode.WebviewView);
+    showStub(extension.graph, stub.view as unknown as vscode.WebviewView);
     await extension.graph.reload();
     const loaded = stub.posted.filter((message) => message.kind === 'graph').at(-1) as { rows: unknown[] } | undefined;
     // The control: the load posted a packed page, so a second packing would have something to do.

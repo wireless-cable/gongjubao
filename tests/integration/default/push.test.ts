@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, rmSync, writeFileSync } from 'node:fs';
 import { NOTIFICATION_LINK } from '../../../src/core/l10n/shown';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, reset, git, root, write, waitFor, withWorkspaceSettings } from '../support/harness';
+import { api, hideBranches, reset, git, root, write, waitFor, withWorkspaceSettings } from '../support/harness';
 
 /**
  * Push, and the two things that must be true before one.
@@ -23,7 +23,7 @@ describe('IT-SYN-030 — nothing is pushed unreviewed', function () {
   const remoteHead = (): string =>
     git('--git-dir', `${root()}-remote.git`, 'rev-parse', 'main').trim();
 
-  beforeEach(async () => reset());
+  beforeEach(async () => { await reset(); await hideBranches(); });
 
   it('has a remote whose head can be read, which the rest depends on', () => {
     assert.match(remoteHead(), /^(?:[0-9a-f]{64}|[0-9a-f]{40})$/);
@@ -87,6 +87,48 @@ describe('IT-SYN-030 — nothing is pushed unreviewed', function () {
     }
   });
 
+  /** The rows of the review of Push, with their details; the review is then left. */
+  const reviewRows = async (): Promise<string[]> => {
+    const { repositories } = await api();
+    await repositories.rescan();
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const pick = window.showQuickPick;
+    let rows: string[] = [];
+    window.showQuickPick = async (items: readonly vscode.QuickPickItem[]) => {
+      rows = items.map((item) => `${item.label} | ${item.detail ?? ''}`);
+      return undefined;
+    };
+    try {
+      await vscode.commands.executeCommand('gongjubao.push');
+    } finally {
+      window.showQuickPick = pick;
+    }
+    return rows;
+  };
+
+  it('lists the commits of the branch, not of a tag or a file with its name, and says why when git cannot list them', async () => {
+    git('checkout', '-q', '-b', 'samename');
+    try {
+      write('samename', 'a file with the name of the branch\n');
+      git('add', '--', 'samename');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'first of samename');
+      const first = await reviewRows();
+      assert.ok(first.some((row) => row.includes('first of samename')), `the file hid the commit of a first push: ${JSON.stringify(first)}`);
+      git('push', '-q', '-u', 'origin', 'refs/heads/samename:refs/heads/samename');
+      git('tag', 'samename', 'refs/heads/samename');
+      git('commit', '-q', '--no-gpg-sign', '--allow-empty', '-m', 'second of samename');
+      const second = await reviewRows();
+      assert.ok(second.some((row) => row.includes('second of samename')), `the tag hid the commit: ${JSON.stringify(second)}`);
+      git('checkout', '-q', '--orphan', 'unborn');
+      const none = await reviewRows();
+      assert.ok(none.some((row) => row.includes('$(cloud-upload) Push | Could not list the commits: ')), `git's error is not in the review: ${JSON.stringify(none)}`);
+    } finally {
+      git('checkout', '-q', '-f', 'main');
+      const clean = [['push', '-q', 'origin', '--delete', 'refs/heads/samename'], ['tag', '-d', 'samename'], ['branch', '-D', 'samename']];
+      for (const args of clean) { try { git(...args); } catch { /* the case failed before it made this one */ } }
+    }
+  });
+
   it('refuses a force push on a protected branch before it asks anything', async () => {
     // `main` is in the shipped `protectedBranches` default. REQ-SYN-033 makes force
     // unavailable there rather than warned about, so this returns without opening the
@@ -105,7 +147,7 @@ describe('IT-SYN-030 — only the Push row pushes', function () {
   const remoteHead = (): string =>
     git('--git-dir', `${root()}-remote.git`, 'rev-parse', 'main').trim();
 
-  beforeEach(async () => reset());
+  beforeEach(async () => { await reset(); await hideBranches(); });
 
   it('treats a commit row as something to read, not as Push', async () => {
     // Without the fix, picking a commit row pushed the whole branch.
@@ -182,6 +224,7 @@ describe('IT-SYN-030 — Push on a branch that is not checked out pushes that br
   };
   beforeEach(async () => {
     await reset();
+    await hideBranches();
     git('branch', 'other');
     git('push', '-q', '-u', 'origin', 'other');
     git('commit', '-q', '--allow-empty', '-m', 'on main, not to be pushed');
@@ -284,7 +327,7 @@ describe('IT-SYN-030 — Push on a branch that is not checked out pushes that br
 describe('IT-SYN-032 — setting the upstream is offered, and can be declined', function () {
   this.timeout(30_000);
 
-  beforeEach(async () => reset());
+  beforeEach(async () => { await reset(); await hideBranches(); });
   afterEach(() => {
     for (const args of [['checkout', '-q', 'main'], ['branch', '-D', 'topic'],
       ['--git-dir', `${root()}-remote.git`, 'branch', '-D', 'topic']]) {
@@ -345,7 +388,7 @@ describe('IT-SYN-035 — Force Push keeps a commit it has only fetched, never in
   this.timeout(60_000);
   const remote = () => `${root()}-remote.git`;
   const bob = () => `${root()}-bob`;
-  beforeEach(async () => reset());
+  beforeEach(async () => { await reset(); await hideBranches(); });
   afterEach(() => {
     rmSync(bob(), { recursive: true, force: true });
     for (const args of [['checkout', '-q', 'main'], ['branch', '-D', 'feature'], ['--git-dir', remote(), 'branch', '-D', 'feature']]) {
@@ -547,7 +590,7 @@ describe('IT-SYN-035 — Force Push keeps a commit it has only fetched, never in
 describe('IT-SYN-030 — a typed push target is a branch, never the remote tag of that name', function () {
   this.timeout(60_000);
   const remote = () => `${root()}-remote.git`;
-  beforeEach(async () => reset());
+  beforeEach(async () => { await reset(); await hideBranches(); });
   afterEach(async () => {
     await vscode.workspace.getConfiguration('gongjubao').update('useSafeForcePush', undefined, vscode.ConfigurationTarget.Global);
     for (const args of [['checkout', '-q', 'main'], ['branch', '-D', 'feat'], ['--git-dir', remote(), 'branch', '-D', 'v1.0'],
@@ -599,7 +642,7 @@ describe('IT-SYN-030 — a typed push target is a branch, never the remote tag o
 describe('IT-SYN-039 — Commit and Push pushes the committed branch, and only to the ref it tracks', function () {
   this.timeout(60_000);
   const remote = () => `${root()}-remote.git`;
-  beforeEach(async () => reset());
+  beforeEach(async () => { await reset(); await hideBranches(); });
   afterEach(async () => {
     // The message document outlives a test; one left with text would be the next one's message.
     await vscode.commands.executeCommand('gongjubao.openCommitMessage');
@@ -648,7 +691,11 @@ describe('IT-SYN-039 — Commit and Push pushes the committed branch, and only t
     assert.ok(pushes.length > 0 && pushes.every((each) => each.includes('refs/heads/feat:refs/heads/feat')), `not the explicit push: ${JSON.stringify(pushes)}`);
   });
 
-  it('leaves origin alone in a triangular workflow, where git would push to the fork (remote.pushDefault)', async () => {
+  /**
+   * Commit and Push on `feat`, which tracks origin, with a remote `fork` that `remote.pushDefault` names and `configure`d
+   * further. Under `never` the review opens only when git has no push target. `pushes` holds each push.
+   */
+  async function triangular(configure: () => void, check: (seen: { reviewed: boolean; pushes: string[]; fork: string; committed: string }) => void): Promise<void> {
     const fork = `${root()}-fork.git`;
     git('init', '-q', '--bare', fork);
     git('remote', 'add', 'fork', fork);
@@ -657,6 +704,7 @@ describe('IT-SYN-039 — Commit and Push pushes the committed branch, and only t
       git('push', '-q', '-u', 'origin', 'refs/heads/feat:refs/heads/feat');
       const atOrigin = git('--git-dir', remote(), 'rev-parse', 'refs/heads/feat').trim();
       git('config', 'remote.pushDefault', 'fork');
+      configure();
       await vscode.workspace.getConfiguration('gongjubao').update('commitAndPush.pushDialog', 'never', vscode.ConfigurationTarget.Global);
       write('feat.txt', 'feat\n');
       git('add', '--', 'feat.txt');
@@ -681,13 +729,45 @@ describe('IT-SYN-039 — Commit and Push pushes the committed branch, and only t
         watching.dispose();
       }
       assert.equal(git('--git-dir', remote(), 'rev-parse', 'refs/heads/feat').trim(), atOrigin, `the commit reached origin: ${JSON.stringify(pushes)}`);
-      assert.ok(reviewed, `the review was not opened: ${JSON.stringify(pushes)}`);
+      check({ reviewed, pushes, fork, committed: git('rev-parse', 'feat').trim() });
     } finally {
       git('config', '--unset', 'remote.pushDefault');
       git('remote', 'remove', 'fork');
       rmSync(fork, { recursive: true, force: true });
     }
+  }
+  /** The one push went to the fork, and to the branch of the same name only. */
+  const onlyToFork = ({ reviewed, pushes, fork, committed }: { reviewed: boolean; pushes: string[]; fork: string; committed: string }) => {
+    assert.ok(!reviewed, 'the review was opened, with a push target and never');
+    assert.ok(pushes.length === 1 && pushes[0]!.endsWith(' fork refs/heads/feat:refs/heads/feat'), `not the push to the fork alone: ${JSON.stringify(pushes)}`);
+    assert.equal(git('--git-dir', fork, 'for-each-ref', '--format=%(refname) %(objectname)').trim(), `refs/heads/feat ${committed}`);
+  };
+
+  it('leaves origin alone in a triangular workflow, where git would push to the fork (remote.pushDefault)', async () => {
+    let target = '';
+    await triangular(() => { target = git('for-each-ref', '--format=%(push)', 'refs/heads/feat').trim(); }, (seen) => {
+      // Before 2.98 git names no push target here, and the review asks. Git 2.98 names the branch at the fork.
+      if (target === '') {
+        assert.ok(seen.reviewed, `the review was not opened: ${JSON.stringify(seen.pushes)}`);
+        assert.deepEqual(seen.pushes, []);
+      } else {
+        assert.equal(target, 'refs/remotes/fork/feat');
+        onlyToFork(seen);
+      }
+    });
   });
+
+  it('pushes to the fork alone where git names it as the push target (push.default=current)', () =>
+    triangular(() => git('config', 'push.default', 'current'), onlyToFork));
+
+  it('opens the review where git names no push target, though the setting is never', () =>
+    triangular(() => {
+      git('config', '--unset-all', 'remote.fork.fetch');
+      assert.equal(git('for-each-ref', '--format=%(push)', 'refs/heads/feat').trim(), '', 'the control: no push target');
+    }, ({ reviewed, pushes }) => {
+      assert.ok(reviewed, `the review was not opened: ${JSON.stringify(pushes)}`);
+      assert.deepEqual(pushes, []);
+    }));
 
   it('reads a leftover pair of the old booleans as the code applied them: "only for protected" pushes feat at once', async () => {
     git('checkout', '-q', '-b', 'feat', 'main');

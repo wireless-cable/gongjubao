@@ -102,11 +102,12 @@ const MENU_FOCUSED = `
 /**
  * Right-click the row labelled `label` and pick `entry` from VS Code's menu (`webview/context`, REQ-CMT-090), as a
  * keyboard user picks it: Down to it, Enter. Returns the menu's labels; fails naming them when `entry` is not one.
+ * `page` is another tree page's selector (support/tree-page.js).
  */
-async function pickFromMenu(label, entry) {
-  await switchToWebviewWith(PAGE);
+async function pickFromMenu(label, entry, page = PAGE) {
+  await switchToWebviewWith(page);
   try {
-    await rightClickRowContaining(label, `${PAGE} .row`);
+    await rightClickRowContaining(label, `${page} .row`);
   } finally {
     await leaveWebview();
   }

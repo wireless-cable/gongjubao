@@ -65,7 +65,6 @@ export async function main(command, { run = spawn, write = (text) => process.std
   const exitCode = await new Promise((resolve) => child.on('close', (code, signal) => resolve(code ?? (signal ? 128 : 1))));
   const text = Buffer.concat(chunks).toString('utf8');
   writeFileSync(log, text);
-  // eslint-disable-next-line no-control-regex
   const lines = text.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/);
   const kept = filterLines(lines, exitCode);
   write(`${kept.join('\n')}\n[filtered ${lines.length} → ${kept.length} lines, exit ${exitCode}; full output: ${log}]\n`);

@@ -28,7 +28,7 @@ Pull, its options, and the dirty working tree (REQ-SYN-010, REQ-SYN-011).
 
 Settings read: `pullDefault`
 
-Requirements: REQ-A11Y-020, REQ-BRN-021, REQ-CNF-030, REQ-SYN-010, REQ-SYN-011, REQ-SYN-012, REQ-SYN-022, REQ-SYN-042, REQ-SYN-043
+Requirements: REQ-BRN-021, REQ-CNF-030, REQ-SYN-010, REQ-SYN-011, REQ-SYN-012, REQ-SYN-022, REQ-SYN-042, REQ-SYN-043
 
 ## push.ts
 

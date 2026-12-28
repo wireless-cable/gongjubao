@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { rowContext } from '../../../src/core/tree-page';
-import { api, reset, write, remove, waitFor, git, root, statusOf, dropBackupRefs, type PageMessage } from '../support/harness';
+import { api, reset, write, remove, waitFor, git, root, statusOf, dropBackupRefs, type PageMessage, hideChanges } from '../support/harness';
 
 /**
  * The Conflicts section at the top of Changes (DESIGN.md §11.8).
@@ -62,6 +62,7 @@ describe('IT-CNF-034 — the Conflicts section at the top of Changes', function 
   this.timeout(60_000);
   beforeEach(async () => {
     await reset();
+    await hideChanges();
     await conflicted();
   });
   afterEach(cleanup);
@@ -128,7 +129,10 @@ describe('IT-CNF-034 — the Conflicts section at the top of Changes', function 
 
 describe('IT-CNF-035 — the operation header at the top of Changes, and its Abort', function () {
   this.timeout(60_000);
-  beforeEach(async () => reset());
+  beforeEach(async () => {
+    await reset();
+    await hideChanges();
+  });
   afterEach(async () => {
     for (const args of [['cherry-pick', '--abort'], ['rebase', '--abort'], ['checkout', '-q', '--force', 'main'], ['branch', '-D', 'incoming'], ['branch', '-D', 'topic']]) {
       try {
@@ -242,6 +246,7 @@ describe('IT-CNF-036 — staging a conflicted file that still has conflict marke
   const unmerged = (file: string) => git('ls-files', '-u', '--', file).trim() !== '';
   beforeEach(async () => {
     await reset();
+    await hideChanges();
     await conflicted();
     asked = [];
     answer = undefined;

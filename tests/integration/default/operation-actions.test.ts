@@ -39,7 +39,7 @@ describe('IT-GIT-013 — in-progress operations: Abort and Skip ask first, and N
 
   /** Run Show Operation Actions, pick `action`, answer the question with `answer`; the questions asked. */
   const errors: string[] = [];
-  async function operation(action: string, answer: string | undefined): Promise<string[]> {
+  async function operation(action: string, answer: string | undefined, command = 'gongjubao.showOperationActions'): Promise<string[]> {
     const window = vscode.window as unknown as Record<string, unknown>;
     const saved = { pick: window.showQuickPick, warn: window.showWarningMessage, error: window.showErrorMessage };
     const asked: string[] = [];
@@ -53,7 +53,7 @@ describe('IT-GIT-013 — in-progress operations: Abort and Skip ask first, and N
     try {
       const extension = await api();
       await extension.repositories.rescan();
-      await vscode.commands.executeCommand('gongjubao.showOperationActions');
+      await vscode.commands.executeCommand(command);
     } finally {
       Object.assign(window, { showQuickPick: saved.pick, showWarningMessage: saved.warn, showErrorMessage: saved.error });
     }
@@ -67,7 +67,7 @@ describe('IT-GIT-013 — in-progress operations: Abort and Skip ask first, and N
     await reset();
   });
   afterEach(() => {
-    for (const args of [['merge', '--abort'], ['cherry-pick', '--abort'], ['rebase', '--abort'], ['checkout', '-q', start], ['branch', '-D', 'side']]) {
+    for (const args of [['merge', '--abort'], ['cherry-pick', '--abort'], ['revert', '--abort'], ['rebase', '--abort'], ['checkout', '-q', start], ['branch', '-D', 'side']]) {
       try { git(...args); } catch { /* not in progress */ }
     }
   });
@@ -121,7 +121,7 @@ describe('IT-GIT-013 — in-progress operations: Abort and Skip ask first, and N
     const said: string[] = [];
     const output = { info: (text: string) => said.push(text), warn: (text: string) => said.push(text) } as unknown as Parameters<typeof sweepKeptRefs>[2];
     try {
-      await sweepKeptRefs(new GitExecutor('git'), root(), output, now);
+      await sweepKeptRefs(new GitExecutor('git', undefined, undefined, undefined, () => false), root(), output, now);
       assert.deepEqual(old.filter((ref) => listed().includes(ref)), [], 'the refs older than 30 days are gone');
       assert.deepEqual(young.filter((ref) => listed().includes(ref)), young, 'a newer one and an undated one are kept');
       for (const ref of old) assert.ok(said.some((text) => text.includes(`dropped ${ref}`)), JSON.stringify(said));
@@ -140,7 +140,7 @@ describe('IT-GIT-013 — in-progress operations: Abort and Skip ask first, and N
     const said: string[] = [];
     const output = { info: (text: string) => said.push(text), warn: (text: string) => said.push(text) } as unknown as Parameters<typeof sweepKeptRefs>[2];
     try {
-      await sweepKeptRefs(new GitExecutor('git'), root(), output, now);
+      await sweepKeptRefs(new GitExecutor('git', undefined, undefined, undefined, () => false), root(), output, now);
       assert.equal(git('rev-parse', '--verify', '-q', 'refs/heads/precious').trim(), git('rev-parse', 'HEAD').trim(), 'the branch is still there');
       assert.equal(git('symbolic-ref', trap).trim(), 'refs/heads/precious', 'the symref is left alone');
       assert.ok(said.some((text) => text.includes(trap) && /symbolic refs/.test(text)), JSON.stringify(said));
@@ -160,7 +160,7 @@ describe('IT-GIT-013 — in-progress operations: Abort and Skip ask first, and N
     git('update-ref', other, head);
     const elsewhere = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: root(), input: 'moved\n', encoding: 'utf8' }).trim();
     // The injected race: the ref is repointed just before git runs the delete.
-    const executor = new GitExecutor('git');
+    const executor = new GitExecutor('git', undefined, undefined, undefined, () => false);
     const spawn = (executor as unknown as { spawn: (...args: unknown[]) => unknown }).spawn;
     (executor as unknown as { spawn: (...args: unknown[]) => unknown }).spawn = (...args: unknown[]) => {
       const argv = args[1] as string[];
@@ -271,6 +271,107 @@ describe('IT-GIT-013 — in-progress operations: Abort and Skip ask first, and N
     await extension.repositories.rescan();
     await waitFor(() => (extension.repositories.all[0]?.state as { operation?: string } | undefined)?.operation === 'cherry-pick', 'the operation to show as a cherry-pick');
   });
+
+  /** Three commits, picked or reverted here; the first conflicts, and is resolved and staged. */
+  const threeStopped = (kind: 'cherry-pick' | 'revert', ...options: string[]): string[] => {
+    const main = git('rev-parse', '--abbrev-ref', 'HEAD').trim();
+    commitFile('seq.txt', 'base\n', 'base');
+    if (kind === 'cherry-pick') git('checkout', '-q', '-B', 'side');
+    const ids = [commitFile('seq.txt', 'side\n', 'one'), commitFile('two.txt', 'two\n', 'two'), commitFile('three.txt', 'three\n', 'three')];
+    if (kind === 'cherry-pick') git('checkout', '-q', main);
+    commitFile('seq.txt', 'main\n', 'main');
+    assert.throws(() => git(kind, ...(kind === 'revert' ? ['--no-edit'] : []), ...options, ...ids), 'the control: the first one conflicts');
+    write('seq.txt', 'resolved\n');
+    git('add', 'seq.txt');
+    return ids;
+  };
+  const subjects = (count: number) => git('log', '--reverse', `-${count}`, '--format=%s').trim().split('\n');
+  const inSequence = () => existsSync(join(gitDir(), 'sequencer', 'todo'));
+
+  /** `--continue` in a terminal: git commits the first one, meets the lock at the second, and stops with no conflict and no head. */
+  const stopBeforeTheSecond = (kind: 'cherry-pick' | 'revert'): void => {
+    const hook = join(gitDir(), 'hooks', 'post-commit');
+    const lock = join(gitDir(), 'index.lock');
+    mkdirSync(join(gitDir(), 'hooks'), { recursive: true });
+    writeFileSync(hook, `#!/bin/sh\n: > '${lock}'\n`, { mode: 0o755 });
+    try {
+      assert.throws(() => git('-c', 'core.editor=true', '-c', 'commit.gpgSign=false', kind, '--continue'), 'the control: git stops');
+    } finally {
+      rmSync(hook, { force: true });
+      rmSync(lock, { force: true });
+    }
+    assert.ok(inSequence() && !hasRef('CHERRY_PICK_HEAD') && !hasRef('REVERT_HEAD'), 'the control: a sequence without a head');
+  };
+
+  for (const kind of ['cherry-pick', 'revert'] as const) {
+    it(`Continue of a ${kind} that git stopped before a commit names no way on while something is staged`, async () => {
+      threeStopped(kind);
+      stopBeforeTheSecond(kind);
+      const head = git('rev-parse', 'HEAD').trim();
+      write('staged-new.txt', 'only here\n');
+      git('add', '--', 'staged-new.txt');
+      const said = (await operation('continue', undefined, 'gongjubao.continueOperation')).join('\n');
+      assert.match(said, /git stopped at [0-9a-f]+ "two".* Unstage or stash them first/, said);
+      assert.doesNotMatch(said, /skip|git (cherry-pick|revert)/i, 'no command that can delete them');
+      assert.equal(git('rev-parse', 'HEAD').trim(), head, 'nothing was run');
+      assert.equal(readFileSync(join(root(), 'staged-new.txt'), 'utf8'), 'only here\n');
+      if (kind === 'cherry-pick') {
+        // Our own Skip names the file and keeps a copy.
+        const asked = await operation('skip', 'Skip Commit');
+        assert.match(asked[0] ?? '', /discard the changes to 1 file: staged-new\.txt/, JSON.stringify(asked));
+        assert.ok(inObjectStore('only here\n'), 'a copy is kept');
+      } else {
+        // The control: what the message must not lead to.
+        git('-c', 'commit.gpgSign=false', 'revert', '--skip');
+      }
+      assert.equal(existsSync(join(root(), 'staged-new.txt')), false, 'the control: a skip deletes the staged file');
+    });
+
+    it(`Continue of a ${kind} without commits leaves a normal conflict to git`, async () => {
+      threeStopped(kind, '--no-commit');
+      assert.ok(inSequence() && !hasRef('CHERRY_PICK_HEAD'), 'the control: a sequence whose conflict wrote no CHERRY_PICK_HEAD');
+      const said = await operation('continue', undefined, 'gongjubao.continueOperation');
+      assert.doesNotMatch(said.join('\n'), /git stopped at/);
+    });
+
+    it(`Continue of a ${kind} that git stopped before a commit does not run, and names the commit it would leave out`, async () => {
+      const [, two] = threeStopped(kind, '-s', '-Xpatience') as [string, string, string];
+      const made = (subject: string) => (kind === 'revert' ? `Revert "${subject}"` : subject);
+      stopBeforeTheSecond(kind);
+      const head = git('rev-parse', 'HEAD').trim();
+      assert.deepEqual(subjects(2), ['main', made('one')], 'the control: only the first one is made');
+
+      let command = '';
+      // Each way to Continue: the command (the row and the button run it), and the list of the status bar.
+      for (const way of kind === 'cherry-pick' ? ['gongjubao.continueOperation', 'gongjubao.showOperationActions'] : ['gongjubao.continueOperation']) {
+        const said = await operation('continue', undefined, way);
+        assert.equal(git('rev-parse', 'HEAD').trim(), head, `${way}: nothing was run; subjects ${JSON.stringify(subjects(3))}`);
+        assert.ok(inSequence(), `${way}: the sequence is still there`);
+        const named = /git stopped at ([0-9a-f]+) "two"/.exec(said.join('\n'));
+        assert.ok(named && two.startsWith(named[1] as string), `${way}: the commit is named: ${JSON.stringify(said)}`);
+        command = /, run (git .+?) in a terminal, and when that succeeded, /.exec(said.join('\n'))?.[1] ?? '';
+        assert.deepEqual(command.split(' ').slice(0, -1).sort(), ['git', kind, '-s', '-Xpatience'].sort(), `${way}: the sequence's options: ${JSON.stringify(said)}`);
+      }
+
+      // What the message says to do gives all three.
+      git('-c', 'commit.gpgSign=false', '-c', 'core.editor=true', ...command.split(' ').slice(1));
+      assert.match(git('log', '-1', '--format=%B'), /^Signed-off-by: /m, 'with the options of the sequence');
+      if (kind === 'cherry-pick') await operation('skip', 'Skip Commit');
+      else git('-c', 'commit.gpgSign=false', 'revert', '--skip');
+      assert.deepEqual(subjects(3), ['one', 'two', 'three'].map(made));
+      assert.equal(inSequence(), false, 'the sequence is over');
+      assert.deepEqual(errors, []);
+    });
+
+    it(`Continue of a ${kind} whose resolution was committed by hand goes on with the next commit`, async () => {
+      threeStopped(kind);
+      git('commit', '-q', '--no-gpg-sign', '-m', 'by hand');
+      assert.ok(inSequence() && !hasRef('CHERRY_PICK_HEAD') && !hasRef('REVERT_HEAD'), 'the control: a sequence without a head');
+      await operation('continue', undefined, 'gongjubao.continueOperation');
+      assert.deepEqual(subjects(3), ['by hand', ...['two', 'three'].map((subject) => (kind === 'revert' ? `Revert "${subject}"` : subject))]);
+      assert.equal(inSequence(), false, 'the sequence is over');
+    });
+  }
 
   it('Skip Commit on a stopped cherry-pick sequence names the resolution, keeps a copy, and applies the rest', async () => {
     // Asserted from outside the extension. Skip Commit is offered for a cherry-pick (below git 2.45 a pick made empty stops).

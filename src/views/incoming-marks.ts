@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { localise } from '../l10n';
-import { safeWindow } from '../notify/messages';
+import { safeWindow, shownMessage } from '../notify/messages';
 import { incomingMarksOf } from '../git/incoming';
 import { editList, ListWatch, listFileOf } from '../git/repository-list';
 import { INCOMING_FILE, marksCovering, pathMark, patternMarks, wideMarksRemoved, withMark, withoutMark } from '../core/changes/incoming';
@@ -12,14 +12,14 @@ export class IncomingMarks {
   private readonly list: ListWatch;
   readonly onDidChange: vscode.Event<void>;
 
-  constructor(repositories: RepositoryManager) {
+  constructor(private readonly repositories: RepositoryManager) {
     this.list = new ListWatch(repositories, INCOMING_FILE);
     this.onDidChange = this.list.onDidChange;
   }
 
   private edit(repository: Repository, change: (text: string) => string): boolean {
     const done = editList(repository, INCOMING_FILE, vscode.l10n.t('Always Take Incoming'), change, (path) =>
-      vscode.l10n.t('The marks were not changed: {0} is a symbolic link or lies behind one, and they would be written into the file it points at.', path));
+      vscode.l10n.t('The marks were not changed: {0} is a symbolic link or lies behind one, and they would be written into the file it points at.', path), this.repositories.git);
     if (done) this.list.fire();
     return done;
   }
@@ -45,13 +45,13 @@ export class IncomingMarks {
   async markPattern(repository: Repository, suggestion: string): Promise<void> {
     const input = vscode.window.createInputBox();
     input.title = vscode.l10n.t('Always Take Incoming — {0}', repository.identity.label);
-    input.prompt = vscode.l10n.t('Files that match take the incoming version when it conflicts with your uncommitted changes. Example: *.lock, or gen/** from the repository root. Case matters.');
+    input.prompt = shownMessage(vscode.l10n.t('Files that match take the incoming version when it conflicts with your uncommitted changes. Example: *.lock, or gen/** from the repository root. Case matters.'));
     input.value = suggestion;
     input.buttons = [{ iconPath: new vscode.ThemeIcon('go-to-file'), tooltip: vscode.l10n.t('Open the List File') }];
     input.onDidAccept(() => {
       const marks = patternMarks(input.value);
       if (!marks || marks.length === 0) {
-        input.validationMessage = marks ? vscode.l10n.t('Enter a pattern.') : vscode.l10n.t('A pattern cannot have a line break.');
+        input.validationMessage = shownMessage(marks ? vscode.l10n.t('Enter a pattern.') : vscode.l10n.t('A pattern cannot have a line break.'));
         return;
       }
       this.edit(repository, (text) => marks.reduce(withMark, text));

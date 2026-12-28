@@ -420,7 +420,8 @@ export class FindWidget {
  * F3/Shift+F3 step (opening it first), Alt+L toggles Find in Selection and Escape closes it. True when taken.
  */
 export function findKey(widget: FindWidget, event: KeyboardEvent, target: FindTarget | undefined): boolean {
-  if (!target || (event.target as Element | null)?.closest?.('.fw')) return false;
+  // The widget's own keys, and those of a question over the page.
+  if (!target || (event.target as Element | null)?.closest?.('.fw, dialog')) return false;
   const mod = event.ctrlKey || event.metaKey;
   const lower = event.key.toLowerCase();
   if (mod && !event.altKey && !event.shiftKey && (lower === 'f' || lower === 'h')) widget.open(target, lower === 'h');

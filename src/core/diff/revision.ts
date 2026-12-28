@@ -6,6 +6,7 @@
  */
 
 import { HASH_LIKE } from '../git/object-id';
+import { redactUrls } from '../git/redact';
 
 /** A git revision; `label` names it in titles instead of its hash (a stash, by its message). */
 export interface CommitRevision { kind: 'commit'; rev: string; label?: string }
@@ -205,7 +206,7 @@ export function reasonFor(error: unknown): string {
   const text = error instanceof Error
     ? error.message
     : typeof error === 'string' ? error : String(error);
-  const trimmed = text.trim();
+  const trimmed = redactUrls(text.trim());
   if (trimmed === '') return 'the editor gave no reason';
   return trimmed.length > 200 ? `${trimmed.slice(0, 200)}…` : trimmed;
 }

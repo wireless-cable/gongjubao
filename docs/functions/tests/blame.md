@@ -12,9 +12,9 @@ Feeds `git blame --porcelain` text into the parser. git sends a commit's metadat
 <a id="it-blm-001"></a>
 ## IT-BLM-001 — blame against real git
 
-**Where:** `tests/integration/default/blame-args.test.ts:20` · **Covers:** REQ-BLM-001 (the file's `@covers` tag also names REQ-BLM-005, REQ-BLM-006)
+**Where:** `tests/integration/default/blame-args.test.ts:22` · **Covers:** REQ-BLM-001 (the file's `@covers` tag also names REQ-BLM-005, REQ-BLM-006)
 
-Runs the real git in a two-commit fixture repository (the second commit rewrites line 2 and adds line 3) and parses what it printed. Checks: each line is attributed to the commit that last touched it; a commit described once still resolves for all its lines; a commit listed in an ignore-revs file hands its line back to the earlier commit (with a control run without the file, so the check could fail); pointing at a missing ignore-revs file is fatal in git (the reason the extension passes the flag only when the file exists); the `-w`, `-M`, `-C` flags are accepted; a session-hidden revision is excluded; and blaming at an earlier revision gives that revision's line count.
+Runs the real git in a two-commit fixture repository (the second commit rewrites line 2 and adds line 3) and parses what it printed. Checks: each line is attributed to the commit that last touched it; a commit described once still resolves for all its lines; a commit listed in an ignore-revs file hands its line back to the earlier commit (with a control run without the flag, so the check could fail; the file does not have the name that git 2.98 uses by itself); `.git-blame-ignore-revs` is used with no setting, and an empty `blame.ignoreRevsFile` turns it off; pointing at a missing ignore-revs file is fatal in git (the reason the extension passes the flag only when the file exists); the `-w`, `-M`, `-C` flags are accepted; a session-hidden revision is excluded; and blaming at an earlier revision gives that revision's line count.
 
 ```mermaid
 flowchart LR
@@ -104,7 +104,7 @@ flowchart TD
 <a id="it-blm-020"></a>
 ## IT-BLM-020 — the toggle, and what the annotation can copy
 
-**Where:** `tests/integration/default/blame-args.test.ts:118` · **Covers:** REQ-BLM-020, REQ-BLM-024
+**Where:** `tests/integration/default/blame-args.test.ts:136` · **Covers:** REQ-BLM-020, REQ-BLM-024
 
 Runs in a VS Code host against a real repository. Annotating makes `isAnnotated` true; running Hide Blame makes it false; running Annotate again brings it back (waited for by polling, since a text-editor command resolves when its empty edit applies, not when the handler finishes). Copy Commit Details puts four lines on the clipboard: a full 40-hex hash, `Name <email>`, a date, and a non-empty subject. With no annotation on the line the clipboard is left untouched.
 
@@ -141,7 +141,7 @@ Checks the annotation text: by default neither hash nor time appears (`Alice 202
 <a id="it-blm-023"></a>
 ## IT-BLM-023 — a changed blame option applies without annotating again
 
-**Where:** `tests/integration/default/blame-actions.test.ts:90`, `tests/integration/default/blame-actions.test.ts:244` · **Covers:** REQ-BLM-023 (the file's `@covers` tag also names REQ-BLM-024)
+**Where:** `tests/integration/default/blame-actions.test.ts:99`, `tests/integration/default/blame-actions.test.ts:253` · **Covers:** REQ-BLM-023 (the file's `@covers` tag also names REQ-BLM-024)
 
 VS Code host, with the presentation set to the pane so the annotation text can be read back. A two-commit file is annotated and the pane's text has no hash (the control: it is off). Turning `gongjubao.blame.showHash` on then makes the short hash of the first commit appear in the pane, waited for by polling, with no second annotate. The setting is restored afterwards. Only the display half is tested: that the four settings which change git's arguments re-run blame is not covered here. A second block: a 600-line file, annotated, carries a hover on line 0 and none on line 590 (the control), read through the blame view's `hoveredLines` test surface because a `TextEditor` is frozen; after scrolling line 590 to the top its hover is attached and line 0's is not.
 
@@ -156,23 +156,23 @@ flowchart TD
 <a id="it-blm-005"></a>
 ## IT-BLM-005 — changing a blame option that changes git's arguments runs blame again
 
-**Where:** `tests/integration/default/blame-actions.test.ts:120` · **Covers:** REQ-BLM-005
+**Where:** `tests/integration/default/blame-actions.test.ts:129` · **Covers:** REQ-BLM-005
 
 VS Code host. A two-commit file is annotated with Ignore Whitespace off. Every `git blame` the extension runs is recorded through its git observer; turning `gongjubao.blame.ignoreWhitespace` on must produce a new `git blame` with `-w`, without the file being annotated again by hand. Before 2026-10-08 no setting change reached visible annotations. decision 13: `blame.detectMoves` set to `acrossFiles` re-runs blame with `-M` and `-C`, and `off` with neither (red on `main`, where the key was not declared); and with a leftover `blame.detectMovementsWithinFile: true` in the workspace's `settings.json`, annotating runs blame with `-M` and no `-C` (the migration).
 
 <a id="it-blm-015"></a>
 ## IT-BLM-015 — current-line blame draws no column
 
-**Where:** `tests/integration/default/blame-actions.test.ts:188` · **Covers:** REQ-BLM-015 (decision 14)
+**Where:** `tests/integration/default/blame-actions.test.ts:197` · **Covers:** REQ-BLM-015 (decision 14)
 
 VS Code host. With `blame.presentation: currentLine`, a two-commit file is annotated (blame landed: the control) and its column is not drawn (`drawnDocuments`); set to `column`, the column is drawn (the control). With a leftover `gongjubao.blame.currentLine: true` in the workspace's `settings.json` and `presentation` unset, the column is not drawn either. Red on `main`, where `currentLine` was not a presentation and `blame.currentLine` drew the column too. The caret line's note is a decoration no VS Code API reads back, so it is not asserted.
 
 <a id="it-blm-024"></a>
 ## IT-BLM-024 — Copy Revision Number copies the annotated line's commit
 
-**Where:** `tests/integration/default/blame-actions.test.ts:62`, `tests/integration/default/blame-actions.test.ts:216` · **Covers:** REQ-BLM-024
+**Where:** `tests/integration/default/blame-actions.test.ts:62`, `tests/integration/default/blame-actions.test.ts:225` · **Covers:** REQ-BLM-024
 
-VS Code host. A file with two commits is annotated (line 1 from the first commit, line 2 from the second; a control checks that blame landed). That control failed once in a full run and never since (20/20, 20/20, 5/5), so its failure now names the cause — the messages blame showed (info: no repository while scanning; warning: a line-count mismatch), whether blame landed a second later (a cancelled run), whether discovery was scanning, and the document's text beside the file's. Three cases, each starting from an empty clipboard: the command run with `{ lineNumber: 1, uri }`, which is what the line-number menu passes, copies the first commit, not HEAD; the command run with no argument and the caret on line 2, the palette case, copies the second commit; the command run with a hash string, which is how the Log's commit menu calls it, copies that hash. The uncommitted-line message is not tested.
+VS Code host. A file with two commits is annotated (line 1 from the first commit, line 2 from the second; a control checks that blame landed). That control failed once in a full run and never since (20/20, 20/20, 5/5), so its failure now names the cause — the messages blame showed (info: no repository while scanning; warning: a line-count mismatch), whether blame landed a second later (a cancelled run), whether discovery was scanning, and the document's text beside the file's. Three cases, each starting from an empty clipboard: the command run with `{ lineNumber: 1, uri }`, which is what the line-number menu passes, copies the first commit, not HEAD; the command run with no argument and the caret on line 2, the palette case, copies the second commit; the command run with a hash string, which is how the Log's commit menu calls it, copies that hash. The uncommitted-line message is not tested. Given a text that is not a hash, the command changes nothing on the clipboard.
 
 The second suite ("an uncommitted line has no revision to copy") selects a commit in the Log, edits the file so its third line is uncommitted, annotates again, and runs Copy Revision Number from the line-number menu on line 3: the clipboard keeps what it held. `git blame` gives an uncommitted line the all-zero hash, which `commitAt` now reports as no commit, so neither the zero hash nor the Log's selection is copied.
 
@@ -398,16 +398,16 @@ A second describe: `newestOnly` lets only the newest of overlapping blame asks a
 <a id="it-blm-034"></a>
 ## IT-BLM-034 — Add to Ignore-Revs File and Ignore in Blame for This Session
 
-**Where:** `tests/integration/default/ignore-revs.test.ts:20`, `tests/integration/default/ignore-revs.test.ts:199` · **Covers:** REQ-BLM-034
+**Where:** `tests/integration/default/ignore-revs.test.ts:20`, `tests/integration/default/ignore-revs.test.ts:239` · **Covers:** REQ-BLM-034
 
-decision 15: with `.git-blame-ignore-revs` listing the reformat and a leftover `gongjubao.blame.useIgnoreRevsFile: false` in the workspace's `settings.json`, the annotation names the commit before the reformat (red on `main`: the switch turned the file off); with `git config blame.ignoreRevsFile ""` it names the reformat, and *Add to Ignore-Revs File* says blame does not use the file while that key is set empty (red on `main`: the empty key fell back to the default file). Then with two values, the file and then `""` (a global file and a local `""` read the same way), the annotation names the commit before the reformat and *Add to Ignore-Revs File* says nothing of an empty key (red before the fix, which read only the last value). UT-BLM-005's `configuredIgnoreRevs` case pins the rule: none is unset, only empty values are off, otherwise the last value that names a file.
+decision 15: with `.git-blame-ignore-revs` listing the reformat and a leftover `gongjubao.blame.useIgnoreRevsFile: false` in the workspace's `settings.json`, the annotation names the commit before the reformat (red on `main`: the switch turned the file off); with `git config blame.ignoreRevsFile ""` it names the reformat, and *Add to Ignore-Revs File* says blame does not use the file while that key is set empty (red on `main`: the empty key fell back to the default file). Then with two values, the file and then `""` (a global file and a local `""` read the same way), the annotation names the commit before the reformat and *Add to Ignore-Revs File* says nothing of an empty key (red before the fix, which read only the last value). UT-BLM-005's `configuredIgnoreRevs` case pins the rule: none is unset, only empty values are off, otherwise the last value that names a file. A `.git-blame-ignore-revs` that is a link leading nowhere is refused, with no file made at its target (it was made before); one that points at a file in the repository is written through. When a link out of the repository takes the place of the file's folder while git reads the commit, nothing is written.
 
 A commit reformats line 1 of a file the commit before wrote; the annotated editor names the reformat (the control). From a History row's arguments (an abbreviated hash and the row's file), *Add to Ignore-Revs File* creates `.git-blame-ignore-revs` holding the full hash and a line break, the annotation on screen names the earlier commit, the History row and the Log row are marked (the earlier commit is not) and both stay listed; a second time writes nothing and says *Already in.git-blame-ignore-revs.* From the Log's selection, a file with a comment, an older hash with a trailing comment and CRLF gets both hashes after its content, in CRLF. With `blame.ignoreRevsFile` set to `config/ignored-revs` that file is written (not the default) and blame reads it; set to a path outside the repository it is refused with a warning and nothing written; a `.git-blame-ignore-revs` that is a link to a file outside leaves that file untouched. For the session, the annotation passes over the reformat, nothing is written, the message says *Blame skips <short hash> until the window closes or Restore Hidden Revisions runs. Nothing was written.* (what the drawn item's tooltip said; red on 5da3a459), and Restore Hidden Revisions brings it back. The comparison views (the second suite): a side-by-side column at the reformat, the three-pane view's HEAD column and a merge view's ours column each name the reformat on line 1 (the control), the commit before after *Ignore in Blame for This Session*, the reformat again after Restore Hidden Revisions (run with a webview as the active tab), and the commit before after *Add to Ignore-Revs File*, each strip asked again by the change rather than by the test. Red on 88a79b3a: all three timed out at the session step, after the control passed. Red first: without the re-run the annotation never changed (timed out), and without the real-path check the link's target gained the hash. The three-pane case's file has a local change. Without one, Staged and Local are equal, and the follower (REQ-DIF-092) swaps the tab for two columns on the first repository change it sees, the ignore-revs file the case writes. Under load that swap came before the last ask, so the strip was never asked again. That, not `newestOnly`, was the three-pane timeout in the gates of 2026-11-15: traced, the panel was gone when the file was added. Under 48 busy loops it was red at 37a09a19's code and green 7 of 7 with the change.
 
 <a id="e2e-blm-034"></a>
 ## E2E-BLM-034 — Ignore in Blame from a Log row and a History row
 
-**Where:** `tests/ui/ignore-revs.test.js:35`, `tests/ui/history-accordion.test.js:408` · **Covers:** REQ-BLM-034
+**Where:** `tests/ui/ignore-revs.test.js:35`, `tests/ui/history-accordion.test.js:433` · **Covers:** REQ-BLM-034
 
 In a real window. The Log: a new commit's row menu offers both actions; *Ignore in Blame: Add to Ignore-Revs File*, picked by keyboard, closes the menu, writes the file with the full hash, and the row stays listed with *ignored by blame* as the first thing in its subject and at the end of its accessible name (not before: the control). The History (after E2E-HIS-032's menu case, on its second row): the same item marks that row and only it, and writes its hash. Both clean up: the file is removed and a commit reloads the Log.
 

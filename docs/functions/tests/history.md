@@ -5,7 +5,7 @@ Back to [the reference](../REFERENCE.md#file-history-selection-history-and-brows
 <a id="ut-his-002"></a>
 ## UT-HIS-002 — history follows renames and marks where they happened
 
-**Where:** `tools/history.test.mjs:49` · **Covers:** REQ-HIS-002
+**Where:** `tools/history.test.mjs:51` · **Covers:** REQ-HIS-002
 
 Pure checks on the argument list and the parser for file history. The query is `git log --follow` on the current branch by default, adds `--all` only when asked for all branches, and drops `--follow` for a directory. A rename in git's output (status `R100` followed by two paths) is parsed into a `rename` marker with the old and new path, and a commit with a rename plus other changed paths is read without losing step. "History Up to Here" puts its commit after `--end-of-options` and before `--`. An empty stream gives no entries, and a subject containing the field separator survives.
 
@@ -20,7 +20,7 @@ flowchart LR
 <a id="it-his-002"></a>
 ## IT-HIS-002 — following renames, and tracing a range
 
-**Where:** `tests/integration/default/history-args.test.ts:17` · **Covers:** REQ-HIS-002
+**Where:** `tests/integration/default/history-args.test.ts:23` · **Covers:** REQ-HIS-002
 
 Runs against a real git repository: a file is created as `first.txt`, renamed to `second.txt`, edited, then renamed to `third.txt`. Asking for the history of `third.txt` must return all four commits including the original creation, with both renames marked and each naming its old and new path. The same setup checks directory history without `--follow` (and that git itself refuses `--follow` with two pathspecs, as the control), `History Up to Here` returning fewer commits and excluding the newer ones, and a `-L` range trace that crosses the renames on its own. It also exercises the honesty limit of REQ-HIS-011: for content copied in from another file, the trail ends at a file creation that never contained that content, and the replacement is visible as a wholesale replacement. Finally it reads a file and a tree at a revision.
 
@@ -36,7 +36,7 @@ flowchart LR
 <a id="ut-his-003"></a>
 ## UT-HIS-003 — the strings and commands around history
 
-**Where:** `tools/history.test.mjs:107` · **Covers:** REQ-HIS-003, REQ-HIS-004, REQ-HIS-005, REQ-HIS-020, REQ-HIS-021
+**Where:** `tools/history.test.mjs:123` · **Covers:** REQ-HIS-003, REQ-HIS-004, REQ-HIS-005, REQ-HIS-020, REQ-HIS-021
 
 A message from the History webview that carries a hash is accepted only when the hash (and an action's `other`) is a commit id: `openRevision` with `HEAD~1`, `activate` with `--output=…`, a command with `main` and a comparison with `other: HEAD` are refused (webharden). Static checks on the wording and data tables: the outside-scope message is "<hash> does not exist in history for <path> in selected branches" with the action "View and show all branches"; the affected-paths title is "Paths Affected by Commit <hash>"; the `HISTORY_MENU` table lists the fourteen verified reference rows in order, with two Ignore in Blame rows after Blame; the Get Version confirmation names both the file and the revision and says changes "will be lost"; the `git show` and `git ls-tree` argument lists terminate options; Get Version's write is `restore --source=<hash> --worktree -- <path>` (S12: through git, which refuses `.git/…` and a path beyond a symlink, where a plain file write did neither). Note that this checks the data table, not the menu a user sees (see the notes).
 
@@ -52,16 +52,16 @@ Pure checks on `HISTORY_NATIVE_MENU`. The `webview/context` entries of `package.
 <a id="ut-his-006"></a>
 ## UT-HIS-006 — directory history, history up to here, and one view
 
-**Where:** `tools/history.test.mjs:438` · **Covers:** REQ-HIS-006, REQ-HIS-007, REQ-HIS-013
+**Where:** `tools/history.test.mjs:504` · **Covers:** REQ-HIS-006, REQ-HIS-007, REQ-HIS-013
 
 Checks that directory history is a plain pathspec walk (no `--follow`, the directory last after `--`), that "up to here" places a revision before `--` and adds none otherwise, that two different ranges give two different single `-L` arguments, and that there is exactly one `gongjubao.history` view id in the manifest and one `subject` field in the view source. The last two reflect the withdrawn REQ-HIS-013 and are partly superseded by the tab model (REQ-HIS-023).
 
 <a id="ut-his-010"></a>
 ## UT-HIS-010 — range history, and its honesty about what it cannot know
 
-**Where:** `tools/history.test.mjs:183` · **Covers:** REQ-HIS-010
+**Where:** `tools/history.test.mjs:199` · **Covers:** REQ-HIS-010
 
-Pure checks on range history: the `-L<start>,<end>:<path>` argument, reversed or zero line numbers corrected (ordered, floored at 1), parsing of each revision's header and diff from `git log -L` output, taking the path from the diff header (so renamed files show the path they had then), the terminal "The trail ends here" marker, the "looks like a content move" hint (only when the diff removes and adds with no context), and the cost warning (silent under the threshold, shows a grouped count and mentions cancelling above it; one revision reads *1 revision* and *through it*, two *2 revisions* and *through all of them*: red on `main`, which said *1 revisions*).
+Pure checks on range history: the `-L<start>,<end>:<path>` argument, reversed or zero line numbers corrected (ordered, floored at 1), parsing of each revision's header and diff from `git log -L` output, taking the path from the diff header (so renamed files show the path they had then), the terminal "The trail ends here" marker, the "looks like a content move" hint (only when the diff removes and adds with no context), and the cost warning (silent under the threshold, shows a grouped count and mentions cancelling above it; one revision reads *1 revision* and *through it*, two *2 revisions* and *through all of them*: red on `main`, which said *1 revisions*). A copy of a revision's header in a changed line (also after a carriage return) or in a subject starts no revision, and a header with another number of values or without an object ID is left out. The revisions are the same for chunks of any size, and only the revision that still arrives is parsed again with each chunk.
 
 <a id="ut-his-020"></a>
 ## UT-HIS-020 — remote URLs, in the shapes people really configure
@@ -80,14 +80,21 @@ Pure tab-state checks. A new state has exactly one tab and it is the following o
 <a id="it-his-005"></a>
 ## IT-HIS-005 — the History row menu runs its commands for that row
 
-**Where:** `tests/integration/default/history-menu.test.ts:20` · **Covers:** REQ-HIS-004
+**Where:** `tests/integration/default/history-menu.test.ts:49` · **Covers:** REQ-HIS-004
 
-Real VS Code, a file with two commits shown in History. The test sends the message the row menu sends (`{ kind: 'command', command, hash }`) for the **older** commit and reads the effect from outside the extension: Copy Revision Number puts that commit's hash on the clipboard, not the newest; Show Diff opens a diff tab whose right side is that commit's version of the file; Annotate re-annotates the file so line 1 is attributed to that commit. A command the table does not list (`workbench.action.closeAllEditors`) runs nothing: the clipboard keeps the value written before. Not covered: the other ten rows, and Show in VCS Log selecting the commit (the planned row's second half). Since the menu is VS Code's own, and the cases after drive it as VS Code does, `executeCommand(id, context)` with the context the page writes on the right-clicked row (`historyContext`): every command the menu contributes is registered; Copy Revision Number copies the row's hash; Copy Diff for This File copies the followed file's change only while Copy Diff copies the whole commit (`other.txt` too); Blame Revision annotates the row's revision with no text editor in front (as from the webview); Apply This File's Changes, its modal answered Apply, puts the newer commit's change back into the file; Save Patch for This File… writes a patch with the one file (the save dialog and the form answered by stubs); Show File at Revision opens the older text and Show All Affected Files offers `menu.txt`. A forged context (a hash `HEAD~1`, a Compare with no second revision) runs nothing. Red on ffcac11f with the test and `src/core/history/protocol.ts` only (the wiring left out): 8 failing, 4 passing.
+Real VS Code, a file with two commits shown in History. The test sends the message the row menu sends (`{ kind: 'command', command, hash }`) for the **older** commit and reads the effect from outside the extension: Copy Revision Number puts that commit's hash on the clipboard, not the newest; Show Diff opens a diff tab whose right side is that commit's version of the file; Annotate re-annotates the file so line 1 is attributed to that commit. A command the table does not list (`workbench.action.closeAllEditors`) runs nothing: the clipboard keeps the value written before. Not covered: the other ten rows, and Show in VCS Log selecting the commit (the planned row's second half). Since the menu is VS Code's own, and the cases after drive it as VS Code does, `executeCommand(id, context)` with the context the page writes on the right-clicked row (`historyContext`): every command the menu contributes is registered; Copy Revision Number copies the row's hash; Copy Diff for This File copies the followed file's change only while Copy Diff copies the whole commit (`other.txt` too); Blame Revision annotates the row's revision with no text editor in front (as from the webview); Apply This File's Changes, its modal answered Apply, puts the newer commit's change back into the file; Save Patch for This File… writes a patch with the one file (the save dialog and the form answered by stubs); Show File at Revision opens the older text and Show All Affected Files offers `menu.txt`. A forged context (a hash `HEAD~1`, a Compare with no second revision) runs nothing. A history that is cancelled while git prints a revision keeps only the whole revisions. A load that ends after the next one started takes nothing from the newer rows. Red on ffcac11f with the test and `src/core/history/protocol.ts` only (the wiring left out): 8 failing, 4 passing.
+
+<a id="it-his-006"></a>
+## IT-HIS-006 — Show All Affected Files lists every path a commit touched
+
+**Where:** `tests/integration/default/history-menu.test.ts:242` · **Covers:** REQ-HIS-005
+
+Real VS Code and real git. For a commit of two files, with the history of one of them on view, the list has both files. For a merge with conflicts, the list has both files, also the one that one side renamed (git gives it the status `RM` and one path). Both cases failed before: the first gave only the file on view, the second gave no file.
 
 <a id="it-his-022"></a>
 ## IT-HIS-022 — the following tab keeps up while a pinned tab is in front
 
-**Where:** `tests/integration/default/history-restore.test.ts:122` · **Covers:** REQ-HIS-021, REQ-HIS-022 (the REQ-HIS-021 trace looks wrong, see the notes)
+**Where:** `tests/integration/default/history-restore.test.ts:188`, `tests/integration/default/named-file.test.ts:37` · **Covers:** REQ-HIS-021, REQ-HIS-022
 
 Reproduces a reported defect: pin a file's history, go to the Explorer, open another file, come back, and the following tab was empty. Two files are committed, `gongjubao.showHistory` pins the first, then `readme.txt` is opened. The following tab's path must become `readme.txt`, the pinned tab must still be active and still point at `pinned.txt`, and selecting the following tab must fill with `added readme.txt`. A second case opens `one.txt` and then `two.txt` with Show Diff in the side-by-side tab, which is a webview, so VS Code reports no active text editor (checked first, the control). The following tab must point at `one.txt`, then at `two.txt` after the tab swaps its file; before, it followed nothing while the comparison was in front.
 
@@ -101,6 +108,10 @@ flowchart LR
   E --> G["Select the following tab: rows include added readme.txt"]
 ```
 
+Get Version (`named-file.test.ts`). Real git; each question is answered with its button. A revision older than the file, a revision that does not exist, and a path that is a folder: one message, no question, and the edited file stays as it was. The control is a revision that has the file. On Linux and macOS a file whose name has a backslash (`dir\a.txt`) gets its old version, and `dir/a.txt` keeps its content. Both failed before: git deleted the file, and the other file was written.
+
+Get Version with a short hash: `ls-tree` and `restore` both get the full ID.
+
 <a id="ut-his-023"></a>
 ## UT-HIS-023 — a bounded set of pinned tabs
 
@@ -111,14 +122,14 @@ Pure checks: pin up to the cap of three; a fourth replaces the least recently us
 <a id="e2e-his-023"></a>
 ## E2E-HIS-023 — the tabs as the Log's filter chips, on one line
 
-**Where:** `tests/ui/history-accordion.test.js:459` · **Covers:** REQ-HIS-023
+**Where:** `tests/ui/history-accordion.test.js:484` · **Covers:** REQ-HIS-023
 
 . In the History accordion's window, a filter chip is built in the Log's own toolbar as `renderFilters` builds it and its computed look read (padding, border, radius, colours, font, height). The History page is then handed three tabs whose paths are longer than any side bar, as the host's `rows` message says them: the three are `.filter-chip`s with the Log chip's look and height (within 1 px), on one line (one top, the row no taller than a chip plus its padding), each path `text-overflow: ellipsis` with its last three characters inside its box and its first outside (cut at the start), each tooltip and text the full `Following: <path>` or path, and a pinned chip's ✕ named `Close <path>`. Back from the Explorer, the real following tab reads `Following: accordion.txt` once. Per DESIGN §11.9, there is at least 2 px between *Following:* and its path; the active (following) chip shows more of its path than either pinned chip; a click on the chip itself (its padding) reaches its tab button; and in Default Dark Modern, Light Modern, High Contrast and High Contrast Light the active chip carries a `0px -2px 0px 0px inset` bar in a colour that is neither transparent nor its own fill, and an inactive chip none. With `E2E_SHOTS` set it saves the injected tabs in the four themes at the side bar's width, and in Dark and Light Modern 500 px wider too. Red on 88b56825: five bare buttons, the chips 36 px high over five lines. The review's cases were red on 6fd350d3: 0 px after *Following:*, the active path 31 px against 47 and 55, the padding click lost, and no bar in any theme (in High Contrast the active and an inactive chip computed the same).
 
 <a id="ut-his-024"></a>
 ## UT-HIS-024 — history is reachable from where the file is
 
-**Where:** `tools/log-details.test.mjs:626` · **Covers:** REQ-HIS-024
+**Where:** `tools/log-details.test.mjs:668` · **Covers:** REQ-HIS-024
 
 A static scan of `package.json`. Show History must be in the Explorer's Git submenu with no folder-only restriction, so it appears for files and folders. The editor's Git submenu must carry Show History and Show History for Selection, the latter only when `editorHasSelection`. The submenu's first group must be `1_history`.
 
@@ -132,7 +143,7 @@ Pure checks on `repositoryForPath`: a path of a deleted file resolves to its rep
 <a id="it-his-025"></a>
 ## IT-HIS-025 — history for a file that is no longer there
 
-**Where:** `tests/integration/default/history-row.test.ts:189` · **Covers:** REQ-HIS-025
+**Where:** `tests/integration/default/history-row.test.ts:191` · **Covers:** REQ-HIS-025
 
 Two cases in a real VS Code host. A file is committed and then removed; `gongjubao.showHistory` on its (absent) path must list both "doomed arrives" and "doomed leaves". Then a hand-built `gongjubao-rev://<hex root>/<hash>/browsed.txt` URI is passed to Show History and must list "browsed arrives". The spec notes the deleted-file case passes with or without the fix and the revision URI case is the one that was actually broken.
 
@@ -147,7 +158,7 @@ flowchart LR
 <a id="ut-his-026"></a>
 ## UT-HIS-026 — the repository root in a revision URI
 
-**Where:** `tools/history.test.mjs:494` · **Covers:** REQ-HIS-020, REQ-HIS-026
+**Where:** `tools/history.test.mjs:560` · **Covers:** REQ-HIS-020, REQ-HIS-026
 
 Checks that a repository root encoded for a URI authority survives VS Code lower-casing it: the round trip works for upper- and lower-cased encodings of several roots (including a Windows path), the encoding is already lower-case hex, and a negative control shows the old base64url encoding does not survive folding.
 
@@ -169,7 +180,7 @@ flowchart LR
 <a id="it-his-027"></a>
 ## IT-HIS-027 — two revisions compare against each other
 
-**Where:** `tests/integration/default/history-row.test.ts:237` · **Covers:** REQ-HIS-027
+**Where:** `tests/integration/default/history-row.test.ts:239` · **Covers:** REQ-HIS-027
 
 Three revisions of a file are committed and the history opened. A `compareVersions` action naming the newest and the oldest row must open a diff editor, with the older revision on the left and the newer on the right. A second case sends the action with no `other` revision and requires that no diff opens.
 
@@ -227,7 +238,7 @@ flowchart LR
 <a id="it-his-029"></a>
 ## IT-HIS-029 — leaving a commit opened in its own window
 
-**Where:** `tests/integration/default/commit-worktree.test.ts:246` · **Covers:** REQ-HIS-029
+**Where:** `tests/integration/default/commit-worktree.test.ts:252` · **Covers:** REQ-HIS-029
 
 Opens a commit in a window of its own, checks that the folder's name ends in the first eight characters of the commit, then runs Delete Worktree on it. The folder and git's record of it must both be gone.
 
@@ -236,7 +247,7 @@ Opens a commit in a window of its own, checks that the folder's name ends in the
 
 **Where:** `tools/submodules.test.mjs:11` · **Covers:** REQ-HIS-020
 
-Reads git's `config -z` and `ls-files` output. A submodule counts as initialised when the configuration has a URL for it; one that is switched off, or whose name leads out of `modules/`, does not count. Gitlinks outside a sparse checkout are left out. The command that fills one has `--checkout`, has no `--init`, and copies the objects of the repository that it refers to. A repository is deleted only inside the record of a linked worktree. A symbolic link on the way and a folder that is not empty are refused.
+Reads git's `config -z` and `ls-files` output. A submodule counts as initialised when the configuration has a URL for it; one that is switched off, or whose name leads out of `modules/`, does not count. Gitlinks outside a sparse checkout are left out. The command that fills one has `--checkout`, has no `--init`, and copies the objects of the repository that it refers to. A repository is deleted only inside the record of a linked worktree. A symbolic link on the way and a folder that is not empty are refused. A relative address in `.gitmodules` becomes the one that `git submodule init` makes of it (a table that was measured on git 2.56), and an empty one or one that starts with `-` is refused. The address for a question (a table): the user, the host and the path are kept, the password is hidden, and an address in which a person and git can read different hosts is refused. An `ssh://` user with `%40` and an `@` in the path of `user@host:path` are accepted when the host stays certain. In an address with a host, a bracket, also as `%5B` or `%5D`, is accepted only around an IPv6 host.
 
 <a id="it-his-030"></a>
 ## IT-HIS-030 — a file chosen in a commit opens its history
@@ -273,7 +284,7 @@ flowchart LR
 
 **Where:** `tests/integration/default/history-row.test.ts:59`, `tests/integration/default/history-restore.test.ts:53` · **Covers:** REQ-HIS-032
 
-Driven through the view's own message handler in a real host. In `history-row.test.ts`: opening, closing and moving between rows tracks `openRevision` (starting from nothing as the control); a `revertChange` action on the newest row, its modal answered Revert, puts the older content back in the working tree with nothing staged and no new commit; declined, the modal named "Revert the changes <hash> made to accordion.txt?" and the file is unchanged; with an editor holding unsaved changes to the file, `revertChange` and `cherryPickChange` each warn "accordion.txt has unsaved changes in an editor" and write nothing (patchstale d10, both cases failed on the old code, which wrote the file under the buffer); an action named `rm -rf` is refused and the file is unchanged. In `history-restore.test.ts`: with a stand-in webview view, when the view becomes visible again the extension re-sends the open row's diff (control: opening it first posted exactly one diff), and when no row is open it sends no diff. A later case sends `activate` with revision expressions — `HEAD@{0}`, `:/accordion`, `main^{/accordion}`, `--output=/tmp/x` — and `openRevision` must stay null for each, while a hash still opens its row; on the old code the first expression was accepted and evaluated.
+Driven through the view's own message handler in a real host. In `history-row.test.ts`: opening, closing and moving between rows tracks `openRevision` (starting from nothing as the control); a `revertChange` action on the newest row, its modal answered Revert, puts the older content back in the working tree with nothing staged and no new commit; declined, the modal named "Revert the changes <hash> made to accordion.txt?" and the file is unchanged; with an editor holding unsaved changes to the file, `revertChange` and `cherryPickChange` each warn "accordion.txt has unsaved changes in an editor" and write nothing (patchstale d10, both cases failed on the old code, which wrote the file under the buffer); an action named `rm -rf` is refused and the file is unchanged. In `history-restore.test.ts`: with a stand-in webview view, when the view becomes visible again the extension re-sends the open row's diff (control: opening it first posted exactly one diff), and when no row is open it sends no diff. A later case sends `activate` with revision expressions — `HEAD@{0}`, `:/accordion`, `main^{/accordion}`, `--output=/tmp/x` — and `openRevision` must stay null for each, while a hash still opens its row; on the old code the first expression was accepted and evaluated. In `history-restore.test.ts` also: with a commit of two files open in the history of the first one, showing the second one sends that file's diff after its rows, and the first file's diff that git gives only then is not sent (both red before: no diff came, or the late one did).
 
 ```mermaid
 flowchart LR
@@ -289,7 +300,7 @@ flowchart LR
 
 **Where:** `tests/ui/history-accordion.test.js:33` · **Covers:** REQ-HIS-032
 
-Runs in a rendered VS Code window with three committed revisions. It checks that clicking a row puts the diff directly beneath that row with `aria-expanded` and `aria-controls` set and only one row expanded; that a second click collapses it and clicking another row moves the expansion; that an open diff is still filled in after switching to the Explorer and back (not stuck on "Loading…"); that the list is keyboard-operable (one tab stop, ArrowDown, Enter opens); that every row has a descriptive accessible name with `listbox` and `option` roles; and that right-click opens a `menu` whose items are "Cherry-pick this change" and "Revert this change" followed by the fourteen revision items of REQ-HIS-004 in order (Copy Revision Number … New Tag…), Save Patch… split into the four Copy Diff / Save Patch items for This File and for Whole Commit (REQ-SHV-023), with the two Ignore in Blame items of REQ-BLM-034 after Blame (E2E-BLM-034 is the case after). It expected the two alone until 2026-10-09, a day after those items were added. Both menu cases right-click a row as a user does: a real WebDriver click on it first, then the `contextmenu` event (WebDriver's pointer actions deliver nothing to this frame, measured: no event reached the page). The click gives the webview the focus a user's right-click gives it; without it the menu took the focus of an unfocused frame, which lost it at once (logged: `focusout` and the window's `blur` right after opening), and that closes the menu. Since the menu is VS Code's own, read in the workbench (`tests/ui/support/native-menu.js`): the right-click on the second row opens it with "Apply This File's Changes", "Revert This File's Changes" and then every revision item of REQ-HIS-004 under the commands' titles (Copy Revision Number, Copy Diff for This File, Copy Diff, Save Patch for This File…, Save Patch…, Get Version, Show File at Revision, Compare with Local, Show Diff for This Commit, Show Diff in New Window, Show All Affected Files, Blame Revision, the two Ignore in Blame items, Show in VCS Log, Revert Commit, Fixup…, Squash Into…, New Tag…, Copy Commit Link and Open Pull Request, which show on `gongjubao.hasRemote`: the scratch repository has its `origin`), seven separators between its eight groups, and no drawn menu left in the page. The first menu case closes the menu and goes back into the page before it asserts, so a wrong list fails that case alone (t3fix: in the 0.11.18 release run the open menu and the driver outside the page failed the next two cases too, on finding no rows). The last case selects an added line of the open diff and presses Shift+F10 on the row: the same menu opens, its first two items "Apply Selected Lines" and "Revert Selected Lines" (DESIGN §9.1's Title Case). The drawn menu's own cases (its `.ij-menu` look, Home and End, Tab, the click outside) went with it: VS Code's menu does those itself. Red on ffcac11f (the drawn menu): the three menu cases fail, the other six pass.
+Runs in a rendered VS Code window with three committed revisions. It checks that clicking a row puts the diff directly beneath that row with `aria-expanded` and `aria-controls` set and only one row expanded; that a second click collapses it and clicking another row moves the expansion; that an open diff is still filled in after switching to the Explorer and back (not stuck on "Loading…"); that the list is keyboard-operable (one tab stop, ArrowDown, Enter opens); that every row has a descriptive accessible name with `listbox` and `option` roles; and that right-click opens a `menu` whose items are "Cherry-pick this change" and "Revert this change" followed by the fourteen revision items of REQ-HIS-004 in order (Copy Revision Number … New Tag…), Save Patch… split into the four Copy Diff / Save Patch items for This File and for Whole Commit (REQ-SHV-023), with the two Ignore in Blame items of REQ-BLM-034 after Blame (E2E-BLM-034 is the case after). It expected the two alone until 2026-10-09, a day after those items were added. Both menu cases right-click a row as a user does: a real WebDriver click on it first, then the `contextmenu` event (WebDriver's pointer actions deliver nothing to this frame, measured: no event reached the page). The click gives the webview the focus a user's right-click gives it; without it the menu took the focus of an unfocused frame, which lost it at once (logged: `focusout` and the window's `blur` right after opening), and that closes the menu. Since the menu is VS Code's own, read in the workbench (`tests/ui/support/native-menu.js`): the right-click on the second row opens it with "Apply This File's Changes", "Revert This File's Changes" and then every revision item of REQ-HIS-004 under the commands' titles (Copy Revision Number, Copy Diff for This File, Copy Diff, Save Patch for This File…, Save Patch…, Get Version, Show File at Revision, Compare with Local, Show Diff for This Commit, Show Diff in New Window, Show All Affected Files, Blame Revision, the two Ignore in Blame items, Show in VCS Log, Revert Commit, Fixup…, Squash Into…, New Tag…, Copy Commit Link and Open Pull Request, which show on `gongjubao.hasRemote`: the scratch repository has its `origin`), seven separators between its eight groups, and no drawn menu left in the page. The first menu case closes the menu and goes back into the page before it asserts, so a wrong list fails that case alone (t3fix: in the 0.11.18 release run the open menu and the driver outside the page failed the next two cases too, on finding no rows). The last case selects an added line of the open diff and presses Shift+F10 on the row: the same menu opens, its first two items "Apply Selected Lines" and "Revert Selected Lines" (DESIGN §9.1's Title Case). The drawn menu's own cases (its `.ij-menu` look, Home and End, Tab, the click outside) went with it: VS Code's menu does those itself. Red on ffcac11f (the drawn menu): the three menu cases fail, the other six pass. The host's messages for the same open commit in the history of `a.txt` and then of `b.txt` are posted in the page: the panel is empty from the rows of `b.txt` on, stays empty with a late diff of `a.txt`, and then shows the one of `b.txt` (red before: the diff of `a.txt` stayed).
 
 An open row whose diff has not come yet (posted inside the page as the host's own `rows`, the diff 700 ms later) shows no text in its panel, is `aria-busy`, draws nothing at 100 ms and the shared indicator's overlay with *Loading changes…* at 600 ms, and clears when the diff arrives; leaving for the Explorer and back gives the page its real rows again. It failed on 858021d2, where the panel said a bare `Loading…`. The overlay's box lies inside the panel at 600 ms (so the box covered the opened row and the one under it, the waiting panel is 64 px high since); this failed on a89f10a3. The two waits for a filled diff now wait for the panel's content rather than for its text to stop being `Loading…`.
 
@@ -342,9 +353,9 @@ flowchart LR
 <a id="ut-perf-012"></a>
 ## UT-PERF-012 — the first screen is bounded, and parsed once
 
-**Where:** `tools/history.test.mjs:534` · **Covers:** REQ-PERF-012
+**Where:** `tools/history.test.mjs:600` · **Covers:** REQ-PERF-012
 
-Pure checks on the bounded first page. The first page is 500 revisions and the query asks for 501 (one more than shown, so "exactly 500" can be told from "500 and more"). Parsing a stream in chunks of any size, with boundaries inside records and fields, gives exactly the result of one parse of the whole. A record not yet fully received is held back. Each byte is parsed once, counted rather than timed, against the quadratic cost of the earlier approach. An empty stream and a single partial record are handled.
+Pure checks on the bounded first page. The first page is 500 revisions and the query asks for 501 (one more than shown, so "exactly 500" can be told from "500 and more"). Parsing a stream in chunks of any size, with boundaries inside records and fields, gives exactly the result of one parse of the whole. A record not yet fully received is held back. Each byte is parsed once, counted rather than timed, against the quadratic cost of the earlier approach. An empty stream and a single partial record are handled. A revision that cannot be read is counted, because the limit counts it too.
 
 <a id="it-his-003"></a>
 ## IT-HIS-003 — file history is the current branch until every branch is asked for
@@ -367,7 +378,6 @@ These IDs appear in the requirements' traceability but no test block with that I
 | ID | Requirement | What it would test |
 |---|---|---|
 | IT-HIS-001 | REQ-HIS-001 | Show History on a file with 40 commits lists 40 entries |
-| IT-HIS-006 | REQ-HIS-005 | Show All Affected Files lists every path a commit touched |
 | IT-HIS-007 | REQ-HIS-006 | Directory history lists commits touching anything beneath the folder |
 | IT-HIS-008 | REQ-HIS-007 | History Up to Here opens a file's history truncated at the commit |
 | IT-HIS-010 | REQ-HIS-010 | Selecting lines 10 to 20 and running Show History for Selection lists only commits that changed the range, each with its diff |

@@ -10,7 +10,7 @@ import { UPSTREAMS_ARGS, parseUpstreams, incomingArgs, upstreamName, upstreamsFo
 import { createNonce, webviewDocument, inlineScript } from '../core/log/csp';
 import { layout } from '../core/log/layout';
 import {
-  graphArgs, streamGraphArgs, hashPageArgs, packEdges, mergePages, pageOfHashes, GRAPH_FIELDS, linearRuns,
+  graphArgs, streamGraphArgs, hashPageArgs, packEdges, mergePages, pageOfHashes, GRAPH_FIELDS, GraphSplitter, type GraphRecord, linearRuns,
   type GraphQuery,
 } from '../core/log/order';
 import { repositoriesInScope } from '../core/workspace/scope';
@@ -20,11 +20,12 @@ import {
   commitGraphDecision, writeCommitGraphArgs, COMMIT_GRAPH_PATHS, type CommitGraphSetting,
 } from '../core/log/commit-graph';
 import { gitReason } from '../core/git/delimited';
+import { redactUrls } from '../core/git/redact';
 import { parseDecoration } from '../core/log/refs';
 import { LogModel } from '../core/log/model';
 import {
   parseSignature, linkifyMessage, selectionMode, comparePair, signatureBadge,
-  containedRefsArgs, parseContainedRefs, DETAILS_FORMAT, MESSAGE_FIELD, SIGNATURE_FIELD,
+  containedRefsArgs, parseContainedRefs, detailsArgs, parseDetails,
 } from '../core/log/details';
 import {
   changedFilesArgs, rangeFilesArgs, parseNameStatus, FILE_ACTIONS, commitDiffRevisions, parentDiffArgs,
@@ -34,13 +35,13 @@ import { MAX_SELECTION } from '../core/log/selection';
 import { containedPath } from '../core/git/containment';
 import { SignatureLookup, MAX_SIGNATURE_LOOKUP, privateCodes } from '../git/signatures';
 import { recheckable } from '../core/log/signature-trust';
-import { expandChoices } from '../core/l10n/plural';
+import { message } from '../core/l10n/message';
 import { commitMenuRefusal, menuOperation, menuTips } from '../core/log/commit-menu';
 import { addLogMenuOwner, type LogMenuOwner } from './menu-commands';
 
 import {
   NO_FILTERS, hasAnyFilter, filterArgs, restoredNotice, RESET_FILTERS_ACTION, textFilterError,
-  withoutDimension, onlyClears, filterChips, isHiddenRef, type LogFilters, authorsFrom, dateBound, matchesSignature, type SignatureFilter,
+  grepProbeArgs, gitPattern, notReadByGit, patternRefused, type GrepSyntax, withoutDimension, onlyClears, filterChips, isHiddenRef, type LogFilters, authorSampleArgs, authorsFrom, dateBound, matchesSignature, type SignatureFilter,
 } from '../core/log/filters';
 import {
   GO_TO_PROMPT, resolveGoTo, navigate, HIGHLIGHTERS, SECTION_LABELS, groupForPicker, type PickerRef,
@@ -52,13 +53,13 @@ import {
   FROM_WEBVIEW_KINDS, parseMessage,
   type CommitDetails, type FromWebview, type GraphRow, type GraphSettings, type ToWebview,
 } from '../core/log/protocol';
-import { NulSplitter } from '../core/git/delimited';
 import { LogStream, MultiStream } from './stream';
 import { HostVerification } from './host-verification';
-import { resolveRef } from '../git/operations';
+import { refuseWhenUntrusted, resolveRef } from '../git/operations';
+import { PageQuestions } from '../notify/question';
 import { MessageLog } from '../diagnostics';
 import type { GitExecutor } from '../git/executor';
-import { gitDeadlineMs, DEADLINE, logDidNotAnswer, logCouldNotLoad } from '../core/git/deadline';
+import { gitDeadlineMs, DEADLINE, logDidNotAnswer, logFilterTooSlow, logCouldNotLoad } from '../core/git/deadline';
 import { read, readMigrated, folderScope } from '../settings';
 import { preferCommitDate } from '../core/renamed-settings';
 import { ignorePolicyArgs, policyFor, surfaceStateKey } from '../core/diff/options';
@@ -291,7 +292,15 @@ export class GraphView implements vscode.WebviewViewProvider, LogMenuOwner {
     return scoped.find((repository) => repository.root === root) ?? scoped[0];
   }
 
+  /** The questions over the page (REQ-NTF-021). */
+  readonly questions = new PageQuestions({
+    visible: () => (this.view ?? this.panel)?.visible === true,
+    post: (message) => void (this.view ?? this.panel)?.webview.postMessage(message),
+    focus: () => (this.view ? this.view.show(false) : this.panel?.reveal(undefined, false)),
+  });
+
   resolveWebviewView(view: vscode.WebviewView): void {
+    this.questions.gone();
     this.resolvedAt = performance.now();
     this.view = view;
     this.pageLive = false;
@@ -306,6 +315,7 @@ export class GraphView implements vscode.WebviewViewProvider, LogMenuOwner {
     view.webview.html = this.html(view.webview);
 
     onPageMessage(view, (raw: unknown) => {
+      if (this.questions.takes(raw)) return;
       const message = parseMessage(raw, FROM_WEBVIEW_KINDS);
       if (!message) {
         console.warn('gongjubao: discarded an unrecognised webview message');
@@ -325,7 +335,9 @@ export class GraphView implements vscode.WebviewViewProvider, LogMenuOwner {
       // the new page posts, which paints the cached page and reloads (REQ-LOG-120).
       // IT-PERF-116: no reload here as well. It ran beside that one, so every
       // show ran `git log` twice and drew the page three times (1.5 s more on `large`).
-      if (!view.visible) this.pageLive = false;
+      if (view.visible) return;
+      this.pageLive = false;
+      this.questions.gone();
     });
 
     // REQ-GIT-011's acceptance names three surfaces: "a `git commit` run in an external
@@ -354,6 +366,7 @@ export class GraphView implements vscode.WebviewViewProvider, LogMenuOwner {
       void this.reload({ quiet: true });
     });
 
+    const withheld = this.repositories.onDidChangeWithheld(() => void this.reload({ quiet: true }));
     const refs = this.repositories.onDidChangeRefs(() => this.refsMoved());
     // REQ-SET-011: a Log setting reaches the open Log at once. The ones the host lays the rows out by
     // (REQ-LOG-136: which refs are walked) reload them, which sends the settings too; the others are only sent.
@@ -372,11 +385,13 @@ export class GraphView implements vscode.WebviewViewProvider, LogMenuOwner {
     const owner = addLogMenuOwner(this);
     view.onDidDispose(() => {
       owner.dispose();
+      withheld.dispose();
       refs.dispose();
       agentRefs.dispose();
       watching.dispose();
       this.closeStream();
       this.view = undefined;
+      this.questions.gone();
     });
   }
 
@@ -566,7 +581,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
       const deadline = setTimeout(() => {
         controller.abort(DEADLINE);
         this.closeStream();
-        this.stalled = localise(logDidNotAnswer());
+        this.stalled = localise(this.regexFilter() ? logFilterTooSlow() : logDidNotAnswer());
         this.send({ kind: 'busy', busy: false });
         this.showShallow();
       }, gitDeadlineMs());
@@ -812,7 +827,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
           }
           return;
         }
-        await vscode.commands.executeCommand(`gongjubao.${message.action}`, message.hash, contained);
+        await vscode.commands.executeCommand(`gongjubao.${message.action}`, message.hash, contained, this.questions);
         return;
       }
       case 'invoke':
@@ -861,8 +876,10 @@ ${inlineScript(nonce, asset('webview.js'))}`);
         if (!isHideable(message.column)) return;
         const hidden = toggleColumn(read<string[]>('log.hiddenColumns') ?? [], message.column);
         const config = vscode.workspace.getConfiguration('gongjubao.log');
-        const target = config.inspect('hiddenColumns')?.workspaceValue !== undefined
-          ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+        const inWorkspace = config.inspect('hiddenColumns')?.workspaceValue !== undefined;
+        // The workspace's value hides the user's: written there, the click would do nothing.
+        if (inWorkspace && refuseWhenUntrusted('Changing a workspace setting')) return;
+        const target = inWorkspace ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
         await this.writing('hiddenColumns', () => config.update('hiddenColumns', hidden, target));
         this.send({ kind: 'settings', settings: this.settings() });
         return;
@@ -894,6 +911,9 @@ ${inlineScript(nonce, asset('webview.js'))}`);
         return;
       case 'resetFilters':
         await this.resetFilters();
+        return;
+      case 'trustWithheld':
+        await vscode.commands.executeCommand('gongjubao.trustWithheld');
         return;
       case 'log':
         console.log(`gongjubao graph: ${message.message}`);
@@ -1047,17 +1067,13 @@ ${inlineScript(nonce, asset('webview.js'))}`);
       : mode.kind === 'compare' ? mode.right
       : (mode.hashes[0] as string);
 
-    const detailsArgs = ['show', '--no-patch', `--format=${DETAILS_FORMAT}`, '--end-of-options', primary];
-    let record = await this.git.text(detailsArgs, { cwd: repository.root });
+    let record = parseDetails(await this.git.text(detailsArgs(primary), { cwd: repository.root }));
     // REQ-LOG-137: what the user's own keyring could not check, asked again with the private one.
-    if (recheckable(record.split('\x1f')[SIGNATURE_FIELD] ?? '') && this.repositories.git.hasPrivateKeyring()) {
-      record = await this.git.text(detailsArgs, { cwd: repository.root, privateKeyring: true }) || record;
+    if (record && recheckable(record.code) && this.repositories.git.hasPrivateKeyring()) {
+      record = parseDetails(await this.git.text(detailsArgs(primary), { cwd: repository.root, privateKeyring: true })) ?? record;
     }
-    const field = record.split('\x1f');
-    const at = (index: number) => field[index] ?? '';
-    // Re-joined rather than taken as one field: `%B` is last precisely so a separator
-    // inside the message cannot corrupt anything, and rejoining keeps the message intact.
-    const message = field.slice(MESSAGE_FIELD).join('\x1f').trimEnd();
+    if (!record) return null;
+    const message = record.body.trimEnd();
 
     // REQ-LOG-053: with more than two selected the pane shows the union of their files.
     // REQ-LOG-117: with **exactly** two, it shows what differs *between* them, which is a
@@ -1079,12 +1095,12 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     // A settings file can hold any JSON there; only a string is a pattern.
     const issuePattern = (): string => { const value = read<unknown>('log.issuePattern', folderScope(repository)); return typeof value === 'string' ? value : ''; };
     return {
-      hash: at(0),
-      abbreviated: at(1),
+      hash: record.hash,
+      abbreviated: record.abbreviated,
       message,
-      author: { name: at(2), email: at(3), date: at(4) },
-      committer: { name: at(5), email: at(6), date: at(7) },
-      signature: parseSignature(at(SIGNATURE_FIELD), at(SIGNATURE_FIELD + 1), at(SIGNATURE_FIELD + 2)),
+      author: { name: record.author, email: record.authorEmail, date: record.authorDate },
+      committer: { name: record.committer, email: record.committerEmail, date: record.commitDate },
+      signature: parseSignature(record.code, record.signer, record.key),
       root: repository.identity.label,
       files: [...seen.values()],
       // REQ-LOG-052: drawn by the pane — hashes go to the commit, issue ids to their URL.
@@ -1107,7 +1123,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
   private issuePatternTooSlow(pattern: string): void {
     if (this.slowPatterns.has(pattern)) return;
     this.slowPatterns.add(pattern);
-    this.repositories.warn(`log.issuePattern "${pattern.slice(0, 200)}" took longer than ${ISSUE_TIME_LIMIT_MS} ms on a commit message and was stopped; no issue links are shown for such messages. A pattern with nested quantifiers, such as (a+)+, backtracks without end.`);
+    this.repositories.warn(`log.issuePattern "${redactUrls(pattern).slice(0, 200)}" took longer than ${ISSUE_TIME_LIMIT_MS} ms on a commit message and was stopped; no issue links are shown for such messages. A pattern with nested quantifiers, such as (a+)+, backtracks without end.`);
   }
 
   /** REQ-LOG-062: a single merge commit's files against each parent, one `git diff` each. */
@@ -1163,6 +1179,9 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     const kept = this.selected;
     const root = kept === null ? undefined : this.commits.rootOf(kept);
     this.filters = filters;
+    // The rows of the filter before are of no use, and its git can run for as long as the deadline.
+    this.pageAbort.abort();
+    this.closeStream();
     await this.context.workspaceState.update(GraphView.FILTERS_KEY, filters);
     // A filter changes what is *shown*, never what the repositories are, so this reloads.
     // REQ-PERF-006's budget is stated against this path.
@@ -1186,7 +1205,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
   async goToRef(given?: string): Promise<void> {
     const repository = this.scoped()[0];
     if (!repository) return;
-    const entry = given ?? await vscode.window.showInputBox({ prompt: GO_TO_PROMPT });
+    const entry = given ?? await safeWindow.showInputBox({ prompt: GO_TO_PROMPT });
     if (!entry) return;
 
     const resolve = async (args: string[]) =>
@@ -1240,8 +1259,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
       move.hashes.map((hash) => ({ label: hash.slice(0, 8), hash })),
       {
         title: vscode.l10n.t('Go to {0}', direction),
-        placeHolder: expandChoices(
-          vscode.l10n.t('{0} {0,choice,1#child|2#children}', move.hashes.length), [move.hashes.length]),
+        placeHolder: localise(message('{0} {0,choice,1#child|2#children}', move.hashes.length)),
       },
     );
     if (picked) {
@@ -1355,9 +1373,9 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     if (!repository) return;
 
     const sampled = await this.git.text(
-      ['log', `--max-count=${AUTHOR_SAMPLE}`, '--format=%aN%x1f%aE'], { cwd: repository.root },
+      authorSampleArgs(AUTHOR_SAMPLE), { cwd: repository.root },
     );
-    const authors = authorsFrom(sampled.split('\n'));
+    const authors = authorsFrom(sampled);
     if (authors.length === 0) {
       void safeWindow.showInformationMessage(vscode.l10n.t('This repository has no commits to take authors from.'));
       return;
@@ -1427,7 +1445,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
       return;
     }
     const ask = async (title: string, value: string | null): Promise<string | undefined> =>
-      vscode.window.showInputBox({
+      safeWindow.showInputBox({
         title,
         value: value ?? '',
         prompt: vscode.l10n.t('A date, or anything git accepts — 2026-01-31, 2 weeks ago, yesterday. Empty for no bound.'),
@@ -1615,7 +1633,9 @@ ${inlineScript(nonce, asset('webview.js'))}`);
   /** Whether the Log, as filtered now, lists `hash` (see `select`). */
   private async listsCommit(root: string, hash: string): Promise<boolean> {
     const settings = this.settings();
-    const filters = filterArgs(this.filters, read<boolean>('log.showAgentCheckpoints'));
+    const syntax = await this.grepSyntax(root);
+    if (syntax === null) return false;
+    const filters = filterArgs(this.filters, read<boolean>('log.showAgentCheckpoints'), syntax);
     const end = filters.indexOf('--');
     const listed = await this.git.text([
       'rev-list',
@@ -1677,6 +1697,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     this.restoreFilters();
     panel.webview.html = this.html(panel.webview);
     panel.webview.onDidReceiveMessage((raw: unknown) => {
+      if (this.questions.takes(raw)) return;
       const message = parseMessage(raw, FROM_WEBVIEW_KINDS);
       if (message) void this.receive(message as FromWebview);
     });
@@ -1686,7 +1707,10 @@ ${inlineScript(nonce, asset('webview.js'))}`);
       owner.dispose();
       tips.dispose();
       this.panel = undefined;
+      this.questions.gone();
     });
+    // Its page is not kept while it is hidden.
+    panel.onDidChangeViewState(() => { if (!panel.visible) this.questions.gone(); });
   }
 
   /**
@@ -1836,7 +1860,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     const decision = commitGraphDecision({
       setting,
       pageMs,
-      trusted: vscode.workspace.isTrusted,
+      trusted: this.repositories.git.trusts(repository.root),
       hasCommitGraph: await this.hasCommitGraph(repository),
       alreadyAsked: this.askedAbout.has(repository.root),
     });
@@ -1862,6 +1886,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     // `Never` is remembered by the setting rather than in memory: a refusal the user has to
     // repeat next session is a refusal that was not heard.
     if (choice === never) {
+      if (refuseWhenUntrusted('Changing a workspace setting')) return;
       await vscode.workspace.getConfiguration('gongjubao').update(
         'log.commitGraph', 'off', vscode.ConfigurationTarget.Workspace);
     }
@@ -1941,6 +1966,9 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     if (tips !== this.drawnTips) void this.reload({ quiet: true });
   }
 
+  /** The extension's log, assigned from `activate`. */
+  output: Pick<vscode.LogOutputChannel, 'warn'> | undefined;
+
   /** The Log's one parked `git log`, for the single root it is showing. */
   private stream: LogStream | undefined;
   /** How long a stream nobody reads from lives; a test shortens it. */
@@ -1965,7 +1993,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
    * one order makes identical. A stream that died mid-page is topped up the same way, so a
    * short page still only ever means the end of history.
    */
-  private async streamedPage(root: string, query: GraphQuery, skip: number, limit: number): Promise<string[]> {
+  private async streamedPage(root: string, query: GraphQuery, skip: number, limit: number, signal: AbortSignal): Promise<GraphRecord[]> {
     const args = streamGraphArgs(query);
     const key = [root, ...args].join('\0');
     if (skip === 0) {
@@ -1975,23 +2003,61 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     const stream = this.stream;
     if (!stream?.serves(key, skip)) {
       this.closeStream();
-      return this.pagedRecords(root, { ...query, skip, limit });
+      return this.pagedRecords(root, { ...query, skip, limit }, signal);
     }
     const { records, complete } = await stream.take(limit);
     if (complete) return records;
     this.closeStream();
-    return [...records, ...await this.pagedRecords(root, { ...query, skip: skip + records.length, limit: limit - records.length })];
+    return [...records, ...await this.pagedRecords(root, { ...query, skip: skip + records.length, limit: limit - records.length }, signal)];
   }
 
+  /** Whether the text filter is a regular expression. */
+  private readonly regexFilter = (): boolean => this.filters.regex && this.filters.text.trim() !== '';
+
+  /** The pattern git was last asked about, and how it reads it. */
+  private askedSyntax: { readonly text: string; readonly syntax: GrepSyntax | null } | undefined;
+
+  /** How git reads the regex filter as the index does; null when it cannot. */
+  private async grepSyntax(cwd: string): Promise<GrepSyntax | null> {
+    const { text } = this.filters;
+    if (!this.regexFilter()) return 'extended';
+    if (this.askedSyntax?.text === text) return this.askedSyntax.syntax;
+    // A probe that failed for another reason says nothing of the pattern: the page asks git with it, and the next page asks again.
+    let unknown: GrepSyntax | null = null;
+    let syntax: GrepSyntax | null = null;
+    for (const each of ['perl', 'extended'] as const) {
+      if (gitPattern(text, each) === null) continue;
+      const { exitCode, cancelled, stderr } = await this.git.run(grepProbeArgs(text, each), { cwd, probe: true });
+      if (cancelled) return each;
+      if (exitCode === 0) {
+        syntax = each;
+        break;
+      }
+      if (!patternRefused(stderr)) unknown ??= each;
+    }
+    if (unknown !== null) return syntax ?? unknown;
+    this.askedSyntax = { text, syntax };
+    return syntax;
+  }
+
+  private readonly pageSignal = (): AbortSignal =>
+    (this.stepSignal ? AbortSignal.any([this.pageAbort.signal, this.stepSignal]) : this.pageAbort.signal);
+
+  /** Stops the reads of the page that is loading; a change of the filter does. */
+  private pageAbort = new AbortController();
+  /** Whether the first page came from the index: the next ones do too, or the list starts again. */
+  private fromIndex = false;
+
   /** The `--skip` route for one root: one `git log` for one page. */
-  private async pagedRecords(root: string, query: GraphQuery): Promise<string[]> {
-    const splitter = new NulSplitter();
-    const records: string[] = [];
+  private async pagedRecords(root: string, query: GraphQuery, signal: AbortSignal): Promise<GraphRecord[]> {
+    if (signal.aborted) return [];
+    const splitter = new GraphSplitter();
+    const records: GraphRecord[] = [];
     const result = await this.git.run(graphArgs(query), {
-      cwd: root, onStdout: (chunk) => records.push(...splitter.push(chunk)),
+      cwd: root, onStdout: (chunk) => records.push(...splitter.push(chunk)), signal,
     });
-    records.push(...splitter.end());
-    return result.exitCode === 0 ? records : [];
+    // The rest is a whole commit only when git ended well.
+    return result.exitCode === 0 ? [...records, ...splitter.end()] : [];
   }
 
   /**
@@ -2065,14 +2131,24 @@ ${inlineScript(nonce, asset('webview.js'))}`);
   /** What the last page's failure was, for the header; cleared by one that loads. */
   private failed: string | undefined;
 
+  private chips(): { dimension: string; label: string }[] {
+    return filterChips(this.filters).map((chip) => ({ dimension: chip.dimension, label: localise(chip.label) }));
+  }
+
   private async loadPage(skip: number, quiet = false, atLeast = 0): Promise<void> {
     const scoped = this.scoped();
     const repository = scoped[0];
     if (!repository) {
       this.send({ kind: 'graph', rows: [], width: 0, more: false });
+      const withheld = this.repositories.withheldNotice();
+      this.send({ kind: 'filters', chips: this.chips(), empty: false, ...(withheld ? { withheld: { text: withheld.text, button: withheld.button } } : {}) });
       return;
     }
 
+    // Before the first wait: a change of the filter during any of them ends this load, and it starts no git with the new one.
+    const step = this.stepSignal;
+    const changed = (this.pageAbort = new AbortController()).signal;
+    const signal = this.pageSignal();
     const settings = this.settings();
     // Read once per reload, not per page: what is incoming changes with a fetch, which reloads.
     // The highlighters' answers likewise (`rev-list <branch>` was 1.33 s per page on the
@@ -2091,6 +2167,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
         this.refreshHighlightInputs(repository.root, repository.state.branch ?? undefined)]);
     }
     const limit = Math.max(read<number>('log.initialPageSize') ?? 500, atLeast);
+    if (changed.aborted) return;
     if (!quiet) this.send({ kind: 'busy', busy: true });
 
     // One repository keeps git's own `--skip`; several cannot, because `--skip=N` skips N
@@ -2104,7 +2181,14 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     // topology, not messages — so this is the only route to the budget. It applies to one
     // repository only: the index is per repository, and merging two indexed answers is the
     // combined view's problem rather than the fast path's.
-    const indexed = single ? await (this.index?.matchingFor(repository, this.filters) ?? null) : null;
+    const indexed = single && (skip === 0 || this.fromIndex) ? await (this.index?.matchingFor(repository, this.filters) ?? null) : null;
+    if (changed.aborted) return;
+    // The index has no answer for the rest of its own list (a ref moved, or the filter ran past its limit): a page of git
+    // is no continuation of it.
+    if (skip > 0 && this.fromIndex && indexed === null) return this.loadPage(0, true, skip + limit);
+    this.fromIndex = indexed !== null;
+    const syntax = indexed === null ? await this.grepSyntax(repository.root) : 'extended';
+    if (changed.aborted) return;
     const queryFor = (each: Repository) => ({
       order: settings.order,
       firstParentOnly: settings.firstParentOnly,
@@ -2114,33 +2198,35 @@ ${inlineScript(nonce, asset('webview.js'))}`);
       // The signature filter is applied to what the page returned, so only it needs `%G?`.
       signatures: this.filters.signatures.length > 0,
       showAgentCheckpoints: read<boolean>('log.showAgentCheckpoints'),
+      ...(syntax === null ? {} : { syntax }),
       // REQ-LOG-122: a branch-filtered Log draws the filtered branches' incoming commits too.
       filters: this.filters.branches.length === 0 ? this.filters : {
         ...this.filters,
         branches: [...this.filters.branches, ...upstreamsFor(this.filters.branches, this.tracking.get(each.root) ?? [])],
       },
     });
-    const dateOf = (record: string) =>
-      record.split('\x1f')[GRAPH_FIELDS.indexOf(settings.preferCommitDate ? 'commitDate' : 'authorDate')] ?? '';
+    // A commit that could not be read is taken at once, so that it does not hold back the ones behind it.
+    const dateOf = (record: GraphRecord) => record.length === 0 ? '9999-12-31' : record[GRAPH_FIELDS.indexOf(settings.preferCommitDate ? 'commitDate' : 'authorDate')] ?? '';
 
     // Several roots, no index — one parked stream per repository, merged head by head like
     // the paged route below, which a page that does not continue the stream falls back to.
-    let streamedRows: { record: string; root: string }[] | null = null;
-    if (!single && indexed === null && this.streaming) {
+    let streamedRows: { record: GraphRecord; root: string }[] | null = null;
+    if (!single && syntax !== null && this.streaming && !signal.aborted) {
       const roots = scoped.map((each) => ({ root: each.root, args: streamGraphArgs(queryFor(each)) }));
       const key = roots.map(({ root, args }) => [root, ...args].join('\0')).join('\0\0');
       if (skip === 0) {
         this.closeStream();
         this.multiStream = new MultiStream(this.repositories.git, roots, key, this.streamIdleMs, (root, from, count) =>
-          this.pagedRecords(root, { ...queryFor(scoped.find((each) => each.root === root) ?? repository), skip: from, limit: count }));
+          this.pagedRecords(root, { ...queryFor(scoped.find((each) => each.root === root) ?? repository), skip: from, limit: count }, this.pageSignal()));
       }
       if (this.multiStream?.serves(key, skip)) streamedRows = await this.multiStream.take(limit, dateOf);
       else this.closeStream();
     }
 
-    const pages = streamedRows !== null ? [] : await Promise.all(scoped.map(async (each) => {
-      const splitter = new NulSplitter();
-      const records: string[] = [];
+    const pages = streamedRows !== null || syntax === null ? [] : await Promise.all(scoped.map(async (each) => {
+      if (signal.aborted) return [];
+      const splitter = new GraphSplitter();
+      const records: GraphRecord[] = [];
       const query = queryFor(each);
       const page = indexed === null ? null : pageOfHashes(indexed, { skip, limit });
       // An indexed answer with nothing in this page is *not* a reason to ask git: the index
@@ -2148,20 +2234,21 @@ ${inlineScript(nonce, asset('webview.js'))}`);
       if (page !== null && page.length === 0) return [];
       // One root, no index — the pages come from one parked process instead of a walk each.
       if (single && page === null && this.streaming) {
-        return (await this.streamedPage(each.root, query, skip, limit)).map((record) => ({ record, root: each.root }));
+        return (await this.streamedPage(each.root, query, skip, limit, signal)).map((record) => ({ record, root: each.root }));
       }
       const result = await this.git.run(
         page === null ? graphArgs(query) : hashPageArgs(query, page),
-        { cwd: each.root, onStdout: (chunk) => records.push(...splitter.push(chunk)) },
+        { cwd: each.root, onStdout: (chunk) => records.push(...splitter.push(chunk)), signal },
       );
-      records.push(...splitter.end());
       // An empty repository exits non-zero with "does not have any commits yet", which is a
       // state rather than a failure — an empty page, not an error banner, and with several
       // repositories in scope the others still have history to show.
       return result.exitCode === 0
-        ? records.map((record) => ({ record, root: each.root }))
+        ? [...records, ...splitter.end()].map((record) => ({ record, root: each.root }))
         : [];
     }));
+    // The filter changed meanwhile: its own reload is next.
+    if (changed.aborted) return;
     this.send({ kind: 'busy', busy: false });
     // REQ-PERF-011: a page this slow is the moment to offer the cache that would fix it, and
     // the only moment — before it has been measured there is nothing to say, and afterwards
@@ -2172,11 +2259,12 @@ ${inlineScript(nonce, asset('webview.js'))}`);
       ? pages[0] ?? []
       : mergePages(pages, ({ record }) => dateOf(record), { skip, limit }));
 
-    const parsed = merged.map(({ record, root }) => {
-      const fields = record.split('\x1f');
-      const at = (name: (typeof GRAPH_FIELDS)[number]) => fields[GRAPH_FIELDS.indexOf(name)] ?? '';
+    const legible = merged.filter(({ record }) => record.length > 0);
+    if (legible.length < merged.length) this.output?.warn(`The Log leaves out ${merged.length - legible.length} commit(s) that git printed in a form it cannot read.`);
+    const parsed = legible.map(({ record, root }) => {
+      const at = (name: (typeof GRAPH_FIELDS)[number]) => record[GRAPH_FIELDS.indexOf(name)] ?? '';
       return {
-        hash: at('hash').trim(),
+        hash: at('hash'),
         parents: at('parents').split(' ').filter(Boolean),
         author: at('author'),
         authorEmail: at('authorEmail'),
@@ -2187,12 +2275,10 @@ ${inlineScript(nonce, asset('webview.js'))}`);
         // REQ-LOG-115: `null` for an unsigned commit, which is nearly every commit
         // everywhere, so the row carries no mark rather than a mark meaning "not signed".
         signature: signatureBadge(at('signature').trim()),
-        // Last in the format, so a subject containing a unit separator cannot shift
-        // anything: everything from here on is the subject.
-        subject: fields.slice(GRAPH_FIELDS.indexOf('subject')).join('\x1f'),
+        subject: at('subject'),
         root,
       };
-    }).filter((commit) => commit.hash !== '');
+    });
 
     /**
      * REQ-LOG-118's signature filter, and **the two seams it would break if applied later**.
@@ -2209,7 +2295,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
      *   returned. Deriving either from the survivors would re-fetch commits already seen, and
      *   would stop paging the moment a page happened to contain no verified commit.
      */
-    const returned = parsed.length;
+    const returned = merged.length;
     // REQ-LOG-137: the filter judges a commit the user's own keyring could not check by the private one.
     if (this.filters.signatures.length > 0 && this.repositories.git.hasPrivateKeyring()) {
       for (const root of new Set(parsed.filter((commit) => commit.signature === 'unknown').map((commit) => commit.root))) {
@@ -2240,6 +2326,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
       return {
         ...(incoming !== undefined ? { incoming, incomingLabel: vscode.l10n.t('incoming from {0}', incoming) } : {}),
         ...(this.ignored.has(commit.hash) ? { ignoredLabel: vscode.l10n.t('ignored by blame') } : {}),
+        ...(row.undrawn !== undefined ? { undrawnLabel: localise(message('{0} {0,choice,1#parent|2#parents} not drawn', row.undrawn)) } : {}),
         ...(collapsed !== undefined ? { collapsed } : {}),
         ...(root !== undefined ? { root } : {}),
         hash: row.hash,
@@ -2287,8 +2374,9 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     // repository, and the pane must be able to tell the user which it is looking at.
     this.send({
       kind: 'filters',
-      chips: filterChips(this.filters).map((chip) => ({ dimension: chip.dimension, label: localise(chip.label) })),
+      chips: this.chips(),
       empty: rows.length === 0 && hasAnyFilter(this.filters),
+      ...(syntax === null ? { reason: localise(notReadByGit()) } : step?.aborted && this.stalled !== undefined ? { reason: this.stalled } : {}),
       // REQ-GIT-005: no commits yet is a state, not an error and not an empty filter.
       // `emptyRepositoryMessage` had no caller, so this pane said nothing at all.
       ...(() => {

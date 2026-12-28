@@ -219,6 +219,18 @@ describe('IT-SHV-020 — Create Patch writes git\'s own patch', function () {
     assert.equal(await vscode.env.clipboard.readText(), git('diff', `${hash}^`, hash, '--binary'));
   });
 
+  it('runs no git command for an argument that is not a commit hash, so an option in it writes no file', async () => {
+    write('p.txt', 'after\n');
+    await vscode.env.clipboard.writeText('sentinel');
+    const marker = join(directory, 'marker');
+    for (const command of ['gongjubao.createPatchToClipboard', 'gongjubao.createPatch']) {
+      await withStubs({ showQuickPick: direction('Normal'), showInformationMessage: quiet, showSaveDialog: async () => undefined },
+        () => vscode.commands.executeCommand(command, `--output=${marker}`));
+      assert.equal(existsSync(marker), false, `${command}: git wrote the file that the argument named`);
+    }
+    assert.equal(await vscode.env.clipboard.readText(), 'sentinel', 'it is not a request for the local changes either');
+  });
+
   it('copies a root commit\'s patch: its files against the empty tree (rootsweep)', async () => {
     // Before: `git diff <root>^ <root>`, which fails, so the command said there was nothing to put in a patch.
     git('checkout', '-q', '--orphan', 'lone');
@@ -319,6 +331,132 @@ describe('IT-SHV-022 — Apply Patch, answered', function () {
     await withStubs({ showOpenDialog: async () => [vscode.Uri.file(file)], showQuickPick: answer(false) },
       () => vscode.commands.executeCommand('gongjubao.applyPatch'));
     assert.equal(content(), 'before\n');
+  });
+});
+
+/** @covers REQ-SHV-021, REQ-SHV-022 */
+describe('IT-SHV-022 — Apply Patch shows the files that git writes, and writes no other one', function () {
+  this.timeout(60_000);
+  type Item = { label: string; description?: string; go?: boolean; kind?: number };
+  beforeEach(async () => reset());
+  afterEach(async () => reset());
+
+  const changed = () => git('-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=all', '--no-renames', '-z').split('\0').filter(Boolean).map((line) => line.slice(3)).sort();
+  const content = (path: string) => readFileSync(join(root(), path), 'utf8');
+
+  /** Apply Patch from the clipboard; `pick` answers the preview. The files the preview had, its hint, and what was said. */
+  async function apply(patch: string, options: { pick?: (items: Item[], time: number) => Item | undefined; answer?: string; then?: string } = {}) {
+    await vscode.env.clipboard.writeText(patch);
+    const shown: { files: string[]; hint: string; said: string[]; times: number } = { files: [], hint: '', said: [], times: 0 };
+    await withStubs({
+      showQuickPick: async (items: Item[], asked: { placeHolder?: string }) => {
+        shown.files = items.filter((item) => item.go === undefined && item.kind === undefined).map((item) => (item.description === undefined ? item.label : `${item.label} (${item.description})`));
+        shown.hint = asked.placeHolder ?? '';
+        return (options.pick ?? ((all) => all.find((item) => item.go)))(items, shown.times++);
+      },
+      showWarningMessage: async (text: string) => { shown.said.push(text); return options.answer; },
+      showInformationMessage: async (text: string) => { shown.said.push(text); return options.then; },
+    }, () => vscode.commands.executeCommand('gongjubao.applyPatchFromClipboard'));
+    return shown;
+  }
+
+  it('names a file of each kind: also one with no `diff --git` line, a renamed one and a new one in a hidden folder', async () => {
+    write('shown.txt', 'one\n');
+    write('plain.txt', 'one\n');
+    write('old name.txt', 'a\nb\nc\nd\n');
+    write('gone.txt', 'one\n');
+    git('add', '-A');
+    git('commit', '-q', '--no-gpg-sign', '-m', 'files');
+    const patch = [
+      'diff --git a/shown.txt b/shown.txt', '--- a/shown.txt', '+++ b/shown.txt', '@@ -1 +1 @@', '-one', '+ONE',
+      '--- a/plain.txt', '+++ b/plain.txt', '@@ -1 +1 @@', '-one', '+ONE',
+      '--- /dev/null', '+++ b/.settings/tasks.json', '@@ -0,0 +1 @@', '+{}',
+      'diff --git "a/old name.txt" "b/new \\303\\251.txt"', 'similarity index 100%', 'rename from old name.txt', 'rename to "new \\303\\251.txt"',
+      'diff --git a/gone.txt b/gone.txt', 'deleted file mode 100644', '--- a/gone.txt', '+++ /dev/null', '@@ -1 +0,0 @@', '-one', '',
+    ].join('\n');
+    const { files, said } = await apply(patch);
+    assert.deepEqual(files, ['shown.txt', 'plain.txt', '.settings/tasks.json (new file)', 'new é.txt (renamed from old name.txt)', 'gone.txt (deleted)'], said.join('\n'));
+    assert.deepEqual(changed(), ['.settings/tasks.json', 'gone.txt', 'new é.txt', 'old name.txt', 'plain.txt', 'shown.txt']);
+  });
+
+  it('names the files at the level at which the patch fits, and says the level', async () => {
+    write('x/f.txt', 'one\n');
+    git('add', '-A');
+    git('commit', '-q', '--no-gpg-sign', '-m', 'files');
+    const patch = ['--- a/extra/x/f.txt', '+++ b/extra/x/f.txt', '@@ -1 +1 @@', '-one', '+ONE', ''].join('\n');
+    const { files, hint } = await apply(patch);
+    assert.deepEqual(files, ['x/f.txt']);
+    assert.match(hint, /-p2/);
+    assert.equal(content('x/f.txt'), 'ONE\n');
+  });
+
+  it('applies a patch without a/ and b/ for a file outside every folder', async () => {
+    write('f.txt', 'one\n');
+    git('add', '-A');
+    git('commit', '-q', '--no-gpg-sign', '-m', 'files');
+    write('f.txt', 'ONE\n');
+    const patch = git('diff', '--no-prefix', '--', 'f.txt');
+    git('checkout', '-q', '--', 'f.txt');
+    const { files, said, hint } = await apply(patch);
+    assert.deepEqual(files, ['f.txt'], said.join('\n'));
+    assert.equal(content('f.txt'), 'ONE\n');
+    assert.match(hint, /\(-p0\)/);
+  });
+
+  it('a row of a file applies nothing: the list comes again', async () => {
+    write('f.txt', 'one\n');
+    git('add', '-A');
+    git('commit', '-q', '--no-gpg-sign', '-m', 'files');
+    const patch = ['--- a/f.txt', '+++ b/f.txt', '@@ -1 +1 @@', '-one', '+ONE', ''].join('\n');
+    const { times } = await apply(patch, { pick: (items, time) => (time === 0 ? items.find((item) => item.label === 'f.txt') : undefined) });
+    assert.equal(times, 2);
+    assert.equal(content('f.txt'), 'one\n');
+  });
+
+  it('skips and rolls back a file by its name, not by the pattern that its name is, and a renamed one too', async () => {
+    for (const path of ['[a].txt', 'a.txt', 'bad.txt', 'from.txt']) write(path, path === 'bad.txt' ? 'other\n' : 'one\n');
+    git('add', '-A');
+    git('commit', '-q', '--no-gpg-sign', '-m', 'files');
+    const section = (path: string, before: string) => [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, '@@ -1 +1 @@', `-${before}`, '+ONE'];
+    // `a.txt` does not fit; `[a].txt` does, and as a pattern it is `a.txt` too.
+    const patch = [...section('[a].txt', 'one'), ...section('bad.txt', 'one'), ...section('a.txt', 'two'),
+      'diff --git a/from.txt b/to.txt', 'similarity index 100%', 'rename from from.txt', 'rename to to.txt', ''].join('\n');
+    const kept = await apply(patch, { answer: 'Skip' });
+    assert.match(kept.said[0] ?? '', /bad\.txt.*a\.txt/, JSON.stringify(kept.said));
+    assert.deepEqual(changed(), ['[a].txt', 'from.txt', 'to.txt']);
+    git('reset', '-q', '--hard');
+    git('clean', '-fdq');
+    await apply(patch, { answer: 'Skip', then: 'Rollback' });
+    await waitFor(() => changed().length === 0, `the rollback; left ${JSON.stringify(changed())}`);
+  });
+
+  it('saves and applies a patch with the bytes of a file that is not UTF-8, and does not copy one', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'gongjubao-shv-022-'));
+    const file = join(root(), 'latin.txt');
+    try {
+      writeFileSync(file, Buffer.from('caf\xe9\n', 'latin1'));
+      git('add', '-A');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'files');
+      writeFileSync(file, Buffer.from('th\xe9\n', 'latin1'));
+      await (await api()).repositories.rescan();
+      const saved = vscode.Uri.file(join(directory, 'latin.patch'));
+      const said: string[] = [];
+      const stubs = {
+        showQuickPick: async (items: Item[]) => (await items).find((item) => item.label === 'Normal' || item.go),
+        showSaveDialog: async () => saved, showOpenDialog: async () => [saved], showInformationMessage: async () => undefined,
+        showWarningMessage: async (text: string) => { said.push(text); return undefined; },
+      };
+      await vscode.env.clipboard.writeText('sentinel');
+      await withStubs(stubs, () => vscode.commands.executeCommand('gongjubao.createPatchToClipboard'));
+      assert.equal(await vscode.env.clipboard.readText(), 'sentinel');
+      assert.match(said.join('\n'), /not UTF-8/);
+      await withStubs(stubs, () => vscode.commands.executeCommand('gongjubao.createPatch'));
+      git('checkout', '-q', '--', 'latin.txt');
+      await withStubs(stubs, () => vscode.commands.executeCommand('gongjubao.applyPatch'));
+      assert.equal(readFileSync(file).toString('latin1'), 'th\xe9\n');
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

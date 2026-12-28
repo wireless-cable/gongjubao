@@ -9,7 +9,9 @@ import { runInNewContext } from 'node:vm';
 import { REFRESH_DEBOUNCE } from '../../../src/core/repository/debounce';
 import type { Comparisons } from '../../../src/compare/comparisons';
 import type { ComparePage } from '../../../src/compare/compare-page';
+import type { ToQuestion } from '../../../src/core/question';
 import { ticketFor, type Plan, type PlanStep } from '../../../src/core/review/plan';
+import { mustUseUpcomingGit } from './upcoming-git';
 
 /**
  * What tier 2 needs from a running Extension Development Host.
@@ -66,6 +68,18 @@ async function clearUserSettings(): Promise<void> {
   }
 }
 
+/** Run `body` while the extension reads the workspace as untrusted: the runner forces trust (IT-TST-020). */
+export async function whileUntrusted<T>(body: () => Promise<T>): Promise<T> {
+  const own = Object.getOwnPropertyDescriptor(vscode.workspace, 'isTrusted');
+  if (!own?.configurable) throw new Error('the API does not let a test answer for isTrusted');
+  Object.defineProperty(vscode.workspace, 'isTrusted', { configurable: true, enumerable: true, get: () => false });
+  try {
+    return await body();
+  } finally {
+    Object.defineProperty(vscode.workspace, 'isTrusted', own);
+  }
+}
+
 /** Run `body` with the side-by-side viewer on, as a user who never touched the setting has it. */
 export async function withSideBySideStyle<T>(body: () => Promise<T>): Promise<T> {
   const config = vscode.workspace.getConfiguration('gongjubao.diff');
@@ -80,11 +94,11 @@ export async function withSideBySideStyle<T>(body: () => Promise<T>): Promise<T>
 /**
  * Runs `body` with VS Code's save participants on, as a user sets them in settings.json: `[plaintext]`
  * `editor.formatOnSave` (a language override), `files.trimTrailingWhitespace` and `files.insertFinalNewline`, with a
- * plaintext formatter that removes the blanks at the start of each line, or `format` in its place (one that throws).
+ * plaintext formatter that removes the blanks at the start of each line, or `format` in its place (one that throws, or one that holds the save).
  */
-export async function withSaveParticipants<T>(body: () => Promise<T>, format: (text: string) => string = (text) => text.replace(/^[ \t]+/gm, '')): Promise<T> {
+export async function withSaveParticipants<T>(body: () => Promise<T>, format: (text: string) => string | Promise<string> = (text) => text.replace(/^[ \t]+/gm, '')): Promise<T> {
   const provider = vscode.languages.registerDocumentFormattingEditProvider({ language: 'plaintext' }, {
-    provideDocumentFormattingEdits: (document) => [vscode.TextEdit.replace(new vscode.Range(0, 0, document.lineCount, 0), format(document.getText()))],
+    provideDocumentFormattingEdits: async (document) => [vscode.TextEdit.replace(new vscode.Range(0, 0, document.lineCount, 0), await format(document.getText()))],
   });
   const editor = vscode.workspace.getConfiguration('editor', { languageId: 'plaintext' });
   const files = vscode.workspace.getConfiguration('files');
@@ -136,7 +150,7 @@ export interface ChangeRow {
   path: string;
   section: 'conflicts' | 'staged' | 'unstaged' | 'unversioned' | 'ignored' | 'compared';
   children: ChangeRow[];
-  entry?: { path: string; status: string; side: string; repository: string; partial?: string };
+  entry?: { path: string; status: string; side: string; repository: string; partial?: string; submodule?: object };
 }
 
 /** What the Changes page is sent (REQ-CMT-090), declared structurally like `ChangeRow`. */
@@ -557,6 +571,9 @@ export interface GongJuBaoApi {
     readonly posted: readonly PageMessage[];
     rowsOf(node?: unknown, selected?: unknown, byPath?: boolean): ChangeRow[];
     readonly selection: readonly ChangeRow[];
+    /** REQ-NTF-021: whether a confirmation is asked over the page, and the one last asked. */
+    readonly canAsk: boolean;
+    readonly question: ToQuestion | undefined;
   };
 }
 
@@ -630,7 +647,19 @@ export async function api(): Promise<GongJuBaoApi> {
   // repository is not there" rather than "it is not there *yet*".
   await exported.ready;
   stampGeneration(exported.sideBySide);
+  checkUpcomingGit(exported);
   return exported;
+}
+
+/** Looked at once, before a test can change `git.path`. */
+let upcomingGitChecked = false;
+function checkUpcomingGit(exported: GongJuBaoApi): void {
+  if (upcomingGitChecked) return;
+  mustUseUpcomingGit(process.env.GONGJUBAO_GIT_NEXT, () => ({
+    extension: exported.repositories.git.path,
+    tests: execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(),
+  }));
+  upcomingGitChecked = true;
 }
 
 /**
@@ -725,6 +754,76 @@ export async function shownTitles(menu: string, view: string | undefined, comman
   return (contributes.menus[menu] ?? [])
     .filter((item) => item.command && commands.includes(item.command) && holds(item.when ?? ''))
     .map((item) => titles.get(item.command as string) ?? item.command as string);
+}
+
+/** The user's yes for `folder` and everything in it: for a case about something else than the trust of a repository in a temporary folder. */
+export async function trustFolder(folder: string): Promise<void> {
+  const { trust } = (await api()).repositories as unknown as { trust: { answer(repository: { root: string }, yes: boolean): Promise<void> } };
+  await trust.answer({ root: folder }, true);
+}
+
+const replaced = new Map<object, { stub: unknown; before: unknown }>();
+
+/**
+ * Gives `view`, whose page the test plays, to the Log or the History. A suite that calls it also has `after(giveBackViews)`:
+ * VS Code makes a view one time and then only shows it again, so without it the stub stays in each later suite.
+ */
+export function showStub(owner: { resolveWebviewView(view: never): void }, view: unknown): void {
+  const held = owner as unknown as { view: unknown };
+  const last = replaced.get(owner);
+  replaced.set(owner, { stub: view, before: last && isStub(held.view, last.stub) ? last.before : held.view });
+  owner.resolveWebviewView(view as never);
+}
+/** Also after the stub's dispose event, which takes the view from its owner. */
+const isStub = (now: unknown, stub: unknown): boolean => now === stub || now === undefined;
+
+/** The Log on show with a page that says nothing: it reloads for a changed repository or setting only then. */
+export async function openLog(): Promise<void> {
+  showStub((await api()).graph, {
+    visible: true,
+    webview: {
+      options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: unknown) => uri,
+      onDidReceiveMessage: () => ({ dispose: () => undefined }), postMessage: () => Promise.resolve(true),
+    },
+    onDidChangeVisibility: () => ({ dispose: () => undefined }),
+    onDidDispose: () => ({ dispose: () => undefined }),
+    show: () => undefined,
+  });
+}
+
+/** The Log and the History get back the view that they had before the stubs of this suite. */
+export function giveBackViews(): void {
+  for (const [owner, { stub, before }] of replaced) {
+    const held = owner as { view: unknown; questions: { gone(): void } };
+    if (!isStub(held.view, stub)) continue;
+    held.view = before;
+    held.questions.gone();
+  }
+  replaced.clear();
+}
+
+/** Closes the side bar with the Changes and History views, whatever an earlier suite left open: their actions then ask in VS Code's popup (REQ-NTF-021). */
+export async function hideChanges(): Promise<void> {
+  const { changesPage, history } = await api() as unknown as { changesPage: { canAsk: boolean }; history: { questions: { canAsk: boolean } } };
+  await vscode.commands.executeCommand('workbench.action.closeSidebar');
+  await waitFor(() => !changesPage.canAsk && !history.questions.canAsk, 'the Changes and History views to be hidden');
+}
+
+/**
+ * The merge view or the comparison asks in VS Code's popup until it loads another page, as it does while its page is not on
+ * screen (REQ-NTF-021): for a test that answers the popup and not the page.
+ */
+export async function askInPopup(view: 'mergeEditor' | 'sideBySide'): Promise<void> {
+  const shown = (await api() as unknown as Record<typeof view, { questions?: { canAsk: boolean; gone(): void } }>)[view];
+  await waitFor(() => shown.questions?.canAsk === true, `the page of ${view} to run`);
+  shown.questions!.gone();
+}
+
+/** Closes the panel with the Branches and Worktrees views, whatever an earlier suite left open: their commands then ask in VS Code's popup (REQ-NTF-021). */
+export async function hideBranches(): Promise<void> {
+  const { branchListTree, worktreesTree } = await api() as unknown as Record<'branchListTree' | 'worktreesTree', { canAsk: boolean }>;
+  await vscode.commands.executeCommand('workbench.action.closePanel');
+  await waitFor(() => !branchListTree.canAsk && !worktreesTree.canAsk, 'the Branches and Worktrees views to be hidden');
 }
 
 /**

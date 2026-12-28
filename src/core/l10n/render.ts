@@ -51,16 +51,15 @@ function renderWith(
   formatters: Formatters,
 ): string {
   const rendered = args.map((argument) => renderArg(argument, translate, formatters));
-  const substituted = translate(message)
+  // The choice forms first, in the pattern alone: a file or a branch can have a choice form as its
+  // name, and an argument is text to show, never a pattern. They select on the *unformatted* values:
+  // `Number('5,000')` is NaN.
+  return expandChoices(translate(message), rendered)
     .replace(/\{(\d+)\}/g, (whole, index: string) => {
       const value = rendered[Number(index)];
       if (value === undefined) return whole;
       return typeof value === 'number' ? formatters.number(value) : value;
     });
-  // The *unformatted* values, deliberately. A choice form selects on the count, and
-  // `Number('5,000')` is NaN — grouping the digits first would silently fall back to the
-  // first alternative and pluralise on the wrong number.
-  return expandChoices(substituted, rendered);
 }
 
 /**

@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { colourRepositoryRow } from '../theme/repository-colour';
 import { lstat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { samePath } from '../core/repository/discovery';
+import { withoutEndSlashes } from '../core/workspace/paths';
 import { searchList } from '../core/workspace/scope';
 import { worktreeSignals, worktreesCouldHaveChanged, type WorktreeSignal } from '../core/repository/state';
 import {
@@ -11,7 +13,7 @@ import {
 import { localise } from '../l10n';
 import type { BranchManagement } from './manage';
 import type { RepositoryManager } from '../repository/manager';
-import { viewProgress } from '../notify/messages';
+import { safeWindow, viewProgress } from '../notify/messages';
 
 /**
  * The worktrees view (REQ-BRN-060).
@@ -25,7 +27,7 @@ export type WorktreeRow = Worktree & { readonly root: string; readonly nested: r
 type Element = WorktreeGroup | WorktreeRow;
 const isRow = (element: Element): element is WorktreeRow => 'head' in element;
 /** The folders open in this window, as a row's *this window* compares them. */
-const openFolders = () => (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath.replace(/\/+$/, ''));
+const openFolders = () => (vscode.workspace.workspaceFolders ?? []).map((folder) => withoutEndSlashes(folder.uri.fsPath));
 
 export class WorktreesView implements vscode.TreeDataProvider<Element>, vscode.Disposable {
   /** REQ-TW-013. Empty means no filter, not no rows. */
@@ -145,7 +147,7 @@ export class WorktreesView implements vscode.TreeDataProvider<Element>, vscode.D
     // open here and the state, the full path and what it carries in the tooltip.
     const item = new vscode.TreeItem(basename(worktree.path), vscode.TreeItemCollapsibleState.None);
     item.id = worktree.path;
-    const open = openFolders().includes(worktree.path.replace(/\/+$/, ''));
+    const open = openFolders().some((folder) => samePath(folder, worktree.path));
     item.description = localise(worktreeDescription(worktree, open));
     item.resourceUri = vscode.Uri.file(worktree.path);
     // REQ-BRN-069: the main checkout stays full, so its row is told apart from a linked worktree's (git lists it first).
@@ -168,7 +170,7 @@ export class WorktreesView implements vscode.TreeDataProvider<Element>, vscode.D
   }
   /** REQ-TW-013: narrow the list to a search. */
   async search(): Promise<void> {
-    const query = await vscode.window.showInputBox({
+    const query = await safeWindow.showInputBox({
       title: vscode.l10n.t('Search worktrees'),
       prompt: vscode.l10n.t('Substring of a worktree path or branch. Leave empty to show all.'),
       value: this.query,

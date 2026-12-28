@@ -1,4 +1,4 @@
-import { unsavedEditorOf } from '../patch/partial';
+import { refuseChangedBytes, refuseFiltered, unsavedEditorOf } from '../patch/partial';
 import { gitReason } from '../core/git/delimited';
 import { PATCH_SOURCE_OPTIONS } from '../core/patch/apply';
 import * as vscode from 'vscode';
@@ -103,6 +103,8 @@ export class ChangeActions {
       return;
     }
 
+    if (await refuseFiltered(this.repositories.git, found.target)) return;
+
     // The question names the lines that go: the change the widget is
     // on and not the git hunks around it.
     const selection = changesFromRanges(found.file, ranges);
@@ -136,6 +138,7 @@ export class ChangeActions {
     // The change the widget is on, not the whole git hunk (which merges changes
     // within its context of each other), reverse-projected because it is applied --reverse.
     const patch = buildPatch([found.file], new Map([[found.file.newPath, selection]]), true);
+    if (refuseChangedBytes(patch, found.target.path) || await refuseFiltered(this.repositories.git, found.target)) return;
     const result = await this.repositories.git.run(
       ['apply', '--reverse', '--whitespace=nowarn', ...(found.staged ? ['--index'] : []), '-'],
       { cwd: found.target.root, intent: 'mutate', stdin: patch },

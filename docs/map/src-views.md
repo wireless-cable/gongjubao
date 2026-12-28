@@ -30,7 +30,7 @@ Requirements: REQ-CMT-082, REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-102, R
 
 The changes tree (REQ-CMT-010…015).
 
-- `class ChangesView { pathFilterText, filtersPaths, narrowed, setPathFilter, toggleConflictsOnly, scopedTo, shownRepositories, count, filtered, refresh, onlyHeader, layout, conflictRows, repositoryOf, namesRepositories, toggleIgnored, toggleFlatten, getChildren, getTreeItem, markOf, takesIncoming, rootState, headerOf, uriFor, onDidChangeCheckbox, asAsked, stillUntracked, stage, unstage, stageAll, dispose }` — The changes tree (REQ-CMT-010…015).
+- `class ChangesView { pathFilterText, filtersPaths, narrowed, setPathFilter, toggleConflictsOnly, scopedTo, shownRepositories, count, filtered, refresh, onlyHeader, layout, conflictRows, repositoryOf, namesRepositories, toggleIgnored, toggleFlatten, getChildren, getTreeItem, markOf, takesIncoming, rootState, headerOf, uriFor, onDidChangeCheckbox, asAsked, stillUntracked, stage, stageUris, unstage, stageAll, dispose }` — The changes tree (REQ-CMT-010…015).
 - `class ChangeDecorationProvider { update, provideFileDecoration, dispose }` — Status badges and colours on the row (REQ-CMT-011).
 - `gitDecorates(): boolean` — Whether VS Code's built-in Git decorates files, read from its settings alone: asking whether that extension is installed or active is what REQ-ARC-003 forbids (the gutter markers' rule).
 
@@ -83,9 +83,9 @@ Requirements: REQ-CMD-031
 
 ## repositories.ts
 
-The Repositories view in the Git container (REQ-TW-001, REQ-TW-004, REQ-TW-005).
+The most characters of git's words on a row.
 
-- `class RepositoriesView { refresh, getChildren, getTreeItem, pickScope, dispose, filtered, search }` — The Repositories view in the Git container (REQ-TW-001, REQ-TW-004, REQ-TW-005).
+- `class RepositoriesView { refresh, getChildren, getTreeItem, pickScope, dispose, filtered, message, search }` — The Repositories view in the Git container (REQ-TW-001, REQ-TW-004, REQ-TW-005).
 
 Requirements: REQ-CMT-102, REQ-CNF-035, REQ-EDT-058, REQ-GIT-060, REQ-GIT-061, REQ-GIT-070, REQ-TW-001, REQ-TW-004, REQ-TW-005, REQ-TW-013, REQ-TW-023, REQ-TW-033
 
@@ -105,6 +105,6 @@ What a tree page draws: a tree data provider's own `getChildren` and `getTreeIte
 
 - `interface TreeSource` — What a tree page draws: a tree data provider's own `getChildren` and `getTreeItem`, read as they are.
 - `interface TreePageOptions`
-- `class TreePage { viewId, owns, visible, description, resolveWebviewView, receive, selection, reveal, collapseAll, rowsOf, rowsNamed, rowOf, setShowing, posted, dispose }` — A tree view drawn as a webview page (Changes, Branches and Worktrees).
+- `class TreePage { viewId, owns, visible, asks, canAsk, ask, question, description, resolveWebviewView, receive, selection, reveal, collapseAll, rowsOf, rowsNamed, rowOf, publish, setShowing, posted, dispose }` — A tree view drawn as a webview page (Changes, Branches and Worktrees).
 
-Requirements: REQ-ARC-033, REQ-BRN-085, REQ-CMT-103, REQ-TW-033
+Requirements: REQ-ARC-033, REQ-BRN-085, REQ-CMT-103, REQ-NTF-021, REQ-TW-033

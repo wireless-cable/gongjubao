@@ -8,6 +8,8 @@
  * (`refs/gongjubao/backup/…`) before the branch or the files move.
  */
 
+import { valueRows } from '../git/delimited';
+import { isFullOid } from '../git/object-id';
 import { message, type Message } from '../l10n/message';
 
 /** A pull that rebases: only that runs as one run; a merge pull never stops in a rebase. */
@@ -21,7 +23,7 @@ export const RECORD_ARGS = {
   head: ['rev-parse', '--verify', '--quiet', 'HEAD'],
   upstream: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'],
   snapshot: ['stash', 'create'],
-  stashes: ['stash', 'list', '--format=%H %gs'],
+  stashes: ['stash', 'list', '-z', '--format=%H%x00%gs'],
 } as const;
 
 /** Every untracked path, ignored ones too, a directory git does not track as `dir/` (what `reset --hard` may overwrite). */
@@ -71,26 +73,34 @@ export function overwrittenUntracked(untracked: string, tracked: string, ignoreC
 /** Whether names compare without case in this repository. */
 export const IGNORECASE_ARGS = ['config', '--type=bool', '--get', 'core.ignorecase'] as const;
 
+/** The entries of `after` that `before` does not have (`RECORD_ARGS.stashes`): the commit and the message of each. */
+function addedStashes(before: string, after: string): string[][] {
+  const entries = (list: string) => valueRows(list.split('\0'), 2, ([hash = '']) => isFullOid(hash));
+  const had = new Set(entries(before).map((entry) => entry.join('\0')));
+  return entries(after).filter((entry) => !had.has(entry.join('\0')));
+}
+
+/** git's own message of an autostash, whole: a user's stash can end with the same word. */
+const AUTOSTASH = 'autostash';
+
 /**
  * Why a stash list (`RECORD_ARGS.stashes`) is not as it was, or null when it is: git's autostash that it could not
  * apply (subject `autostash`), named so it can be applied; otherwise an entry somebody added while the run was open.
  */
 export function stashChange(before: string, after: string): Message | null {
   if (before === after) return null;
-  const had = new Set(before.split('\n'));
-  const added = after.split('\n').filter((line) => line !== '' && !had.has(line));
-  const autostash = added.find((line) => line.endsWith(' autostash'));
-  if (autostash && added.length === 1) {
-    return message('git kept its autostash {0}, which it could not apply, in the stash list (git stash apply {0})', autostash.slice(0, 12));
+  const added = addedStashes(before, after);
+  const [hash = '', text] = added[0] ?? [];
+  if (added.length === 1 && text === AUTOSTASH) {
+    return message('git kept its autostash {0}, which it could not apply, in the stash list (git stash apply {0})', hash.slice(0, 12));
   }
   return message(added.length > 0 ? 'a stash entry was added during the pull' : 'a stash entry was removed during the pull');
 }
 
 /** git's autostash that one pull left in the stash list (`RECORD_ARGS.stashes` before and after), or null. */
 export function strandedAutostash(before: string, after: string): string | null {
-  const had = new Set(before.split('\n'));
-  const added = after.split('\n').filter((line) => line !== '' && !had.has(line));
-  return added.length === 1 && added[0]?.endsWith(' autostash') ? added[0].split(' ')[0] ?? null : null;
+  const added = addedStashes(before, after);
+  return added.length === 1 && added[0]![1] === AUTOSTASH ? added[0]![0]! : null;
 }
 
 /** The working tree's and the index's trees of a snapshot, compared instead of the snapshot (its commit has a time). */

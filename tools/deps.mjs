@@ -3,6 +3,7 @@
  * The dependency report (REQ-TST-064): updates from `npm outdated`, findings from `npm audit`, and GitHub
  * Actions pins that are behind their action's latest release, for the root and the companion (`companion/`).
  * `tools/dev-env` gets the audit only, from its lockfile, so it does not have to be installed.
+ * Versions younger than 3 days are left out (`min-release-age` in `.npmrc` for npm, `COOLDOWN_DAYS` for the actions).
  * Read-only: it changes no file and sends
  * nothing but read requests (the npm registry, `gh api` GETs). It exits 0 whatever it finds; it exits 1 when
  * `node_modules` does not match `package-lock.json` (npm then reports the installed versions, not the locked
@@ -105,6 +106,16 @@ export function summariseAudit(audit) {
   return { counts, serious };
 }
 
+/** The days a release waits before it is used. npm has its own copy of the number, `min-release-age` in `.npmrc`. */
+export const COOLDOWN_DAYS = 3;
+
+/** An action's latest release (`<tag> <published_at>`) as `{ latest }`, or as a note while it is younger than the cooldown. */
+export function actionRelease(line, now = Date.now()) {
+  const [latest, published] = line.trim().split(' ');
+  const age = (now - Date.parse(published)) / 86_400_000;
+  return age >= COOLDOWN_DAYS ? { latest } : { note: `${latest} is younger than ${COOLDOWN_DAYS} days` };
+}
+
 /** Each `uses: owner/repo[/path]@<sha> # vX.Y.Z` of a workflow's text, as `{ repo, sha, tag }`. */
 export function actionPins(text) {
   return [...text.matchAll(/uses:\s*([\w.-]+\/[\w.-]+)(?:\/[^@\s]*)?@([0-9a-f]{40})\s*#\s*(v?\d[\w.-]*)/g)]
@@ -167,8 +178,8 @@ function actions() {
   const latest = new Map();
   for (const pin of pins.values()) {
     if (!latest.has(pin.repo)) {
-      const gh = spawnSync('gh', ['api', `repos/${pin.repo}/releases/latest`, '--jq', '.tag_name'], { encoding: 'utf8', timeout: 20_000 });
-      latest.set(pin.repo, gh.status === 0 ? { latest: gh.stdout.trim() } : { note: (gh.error?.message ?? gh.stderr.trim().split('\n').pop()) || 'gh failed' });
+      const gh = spawnSync('gh', ['api', `repos/${pin.repo}/releases/latest`, '--jq', '.tag_name + " " + .published_at'], { encoding: 'utf8', timeout: 20_000 });
+      latest.set(pin.repo, gh.status === 0 ? actionRelease(gh.stdout) : { note: (gh.error?.message ?? gh.stderr.trim().split('\n').pop()) || 'gh failed' });
     }
     Object.assign(pin, latest.get(pin.repo));
   }

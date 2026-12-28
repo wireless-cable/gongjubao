@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { appendFileSync, existsSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { api, reset, git, root, waitFor, withBranchName } from '../support/harness';
+import { api, reset, git, root, waitFor, withBranchName, hideBranches } from '../support/harness';
 
 /**
  * Tags, remotes and worktrees, against a real repository.
@@ -16,6 +16,7 @@ import { api, reset, git, root, waitFor, withBranchName } from '../support/harne
  */
 describe('IT-BRN-040 — tags, remotes and worktrees', function () {
   this.timeout(60_000);
+  before(hideBranches);
 
   const worktreePath = (): string => `${root()}-wt-test`;
   /**
@@ -115,6 +116,7 @@ describe('IT-BRN-040 — tags, remotes and worktrees', function () {
  */
 describe('the branch-area commands, through their dialogs', function () {
   this.timeout(60_000);
+  before(hideBranches);
 
   const window = vscode.window as unknown as Record<string, unknown>;
   const names = ['showQuickPick', 'showInputBox', 'showWarningMessage', 'showInformationMessage'] as const;
@@ -236,6 +238,16 @@ describe('the branch-area commands, through their dialogs', function () {
     await vscode.commands.executeCommand('gongjubao.manageRemotes');
     assert.equal(git('remote', 'get-url', '--push', 'upstream-cmd').trim(), PUSH);
     assert.equal(git('remote', 'get-url', 'upstream-cmd').trim(), SECOND, 'the fetch URL stays');
+
+    // A password is masked in the box, and stays when the rest of the URL is edited.
+    const word = 'not-a-real-word';
+    git('remote', 'set-url', 'upstream-cmd', `https://me:${word}@example.invalid/a.git`);
+    let shown = '';
+    answering({ showQuickPick: [pickRemote('upstream-cmd'), 'Edit URL'],
+      showInputBox: [(options: vscode.InputBoxOptions) => { shown = options.value ?? ''; return shown.replace('a.git', 'b.git'); }] });
+    await vscode.commands.executeCommand('gongjubao.manageRemotes');
+    assert.equal(shown, 'https://me:***@example.invalid/a.git');
+    assert.equal(git('remote', 'get-url', 'upstream-cmd').trim(), `https://me:${word}@example.invalid/b.git`);
   });
 
   /** @covers REQ-BRN-050 */
@@ -571,6 +583,15 @@ describe('the branch-area commands, through their dialogs', function () {
     await vscode.commands.executeCommand('gongjubao.recoverCommits');
     assert.equal(git('branch', '--list', 'recovered').trim(), '', 'the control: no name, no branch');
 
+    // VS Code draws the prompt with its link parser: a message that has the form of a link shows as text.
+    git('update-ref', '-m', 'reset: [Show it](command:gongjubao.refresh)', '--create-reflog', 'HEAD', lost);
+    git('reset', '-q', '--hard', `${lost}~1`);
+    let prompt = '';
+    const pickLink = (items: { entry: { hash: string; message: string } }[]) => items.find((item) => item.entry.message.includes('](command:'));
+    answering({ showQuickPick: [pickLink], showInputBox: [(options: vscode.InputBoxOptions) => { prompt = options.prompt ?? ''; return undefined; }] });
+    await vscode.commands.executeCommand('gongjubao.recoverCommits');
+    assert.match(prompt, /\[Show it\] \(command:/);
+
     answering({ showQuickPick: [pickLost], showInputBox: ['recovered'], showInformationMessage: [undefined] });
     await vscode.commands.executeCommand('gongjubao.recoverCommits');
     assert.equal(git('rev-parse', 'recovered').trim(), lost);
@@ -587,6 +608,7 @@ const short = (sha: string): string => git('rev-parse', '--short', sha).trim();
 
 describe('IT-BRN-041 — Delete Tag keeps the tag, Push Tag asks before replacing one', function () {
   this.timeout(60_000);
+  before(hideBranches);
   const window = vscode.window as unknown as Record<string, unknown>;
   const names = ['showQuickPick', 'showInputBox', 'showWarningMessage', 'showInformationMessage', 'showErrorMessage'] as const;
   const saved = Object.fromEntries(names.map((name) => [name, window[name]]));
@@ -686,6 +708,7 @@ describe('IT-BRN-041 — Delete Tag keeps the tag, Push Tag asks before replacin
 /** @covers REQ-BRN-010 */
 describe('IT-BRN-010 — New Branch\'s overwrite names what the branch had, and keeps it', function () {
   this.timeout(60_000);
+  before(hideBranches);
   const window = vscode.window as unknown as Record<string, unknown>;
   const names = ['showQuickPick', 'showInputBox', 'showWarningMessage', 'showInformationMessage'] as const;
   const saved = Object.fromEntries(names.map((name) => [name, window[name]]));

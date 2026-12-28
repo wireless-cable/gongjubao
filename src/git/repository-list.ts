@@ -1,8 +1,10 @@
 import * as vscode from 'vscode';
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { safeWindow } from '../notify/messages';
 import { refuseWhenUntrusted } from './operations';
+import type { GitExecutor } from './executor';
 import { followsLink } from './working-tree';
+import { nodeFileSystem, textToChange } from '../repository/filesystem';
 import type { Repository, RepositoryManager } from '../repository/manager';
 
 /**
@@ -25,7 +27,7 @@ export function readList(repository: Repository, file: string): string {
   try {
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.size > MAX_LIST || followsLink(repository.commonDir, path)) return '';
-    return readFileSync(path, 'utf8');
+    return nodeFileSystem.readFile(path) ?? '';
   } catch {
     // No list yet is the ordinary case.
     return '';
@@ -33,22 +35,22 @@ export function readList(repository: Repository, file: string): string {
 }
 
 /**
- * False when the list is not written, and the user is told: never in an untrusted workspace, where `action` is refused
- * (REQ-ARC-041), and never through a link out of the git directory (`refusal`).
+ * False when the list is not written, and the user is told: never in a repository that is not trusted, where `action` is refused
+ * (REQ-ARC-041), never through a link out of the git directory (`refusal`), and never over what cannot be read.
  */
-export function editList(repository: Repository, file: string, action: string, change: (text: string) => string, refusal: (path: string) => string): boolean {
-  if (refuseWhenUntrusted(action)) return false;
+export function editList(repository: Repository, file: string, action: string, change: (text: string) => string, refusal: (path: string) => string, git: Pick<GitExecutor, 'trusts'>): boolean {
+  if (refuseWhenUntrusted(action, undefined, { git, root: repository.root })) return false;
   const path = listFileOf(repository, file);
   if (followsLink(repository.commonDir, path)) {
     void safeWindow.showWarningMessage(refusal(path));
     return false;
   }
-  let text = '';
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch {
-    mkdirSync(`${repository.commonDir}/info`, { recursive: true });
+  const text = textToChange(path);
+  if (text === null) {
+    void safeWindow.showWarningMessage(vscode.l10n.t('Could not read {0}, so nothing was written.', path));
+    return false;
   }
+  mkdirSync(`${repository.commonDir}/info`, { recursive: true });
   writeFileSync(path, change(text));
   return true;
 }

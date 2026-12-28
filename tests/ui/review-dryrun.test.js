@@ -23,7 +23,8 @@ const RESOURCES = process.env.TEST_RESOURCES || join(tmpdir(), 'test-resources')
 const SANDBOXES = join(RESOURCES, 'settings', 'User', 'globalStorage', 'wireless-cable.gongjubao', 'sandbox');
 const git = (...args) => execFileSync('git', args, {
   cwd: SCRATCH, encoding: 'utf8',
-  env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' },
+  // No optional lock: a `git status` in a wait holds index.lock while it reads, and the extension's git can meet it.
+  env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_OPTIONAL_LOCKS: '0', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' },
 });
 
 /** What the page shows of the dry run, read inside it. */

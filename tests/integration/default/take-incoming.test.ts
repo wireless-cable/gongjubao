@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { ticketFor, type Plan, type PlanStep } from '../../../src/core/review/plan';
-import { api, dropBackupRefs, git, remove, reset, root, rowsFor, waitFor, write, type ChangeRow, type PageMessage } from '../support/harness';
+import { api, dropBackupRefs, git, remove, reset, root, rowsFor, waitFor, write, type ChangeRow, type PageMessage, hideBranches, hideChanges } from '../support/harness';
 
 const window = vscode.window as unknown as Record<string, unknown>;
 const list = () => join(git('rev-parse', '--git-common-dir').trim().replace(/^(?!\/)/, `${root()}/`), 'info', 'gongjubao-take-incoming');
@@ -154,6 +154,8 @@ describe('IT-SYN-046 — Always Take Incoming in an update, pull, merge and reba
   beforeEach(async () => {
     rmSync(list(), { force: true });
     await reset();
+    await hideChanges();
+    await hideBranches();
     dropBackupRefs();
     url = git('remote', 'get-url', 'origin').trim();
     tracking = git('rev-parse', 'refs/remotes/origin/main').trim();

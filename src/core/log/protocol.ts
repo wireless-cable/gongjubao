@@ -43,6 +43,10 @@ export type ToWebview =
     readonly empty: boolean;
     /** REQ-GIT-005: set when the log is empty because a repository has no commits yet. */
     readonly unborn?: string;
+    /** With `empty`: why there is no answer, in the place of "No commits matching filters". */
+    readonly reason?: string;
+    /** Why no repository is read, and the button to trust it (`RepositoryManager.withheldNotice`). */
+    readonly withheld?: { readonly text: string; readonly button: string };
   }
   /**
    * REQ-LOG-131: each branch's tip and whether its upstream has it, for the menu context a commit row
@@ -120,6 +124,8 @@ export type FromWebview =
   | { readonly kind: 'setFilterText'; readonly text: string; readonly regex: boolean; readonly matchCase: boolean }
   | { readonly kind: 'removeFilter'; readonly dimension: string }
   | { readonly kind: 'resetFilters' }
+  /** The button of `withheld`. */
+  | { readonly kind: 'trustWithheld' }
   /** REQ-LOG-115: the visible rows whose signature is not known yet. */
   | { readonly kind: 'requestSignatures'; readonly hashes: readonly string[] }
   | { readonly kind: 'log'; readonly message: string };
@@ -166,6 +172,8 @@ export interface GraphRow {
   readonly incomingLabel?: string;
   /** REQ-BLM-034: set when the repository's ignore-revs file lists this commit, translated. */
   readonly ignoredLabel?: string;
+  /** Set when the graph does not draw a segment to each parent (`MAX_LANES`): how many are left out, translated. */
+  readonly undrawnLabel?: string;
   /** Which highlighters apply to this row (REQ-LOG-040). */
   readonly highlights: readonly string[];
 }
@@ -258,7 +266,7 @@ export const TO_WEBVIEW_KINDS = [
 
 export const FROM_WEBVIEW_KINDS = [
   'ready', 'requestMore', 'select', 'invoke', 'setSetting', 'requestDetails', 'openFileDiff', 'requestContained', 'goToRevision', 'pickRevision', 'toggleColumn', 'setColumnLayout', 'copy',
-  'setFilterText', 'removeFilter', 'resetFilters', 'requestSignatures', 'log',
+  'setFilterText', 'removeFilter', 'resetFilters', 'trustWithheld', 'requestSignatures', 'log',
 ] as const;
 
 /**

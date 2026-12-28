@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, reset, waitFor } from '../support/harness';
+import { api, reset, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-SET-011 — a Log setting changed in the Settings editor reaches the open Log.
@@ -11,6 +11,7 @@ import { api, reset, waitFor } from '../support/harness';
  * (`showTagNames`, REQ-SET-011's acceptance) is sent at once; one the host lays the rows out by (`collapseLinearBranches`) reloads.
  */
 describe('IT-SET-011 — a change to gongjubao.log.* reaches the open Log without a reload', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   type Posted = Record<string, unknown> & { kind: string };
   const configuration = () => vscode.workspace.getConfiguration('gongjubao.log');
@@ -21,7 +22,7 @@ describe('IT-SET-011 — a change to gongjubao.log.* reaches the open Log withou
   before(async () => {
     await reset();
     const extension = await api();
-    extension.graph.resolveWebviewView({
+    showStub(extension.graph, {
       visible: true,
       webview: {
         options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: vscode.Uri) => uri,
@@ -61,6 +62,7 @@ describe('IT-SET-011 — a change to gongjubao.log.* reaches the open Log withou
  * @covers REQ-TW-005
  */
 describe('IT-TW-005 — one repository: the Log\'s rows carry no repository name', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   before(reset);
 
@@ -68,7 +70,7 @@ describe('IT-TW-005 — one repository: the Log\'s rows carry no repository name
     const extension = await api();
     assert.equal(extension.repositories.all.length, 1, 'the control: this label has one repository');
     const posted: Array<Record<string, unknown>> = [];
-    extension.graph.resolveWebviewView({
+    showStub(extension.graph, {
       visible: true,
       webview: {
         options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: vscode.Uri) => uri,

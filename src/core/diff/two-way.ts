@@ -40,6 +40,8 @@ export interface TwoWayData {
   readonly stage?: StageData;
   /** The right column's line (0-based) to open at, instead of the first change. */
   readonly line?: number;
+  /** The unsaved text of the working column, of a tab that was closed and opens again (REQ-CNF-043). */
+  readonly kept?: string;
   /** REQ-DIF-122: set on the staging view, either mode: its toolbar toggle. */
   readonly stageMode?: StageMode;
   /** REQ-DIF-129: what the page says when a changed line is too long to compare within itself, `{0}` its line; translated. */

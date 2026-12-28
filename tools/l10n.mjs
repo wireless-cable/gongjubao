@@ -98,37 +98,21 @@ export function checkL10n({ file, text }) {
       add('REQ-A11Y-021', first,
         `"${value}" pluralises with "(s)" — use the parameterised form, {0,choice,1#commit|2#commits}`);
     }
+    // Only `renderMessage` expands a choice form, in the pattern alone. Once `l10n.t` has put the arguments in, a
+    // file name can be such a form too. Without arguments `l10n.t` gives the pattern itself.
+    if (args.length > 0 && /\{\d+,choice,/.test(value)) {
+      add('REQ-A11Y-021', first,
+        `"${value}" has a choice form, which l10n.t() does not expand — use localise(message(pattern, ...args))`);
+    }
     if (GIT_VOCABULARY.test(value.trim())) {
       add('REQ-A11Y-022', first,
         `"${value}" is git's own vocabulary and must not be translated`);
     }
   };
 
-  /**
-   * REQ-A11Y-021: `expandChoices(l10n.t(pattern, ...args), [...])` selects `{n,choice,…}` on
-   * the array's element n, so that element has to be the same value `l10n.t` substitutes for
-   * `{n}`. Passing `[count]` for a `{1,choice,…}` left the form unexpanded on screen.
-   */
-  const checkChoices = (call) => {
-    const [localised, counts] = call.arguments;
-    if (!localised || !isLocalised(localised) || !counts || !ts.isArrayLiteralExpression(counts)) return;
-    const [pattern, ...args] = localised.arguments;
-    if (!pattern || !isLiteral(pattern)) return;
-    for (const [, index] of textOf(pattern, source).matchAll(/\{(\d+),choice,/g)) {
-      const given = counts.elements[Number(index)]?.getText(source);
-      const substituted = args[Number(index)]?.getText(source);
-      if (given === undefined || given !== substituted) {
-        add('REQ-A11Y-021', counts,
-          `{${index},choice,…} selects on element ${index} of the expandChoices array, `
-          + `which is ${given ?? 'missing'}, but l10n.t substitutes ${substituted ?? 'nothing'} for {${index}}`);
-      }
-    }
-  };
-
   const visit = (node) => {
     if (ts.isCallExpression(node)) {
       if (isLocalised(node)) checkLocalised(node);
-      if (/(^|\.)expandChoices$/.test(node.expression.getText(source))) checkChoices(node);
 
       const callee = node.expression.getText(source).split('.').at(-1) ?? '';
       const positions = UI_APIS.get(callee);

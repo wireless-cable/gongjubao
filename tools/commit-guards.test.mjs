@@ -9,7 +9,7 @@ import { EventEmitter } from 'node:events';
 import { GitExecutor } from '../src/git/executor.ts';
 import {
   blockingGuards, untrustedWorkspaceGuard, emptyCommitGuard, emptyMessageGuard,
-  repositoryStateGuard, wantsLf, crlfGuard, oversizedFiles, largeFileGuard,
+  COMMIT_ANYWAY, repositoryStateGuard, wantsLf, crlfGuard, oversizedFiles, largeFileGuard,
   formatBytes, problematicFilenames, filenameGuard, CRLF_FIX, crlfToLf, CrlfScanner,
 } from '../src/core/commit/guards.ts';
 import { crlfOffenders } from '../src/commit/crlf.ts';
@@ -93,6 +93,13 @@ describe('UT-CMT-053 — detached HEAD and in-progress warnings', () => {
 
   it('names the operation in progress', () => {
     expect(text(repositoryStateGuard(context({ operation: 'rebase' })))).toContain('rebase');
+  });
+
+  it('has the same words without the question, which is the title over a page', () => {
+    for (const each of [{ detached: true }, { operation: 'rebase' }]) {
+      const guard = repositoryStateGuard(context(each));
+      expect(`${text({ message: COMMIT_ANYWAY })} ${text({ message: guard.text })}`).toBe(text(guard));
+    }
   });
 
   it('is suppressible by setting', () => {
@@ -365,13 +372,13 @@ describe('UT-CMT-060 / UT-CMT-061 — rollback', () => {
     const renamed = { ...target('new.ts', 'renamed'), side: 'staged', originalRepositoryPath: 'old.ts' };
     expect(rollbackSteps(planRollback([renamed]), false)).toEqual([['restore', '--staged', '--worktree', '--', 'new.ts', 'old.ts']]);
     // REQ-CMT-023: the Unstaged row of a file in both sections leaves the index alone.
-    const unstagedRow = { ...target('both.ts', 'modified'), side: 'unstaged' };
+    const unstagedRow = { ...target('both.ts', 'modified'), side: 'unstaged', alsoStaged: true };
     expect(rollbackSteps(planRollback([unstagedRow]), false)).toEqual([['restore', '--worktree', '--', 'both.ts']]);
     // REQ-CMT-023: the Staged row of an MM file resets the index only, and says so.
     const stagedRow = { ...target('mm.ts', 'modified'), side: 'staged', stagedOnly: true };
     expect(rollbackSteps(planRollback([stagedRow]), false)).toEqual([['restore', '--staged', '--', 'mm.ts']]);
     expect(render(confirmationMessage(planRollback([stagedRow]), false))).toContain('reset the staged changes to 1 file to HEAD, keeping the working tree');
-    expect(render(confirmationMessage(planRollback([unstagedRow]), false))).toContain('discard the unstaged changes to 1 file, keeping what is staged');
+    expect(render(confirmationMessage(planRollback([unstagedRow]), false))).toContain('discard the unstaged changes to 1 partly staged file, keeping the staged part');
     // The Staged row of an edited rename (RM) takes the old path into the index step too.
     const rm = { ...target('new.ts', 'renamed'), side: 'staged', stagedOnly: true, originalRepositoryPath: 'old.ts' };
     expect(rollbackSteps(planRollback([rm]), false)).toEqual([['restore', '--staged', '--', 'new.ts', 'old.ts']]);
@@ -379,7 +386,7 @@ describe('UT-CMT-060 / UT-CMT-061 — rollback', () => {
     const am = { ...target('am.ts', 'added'), side: 'staged', stagedOnly: true };
     expect(rollbackSteps(planRollback([am]), true)).toEqual([['restore', '--staged', '--', 'am.ts']]);
     // An old path on disk again is named, and listed.
-    const over = { ...renamed, originalOnDisk: true };
+    const over = { ...renamed, overwrites: { path: 'old.ts', folder: false, is: '' } };
     expect(render(confirmationMessage(planRollback([over]), false))).toContain('overwrite old.ts on disk with the committed version');
     expect(affectedPaths(planRollback([over]), false)).toContain('old.ts');
     // The control: without a row's side (an editor's file), both, as before.
@@ -397,7 +404,9 @@ describe('UT-CMT-060 / UT-CMT-061 — rollback', () => {
 
   it('states the count in the confirmation', () => {
     const plan = planRollback(mixed);
-    expect(render(confirmationMessage(plan, false))).toContain('2 files');
+    // The staged added file loses nothing on disk: it is not among the discarded ones.
+    expect(render(confirmationMessage(plan, false))).toContain('discard changes to 1 file, unstage 1 added file and leave what is on disk');
+    expect(render(confirmationMessage(planRollback([target('a.ts', 'modified'), target('b.ts', 'missing')]), false))).toContain('2 files');
     expect(render(confirmationMessage(plan, false))).toContain('leave 1 untracked file alone');
     expect(render(confirmationMessage(plan, true))).toContain('delete 1 untracked file');
     expect(render(confirmationMessage(plan, false))).toContain('cannot be undone');

@@ -73,6 +73,8 @@ export interface RepositoryResult {
   error?: string;
   /** Reported separately: a commit can succeed while its push fails (REQ-CMT-075). */
   pushError?: string;
+  /** The push of Commit and Push reached the remote. */
+  pushed?: boolean;
   /** Not pushed, and no failure: why (Cancel came after git made the commit). */
   notPushed?: string;
   /** Declined on the review page: nothing ran in this repository, and none after it was asked. */
@@ -90,7 +92,9 @@ export function summariseRow(result: RepositoryResult): RepositoryOutcome {
         hash, result.fileCount, result.pushError.split('\n')[0] ?? '')
     : result.notPushed !== undefined
       ? message('{0}  {1} {1,choice,0#files|1#file|2#files} — not pushed: {2}', hash, result.fileCount, result.notPushed)
-      : message('{0}  {1} {1,choice,0#files|1#file|2#files}', hash, result.fileCount);
+      : result.pushed
+        ? message('{0}  {1} {1,choice,0#files|1#file|2#files} — pushed', hash, result.fileCount)
+        : message('{0}  {1} {1,choice,0#files|1#file|2#files}', hash, result.fileCount);
   return { repository: result.label, ok: result.pushError === undefined, summary };
 }
 

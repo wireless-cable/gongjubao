@@ -13,6 +13,7 @@ import {
   RESTORE_PRIOR_HEAD, type ResetMode,
 } from '../core/rewrite/reset';
 import { undoRefusal, undoArgs, undoNotification, undoBackupRef } from '../core/rewrite/undo';
+import { commitLines } from '../core/sync/push';
 import { dropStdin, DROP_ARGS, type KeptRef } from '../core/repository/kept-refs';
 import {
   rewordPlan, rewordRefusal, messageArgs, rewordNotification, INITIAL_COMMIT_PROMPT,
@@ -40,7 +41,8 @@ import {
   NOTHING_SELECTED, ALL_SELECTED, withChangesBelow, leadingDirectories, inTheWay, hiddenEdits,
 } from '../core/rewrite/partial';
 import { lastLine, progressLines, gitReason } from '../core/git/delimited';
-import { UNTRUSTED_REFUSAL } from '../core/git/invocation';
+import { commentMarkerRefusal } from '../core/commit/message';
+import { readOnlyRefusal, UNTRUSTED_REFUSAL } from '../core/git/invocation';
 import { abortOn, commentMarker, stashAll, putBackAside, readRebaseDirt, onCurrentBranch, type SetAside } from '../git/operations';
 import { read, protectedBranchPatterns, folderScope } from '../settings';
 import { localise } from '../l10n';
@@ -52,6 +54,9 @@ import type { RebaseEditor } from './rebase-editor';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { resolveRepository } from '../git/operations';
 import { gitProgress, safeWindow } from '../notify/messages';
+import { askedIn, askEither, changedMeanwhile, onOneLine, type EitherQuestion } from '../notify/question';
+import { branchNow, guard, refsNow, treeNow, unchanged } from '../commit/files-now';
+import type { Asking } from '../core/question';
 import { isFullOid, zeroOid } from '../core/git/object-id';
 import { commitDiffRevisions, parseNameStatus } from '../core/log/files';
 import { EXEMPT } from '../core/review/scope';
@@ -61,6 +66,13 @@ import { createNonce } from '../core/log/csp';
 import { planHooks } from '../review/hooks';
 import type { ReviewOption } from '../git/executor';
 import { backArgs, type Restore } from '../core/rewrite/pivot';
+
+/** One run of an action: the page that asks its questions, and whether what they are about is still so. */
+interface Started {
+  readonly page: Asking | undefined;
+  /** Says it when it is not. For the job of the action's first command. */
+  same(): Promise<boolean>;
+}
 
 /**
  * Undo Commit, Drop Commits and Reset (REQ-RWR-001…004, REQ-RWR-010…011).
@@ -135,10 +147,28 @@ export class RewriteOperations {
     return resolveRepository(this.repositories, repository);
   }
 
+  /** To call before the first read for a question. `now`: another value when what the action is about changed. */
+  private async started(target: Repository, what: string, page: Asking | undefined, now = () => branchNow(this.repositories.git, target.root)): Promise<Started> {
+    const before = await now();
+    return {
+      page,
+      same: async () => {
+        if (unchanged(before, await now())) return true;
+        changedMeanwhile(what);
+        return false;
+      },
+    };
+  }
+
+  private ask(target: Repository, { page }: Started, question: Omit<EitherQuestion, 'repository'>): Promise<string | undefined> {
+    return askEither(page, askedIn(this.repositories.all, target.root, { ...question, repository: { git: this.repositories.git, root: target.root } }));
+  }
+
   /** REQ-RWR-002, REQ-RWR-003. */
-  async undoCommit(hash: string, repository?: Repository): Promise<void> {
+  async undoCommit(hash: string, repository?: Repository, page?: Asking): Promise<void> {
     const target = await this.target(repository);
     if (!target) return;
+    const started = await this.started(target, 'Undo Commit', page);
 
     const head = await this.text(target, ['rev-parse', '--verify', '--end-of-options', 'HEAD']);
     if (head === null) return;
@@ -157,31 +187,33 @@ export class RewriteOperations {
     if (refusal !== null) {
       // REQ-RWR-003: never a bare refusal. The message names the obstacle and the operation
       // that works, and Revert is one click from the message rather than a search.
-      const picked = await safeWindow.showWarningMessage(localise(refusal), { modal: true }, 'Revert Commit');
+      const says = localise(refusal);
+      const picked = await this.ask(target, started, { message: says, page: { title: vscode.l10n.t('This commit was not undone'), text: says }, buttons: ['Revert Commit'] });
       if (picked === 'Revert Commit') {
-        await vscode.commands.executeCommand('gongjubao.revertCommit', hash);
+        await vscode.commands.executeCommand('gongjubao.revertCommit', hash, page);
       }
       return;
     }
 
-    if (!(await this.guardAllows('undo', target, hash))) return;
+    if (!(await this.guardAllows('undo', target, hash, started))) return;
     const point = await this.recordRecoveryPoint(target, 'Undo Commit');
 
     const now = Date.now();
     // Review mode: one page and one ticket; the root commit's three commands with it.
     if (!(await this.execute(target, { steps: undoArgs({ hash, parents }, now).map((args) => ({ args })), recovery: [] }, 'Undo Commit',
-      { kind: 'undo', commit: abbreviate(hash) }))) return;
+      { kind: 'undo', commit: abbreviate(hash) }, started.same))) return;
     // The root commit's kept ref goes once Restore has put the branch back.
     const kept = parents === 0 ? { ref: undoBackupRef(hash, now), oid: hash } : undefined;
-    await this.announce(target, point, undoNotification(abbreviate(hash)), kept);
+    await this.announce(target, point, undoNotification(abbreviate(hash)), kept, false, page);
   }
 
   /** REQ-RWR-004. */
-  async dropCommits(selected: readonly string[], repository?: Repository): Promise<void> {
+  async dropCommits(selected: readonly string[], repository?: Repository, page?: Asking): Promise<void> {
     // A hash passed twice (a command run with arguments) would count twice.
     const hashes = [...new Set(selected)];
     const target = await this.target(repository);
     if (!target || hashes.length === 0) return;
+    const started = await this.started(target, DROP_TITLE, page);
 
     // A commit off the branch is said as the guard says it, not as a gap in the selection. Asked of all
     // of HEAD's history, not the first-parent line below: a commit that came in through a merge is on the branch.
@@ -230,27 +262,25 @@ export class RewriteOperations {
     // not a sentence and "from the main branch" would be a lie.
     // On a pushed commit the guard's warning is the confirmation, asked even with the setting off.
     if (read<boolean>(DROP_CONFIRMATION_SETTING) && !(await this.isPushed(target, range.oldest))) {
-      const confirmed = await safeWindow.showWarningMessage(
-        localise(dropConfirmation(removed.length, target.state.detached ? null : target.state.branch)),
-        { modal: true },
-        DROP_TITLE,
-      );
+      const confirmed = await this.ask(target, started, {
+        message: localise(dropConfirmation(removed.length, target.state.detached ? null : target.state.branch)), buttons: [DROP_TITLE],
+      });
       if (confirmed !== DROP_TITLE) return;
     }
 
-    const allowed = await this.guardAllows('drop', target, range.newest, range.oldest);
+    const allowed = await this.guardAllows('drop', target, range.newest, started, range.oldest);
     if (!allowed) return;
     const point = await this.recordRecoveryPoint(target, DROP_TITLE);
 
     const later = Number(await this.text(target, ['rev-list', '--count', '--end-of-options', `${range.newest}..HEAD`]));
     const subject = (await this.text(target, ['log', '-1', '--format=%s', '--end-of-options', range.newest])) ?? '';
     if (!(await this.execute(target, { steps: [{ args: dropRangeArgs(range, await this.updateRefsKnown(target)) }], recovery: [] }, DROP_TITLE,
-      { kind: 'drop', commit: abbreviate(range.newest), count: hashes.length }))) {
+      { kind: 'drop', commit: abbreviate(range.newest), count: hashes.length }, started.same))) {
       // REQ-CNF-035: a replay stopped on a conflict says it is this Drop's (marks set only while a rebase is there).
       await this.marks?.set(target.root, target.gitDir, { kind: 'drop', commit: range.newest, subject, later: Number.isInteger(later) ? later : 0 });
       return;
     }
-    await this.announce(target, point, dropNotification(hashes.length), undefined, allowed === 'pushed');
+    await this.announce(target, point, dropNotification(hashes.length), undefined, allowed === 'pushed', page);
   }
 
   /**
@@ -258,9 +288,10 @@ export class RewriteOperations {
    * `reset --soft HEAD^`: HEAD on the parent with every change of the commit staged, the working tree as it was. The
    * message view then shows the commit's message with Amend locked on; `amendModify` finishes it.
    */
-  async modifyCommit(hash: string, repository?: Repository): Promise<void> {
+  async modifyCommit(hash: string, repository?: Repository, page?: Asking): Promise<void> {
     const target = await this.target(repository);
     if (!target || !this.sequencer || !this.marks) return;
+    const begun = await this.started(target, MODIFY_TITLE, page);
     const short = abbreviate(hash);
     // DESIGN.md §11.8: refused as Extract Selected Changes is; a root has no parent to stop on.
     if (target.state.detached) {
@@ -271,7 +302,7 @@ export class RewriteOperations {
       void safeWindow.showWarningMessage(localise(modifyRoot()));
       return;
     }
-    const allowed = await this.guardAllows('modify', target, hash);
+    const allowed = await this.guardAllows('modify', target, hash, begun);
     if (!allowed) return;
     // Stash and Continue's stash stays aside until the whole Modify has ended, not this command.
     const aside = this.setAside;
@@ -301,7 +332,7 @@ export class RewriteOperations {
     const point = await this.recordRecoveryPoint(target, MODIFY_TITLE);
     let started: boolean;
     try {
-      started = await this.execute(target, { steps: [{ args, env: prepared.env }], recovery: [['rebase', '--abort']] }, MODIFY_TITLE, { kind: 'modify', commit: short });
+      started = await this.execute(target, { steps: [{ args, env: prepared.env }], recovery: [['rebase', '--abort']] }, MODIFY_TITLE, { kind: 'modify', commit: short }, begun.same);
     } finally {
       prepared.dispose();
     }
@@ -354,23 +385,35 @@ export class RewriteOperations {
    * staged are set aside and put back once the replay ends. False when no Modify waits, so the caller
    * commits as usual.
    */
-  async amendModify(repository?: Repository): Promise<boolean> {
+  async amendModify(repository?: Repository, page?: Asking): Promise<boolean> {
     const target = repository ?? this.waitingModify();
     const mark = target ? this.marks?.get(target.root, target.gitDir) : undefined;
     if (!target || !this.marks || !mark || mark.kind !== 'modify' || mark.amended || !mark.parent) return false;
     if (this.finishing.has(target.root)) return true;
     this.finishing.add(target.root);
     try {
-      return await this.finishModify(target, mark as RewriteMark & { parent: string });
+      return await this.finishModify(target, mark as RewriteMark & { parent: string }, page);
     } finally {
       this.finishing.delete(target.root);
     }
   }
 
-  private async finishModify(target: Repository, mark: RewriteMark & { parent: string }): Promise<boolean> {
+  private async finishModify(target: Repository, mark: RewriteMark & { parent: string }, page: Asking | undefined): Promise<boolean> {
     if (!this.marks) return false;
     const git = this.repositories.git;
     const cwd = target.root;
+    const look = async () => ({
+      staged: (await git.run(['diff', '--cached', '--quiet'], { cwd })).exitCode !== 0,
+      status: (await git.textOrNull(['status', '--porcelain', '-z', '--untracked-files=all'], { cwd })) ?? '',
+    });
+    let started: Started = { page, same: async () => true };
+    let seen = await look();
+    // Something will be asked: what it is about is read first, and then what the question names. Without a question there is no wait.
+    if (!seen.staged || unstagedPaths(seen.status).length > 0) {
+      started = await this.started(target, vscode.l10n.t('Amend'), page, () => treeNow(git, cwd));
+      seen = await look();
+    }
+    const { staged, status } = seen;
     const short = abbreviate(mark.commit);
     const branch = mark.branch ?? null;
 
@@ -379,16 +422,14 @@ export class RewriteOperations {
       void safeWindow.showWarningMessage(localise(headMoved(short, abbreviate(mark.parent))));
       return true;
     }
-    const staged = (await git.run(['diff', '--cached', '--quiet'], { cwd })).exitCode !== 0;
     const typed = this.modifyHooks?.message() ?? { text: '', signOff: false };
     if (!staged) {
       const drop = vscode.l10n.t('Drop Commit');
-      if ((await safeWindow.showWarningMessage(localise(nothingStaged(short)), { modal: true }, drop)) !== drop) return true;
+      if ((await this.ask(target, started, { message: localise(nothingStaged(short)), buttons: [drop] })) !== drop) return true;
     } else if (typed.text.trim() === '') {
       void safeWindow.showWarningMessage(localise(emptyMessage()));
       return true;
     }
-    const status = (await git.textOrNull(['status', '--porcelain', '-z', '--untracked-files=all'], { cwd })) ?? '';
     const changed = unstagedPaths(status);
     // A submodule's own changes stay out of it, as they stayed out of the start's probe;
     // What else of a submodule is left a stash cannot hold.
@@ -400,7 +441,7 @@ export class RewriteOperations {
     if (loose.length > 0) {
       const keep = vscode.l10n.t('Amend and Keep Them for Later');
       const asked = unstagedPrompt(loose, mark.later);
-      if ((await safeWindow.showWarningMessage(localise(asked.text), { modal: true, detail: localise(asked.detail) }, keep)) !== keep) return true;
+      if ((await this.ask(target, started, { message: onOneLine(localise(asked.text)), detail: localise(asked.detail), buttons: [keep] })) !== keep) return true;
     }
 
     if (staged) {
@@ -408,12 +449,14 @@ export class RewriteOperations {
       if (!meta || meta.length !== 3) return true;
       const [name, email, date] = meta as [string, string, string];
       const committed = await this.execute(target, { steps: [{ args: amendCommitArgs(name, email, date, typed.signOff), stdin: typed.text }], recovery: [] },
-        vscode.l10n.t('Amend'), { kind: 'modifyAmend', commit: short, branch });
+        vscode.l10n.t('Amend'), { kind: 'modifyAmend', commit: short, branch }, started.same);
       if (!committed) return true;
     }
     let asides = mark.asides ?? [];
     if (loose.length > 0) {
-      const { pushed, ref } = await stashAll(git, target, `GongJuBao: set aside while modifying ${short}`);
+      const first = staged ? undefined : guard(started.same);
+      const { pushed, ref } = await stashAll(git, target, `GongJuBao: set aside while modifying ${short}`, undefined, undefined, first);
+      if (first?.signal.aborted) return true;
       if (pushed.exitCode !== 0 || !ref) {
         // No half state. The amend commit is taken back onto the parent, its changes staged again, and
         // the Modify waits as before.
@@ -435,17 +478,18 @@ export class RewriteOperations {
       asides = [...asides, ref];
     }
     // The stashes ride on the mark until the replay ends, whichever way.
+    if (!staged && loose.length === 0 && !(await started.same())) return true;
     await this.marks.set(target.root, target.gitDir, { ...mark, amended: true, ...(asides.length > 0 ? { asides } : {}) });
     await this.modifyHooks?.stop();
     const replayed = await this.execute(target, { steps: [{ args: ['rebase', '--continue'], env: { ...CONTINUE_ENV }, quietOnConflict: true }], recovery: [] },
-      MODIFY_TITLE, { kind: staged ? 'modifyContinue' : 'modifyDrop', commit: short, branch });
+      MODIFY_TITLE, { kind: staged ? 'modifyContinue' : 'modifyDrop', commit: short, branch }, staged || loose.length > 0 ? undefined : started.same);
     await this.repositories.rescan();
     const now = this.repositories.atRoot(target.root) ?? target;
     // A conflicting replay keeps the mark for the header; Abort or the last Continue ends it (`settleModify`).
     if (!replayed || now.state.operation !== 'none') return true;
     await this.marks.clear(target.root);
     await this.putBackAsides(now, asides);
-    await this.announce(now, mark.point ?? null, localise(modifyDone(short, mark.later, !staged)), undefined, mark.pushed === true);
+    await this.announce(now, mark.point ?? null, localise(modifyDone(short, mark.later, !staged)), undefined, mark.pushed === true, page);
     return true;
   }
 
@@ -475,9 +519,10 @@ export class RewriteOperations {
   }
 
   /** REQ-RWR-010, REQ-RWR-011. */
-  async resetToHere(hash?: string, repository?: Repository): Promise<void> {
+  async resetToHere(hash?: string, repository?: Repository, page?: Asking): Promise<void> {
     const target = await this.target(repository);
     if (!target) return;
+    const started = await this.started(target, vscode.l10n.t('Reset'), page);
     const commit = hash ?? 'HEAD';
 
     // REQ-RWR-010: every mode states its consequence beside itself, so the choice is made
@@ -495,14 +540,19 @@ export class RewriteOperations {
     // REQ-RWR-060 guards "Reset (non-soft)": Soft moves only HEAD and keeps every change
     // staged, so it is not refused. And the guard comes *before* Hard's confirmation, so
     // nobody confirms a reset that is then refused.
-    if (mode !== 'soft' && !(await this.guardAllows('reset', target, commit))) return;
+    if (mode !== 'soft' && !(await this.guardAllows('reset', target, commit, started))) return;
 
     // REQ-RWR-010: Hard is the only mode that silently destroys uncommitted work, so it is
     // the only one that asks twice — asking for all four would train the click away.
+    let same = started.same;
     if (resetMode(mode).destructive) {
-      const confirmed = await safeWindow.showWarningMessage(
-        localise(hardResetWarning(abbreviate(commit))), { modal: true }, 'Reset Hard',
-      );
+      // Read after Stash and Continue, which changes the working tree.
+      const files = await this.started(target, vscode.l10n.t('Reset'), page, () => treeNow(this.repositories.git, target.root, commit));
+      same = async () => (await started.same()) && files.same();
+      const says = localise(hardResetWarning(abbreviate(commit)));
+      const confirmed = await this.ask(target, started, {
+        message: says, page: { title: vscode.l10n.t('Reset {0} to {1}?', target.state.branch ?? 'HEAD', abbreviate(commit)), text: says }, buttons: ['Reset Hard'],
+      });
       if (confirmed !== 'Reset Hard') return;
     }
 
@@ -512,7 +562,7 @@ export class RewriteOperations {
     if (priorHead === null) return;
     const branchRef = (await this.text(target, ['symbolic-ref', '-q', 'HEAD'])) ?? 'HEAD';
 
-    if (!(await this.run(target, resetArgs(mode, commit), `Reset ${resetMode(mode).label}`))) return;
+    if (!(await this.run(target, resetArgs(mode, commit), `Reset ${resetMode(mode).label}`, { check: guard(same) }))) return;
     const after = await this.text(target, priorHeadArgs());
 
     // REQ-RWR-011: the reflog holds this too, but no VS Code UI shows the reflog.
@@ -520,14 +570,15 @@ export class RewriteOperations {
       localise(resetNotification(mode, abbreviate(commit), priorHead)), RESTORE_PRIOR_HEAD,
     ).then(async (action) => {
       if (action !== RESTORE_PRIOR_HEAD || after === null) return;
-      await this.restoreCheckedOut(target, branchRef, after, priorHead, RESTORE_PRIOR_HEAD);
+      await this.restoreCheckedOut(target, branchRef, after, priorHead, RESTORE_PRIOR_HEAD, page);
     });
   }
 
   /** REQ-RWR-020…023. */
-  async editCommitMessage(hash: string, repository?: Repository): Promise<void> {
+  async editCommitMessage(hash: string, repository?: Repository, page?: Asking): Promise<void> {
     const target = await this.target(repository);
     if (!target) return;
+    const started = await this.started(target, 'Edit Commit Message', page);
 
     const context = await this.rewordContext(target, hash);
     if (!context) return;
@@ -540,23 +591,23 @@ export class RewriteOperations {
 
     // REQ-RWR-023: the root commit gets its own confirmation, with the specification's wording.
     if (context.parents === 0) {
-      const confirmed = await safeWindow.showWarningMessage(
-        INITIAL_COMMIT_PROMPT, { modal: true, detail: INITIAL_COMMIT_TITLE }, 'Edit',
-      );
+      const confirmed = await this.ask(target, started, {
+        message: INITIAL_COMMIT_PROMPT, detail: INITIAL_COMMIT_TITLE, page: { title: INITIAL_COMMIT_TITLE, text: INITIAL_COMMIT_PROMPT }, buttons: ['Edit'],
+      });
       if (confirmed !== 'Edit') return;
     }
 
     const previous = await this.text(target, messageArgs(hash));
     if (previous === null) return;
 
-    const edited = await vscode.window.showInputBox({
+    const edited = await safeWindow.showInputBox({
       title: vscode.l10n.t('Edit Commit Message — {0}', context.abbreviated),
       value: previous,
       prompt: vscode.l10n.t('The message for this commit.'),
     });
     if (edited === undefined || edited === previous) return;
 
-    await this.reword(target, context, edited, previous);
+    await this.reword(target, context, edited, previous, started);
   }
 
   private async reword(
@@ -564,10 +615,11 @@ export class RewriteOperations {
     context: RewordContext,
     message: string,
     previous: string,
+    started: Started,
   ): Promise<void> {
-    if (!(await this.guardAllows(context.hash === context.head ? 'rewordHead' : 'reword', target, context.hash))) return;
+    if (!(await this.guardAllows(context.hash === context.head ? 'rewordHead' : 'reword', target, context.hash, started))) return;
     const point = await this.recordRecoveryPoint(target, 'Edit Commit Message');
-    if (!(await this.execute(target, rewordPlan(context, message, await this.updateRefsKnown(target)), 'Edit Commit Message', { kind: 'reword', commit: context.abbreviated }))) return;
+    if (!(await this.execute(target, rewordPlan(context, message, await this.updateRefsKnown(target)), 'Edit Commit Message', { kind: 'reword', commit: context.abbreviated }, started.same))) return;
 
     await this.repositories.rescan();
 
@@ -590,15 +642,16 @@ export class RewriteOperations {
       // planned `rebase --onto … null` and threw in the executor (the batch 1 gate of 57b9582b).
       const now = this.repositories.atRoot(target.root) ?? target;
       if (action === REWORD_UNDO) {
+        const undoing = await this.started(now, REWORD_UNDO, started.page);
         const back = await this.rewordContext(now, moved);
         // The same guard as the reword: the branch may have moved onto a merge or a dirty tree.
-        if (back && (await this.guardAllows(back.hash === back.head ? 'rewordHead' : 'reword', now, back.hash))) {
-          await this.execute(now, rewordPlan(back, previous, await this.updateRefsKnown(now)), REWORD_UNDO, { kind: 'reword', commit: back.abbreviated });
+        if (back && (await this.guardAllows(back.hash === back.head ? 'rewordHead' : 'reword', now, back.hash, undoing))) {
+          await this.execute(now, rewordPlan(back, previous, await this.updateRefsKnown(now)), REWORD_UNDO, { kind: 'reword', commit: back.abbreviated }, undoing.same);
         }
         await this.repositories.rescan();
         return;
       }
-      await this.editCommitMessage(moved, now);
+      await this.editCommitMessage(moved, now, started.page);
     }));
   }
 
@@ -611,10 +664,11 @@ export class RewriteOperations {
    * rows, which REQ-RWR-041 requires and which cannot be derived from a commit list. The
    * second phase runs the plan the user built.
    */
-  async interactiveRebase(hash: string, repository?: Repository): Promise<void> {
+  async interactiveRebase(hash: string, repository?: Repository, page?: Asking): Promise<void> {
     const target = await this.target(repository);
-    if (!target || !this.sequencer || !this.editor) return;
-    if (!(await this.guardAllows('interactiveRebase', target, hash))) return;
+    if (!target || !this.sequencer || !this.editor || this.editor.showOpen()) return;
+    const started = await this.started(target, 'Interactive Rebase', page);
+    if (!(await this.guardAllows('interactiveRebase', target, hash, started))) return;
 
     // REQ-RWR-040: "every commit above the selected one" — so the base is its parent, and a root has none.
     const base = (await this.parentCount(target, hash)) === 0 ? null : `${hash}^`;
@@ -627,17 +681,23 @@ export class RewriteOperations {
     // git deciding, which is the one authority that cannot disagree with itself.
 
     const args = rebaseArgs(base);
-    const prepared = await this.planRebase(target, args, abbreviate(hash));
+    const prepared = await this.planRebase(target, args, abbreviate(hash), undefined, page);
     if (!prepared) return;
+    const same = async () => {
+      if (!(await started.same())) return false;
+      if (await prepared.same()) return true;
+      changedMeanwhile('Interactive Rebase');
+      return false;
+    };
     const point = await this.recordRecoveryPoint(target, 'Interactive Rebase');
     try {
-      if (!(await this.execute(target, { steps: [{ args, env: prepared.env }], recovery: [] }, 'Interactive Rebase', { kind: 'rebase', commit: abbreviate(hash) }))) {
+      if (!(await this.execute(target, { steps: [{ args, env: prepared.env }], recovery: [] }, 'Interactive Rebase', { kind: 'rebase', commit: abbreviate(hash) }, same))) {
         return;
       }
     } finally {
       prepared.dispose();
     }
-    await this.announce(target, point, 'Interactive rebase finished.');
+    await this.announce(target, point, 'Interactive rebase finished.', undefined, false, page);
   }
 
   /**
@@ -655,10 +715,13 @@ export class RewriteOperations {
      * reviewed here as a one-step rewrite plan, after the editor, and `review` carries its ticket.
      */
     reviewOnto?: string,
-  ): Promise<{ env: Record<string, string>; dispose: () => void; review?: ReviewOption } | undefined> {
+    page?: Asking,
+  ): Promise<{ env: Record<string, string>; dispose: () => void; same: () => Promise<boolean>; review?: ReviewOption } | undefined> {
     if (!this.sequencer || !this.editor) return undefined;
     const comment = await this.commentRefusal(target);
     if (comment === null) return undefined;
+    const heads = () => refsNow(this.repositories.git, target.root, ['refs/heads']);
+    const before = await heads();
     const todo = await this.captureTodo(target, args, 'Interactive Rebase');
     if (todo === null) return undefined;
 
@@ -675,9 +738,10 @@ export class RewriteOperations {
     // REQ-RWR-046: git writes a literal `noop` line when there is nothing to rebase, and the
     // consequence — resetting the branch to the base — is not something to discover after.
     if (parsed.noop || parsed.rows.length === 0) {
-      const picked = await safeWindow.showWarningMessage(
-        NOOP_PROMPT, { modal: true, detail: NOOP_TITLE }, 'Continue',
-      );
+      const picked = await askEither(page, askedIn(this.repositories.all, target.root, {
+        message: NOOP_PROMPT, detail: NOOP_TITLE, page: { title: NOOP_TITLE, text: NOOP_PROMPT }, buttons: ['Continue'],
+        repository: { git: this.repositories.git, root: target.root },
+      }));
       if (picked !== 'Continue') return undefined;
     }
 
@@ -707,6 +771,12 @@ export class RewriteOperations {
     return {
       ...(review ? { review } : {}),
       env: prepared.env,
+      // Whether each branch of an `update-ref` row is where the plan has it. git writes over a later commit of it.
+      same: async () => {
+        const now = await heads();
+        const names = parsed.rows.flatMap((row) => (row.ref === null ? [] : [row.ref]));
+        return before !== undefined && now !== undefined && names.every((name) => before[name] === now[name]);
+      },
       dispose: () => {
         if (existsSync(join(target.gitDir, 'rebase-merge'))) sequencer.keep(target.root, target.gitDir, prepared, plan.todo);
         else prepared.dispose();
@@ -727,7 +797,7 @@ export class RewriteOperations {
       });
       // Now that the capture is a write, an untrusted workspace refuses it: say so in DESIGN.md's refusal shape,
       // rather than only in the log.
-      if (captured.stderr === UNTRUSTED_REFUSAL) {
+      if (captured.stderr === UNTRUSTED_REFUSAL || captured.stderr === readOnlyRefusal(target.root)) {
         void safeWindow.showWarningMessage(vscode.l10n.t('{0} was not started: {1}.', what, gitReason(captured)));
         return null;
       }
@@ -755,7 +825,12 @@ export class RewriteOperations {
       return null;
     }
     const shadowed = verbShadowedBy(comment);
-    if (shadowed === null) return comment;
+    if (shadowed === null) {
+      const refused = commentMarkerRefusal(`core.commentchar\n${comment}`);
+      if (refused === null) return comment;
+      void safeWindow.showErrorMessage(localise(refused));
+      return null;
+    }
     void safeWindow.showErrorMessage(vscode.l10n.t(
       'Not started: git\'s comment marker "{0}" (core.commentChar or core.commentString) is how a "{1}" row of a rebase plan begins, so git would read that row as a comment and drop its commit. Nothing was changed.',
       comment, shadowed));
@@ -763,29 +838,31 @@ export class RewriteOperations {
   }
 
   /** REQ-RWR-030: Squash Commits… — one commit, all the messages, editable first. */
-  async squashCommits(hashes: readonly string[], repository?: Repository): Promise<void> {
-    await this.fold(hashes, 'squash', repository);
+  async squashCommits(hashes: readonly string[], repository?: Repository, page?: Asking): Promise<void> {
+    await this.fold(hashes, 'squash', repository, page);
   }
 
   /** REQ-RWR-030: Fixup… — folds into the target and discards the folded messages. */
-  async fixupTo(hashes: readonly string[], repository?: Repository): Promise<void> {
-    await this.fold(hashes, 'fixup', repository);
+  async fixupTo(hashes: readonly string[], repository?: Repository, page?: Asking): Promise<void> {
+    await this.fold(hashes, 'fixup', repository, page);
   }
 
   /** REQ-RWR-030: Squash Into… — folds into a chosen earlier commit, keeping both messages. */
-  async squashInto(hashes: readonly string[], repository?: Repository): Promise<void> {
-    await this.fold(hashes, 'into', repository);
+  async squashInto(hashes: readonly string[], repository?: Repository, page?: Asking): Promise<void> {
+    await this.fold(hashes, 'into', repository, page);
   }
 
   private async fold(
     selected: readonly string[],
     kind: 'squash' | 'fixup' | 'into',
-    repository?: Repository,
+    repository: Repository | undefined,
+    page: Asking | undefined,
   ): Promise<void> {
     // As in dropCommits: a hash passed twice would be folded, counted and its message repeated twice.
     const hashes = [...new Set(selected)];
     const target = await this.target(repository);
     if (!target) return;
+    const started = await this.started(target, FOLD_TITLES[kind], page);
 
     const ordered = await this.branchCommits(target);
     if (ordered === null) return;
@@ -819,14 +896,14 @@ export class RewriteOperations {
     const message = await this.foldMessage(kind, oldest, oldestFirst.slice(1));
     if (message === undefined) return;
 
-    if (!(await this.guardAllows(kind === 'fixup' ? 'fixup' : 'squash', target, range.newest))) return;
+    if (!(await this.guardAllows(kind === 'fixup' ? 'fixup' : 'squash', target, range.newest, started))) return;
     const point = await this.recordRecoveryPoint(target, FOLD_TITLES[kind]);
 
     const plan = squashPlan(range, target.state.branch as string, message,
       fromRoot ? await this.freeBranchName(target, `gongjubao-squash-${abbreviate(range.oldest)}`) : undefined,
       await this.updateRefsKnown(target));
-    if (!(await this.execute(target, plan, FOLD_TITLES[kind], { kind, commit: abbreviate(range.newest), count: summaries.length }))) return;
-    await this.announce(target, point, `${FOLD_TITLES[kind]}: ${summaries.length} commits became one.`);
+    if (!(await this.execute(target, plan, FOLD_TITLES[kind], { kind, commit: abbreviate(range.newest), count: summaries.length }, started.same))) return;
+    await this.announce(target, point, `${FOLD_TITLES[kind]}: ${summaries.length} commits became one.`, undefined, false, page);
   }
 
   private async foldMessage(
@@ -839,7 +916,7 @@ export class RewriteOperations {
     if (kind === 'fixup') return fixupMessage(oldest);
 
     const value = kind === 'into' ? squashIntoMessage(oldest, rest) : combinedMessage([oldest, ...rest]);
-    return vscode.window.showInputBox({ title: SQUASH_MESSAGE_PROMPT, value });
+    return safeWindow.showInputBox({ title: SQUASH_MESSAGE_PROMPT, value });
   }
 
   /**
@@ -893,8 +970,8 @@ export class RewriteOperations {
     plan: RewritePlan,
     what: string,
     described: { kind: RewriteKind; commit: string; count?: number; files?: readonly string[]; hash?: string; branch?: string | null },
-    /** True when the plan must not start after all: asked once every question and the review page are answered. */
-    refused?: () => Promise<boolean>,
+    /** Whether the plan may still start: asked in the job of its first step, once every question and the review page are answered. */
+    may?: () => Promise<boolean>,
   ): Promise<boolean> {
     const git = this.repositories.git;
     // No `--no-overwrite-ignore` here, on purpose: this checkout
@@ -908,12 +985,14 @@ export class RewriteOperations {
     const back = plan.returnTo ? { branch: plan.returnTo, args: backArgs(plan.returnTo) } : null;
     const ticket = await this.approve(target, plan, described);
     if (ticket === 'cancel') return false;
-    if (refused && (await refused())) return false;
+    const check = may && guard(may);
 
     for (const [index, step] of plan.steps.entries()) {
       const review = { ticket, step: index };
-      const options = { review, ...(step.stdin === undefined ? {} : { stdin: step.stdin }), ...(step.env ? { env: { ...step.env } } : {}), ...(step.quietOnConflict ? { quietOnConflict: true } : {}) };
+      const options = { review, ...(check && index === 0 ? { check } : {}), ...(step.stdin === undefined ? {} : { stdin: step.stdin }), ...(step.env ? { env: { ...step.env } } : {}), ...(step.quietOnConflict ? { quietOnConflict: true } : {}) };
       if (await this.run(target, step.args, what, options)) continue;
+      // Nothing ran, and the recovery would abort what somebody else started meanwhile.
+      if (check?.signal.aborted) return false;
 
       let next = plan.steps.length;
       for (const args of plan.recovery) {
@@ -1083,10 +1162,10 @@ export class RewriteOperations {
   }
 
   /** REQ-RWR-050: the selected files become their own commit, right after the original. */
-  async extractSelectedChanges(commit: string, paths: readonly string[], repository?: Repository): Promise<void> {
-    const prepared = await this.preparePartial(commit, paths, repository, EXTRACT_TITLE);
+  async extractSelectedChanges(commit: string, paths: readonly string[], repository?: Repository, page?: Asking): Promise<void> {
+    const prepared = await this.preparePartial(commit, paths, repository, EXTRACT_TITLE, page);
     if (!prepared) return;
-    const { target, branch, message, changed, orphan, refusedNow } = prepared;
+    const { target, branch, message, changed, orphan, may } = prepared;
 
     // Extracting everything would leave the original commit empty, which is a different
     // operation with a different name.
@@ -1095,7 +1174,7 @@ export class RewriteOperations {
       return;
     }
 
-    const extracted = await vscode.window.showInputBox({
+    const extracted = await safeWindow.showInputBox({
       title: EXTRACT_TITLE,
       value: extractedMessage(message, paths),
       prompt: vscode.l10n.t('The message for the extracted commit.'),
@@ -1104,15 +1183,15 @@ export class RewriteOperations {
 
     const point = await this.recordRecoveryPoint(target, EXTRACT_TITLE);
     const plan = extractPlan({ commit, branch, paths, orphan }, message, extracted, await this.updateRefsKnown(target));
-    if (!(await this.execute(target, plan, EXTRACT_TITLE, { kind: 'extract', commit: abbreviate(commit), count: paths.length, files: paths, hash: commit }, refusedNow))) return;
-    await this.announce(target, point, `${EXTRACT_TITLE}: ${paths.length} moved to a new commit.`);
+    if (!(await this.execute(target, plan, EXTRACT_TITLE, { kind: 'extract', commit: abbreviate(commit), count: paths.length, files: paths, hash: commit }, may))) return;
+    await this.announce(target, point, `${EXTRACT_TITLE}: ${paths.length} moved to a new commit.`, undefined, false, page);
   }
 
   /** REQ-RWR-051: the selected files' changes leave the commit entirely. */
-  async dropSelectedChanges(commit: string, paths: readonly string[], repository?: Repository): Promise<void> {
-    const prepared = await this.preparePartial(commit, paths, repository, DROP_SELECTED_TITLE);
+  async dropSelectedChanges(commit: string, paths: readonly string[], repository?: Repository, page?: Asking): Promise<void> {
+    const prepared = await this.preparePartial(commit, paths, repository, DROP_SELECTED_TITLE, page);
     if (!prepared) return;
-    const { target, branch, message, changed, added, orphan, acted, missing, refusedNow } = prepared;
+    const { target, branch, message, changed, added, orphan, acted, missing, may, started } = prepared;
 
     if (acted.length >= changed.length && changed.every((path) => acted.includes(path))) {
       void safeWindow.showWarningMessage(ALL_SELECTED);
@@ -1122,20 +1201,18 @@ export class RewriteOperations {
     // The files `withChangesBelow` added are counted and named.
     const below = acted.filter((path) => !paths.includes(path));
     const named = below.length > 5 ? vscode.l10n.t('{0} and {1} more', below.slice(0, 5).join(', '), below.length - 5) : below.join(', ');
-    const confirmed = await safeWindow.showWarningMessage(
-      below.length === 0
+    const asked = below.length === 0
         ? localise(phrase('Remove {0} {0,choice,1#file\'s|2#files\'} changes from {1}? This rewrites the commit.', acted.length, abbreviate(commit)))
-        : vscode.l10n.t('Remove {0} files\' changes from {1}? This rewrites the commit. Besides the selected files, this removes the commit\'s changes to {2}, under a selected path.', acted.length, abbreviate(commit), named),
-      { modal: true }, DROP_SELECTED_TITLE,
-    );
+        : vscode.l10n.t('Remove {0} files\' changes from {1}? This rewrites the commit. Besides the selected files, this removes the commit\'s changes to {2}, under a selected path.', acted.length, abbreviate(commit), onOneLine(named));
+    const confirmed = await this.ask(target, started, { message: asked, page: { title: DROP_SELECTED_TITLE, text: asked }, buttons: [DROP_SELECTED_TITLE] });
     if (confirmed !== DROP_SELECTED_TITLE) return;
 
     const point = await this.recordRecoveryPoint(target, DROP_SELECTED_TITLE);
     const plan = dropSelectedPlan({ commit, branch, paths: acted, orphan, added, missing }, message, await this.updateRefsKnown(target));
-    if (!(await this.execute(target, plan, DROP_SELECTED_TITLE, { kind: 'dropSelected', commit: abbreviate(commit), count: acted.length, files: acted, hash: commit }, refusedNow))) return;
+    if (!(await this.execute(target, plan, DROP_SELECTED_TITLE, { kind: 'dropSelected', commit: abbreviate(commit), count: acted.length, files: acted, hash: commit }, may))) return;
     await this.announce(target, point, below.length === 0
       ? `${DROP_SELECTED_TITLE}: ${acted.length} removed from ${abbreviate(commit)}.`
-      : `${DROP_SELECTED_TITLE}: ${acted.length} removed from ${abbreviate(commit)} (${named}, under a selected path).`);
+      : `${DROP_SELECTED_TITLE}: ${acted.length} removed from ${abbreviate(commit)} (${named}, under a selected path).`, undefined, false, page);
   }
 
   /** The checks and lookups both partial operations need before they can plan anything. */
@@ -1144,7 +1221,8 @@ export class RewriteOperations {
     paths: readonly string[],
     repository: Repository | undefined,
     title: typeof EXTRACT_TITLE | typeof DROP_SELECTED_TITLE,
-  ): Promise<{ target: Repository; branch: string; message: string; changed: string[]; added: string[]; acted: string[]; missing: string[]; refusedNow: () => Promise<boolean>; orphan?: string } | null> {
+    page: Asking | undefined,
+  ): Promise<{ target: Repository; branch: string; message: string; changed: string[]; added: string[]; acted: string[]; missing: string[]; may: () => Promise<boolean>; started: Started; orphan?: string } | null> {
     const target = await this.target(repository);
     if (!target) return null;
     if (paths.length === 0) {
@@ -1155,6 +1233,7 @@ export class RewriteOperations {
       void safeWindow.showWarningMessage(DETACHED_PARTIAL);
       return null;
     }
+    const started = await this.started(target, title, page);
     const message = await this.text(target, messageArgs(commit));
     // Not `this.text`, which trims: a first path that starts with a space would lose it. `--root`: without it a
     // root commit lists nothing, and the command said every file was selected (measured on git 2.56).
@@ -1176,7 +1255,7 @@ export class RewriteOperations {
     const inCommit = await this.repositories.git.textOrNull(['ls-tree', '-z', '--name-only', '--end-of-options', commit, '--', ...acted], { cwd: target.root });
     if (inCommit === null) return null;
     const present = new Set(inCommit.split('\0').filter(Boolean));
-    if (!(await this.guardAllows('partial', target, commit))) return null;
+    if (!(await this.guardAllows('partial', target, commit, started))) return null;
 
     return {
       target,
@@ -1186,7 +1265,8 @@ export class RewriteOperations {
       added,
       acted,
       missing: acted.filter((path) => !present.has(path)),
-      refusedNow,
+      may: async () => (await started.same()) && !(await refusedNow()),
+      started,
       // A root commit has no parent to pivot on: the plan starts on an orphan branch of a name no branch has.
       ...((await this.parentCount(target, commit)) === 0 ? { orphan: await this.freeBranchName(target, `gongjubao-partial-${abbreviate(commit)}`) } : {}),
     };
@@ -1346,6 +1426,7 @@ export class RewriteOperations {
     action: keyof typeof REWRITE_ACTIONS,
     target: Repository,
     hash: string,
+    started: Started,
     oldest = hash,
     /** Asked again after Stash and Continue made its entry: it is not offered a second time. */
     stashed = false,
@@ -1357,11 +1438,11 @@ export class RewriteOperations {
     const dirt = await this.dirty(target, 'viaRebase' in REWRITE_ACTIONS[action]);
     const verdict = mayRewrite(REWRITE_ACTIONS[action], { ...context, dirty: dirt.dirty });
     if (verdict.allowed && verdict.pushed && (action === 'modify' || action === 'drop')) {
-      // VS Code's modal before anything runs; for Drop it is the confirmation (REQ-RWR-004).
+      // Asked before anything runs; for Drop it is the confirmation (REQ-RWR-004).
       const later = Number(await this.text(target, ['rev-list', '--count', '--end-of-options', `${hash}..HEAD`]));
       const go = action === 'modify' ? vscode.l10n.t('Modify Anyway') : vscode.l10n.t('Drop Anyway');
       const warning = pushedWarning(action, abbreviate(oldest), target.state.upstream ?? '@{upstream}', Number.isInteger(later) ? later : 0);
-      const picked = await safeWindow.showWarningMessage(localise(warning.text), { modal: true, detail: localise(warning.detail) }, go);
+      const picked = await this.ask(target, started, { message: localise(warning.text), detail: localise(warning.detail), buttons: [go] });
       if (picked !== go) return false;
       const tracking = await this.text(target, ['rev-parse', '--verify', '--end-of-options', '@{upstream}']);
       if (tracking !== null && target.state.branch !== null) await this.marks?.rewritingPushed(target.root, target.state.branch, tracking);
@@ -1380,11 +1461,13 @@ export class RewriteOperations {
     // Offered once per action, and never while an entry is already set aside, which a
     // second one would replace and so never put back.
     if (verdict.remedy === 'stash' && !stashed && this.setAside === undefined) {
-      const picked = await safeWindow.showWarningMessage(localise(verdict.reason), { modal: true }, 'Stash and Continue');
+      const picked = await this.ask(target, started, { message: localise(verdict.reason), buttons: ['Stash and Continue'] });
       if (picked === 'Stash and Continue') {
         // Named, and remembered by its commit so the action's end puts it back.
         const operation = REWRITE_ACTIONS[action].title.replace(/…$/, '');
-        const { pushed, ref } = await stashAll(this.repositories.git, target, `GongJuBao: set aside before ${operation}`);
+        const first = guard(started.same);
+        const { pushed, ref } = await stashAll(this.repositories.git, target, `GongJuBao: set aside before ${operation}`, undefined, undefined, first);
+        if (first.signal.aborted) return false;
         await this.repositories.rescan();
         if (ref) this.setAside = { root: target.root, sha: ref, operation, branch: target.state.branch };
         // A push that exits 0 can make no entry (only a submodule's own changes are dirty): the tree is as dirty
@@ -1394,7 +1477,7 @@ export class RewriteOperations {
           return false;
         }
         // Asked again on the clean tree: the rules after the dirty one (the pushed warning) still apply.
-        if (pushed.exitCode === 0) return this.guardAllows(action, target, hash, oldest, true);
+        if (pushed.exitCode === 0) return this.guardAllows(action, target, hash, started, oldest, true);
         if (!pushed.cancelled) void safeWindow.showWarningMessage(vscode.l10n.t('{0} stopped: {1}.', 'Stashing', gitReason(pushed)));
         return false;
       }
@@ -1453,7 +1536,8 @@ export class RewriteOperations {
    * confirmation that names the commits leaving it, keeping uncommitted changes. Refused, said,
    * if HEAD is no longer on `ref`, or `ref` is no longer at `from`.
    */
-  private async restoreCheckedOut(target: Repository, ref: string, from: string | null, to: string, what: string): Promise<boolean> {
+  private async restoreCheckedOut(target: Repository, ref: string, from: string | null, to: string, what: string, page: Asking | undefined): Promise<boolean> {
+    const started = await this.started(target, what, page);
     const now = await this.text(target, ['symbolic-ref', '-q', 'HEAD']);
     if ((now ?? 'HEAD') !== ref) {
       void safeWindow.showWarningMessage(localise(restoreElsewhere(ref, now)));
@@ -1473,15 +1557,17 @@ export class RewriteOperations {
       gone = { emptyTree, zero: zeroOid(target.formats.object) };
     }
     const base = from ?? (gone as { emptyTree: string }).emptyTree;
-    const dropped = from === null ? [] : ((await this.text(target, droppedByRestoreArgs(from, to))) ?? '').split('\n').filter(Boolean);
-    const confirmed = await safeWindow.showWarningMessage(
-      localise(restoreConfirmation(ref, to, dropped)),
-      { modal: true, ...(dropped.length > 0 ? { detail: dropped.slice(0, RESTORE_LISTED).join('\n') + (dropped.length > RESTORE_LISTED ? '\n…' : '') } : {}) },
-      what,
-    );
+    const dropped = from === null ? [] : commitLines((await this.text(target, droppedByRestoreArgs(from, to))) ?? '');
+    const [title, ...rest] = localise(restoreConfirmation(ref, to, dropped)).split(/(?<=\?) /);
+    const confirmed = await this.ask(target, started, {
+      message: [title, ...rest].join(' '), page: { title: title!, text: rest.join(' ') },
+      list: [...dropped.slice(0, RESTORE_LISTED), ...(dropped.length > RESTORE_LISTED ? ['…'] : [])], buttons: [what],
+    });
     if (confirmed !== what) return false;
     const move = moveCheckedOut(ref, base, to, gone);
-    if (!(await this.run(target, move.steps[0] as string[], what))) {
+    const check = guard(started.same);
+    if (!(await this.run(target, move.steps[0] as string[], what, { check }))) {
+      if (check.signal.aborted) return false;
       // Name where the ref is now, and only call it moved if it did (a lock
       // refuses the swap too, and git's own reason has just been shown).
       const now = (await this.repositories.git.textOrNull(['rev-parse', '--verify', '--quiet', '--end-of-options', ref], { cwd: target.root }))?.trim() || null;
@@ -1573,6 +1659,7 @@ export class RewriteOperations {
     kept?: KeptRef,
     /** A pushed commit was rewritten; the notification says so and offers Force Push…, never runs it. */
     forcePush = false,
+    page?: Asking,
   ): Promise<void> {
     if (forcePush) {
       const branch = target.state.branch ?? 'HEAD';
@@ -1580,7 +1667,7 @@ export class RewriteOperations {
     }
     const offerForce = forcePush ? [vscode.l10n.t('Force Push…')] : [];
     const forced = (action: string | undefined) => {
-      if (forcePush && action === offerForce[0]) void vscode.commands.executeCommand('gongjubao.forcePush', { root: target.root });
+      if (forcePush && action === offerForce[0]) void vscode.commands.executeCommand('gongjubao.forcePush', { root: target.root }, page);
     };
     if (point === null) {
       void safeWindow.showInformationMessage(localise(phrase('{0}', what)), ...offerForce).then(forced);
@@ -1606,7 +1693,7 @@ export class RewriteOperations {
         // The checked-out branch goes through the confirmation and the keep-changes move,
         // also when the operation deleted it, and then only if it is still absent.
         if (snapshot.checkedOut) {
-          if (!(await this.restoreCheckedOut(target, snapshot.ref, after, snapshot.sha, RESTORE_ACTION))) return;
+          if (!(await this.restoreCheckedOut(target, snapshot.ref, after, snapshot.sha, RESTORE_ACTION, page))) return;
           continue;
         }
         // Another ref: a compare-and-swap against where the operation left it (all zeros: absent).
@@ -1678,16 +1765,17 @@ export class RewriteOperations {
     target: Repository,
     args: string[],
     what: string,
-    options: { stdin?: string; env?: Record<string, string>; review?: ReviewOption; quietOnConflict?: boolean } = {},
+    options: { stdin?: string; env?: Record<string, string>; review?: ReviewOption; quietOnConflict?: boolean; check?: ReturnType<typeof guard> } = {},
   ): Promise<boolean> {
-    const { quietOnConflict, ...gitOptions } = options;
+    const { quietOnConflict, check, ...gitOptions } = options;
     const result = await gitProgress(
       { title: what, cancellable: true },
       async (progress, token) =>
         this.repositories.git.run(args, {
           cwd: target.root,
           intent: 'mutate',
-          signal: abortOn(token),
+          signal: check ? AbortSignal.any([abortOn(token), check.signal]) : abortOn(token),
+          ...(check ? { onStart: check.onStart } : {}),
           onStderr: progressLines((line) => progress.report({ message: line })),
           ...gitOptions,
         }),

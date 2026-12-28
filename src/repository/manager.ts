@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import type { ConflictNote } from '../core/conflicts/framing';
 import {
-  discoverYielding, hidesRepositories, resolveAt, placementOf, type DiscoveredRepository, type Placement,
+  canonical, discoverYielding, hidesRepositories, onePerPath, resolveAt, placementOf, samePath, type DiscoveredRepository, type Placement, type RealPlaces,
 } from '../core/repository/discovery';
 import { ceilingOffer } from '../core/repository/ceiling';
 import { activeRepositories, reconcile, setEnabled, addManual, discoveryExcludes, type Registry } from '../core/repository/registry';
@@ -11,8 +11,9 @@ import { AM_MARKER, detectOperation, OPERATION_MARKERS, REFTABLE_MARKER_REFS, se
 import { watchPatterns, invalidatesWorkingTree, remotesInConfig, movesRefs } from '../core/repository/watch';
 import { remoteUrlsInConfig } from '../core/history/branch-link';
 import { debounce, REFRESH_DEBOUNCE, type Debounced } from '../core/repository/debounce';
-import { STATUS_ARGS } from '../core/git/invocation';
+import { STATUS_ARGS, unanswered, unansweredText } from '../core/git/invocation';
 import { oneAtATime } from '../core/repository/serial';
+import { linkedOut, placeInFiles, real, withheldText, type FolderTrust, type LeadsTo } from './folder-trust';
 import { nodeFileSystem, realPathOrSelf, storeOf } from './filesystem';
 import { RegistryStore } from './registry-store';
 import { ExpectedChanges } from '../core/changes/expected';
@@ -20,15 +21,33 @@ import { read } from '../settings';
 import { PathResolver } from '../core/workspace/resolve';
 import { deriveIdentities, type RepositoryIdentity } from '../core/workspace/identity';
 import { mapWithConcurrency } from '../core/workspace/pool';
-import { normalisePath, relativeTo } from '../core/workspace/paths';
+import { folderPrefixes, isWithin, normalisePath, relativeTo } from '../core/workspace/paths';
 import { homedir } from 'node:os';
 import { localise } from '../l10n';
 import { gitDeadlineMs, DEADLINE, statusDidNotAnswer, parseConfigOrigin } from '../core/git/deadline';
-import { parse } from 'node:path';
+import { dirname, parse, resolve } from 'node:path';
 import { missingFolder, type GitExecutor } from '../git/executor';
+import { refuseWhenUntrusted } from '../git/operations';
 import { gitProgress, safeWindow, STATE_VIEWS, viewProgress } from '../notify/messages';
 import { afterClock } from '../core/notify/after-clock';
+import { visibleText } from '../core/l10n/shown';
 import { formatArgs, parseFormats, DEFAULT_FORMATS, type RepositoryFormats } from '../core/git/object-id';
+
+/** `leadsTo` is undefined for a repository in place, and null when git did not say where it is; `why` has its words. */
+interface Placed {
+  readonly placement: Placement;
+  readonly leadsTo?: LeadsTo | null;
+  readonly why?: string;
+}
+
+/** The longest wait before git is asked again about a repository that it did not say the place of. */
+const ASK_MAX_MS = 300_000;
+
+const inOneLine = (text: string): string => text.trim().replace(/\s*\n\s*/g, ' ');
+
+/** Why a folder whose `.git` leads to a repository without a working tree gets no row. */
+const noFilesText = (root: string): string =>
+  vscode.l10n.t('{0} was not added. Its .git leads to a repository without a working tree, which has no files to show. Add one of its worktrees instead.', visibleText(root));
 
 export interface Repository extends DiscoveredRepository {
   state: RepositoryState;
@@ -68,7 +87,9 @@ export class RepositoryManager implements vscode.Disposable {
   private repositories = new Map<string, Repository>();
   /** REQ-GIT-031: the single place a path is mapped to a repository. */
   private pathResolver = new PathResolver([]);
-  private readonly watchers: vscode.FileSystemWatcher[] = [];
+  /** The watchers of each workspace folder, by its URI. */
+  private readonly folderWatchers = new Map<string, vscode.Disposable[]>();
+  private folderChanges: vscode.Disposable | undefined;
   private readonly stateWatchers = new Map<string, vscode.FileSystemWatcher[]>();
   /** REQ-GIT-012: one debouncer per repository, so one busy repo cannot stall the rest. */
   private readonly refreshers = new Map<string, Debounced>();
@@ -142,10 +163,34 @@ export class RepositoryManager implements vscode.Disposable {
     /** The one executor every surface shares (REQ-ARC-021). */
     readonly git: GitExecutor,
     private readonly output: vscode.LogOutputChannel,
+    /** Asked before git runs in a repository that the walk found, or that the user added. */
+    readonly trust: FolderTrust,
   ) {}
 
   get all(): readonly Repository[] {
     return [...this.repositories.values()];
+  }
+
+  private withheldRoots: readonly string[] = [];
+  private withheldSaid = JSON.stringify([[], null]);
+  private readonly withheldChanged = new vscode.EventEmitter<void>();
+  readonly onDidChangeWithheld = this.withheldChanged.event;
+
+  /**
+   * The enabled repositories that are left alone until the user trusts them (`FolderTrust.onlyTrusted`). They are not in
+   * `all`, so nothing that works on a repository runs git or reads a file there.
+   */
+  get withheld(): readonly string[] {
+    return this.withheldRoots;
+  }
+
+  /** What a view shows in place of its rows while every repository is left alone, and the button of it; else null. */
+  withheldNotice(): { readonly text: string; readonly button: string; readonly command: 'gongjubao.trustWithheld' } | null {
+    if (this.repositories.size > 0 || this.withheldRoots.length === 0) return null;
+    return {
+      text: withheldText(this.withheldRoots), command: 'gongjubao.trustWithheld',
+      button: vscode.workspace.isTrusted ? vscode.l10n.t('Trust Repository…') : vscode.l10n.t('Manage Workspace Trust'),
+    };
   }
 
   /**
@@ -156,31 +201,95 @@ export class RepositoryManager implements vscode.Disposable {
     return this.repositories.get(root);
   }
 
+  /** Resolved once the first walk found the repositories, or ended. */
+  private found: () => void = () => undefined;
+  private readonly firstWalk = new Promise<void>((resolve) => { this.found = resolve; });
+
   /**
-   * Only the repositories whose git agrees they are where discovery found them.
+   * Whether git may run in the folder that an address names: `root` is a repository of this window, or a worktree that
+   * one of them lists and that has the git directory of that repository. The answer waits for the first walk, as an
+   * editor that VS Code opens again at its start asks before the repositories are known.
+   *
+   * No folder is read before a repository's list names it. A network folder (`//server/share`) is never read here: it is
+   * served only when it is a repository of this window.
+   */
+  async serves(root: string): Promise<boolean> {
+    await this.firstWalk;
+    if (this.repositories.has(root)) return true;
+    const wanted = normalisePath(root);
+    if (this.all.some((repository) => normalisePath(repository.root) === wanted)) return true;
+    if (wanted === '' || wanted.startsWith('//')) return false;
+    for (const { commonDir } of this.all) {
+      if (!this.worktreesOf(commonDir).includes(wanted)) continue;
+      const listed = resolveAt(this.trust.files, root);
+      return listed !== null && !listed.withheld && await realPathOrSelf(listed.commonDir) === await realPathOrSelf(commonDir);
+    }
+    return false;
+  }
+
+  /** The linked worktrees' folders, from the files git keeps about them. */
+  private worktreesOf(commonDir: string): string[] {
+    const directory = `${commonDir}/worktrees`;
+    try {
+      return nodeFileSystem.readDirectory(directory).filter((entry) => entry.isDirectory).flatMap(({ name }) => {
+        const pointer = nodeFileSystem.readFile(`${directory}/${name}/gitdir`)?.trim();
+        // `worktree.useRelativePaths` writes it relative to its own folder.
+        return pointer ? [normalisePath(dirname(resolve(`${directory}/${name}`, pointer)))] : [];
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Only the repositories whose git agrees they are where discovery found them. One whose git directory does not say that it
+   * was made for the folder is there, and read-only until the user trusts it.
    *
    * Asked on every walk rather than cached, so a `core.worktree` written after the first walk
    * is seen on the next; a walk is a `.git` coming or going, not a keystroke. One `rev-parse`
-   * per repository, and a second read only for a pointer file that is neither a worktree nor
-   * a submodule. ponytail: 61 repositories is 61 spawns per walk under the executor's cap;
+   * per repository, and a second read only for a submodule or a git directory in another place.
+   * ponytail: 61 repositories is 61 spawns per walk under the executor's cap;
    * if that ever shows in a trace, key a cache on the git dir's config mtime.
    */
   private readonly warnedAway = new Set<string>();
 
   private async placed(found: readonly DiscoveredRepository[]): Promise<DiscoveredRepository[]> {
     const kept: DiscoveredRepository[] = [];
-    for (const repository of found) {
-      const placement = await this.placementOf(repository);
-      if (placement === 'inPlace') {
-        kept.push(repository);
+    /** The real root and git directory of those that are in place. A repository comes after the one around it. */
+    const own: Pick<RealPlaces, 'root' | 'gitDir'>[] = [];
+    for (const walked of found) {
+      let repository = walked;
+      let answer = await this.placementOf(repository, own);
+      // Another repository was put there after the walk read it.
+      const now = answer.leadsTo === null ? resolveAt(this.trust.files, walked.root) : null;
+      if (now && !now.withheld && (now.gitDir !== walked.gitDir || now.commonDir !== walked.commonDir)) {
+        repository = now;
+        answer = await this.placementOf(repository, own);
+      }
+      const { placement, leadsTo, why } = answer;
+      // Deleted since the walk found it: git then answered for a repository around the folder. Not there, so not wrong.
+      if (placement !== 'inPlace' && repository.gitDir !== repository.root && !nodeFileSystem.exists(`${repository.root}/.git`)) continue;
+      // The `.git` file of a folder that keeps its bare repository and its worktrees beside each other: no row, as git shows
+      // no files there. The worktrees are repositories of their own.
+      if (leadsTo?.bare) {
+        this.trust.belongs(repository.root, leadsTo);
+        this.output.debug(`Ignoring ${repository.root}: its .git leads to a repository without a working tree.`);
+        // On Windows that is known only after the user trusted it.
+        if (this.registry.repositories.some((entry) => entry.origin === 'manual' && entry.enabled && samePath(entry.path, repository.root))) {
+          void safeWindow.showWarningMessage(noFilesText(repository.root));
+          this.registry = setEnabled(this.registry, repository.root, false);
+          await this.store.write(this.registry);
+        }
         continue;
       }
-      // Deleted since the walk found it: git then answered for a repository around the folder. Not there, so not wrong.
-      if (repository.gitDir !== repository.root && !nodeFileSystem.exists(`${repository.root}/.git`)) continue;
-      const why = placement === 'worktreeElsewhere'
-        ? 'its configuration puts the working tree elsewhere (core.worktree)'
-        : 'its .git file points at a repository made for another working tree';
-      this.output.warn(`Ignoring ${repository.root}: ${why}.`);
+      if (placement !== 'worktreeElsewhere') {
+        this.trust.belongs(repository.root, leadsTo, why);
+        if (placement === 'inPlace') own.push({ root: real(repository.root), gitDir: real(repository.gitDir) });
+        // Again, because on Windows one that is not trusted is withheld.
+        kept.push(placement === 'inPlace' ? repository : resolveAt(this.trust.files, repository.root) ?? repository);
+        continue;
+      }
+      this.output.warn(`Ignoring ${repository.root}: its configuration puts the working tree elsewhere (core.worktree).`);
       if (!this.warnedAway.has(repository.root)) {
         this.warnedAway.add(repository.root);
         void safeWindow.showWarningMessage(vscode.l10n.t(
@@ -219,18 +328,104 @@ export class RepositoryManager implements vscode.Disposable {
   /** The roots whose formats git answered; a failed read (git refused the repository) is asked again next scan. */
   private readonly formatsRead = new Set<string>();
 
-  private async placementOf(repository: DiscoveredRepository): Promise<Placement> {
-    let out = '';
-    const top = await this.git.run(['rev-parse', '--show-toplevel'], {
-      cwd: repository.root, probe: true, onStdout: (chunk) => (out += chunk),
-    });
-    const toplevel = top.exitCode === 0 ? out.trim() : null;
-    const pointer = repository.gitDir !== normalisePath(`${repository.root}/.git`);
-    const coreWorktree = pointer && repository.kind === 'ordinary'
-      ? await this.git.configValue(repository.root, 'core.worktree')
-      : null;
-    const realRoot = await realPathOrSelf(repository.root);
-    return placementOf(repository, toplevel, coreWorktree, realRoot);
+  /** The real root and git directory of the repositories of the window. */
+  private places(): Pick<RealPlaces, 'root' | 'gitDir'>[] {
+    return this.all.map((each) => ({ root: real(each.root), gitDir: real(each.gitDir) }));
+  }
+
+  /** Before a repository is added by hand: what its `.git` leads to is known before the question, also before the first walk. */
+  async askToAdd(repository: DiscoveredRepository): Promise<boolean> {
+    if (!repository.withheld) {
+      const { placement, leadsTo, why } = await this.placementOf(repository, this.places());
+      if (placement !== 'worktreeElsewhere') this.trust.belongs(repository.root, leadsTo, why);
+      if (leadsTo?.bare) {
+        void safeWindow.showWarningMessage(noFilesText(repository.root));
+        return false;
+      }
+    }
+    return this.trust.askToAdd(repository);
+  }
+
+  /** The git directory, the common directory and the working tree that git takes in `cwd`; git's words when it does not say. */
+  private async placesOf(cwd: string): Promise<{ gitDir: string; commonDir: string; toplevel: string | null } | string> {
+    let why = '';
+    const ask = async (...args: string[]) => {
+      let out = '';
+      const { exitCode, stderr } = await this.git.run(['rev-parse', ...args], { cwd, probe: true, placement: true, onStdout: (chunk) => (out += chunk) });
+      if (exitCode !== 0) why = stderr.trim();
+      return { lines: out.split('\n').slice(0, -1), exitCode };
+    };
+    const args = ['--absolute-git-dir', '--git-common-dir', '--show-toplevel'];
+    const { lines, exitCode } = await ask(...args);
+    // Without a working tree, git fails after the first two.
+    if (lines.length === 2 && exitCode === 128) return { gitDir: lines[0]!, commonDir: resolve(cwd, lines[1]!), toplevel: null };
+    if (exitCode !== 0) return why;
+    // A name with a line break in it: one at a time.
+    const [gitDir, commonDir, toplevel] = lines.length === 3 ? lines : await Promise.all(args.map(async (arg) => (await ask(arg)).lines.join('\n')));
+    return gitDir && commonDir && toplevel ? { gitDir, commonDir: resolve(cwd, commonDir), toplevel } : why;
+  }
+
+  /** The last answer about each repository, by its root, with what it depends on (`placeInFiles` and the links). */
+  private readonly answered = new Map<string, { readonly evidence: string; readonly placed: Placed }>();
+
+  /**
+   * Where `repository` is. When git does not say, for example because it ended at a deadline, the last answer stays while the
+   * disk is as it was. Without one, nothing proves that the repository is in place: `leadsTo` is null.
+   *
+   * With `onlyTrusted` the files are read first, and git is not asked about a repository that leads to another place.
+   */
+  private async placementOf(repository: DiscoveredRepository, own: readonly Pick<RealPlaces, 'root' | 'gitDir'>[]): Promise<Placed> {
+    const { root } = repository;
+    const before = placeInFiles(root);
+    // Many reads of the disk, so one time for a walk.
+    const links = before ? linkedOut(before.gitDir, before.commonDir) : [];
+    if (this.trust.onlyTrusted) {
+      const leadsTo = this.trust.leadsAway(root, before, links);
+      if (leadsTo !== undefined) return { placement: 'gitDirElsewhere', leadsTo, ...(leadsTo === null ? { why: 'its .git cannot be read' } : {}) };
+    }
+    const placed = await this.askPlacement(repository, own, (gitDir, commonDir) =>
+      (before && samePath(gitDir, before.gitDir) && samePath(commonDir, before.commonDir) ? links : linkedOut(gitDir, commonDir)));
+    const after = placeInFiles(root);
+    const evidence = JSON.stringify([after?.state, links]);
+    if (typeof placed !== 'string') {
+      if (after !== null && after.state === before?.state && placed.leadsTo !== null) this.answered.set(root, { evidence, placed }); else this.answered.delete(root);
+      return placed;
+    }
+    this.output.warn(`git did not say where the repository ${root} is: ${placed}`);
+    const last = this.answered.get(root);
+    return last?.evidence === evidence ? last.placed : { placement: 'gitDirElsewhere', leadsTo: null, why: placed };
+  }
+
+  /** Git's answer to `placementOf`, or its words when it gave none. */
+  private async askPlacement(repository: DiscoveredRepository, own: readonly Pick<RealPlaces, 'root' | 'gitDir'>[], linksOf: typeof linkedOut): Promise<Placed | string> {
+    const places = await this.placesOf(repository.root);
+    if (typeof places === 'string') return places;
+    const [root, gitDir, commonDir] = [real(repository.root), real(places.gitDir), real(places.commonDir)];
+    let madeFor: string | null = null;
+    if (!samePath(gitDir, commonDir)) {
+      const pointer = nodeFileSystem.readFile(`${gitDir}/gitdir`)?.trim();
+      if (pointer) madeFor = real(dirname(resolve(gitDir, pointer)));
+    } else if (!samePath(gitDir, `${root}/.git`)) {
+      let out = '';
+      const { exitCode, stderr } = await this.git.run(['config', '--get', 'core.worktree'], { cwd: repository.root, probe: true, placement: true, onStdout: (chunk) => (out += chunk) });
+      // 1 is git config's "no such key".
+      if (exitCode !== 0 && exitCode !== 1) return stderr.trim();
+      const folder = out.trim();
+      if (folder) madeFor = real(resolve(gitDir, folder));
+      // git writes `core.worktree` of a submodule after its clone. Until then the repository around it, which holds its git
+      // directory, says enough: no other folder has it.
+      else if (own.some((around) => isWithin(around.root, root) && isWithin(`${around.gitDir}/modules`, gitDir))) madeFor = root;
+    }
+    const placement = placementOf(repository.root, places.toplevel, { root, gitDir, commonDir, madeFor });
+    if (placement === 'worktreeElsewhere') return { placement };
+    // A commit writes through a link of the git directory too: the script `git-new-workdir` makes such a layout.
+    const links = linksOf(gitDir, commonDir);
+    if (placement === 'inPlace' && links.length === 0) {
+      // What discovery read must be what git takes: the rest of the extension uses that.
+      return samePath(gitDir, real(repository.gitDir)) && samePath(commonDir, real(repository.commonDir)) ? { placement }
+        : { placement: 'gitDirElsewhere', leadsTo: null, why: 'its .git changed meanwhile' };
+    }
+    return { placement: 'gitDirElsewhere', leadsTo: { gitDir, commonDir, links, ...(places.toplevel === null ? { bare: true } : {}) } };
   }
 
   /**
@@ -279,9 +474,13 @@ export class RepositoryManager implements vscode.Disposable {
   }
 
   async initialise(): Promise<void> {
-    this.registry = await this.store.read();
-    await this.rescan();
-    this.watch();
+    try {
+      this.registry = await this.store.read();
+      this.watch();
+      await this.rescan();
+    } finally {
+      this.found();
+    }
   }
 
   /**
@@ -289,10 +488,18 @@ export class RepositoryManager implements vscode.Disposable {
    * depth, exclusions and a directory ceiling.
    */
   async rescan(options: { quiet?: boolean } = {}): Promise<void> {
+    this.asks = 0;
+    await this.rescanNow(options);
+  }
+
+  private async rescanNow(options: { quiet?: boolean }): Promise<void> {
     if ((this.walks += 1) === 1) this.scanChanged.fire(true);
     try {
       // A rescan nobody asked for (a watcher's, the timer's fetch) shows no bar.
       await (options.quiet ? this.walk() : viewProgress(STATE_VIEWS, this.walk()));
+    } catch (error) {
+      this.askAgain();
+      throw error;
     } finally {
       if ((this.walks -= 1) === 0) this.scanChanged.fire(false);
     }
@@ -318,7 +525,9 @@ export class RepositoryManager implements vscode.Disposable {
   }
 
   private async walk(): Promise<void> {
-    const found: DiscoveredRepository[] = [];
+    let found: DiscoveredRepository[] = [];
+    const openFolders = () => (vscode.workspace.workspaceFolders ?? []).map((folder) => `${folder.name}\n${folder.uri.toString()}`).join('\n');
+    const walked = openFolders();
 
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
       if (folder.uri.scheme !== 'file') continue; // REQ-ARC-042: a real filesystem only.
@@ -340,7 +549,7 @@ export class RepositoryManager implements vscode.Disposable {
       // **436 ms** of extension host in which nothing else could run. `setImmediate` is the
       // yield rather than `Promise.resolve`: a microtask runs before any timer or I/O callback
       // and would hand the thread to nobody.
-      const result = await discoverYielding(nodeFileSystem, folder.uri.fsPath, {
+      const result = await discoverYielding(this.trust.files, folder.uri.fsPath, {
         maxDepth: read<number>('repositories.maxDepth', folder.uri),
         exclude: discoveryExcludes(read<string[]>('repositories.exclude', folder.uri), this.registry),
         maxDirectories: read<number>('repositories.maxDirectories', folder.uri),
@@ -396,9 +605,10 @@ export class RepositoryManager implements vscode.Disposable {
       const atFolder = result.repositories.some((repository) =>
         relativeTo(repository.root, folder.uri.fsPath, process.platform === 'linux') === '');
       const containing = atFolder ? undefined : await this.containingRepository(folder.uri.fsPath);
-      if (containing && !found.some((repository) => repository.root === containing.root)) found.push(containing);
+      if (containing && !found.some((repository) => samePath(repository.root, containing.root))) found.push(containing);
     }
 
+    found = onePerPath(found);
     this.registry = reconcile(this.registry, found);
     await this.store.write(this.registry);
 
@@ -412,16 +622,28 @@ export class RepositoryManager implements vscode.Disposable {
      * beyond the directory ceiling, inside a dot-directory, or behind a symlink the walk
      * refuses to follow. Resolved directly here instead, which is what `resolveAt` is for.
      */
-    const discoveredPaths = new Set(found.map((repository) => repository.root));
+    const discoveredPaths = new Set(found.map((repository) => canonical(repository.root)));
     for (const entry of this.registry.repositories) {
-      if (entry.origin !== 'manual' || discoveredPaths.has(entry.path)) continue;
-      const resolved = resolveAt(nodeFileSystem, entry.path);
+      if (entry.origin !== 'manual' || discoveredPaths.has(canonical(entry.path))) continue;
+      const resolved = resolveAt(this.trust.files, entry.path);
       if (resolved) found.push(resolved);
       else this.output.warn(`Added repository ${entry.path} has no readable .git; it is listed but not loaded.`);
     }
 
-    const enabled = new Set(activeRepositories(this.registry).map((entry) => entry.path));
-    const kept = await this.placed(found.filter((repository) => enabled.has(repository.root)));
+    this.trust.found(found.filter((repository) => !repository.withheld));
+    const enabled = new Set(activeRepositories(this.registry).map((entry) => canonical(entry.path)));
+    // A worktree can be found before the repository that holds its git directory, so a withheld one is looked at again.
+    const active = found.filter((repository) => enabled.has(canonical(repository.root)))
+      .map((repository) => (repository.withheld ? resolveAt(this.trust.files, repository.root) ?? repository : repository));
+    const placed = await this.placed(active.filter((repository) => !repository.withheld));
+    const kept = placed.filter((repository) => !repository.withheld);
+    const withheld = [...active, ...placed].filter((repository) => repository.withheld);
+    const added = new Set(this.registry.repositories.filter((entry) => entry.origin === 'manual').map((entry) => canonical(entry.path)));
+    const alone = this.trust.offerTogether([...withheld, ...kept]);
+    for (const repository of alone) {
+      if (repository.withheld) void this.trust.offerWithheld(repository, added.has(canonical(repository.root)) ? () => this.setEnabled(repository.root, false) : undefined);
+      else void this.trust.offer(repository);
+    }
 
     // REQ-GIT-030: one path space rooted at the workspace.
     const workspacePaths = new Map(kept.map((repository) => [repository.root, this.toWorkspacePath(repository.root)]));
@@ -465,12 +687,26 @@ export class RepositoryManager implements vscode.Disposable {
       const current = this.repositories.get(path);
       if (current) Object.assign(repository, { state: current.state, remotes: current.remotes, remoteUrls: current.remoteUrls });
     }
+    // The notice also goes when a repository is there beside the withheld ones.
+    this.open = kept.filter(({ root }) => unanswered.has(root));
+    const said = () => JSON.stringify([this.withheldRoots, this.withheldNotice(), this.open.map(({ root }) => unansweredText(root))]);
     this.repositories = next;
+    this.withheldRoots = withheld.map((repository) => repository.root);
+    // Compared with what was said last, not with the moment before: the button also changes with the trust of the workspace.
+    const now = said();
+    if (now !== this.withheldSaid) {
+      this.withheldSaid = now;
+      this.withheldChanged.fire();
+    }
+    this.askAgain();
+    this.found();
     // REQ-GIT-036: concurrent, but bounded — 25 repositories must not mean 25 git processes.
     const outcome = await mapWithConcurrency([...this.repositories.keys()], (path) => this.refreshState(path));
     for (const failure of outcome.rejected) this.output.warn(`Repository refresh failed: ${String(failure.error)}`);
     for (const repository of this.repositories.values()) this.watchState(repository);
     this.publish([...this.repositories.keys()]);
+    // The folders changed during the walk; the rescan for that change can have ended before this one.
+    if (!this.disposed && openFolders() !== walked) this.scheduleRescan();
   }
 
   /** REQ-GIT-039: the workspaces already offered a raise this session. */
@@ -513,6 +749,7 @@ export class RepositoryManager implements vscode.Disposable {
       return;
     }
     if (chosen !== raise) return;
+    if (refuseWhenUntrusted('Changing a workspace setting')) return;
     await vscode.workspace.getConfiguration('gongjubao', folder.uri)
       .update('repositories.maxDirectories', offer.suggested, vscode.ConfigurationTarget.WorkspaceFolder);
     // The setting is only useful once it has been walked against, and the user asked for it
@@ -620,6 +857,12 @@ export class RepositoryManager implements vscode.Disposable {
     const started = this.repositories.get(path);
     if (!started || this.disposed) return;
     let repository: Repository = started;
+    // No other git runs there until git says where it is.
+    if (this.trust.onlyTrusted && unanswered.has(path)) {
+      repository.stalled = inOneLine(unanswered.get(path)!) || unansweredText(path);
+      repository.state = UNKNOWN_STATE;
+      return;
+    }
 
     const controller = new AbortController();
     // Only `retire` and `dispose` cancel it now (REQ-GIT-086); a newer refresh waits.
@@ -663,7 +906,7 @@ export class RepositoryManager implements vscode.Disposable {
       // core.repositoryformatversion 1, exits 128 "unknown repository extension found"). Its words on
       // the row, and no state, rather than a half-working repository read from empty output.
       if (status.exitCode !== 0) {
-        repository.stalled = status.stderr.trim().replace(/\s*\n\s*/g, ' ') || vscode.l10n.t('Could not read the status: git exited with {0}.', status.exitCode);
+        repository.stalled = inOneLine(status.stderr) || vscode.l10n.t('Could not read the status: git exited with {0}.', status.exitCode);
         repository.state = UNKNOWN_STATE;
         this.output.warn(`${repository.stalled}: ${path}`);
         return;
@@ -762,6 +1005,7 @@ export class RepositoryManager implements vscode.Disposable {
       );
       const trigger = (uri: vscode.Uri) => {
         refresher.trigger();
+        if (unanswered.has(repository.root)) this.scheduleRescan();
         // A ref moved — a fetch, an Update of another branch, a branch created or deleted. The
         // published state follows the checked-out branch only, so this is said on its own.
         if (movesRefs(uri.path)) this.refsChanged.fire(repository.root);
@@ -791,8 +1035,14 @@ export class RepositoryManager implements vscode.Disposable {
    * added by hand, and the output channel says so once.
    */
   private async containingRepository(folder: string): Promise<DiscoveredRepository | undefined> {
+    const withheld = this.trust.withheldFrom(folder);
+    if (withheld) return this.usedByHandOnly(withheld.root) ? undefined : withheld;
     const top = (await this.git.text(['rev-parse', '--show-toplevel'], { cwd: folder })).trim();
-    if (top === '') return undefined;
+    // When git does not answer, the last answer stays: `placed` asks git about that repository itself.
+    const last = this.containing.get(folder);
+    const kept = () => (last !== undefined && nodeFileSystem.exists(`${last}/.git`) ? resolveAt(this.trust.files, last) ?? undefined : undefined);
+    if (top === '') return kept();
+    this.containing.delete(folder);
     const real = normalisePath(top);
     const inside = relativeTo(real, normalisePath(folder), process.platform === 'linux');
     // Not above: the folder is the root itself, or git answered with something unrelated.
@@ -804,36 +1054,41 @@ export class RepositoryManager implements vscode.Disposable {
     // path is the folder's own, relative to the root. Only 1 means "not ignored": an error is not
     // an answer, and a repository is not registered on one.
     const ignored = await this.git.run(['check-ignore', '-q', '--', inside], { cwd: top, env: { GIT_LITERAL_PATHSPECS: '0' } });
-    if (ignored.exitCode !== 1) return undefined;
-    if (real === normalisePath(homedir()) || parse(top).root === top) {
-      if (!this.floorSaid.has(real)) {
-        this.floorSaid.add(real);
-        this.output.warn(`The repository at ${top} contains this workspace and is not used automatically:`
-          + ' it is the home directory or a filesystem root. Add it by hand in Repositories to use it.');
-      }
-      return undefined;
-    }
+    if (ignored.exitCode !== 1 && (ignored.exitCode === 0 || last !== top)) return undefined;
+    if (this.usedByHandOnly(top)) return undefined;
+    this.containing.set(folder, top);
     return resolveAt(nodeFileSystem, top) ?? undefined;
   }
 
+  /** Whether the repository at `top` is the home directory or a filesystem root, which the output channel says once. */
+  private usedByHandOnly(top: string): boolean {
+    const real = normalisePath(top);
+    if (real !== normalisePath(homedir()) && parse(top).root !== top) return false;
+    if (!this.floorSaid.has(real)) {
+      this.floorSaid.add(real);
+      this.output.warn(`The repository at ${top} contains this workspace and is not used automatically:`
+        + ' it is the home directory or a filesystem root. Add it by hand in Repositories to use it.');
+    }
+    return true;
+  }
+
+  /** The root of the repository around each workspace folder, as git said it last. */
+  private readonly containing = new Map<string, string>();
   private readonly floorSaid = new Set<string>();
   private readonly missingSaid = new Set<string>();
 
   private toWorkspacePath(absolute: string): string {
-    for (const folder of vscode.workspace.workspaceFolders ?? []) {
-      const relative = relativeTo(folder.uri.fsPath, absolute, process.platform === 'linux');
-      if (relative !== null) {
-        const folders = vscode.workspace.workspaceFolders ?? [];
-        // With several folders open, the folder name keeps the space unambiguous.
-        return folders.length > 1 ? normalisePath(`${folder.name}/${relative}`) : relative;
-      }
+    const linux = process.platform === 'linux';
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    // With several folders open, a prefix for each keeps the space unambiguous.
+    const prefixes = folders.length > 1 ? folderPrefixes(folders.map((folder) => folder.name), linux) : [''];
+    for (const [index, folder] of folders.entries()) {
+      const relative = relativeTo(folder.uri.fsPath, absolute, linux);
+      if (relative !== null) return folders.length > 1 ? normalisePath(`${prefixes[index]}/${relative}`) : relative;
     }
     // A containing repository answers for the folder it contains.
-    for (const folder of vscode.workspace.workspaceFolders ?? []) {
-      if (relativeTo(absolute, folder.uri.fsPath, process.platform === 'linux') !== null) {
-        return (vscode.workspace.workspaceFolders ?? []).length > 1 ? normalisePath(folder.name) : '';
-      }
-    }
+    const contained = folders.findIndex((folder) => relativeTo(absolute, folder.uri.fsPath, linux) !== null);
+    if (contained >= 0) return prefixes[contained] as string;
     return normalisePath(absolute);
   }
 
@@ -866,19 +1121,31 @@ export class RepositoryManager implements vscode.Disposable {
    * debounced because a clone touches it many times in a row.
    */
   private watch(): void {
-    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    this.watchFolders(vscode.workspace.workspaceFolders ?? []);
+    // The first segment of each path comes from the folders that are open: after a change it can be another folder's.
+    this.folderChanges = vscode.workspace.onDidChangeWorkspaceFolders(({ added, removed }) => {
+      for (const folder of removed) this.unwatchFolder(folder.uri.toString());
+      this.watchFolders(added);
+      this.scheduleRescan();
+    });
+  }
+
+  private unwatchFolder(uri: string): void {
+    for (const watcher of this.folderWatchers.get(uri) ?? []) watcher.dispose();
+    this.folderWatchers.delete(uri);
+  }
+
+  private watchFolders(folders: readonly vscode.WorkspaceFolder[]): void {
+    for (const folder of folders) {
       const watcher = vscode.workspace.createFileSystemWatcher(
         new vscode.RelativePattern(folder, '**/.git'),
-        false,
-        true, // `.git` content changes are WP-0.5's business, not discovery's.
-        false,
       );
       const schedule = () => this.scheduleRescan();
       watcher.onDidCreate(schedule);
       watcher.onDidDelete(schedule);
-      this.watchers.push(watcher);
-
-      this.watchWorkingTree(folder);
+      // A `.git` file or link can lead to another repository now. A directory changes with each git command: not discovery's business.
+      watcher.onDidChange((uri) => void vscode.workspace.fs.stat(uri).then(({ type }) => { if (type !== vscode.FileType.Directory) schedule(); }, schedule));
+      this.folderWatchers.set(folder.uri.toString(), [watcher, this.watchWorkingTree(folder)]);
     }
   }
 
@@ -896,13 +1163,13 @@ export class RepositoryManager implements vscode.Disposable {
    * created for the state watchers — one refresh per repository per burst, not one per
    * file in a checkout.
    */
-  private watchWorkingTree(folder: vscode.WorkspaceFolder): void {
+  private watchWorkingTree(folder: vscode.WorkspaceFolder): vscode.Disposable {
     const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '**'));
     const trigger = (uri: vscode.Uri) => this.onWorkingTreeChange(uri);
     watcher.onDidCreate(trigger);
     watcher.onDidChange(trigger);
     watcher.onDidDelete(trigger);
-    this.watchers.push(watcher);
+    return watcher;
   }
 
   private onWorkingTreeChange(uri: vscode.Uri): void {
@@ -912,6 +1179,37 @@ export class RepositoryManager implements vscode.Disposable {
     const owner = this.pathResolver.resolve(this.toWorkspacePath(uri.fsPath));
     const root = owner ? this.absoluteRoot(owner.root) : undefined;
     if (root) this.refreshers.get(root)?.trigger();
+  }
+
+  private askTimer: NodeJS.Timeout | undefined;
+  private asks = 0;
+  /** The repositories that the last walk left without an answer of git about their place. */
+  private open: readonly DiscoveredRepository[] = [];
+
+  /** Asks about `open` after 2 s, 8 s, 32 s and so on, then each 5 minutes. */
+  private askAgain(): void {
+    clearTimeout(this.askTimer);
+    if (this.open.length === 0 || this.disposed) return;
+    this.askTimer = setTimeout(() => void this.askOpen(), Math.min(2000 * 4 ** this.asks++, ASK_MAX_MS));
+  }
+
+  /** A walk when one of the answers changed, else the next wait. */
+  private async askOpen(): Promise<void> {
+    let changed = false;
+    try {
+      const own = this.places();
+      for (const repository of this.open) {
+        const { leadsTo, why } = await this.placementOf(repository, own);
+        changed ||= leadsTo !== null || why !== unanswered.get(repository.root);
+      }
+    } catch (error) {
+      this.output.warn(`git could not be asked again: ${String(error)}`);
+      this.askAgain();
+      return;
+    }
+    if (this.disposed) return;
+    if (changed) await this.rescanNow({ quiet: true }).catch((error: unknown) => this.output.warn(`Rescan failed: ${String(error)}`));
+    else this.askAgain();
   }
 
   private scheduleRescan(): void {
@@ -941,12 +1239,14 @@ export class RepositoryManager implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    this.found();
     if (this.rescanTimer) clearTimeout(this.rescanTimer);
+    clearTimeout(this.askTimer);
     for (const controller of this.inFlight.values()) controller.abort();
     this.inFlight.clear();
     for (const path of [...this.stateWatchers.keys()]) this.unwatchState(path);
-    for (const watcher of this.watchers) watcher.dispose();
-    this.watchers.length = 0;
+    this.folderChanges?.dispose();
+    for (const uri of [...this.folderWatchers.keys()]) this.unwatchFolder(uri);
     this.expectedChanged.dispose();
     this.changed.dispose();
     this.refreshed.dispose();

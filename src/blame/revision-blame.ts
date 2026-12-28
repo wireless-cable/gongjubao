@@ -1,9 +1,9 @@
 import * as vscode from 'vscode';
 import type { GitExecutor } from '../git/executor';
 import { parseBlame, type BlameOptions } from '../core/blame/blame';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { blameOptions } from './ignore-revs';
+import { nodeFileSystem } from '../repository/filesystem';
 import { lineBlames, revisionBlameArgs, type BlameSource, type LineBlame } from '../core/blame/revision';
 import { blameRows, NO_BLAME, SHALLOW_CUT, type BlameColumn, type ColumnSource } from '../core/blame/columns';
 import { isCommitHash } from '../core/log/menu';
@@ -75,7 +75,7 @@ function cacheKey(root: string, path: string, source: BlameSource, options: Blam
 
 /** The ignore-revs file's text, for the cache key; empty when there is none or it cannot be read. */
 async function ignoredText(root: string, file: string | null): Promise<string> {
-  return file === null ? '' : readFile(join(root, file), 'utf8').catch(() => '');
+  return file === null ? '' : nodeFileSystem.readFile(join(root, file)) ?? '';
 }
 
 /**

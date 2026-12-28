@@ -4,7 +4,7 @@ import {
   trackedStatusArgs, keptInTheWay,
 } from '../src/core/stash/stash.ts';
 import {
-  createPatchArgs, affectedFiles, stripCandidates, applyArgs, rollbackArgs, planFrom,
+  createPatchArgs, affectedFiles, includeArgs, patchFiles, patchReads, stripCandidates, applyArgs, PATCH_SOURCE_OPTIONS, rollbackArgs, planFrom,
   failureReport, PARTIAL_FAILURE, OFFER_ROLLBACK, ROLLBACK, commitPatchArgs, patchFileName } from '../src/core/patch/apply.ts';
 import { commitDiffRevisions } from '../src/core/log/files.ts';
 import { HISTORY_MENU, historyMenuInvocation, isFromHistory } from '../src/core/history/protocol.ts';
@@ -19,14 +19,13 @@ import { settingProperties } from './manifest.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
-const US = '\u001f';
 const NUL = '\u0000';
 
 /** @covers REQ-SHV-003 */
 describe('UT-SHV-003 — the stash list carries message, branch and date', () => {
-  /** One record as `git stash list -z --format=%gd%x1f%H%x1f%aI%x1f%B` writes it. */
+  /** One record as `git stash list -z --format=%gd%x00%H%x00%aI%x00%B` writes it. */
   const SHA = 'a'.repeat(40);
-  const record = (ref, date, subject, sha = SHA) => [ref, sha, date, subject].join(US) + NUL;
+  const record = (ref, date, subject, sha = SHA) => [ref, sha, date, subject].join(NUL) + NUL;
 
   it('parses the real format git emits', () => {
     expect(parseStashList(record('stash@{0}', '2026-09-04T16:21:20+02:00', 'On main: my work')))
@@ -46,14 +45,23 @@ describe('UT-SHV-003 — the stash list carries message, branch and date', () =>
     // `-z` because a newline separator works until a field contains one — the same defect
     // WP-4.1's ref snapshot had. `%B` rather than `%gs` because, measured, `%gs` collapses a
     // multi-line stash message to one line and `%B` keeps it.
-    expect(stashListArgs()).toEqual(['stash', 'list', '-z', '--format=%gd%x1f%H%x1f%aI%x1f%B']);
+    expect(stashListArgs()).toEqual(['stash', 'list', '-z', '--format=%gd%x00%H%x00%aI%x00%B']);
   });
 
   it('keeps a multi-line message whole', () => {
     // The reason for both choices above, in one assertion.
+    const long = `first${'\n'.repeat(200_000)}second`;
+    expect(parseStashList(record('stash@{0}', '2026-01-01T00:00:00Z', `On main: ${long}\n\n`))[0].message === long).toBe(true);
     const entries = parseStashList(record('stash@{0}', '2026-01-01T00:00:00Z', 'On main: first\nsecond'));
     expect(entries).toHaveLength(1);
     expect(entries[0].message).toBe('first\nsecond');
+  });
+
+  it('keeps a message that holds the old separator and a copy of a record, and drops a record that was cut short', () => {
+    const odd = `On main: a\u001f${'b'.repeat(40)}\u001fc\nstash@{1}`;
+    const listed = record('stash@{0}', '2026-01-01T00:00:00Z', odd) + record('stash@{1}', '2026-01-02T00:00:00Z', 'On main: next');
+    expect(parseStashList(listed).map((entry) => entry.message)).toEqual([odd.slice('On main: '.length), 'next']);
+    expect(parseStashList(listed.slice(0, -20)).map((entry) => entry.ref)).toEqual(['stash@{0}']);
   });
 
   it('reads several records without the later ones drifting', () => {
@@ -241,13 +249,13 @@ describe('UT-SHV-020 — creating a patch', () => {
     expect(commitPatchArgs({ left: 'p0', right: 'abc1234' }, null, false)).toEqual(['format-patch', '-1', '--stdout', '--binary', '--end-of-options', 'abc1234']);
     expect(commitPatchArgs({ left: 'p0', right: 'abc1234' }, 'src/a.ts', false)).toEqual(['format-patch', '-1', '--stdout', '--binary', '--end-of-options', 'abc1234', '--', 'src/a.ts']);
     // Reverse stays a plain diff, applied with git apply.
-    expect(commitPatchArgs({ left: 'p0', right: 'abc1234' }, 'src/a.ts', true)).toEqual(['diff', '--binary', '-R', '--end-of-options', 'p0', 'abc1234', '--', 'src/a.ts']);
+    expect(commitPatchArgs({ left: 'p0', right: 'abc1234' }, 'src/a.ts', true)).toEqual(['diff', ...PATCH_SOURCE_OPTIONS, '--binary', '-R', '--end-of-options', 'p0', 'abc1234', '--', 'src/a.ts']);
   });
 
   it('diffs a root commit against the empty tree, as Show Commit does, never `<root>^` (rootsweep)', () => {
     const root = commitDiffRevisions('abc1234', [], 'sha1');
-    expect(commitPatchArgs(root, null, true)).toEqual(['diff', '--binary', '-R', '--end-of-options', EMPTY, 'abc1234']);
-    expect(createPatchArgs({ commit: root, paths: [], reverse: false, staged: false })).toEqual(['diff', EMPTY, 'abc1234', '--binary', '--end-of-options']);
+    expect(commitPatchArgs(root, null, true)).toEqual(['diff', ...PATCH_SOURCE_OPTIONS, '--binary', '-R', '--end-of-options', EMPTY, 'abc1234']);
+    expect(createPatchArgs({ commit: root, paths: [], reverse: false, staged: false })).toEqual(['diff', ...PATCH_SOURCE_OPTIONS, '--binary', '--end-of-options', EMPTY, 'abc1234', '--']);
   });
 
   it('names the file <short hash>-<subject slug>.patch', () => {
@@ -259,12 +267,12 @@ describe('UT-SHV-020 — creating a patch', () => {
 
   it('restricts to the selected files', () => {
     const args = createPatchArgs({ commit: null, paths: ['a.txt', 'b.txt'], reverse: false, staged: false });
-    expect(args).toEqual(['diff', '--binary', '--end-of-options', '--', 'a.txt', 'b.txt']);
+    expect(args).toEqual(['diff', ...PATCH_SOURCE_OPTIONS, '--binary', '--end-of-options', '--', 'a.txt', 'b.txt']);
   });
 
   it('takes a commit against its parent', () => {
     expect(createPatchArgs({ commit: { left: 'p0', right: 'abc1234' }, paths: [], reverse: false, staged: false }))
-      .toEqual(['diff', 'p0', 'abc1234', '--binary', '--end-of-options']);
+      .toEqual(['diff', ...PATCH_SOURCE_OPTIONS, '--binary', '--end-of-options', 'p0', 'abc1234', '--']);
   });
 
   it('reverses when asked', () => {
@@ -331,9 +339,53 @@ describe('UT-SHV-021 — applying a patch, including one with an extra directory
     // Measured: a patch whose paths all gained one directory fails `git apply --check`
     // outright and succeeds with `-p2`. -p1 is tried first because that is what a
     // git-generated patch wants.
-    const candidates = stripCandidates(PATCH);
+    const candidates = stripCandidates(['p1.txt', 'sub/p2.txt']);
     expect(candidates[0]).toBe(1);
     expect(candidates).toContain(2);
+  });
+
+  it('asks git for the files, with the options of the apply and the level it uses', () => {
+    expect(patchReads(2)).toEqual({
+      now: ['apply', '-p2', '--numstat', '-z'], before: ['apply', '-R', '-p2', '--numstat', '-z'], summary: ['apply', '-p2', '--summary'],
+    });
+  });
+
+  it('names each file as git does: made, deleted, renamed, copied, another mode, or a change of the content', () => {
+    // As git 2.56 prints them; the reversed read has the old names, last file first.
+    const now = '1\t0\tnew file.txt\0' + '0\t1\tgone.txt\0' + '1\t1\tto\tb.txt\0' + '0\t0\tcopy.txt\0' + '0\t0\trun.sh\0-\t-\tpic.png\0' + '2\t0\tlink\0';
+    const before = '0\t2\tlink\0-\t-\tpic.png\0' + '0\t0\trun.sh\0' + '0\t0\trun.sh\0' + '1\t1\tfrom.txt\0' + '1\t0\tgone.txt\0' + '0\t1\tnew file.txt\0';
+    const summary = ' create mode 100644 new file.txt\n delete mode 100644 gone.txt\n rename from.txt => to\tb.txt (90%)\n copy run.sh => copy.txt (100%)\n mode change 100644 => 100755 run.sh\n create mode 120000 link\n';
+    expect(patchFiles(now, before, summary).map((file) => [file.path, file.from, file.what && render(file.what)])).toEqual([
+      ['new file.txt', 'new file.txt', 'new file'], ['gone.txt', 'gone.txt', 'deleted'], ['to\tb.txt', 'from.txt', 'renamed from from.txt'],
+      ['copy.txt', 'run.sh', 'copied from run.sh'], ['run.sh', 'run.sh', 'mode 100644 => 100755'], ['pic.png', 'pic.png', null], ['link', 'link', 'new symbolic link'],
+    ]);
+    // The two reads do not fit together: no list, so nothing is applied on it.
+    expect(patchFiles('1\t0\ta\0', '', '')).toEqual([]);
+  });
+
+  it('pairs the old names in each order of the reversed read, and takes no line from inside a name', () => {
+    // The output of git 2.56.1, and of 2.25.5, whose reversed read has the files in the order of the patch.
+    const odd = 'x\n delete mode 100644 b';
+    const names = (list) => list.map((name) => `1\t1\t${name}\0`).join('');
+    const now = names(['a2', 'b', 'd/c2', 'g', 'l', 'nl', 'sm', odd, 'plain']);
+    const before = ['a', 'b', 'd/c', 'g', 'l', 'nl', 'sm', odd, 'plain'];
+    const summary = ' rename a => a2 (96%)\n rename d/{c => c2} (100%)\n mode change 100644 => 100755\n delete mode 100644 g\n create mode 120000 l\n'
+      + ` mode change 100644 => 100755 nl\n create mode 160000 sm\n create mode 100644 ${odd}\n create plain\n`;
+    for (const order of [before, [...before].reverse()]) {
+      expect(patchFiles(now, names(order), summary).map((file) => [file.path, file.from, file.what && render(file.what)])).toEqual([
+        ['a2', 'a', 'renamed from a'], ['b', 'b', null], ['d/c2', 'd/c', 'renamed from d/c, mode 100644 => 100755'], ['g', 'g', 'deleted'],
+        ['l', 'l', 'new symbolic link'], ['nl', 'nl', 'mode 100644 => 100755'], ['sm', 'sm', 'new submodule'], [odd, odd, 'new file'], ['plain', 'plain', 'new file'],
+      ]);
+    }
+    // `foo b` has no line of its own: the line of the other file ends with the same words.
+    expect(patchFiles(names(['b', 'foo b']), names(['b', 'foo b']), ' create mode 100755 foo b\n').map((file) => file.what && render(file.what)))
+      .toEqual([null, 'new file, executable']);
+    // A line that belongs to no file: no list.
+    expect(patchFiles(names(['b']), names(['b']), ' delete mode 100644 c\n')).toEqual([]);
+  });
+
+  it('gives --include each name as itself, not as a pattern', () => {
+    expect(includeArgs(['[a].txt', 'b*?\\.txt', 'c.txt'])).toEqual(['--include', '\\[a].txt', '--include', 'b\\*\\?\\\\.txt', '--include', 'c.txt']);
   });
 
   it('omits -p1, which is git\'s default', () => {

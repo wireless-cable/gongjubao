@@ -16,7 +16,7 @@
  * index stores the full message, and its answers are identical to git's.
  */
 
-import { UNIT_SEPARATOR as FIELD, RECORD_SEPARATOR as RECORD, groupRecords } from '../git/delimited';
+import { readable, RecordSplitter, type GitRecord } from '../git/delimited';
 import { message, type Message } from '../l10n/message';
 
 /** One indexed commit. */
@@ -29,38 +29,22 @@ export interface IndexRecord {
 }
 
 /**
- * What `git log` is asked for.
+ * What `git log` is asked for, in `RecordSplitter`'s form.
  *
- * `%x1e` leads each record, so a field beginning with it is a commit header and anything
- * else is a path. `%B` is **last**, for the reason the details format learned the hard
- * way: it is the one field whose content is entirely the user's, so nothing may follow it.
- *
- * Measured on git 2.55. The stream is `\x1e<hash>\x1f<author>\x1f<email>\x1f<message>\0`
- * followed by `\n<path>\0<path>\0…`, with the newline on the first path only. A merge
- * commit lists **no** paths at all under `--name-only`, so its record is the header and
- * nothing else — which matches what `git log --name-only` shows a user, and is therefore
- * the right thing for a path filter to reproduce.
+ * A merge commit lists **no** paths at all under `--name-only`, which matches what
+ * `git log --name-only` shows a user, and is therefore the right thing for a path filter to
+ * reproduce.
  */
-export const INDEX_FORMAT = '%x1e%H%x1f%an%x1f%ae%x1f%B';
+const INDEX_FORMAT = '%x00%H%x00%an%x00%ae%x00%B';
+const INDEX_VALUES = 4;
 
-
-/**
- * Parse the stream.
- *
- * Split on NUL, then decide each field by whether it opens with the record separator.
- * The leading newline on the first path is stripped — it is the format's own line ending,
- * not part of the name.
- */
-export function parseIndexStream(stdout: string): IndexRecord[] {
-  return groupRecords(stdout).map(({ head, fields }) => ({
-    hash: (head[0] ?? '').trim(),
-    author: head[1] ?? '',
-    authorEmail: head[2] ?? '',
-    // Rejoined: the message is last precisely so a separator inside it is harmless.
-    message: head.slice(3).join(FIELD).trimEnd(),
-    paths: fields,
-  }));
-}
+const indexRecord = ({ head, names }: GitRecord): IndexRecord => ({
+  hash: head[0]!,
+  author: head[1]!,
+  authorEmail: head[2]!,
+  message: head[3]!.trimEnd(),
+  paths: names,
+});
 
 /**
  * The whole walk as one process, the tips on stdin instead of `--all`, so the set walked is
@@ -101,37 +85,74 @@ export function droppedTipsStdin(indexed: readonly string[], tips: readonly stri
 }
 
 /**
- * Records out of a `log -z` stream as it arrives. A record opens with the record
- * separator straight after a NUL, so everything before the last `\0\x1e` is whole; the rest
- * waits for the next chunk. `end` parses the tail — only once git has exited cleanly, since a
- * cancelled walk's tail can be half a record.
- *
- * Only the new chunk is searched, and the chunks of an unfinished record are kept
- * apart and joined once, when it is whole. A commit that touches a whole vendored tree is one
- * record of tens of MB, and joining the pending text to every 64 KiB chunk copied all of it
- * again each time: an 80 MB record cost about 50 GB of copying, each copy a new 80 MB string.
+ * The characters of the largest commit that is indexed: message, author and paths. A message of any size is a small
+ * object in a pack, so without a limit one commit ends the extension host. The largest one seen in use, over a whole
+ * vendored tree, has 80 million. Commits of 100 million need 0.8 GB while they are written, or 1.8 GB with characters
+ * outside of Latin-1 (measured), of the 4 GB that the host has.
+ */
+const MAX_COMMIT_CHARS = 96 * 1024 * 1024;
+
+/**
+ * Records out of the walk's stream as it arrives. `end` gives the last one, only once git has exited
+ * cleanly, since a cancelled walk's tail can be half a record.
  */
 export class IndexStreamSplitter {
-  private pending: string[] = [];
+  private records = new RecordSplitter(INDEX_VALUES, true);
+  private tooLarge = false;
+
+  // No parameter property: the tests load this file into a plain Node worker, which takes types away and nothing more.
+  private readonly limit: number;
+
+  constructor(limit = MAX_COMMIT_CHARS) {
+    this.limit = limit;
+  }
 
   push(chunk: string): IndexRecord[] {
-    let cut = chunk.lastIndexOf(`\0${RECORD}`);
-    // The separator split across two chunks: the NUL ends the last one, the record opens this one.
-    if (cut < 0 && chunk.startsWith(RECORD) && this.pending.at(-1)?.endsWith('\0')) cut = -1;
-    else if (cut < 0) {
-      if (chunk !== '') this.pending.push(chunk);
-      return [];
+    if (this.tooLarge) return [];
+    const records = readable(this.records.push(chunk)).map(indexRecord);
+    if (this.records.unfinished > this.limit) {
+      this.tooLarge = true;
+      // Nothing after it is of use, as the index is not whole: what was kept of it goes now.
+      this.records = new RecordSplitter(INDEX_VALUES, true);
     }
-    const whole = this.pending.join('') + chunk.slice(0, cut + 1);
-    this.pending = cut + 1 < chunk.length ? [chunk.slice(cut + 1)] : [];
-    return parseIndexStream(whole);
+    return records;
   }
 
   end(): IndexRecord[] {
-    const tail = this.pending.join('');
-    this.pending = [];
-    return parseIndexStream(tail);
+    return readable(this.records.end()).map(indexRecord);
   }
+
+  /** Whether every commit so far was readable and not too large: an index without one of them would answer a filter without it. */
+  get whole(): boolean {
+    return !this.tooLarge && this.records.refused === 0;
+  }
+}
+
+/** What a saved index says about itself, without its records. */
+export interface IndexHeader {
+  readonly tips: string[];
+  readonly complete: boolean;
+}
+
+/**
+ * The version of the index file, raised when the records of an older file cannot be trusted. Version 2: a file
+ * without a version was read from a stream in which a file name could start a record of its own.
+ */
+const INDEX_VERSION = 2;
+
+/** The header in `line`, or null for anything else, also a file of another version: it is built again. */
+export function parseIndexHeader(line: string): IndexHeader | null {
+  let parsed: { version?: unknown; tips?: unknown; complete?: unknown } | null;
+  try {
+    parsed = JSON.parse(line) as typeof parsed;
+  } catch {
+    return null;
+  }
+  if (parsed?.version !== INDEX_VERSION) return null;
+  return {
+    tips: Array.isArray(parsed.tips) ? parsed.tips.filter((tip): tip is string => typeof tip === 'string') : [],
+    complete: parsed.complete === true,
+  };
 }
 
 /**
@@ -140,7 +161,7 @@ export class IndexStreamSplitter {
  * complete by rewriting byte 0 onward in place, with no sibling file and no copy.
  */
 export function indexHeaderLine(tips: readonly string[], complete: boolean): string {
-  const json = JSON.stringify({ tips, complete });
+  const json = JSON.stringify({ version: INDEX_VERSION, tips, complete });
   return `${complete ? json.replace(/\}$/, ' }') : json}\n`;
 }
 
@@ -268,6 +289,17 @@ export function queryIndexText(body: string, filters: IndexableFilters): string[
 /** How many candidate lines the scan collects before a full parse is the cheaper route. */
 const MAX_CANDIDATES = 20_000;
 
+/** Whether a line of the message matches. No `split`: this runs for each commit of the index. */
+function anyLine(message: string, pattern: RegExp): boolean {
+  let from = 0;
+  do {
+    const end = message.indexOf('\n', from);
+    if (pattern.test(end < 0 ? message.slice(from) : message.slice(from, end))) return true;
+    from = end + 1;
+  } while (from > 0 && from < message.length);
+  return false;
+}
+
 /**
  * Which indexed commits match.
  *
@@ -283,11 +315,14 @@ export function queryIndex(records: readonly IndexRecord[], filters: IndexableFi
     if (filters.regex) {
       let pattern: RegExp | null = null;
       try {
-        pattern = new RegExp(filters.text, filters.matchCase ? '' : 'i');
+        pattern = new RegExp(filters.text, filters.matchCase ? 's' : 'si');
       } catch {
         pattern = null;
       }
-      matcher = pattern ? (message) => pattern.test(message) : () => false;
+      // Each line on its own, as git does: `^` and `$` are the ends of a line, and `[^a]` or `\\s` never takes a line break.
+      // For git the empty line in front of the message is one of its lines: a pattern that takes nothing matches each commit.
+      const always = pattern?.test('');
+      matcher = pattern ? (message) => always || anyLine(message, pattern) : () => false;
     } else {
       const literal = filters.matchCase ? filters.text : filters.text.toLowerCase();
       matcher = (message) =>

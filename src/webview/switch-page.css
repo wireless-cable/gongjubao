@@ -4,6 +4,10 @@
  * variable (REQ-ARC-032). The diff is plain for now (no side-by-side view tokens yet).
  */
 @import './review.css';
+@import './question.css';
+
+/* The page is in an editor, not in the side bar. */
+.question { background: color-mix(in srgb, var(--vscode-editor-background) 94%, transparent); }
 
 .sw-page { max-width: none; padding: 12px 16px 16px; container-type: inline-size; }
 .rv-facts { margin-bottom: 12px; }

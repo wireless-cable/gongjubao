@@ -1,11 +1,12 @@
 import * as vscode from 'vscode';
-import { readFile, realpath, writeFile } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
+import { join } from 'node:path';
 import { addRevision, ignoredRevisions } from '../core/blame/ignore-revs';
 import { configuredIgnoreRevs, moveDetection, type BlameOptions } from '../core/blame/blame';
 import { containedPath } from '../core/git/containment';
+import { containedOnDisk, landing, writeNoFollow } from '../git/working-tree';
 import { refuseWhenUntrusted } from '../git/operations';
 import type { GitExecutor } from '../git/executor';
+import { nodeFileSystem, textToChange } from '../repository/filesystem';
 import { safeWindow } from '../notify/messages';
 import { read, readMigrated } from '../settings';
 import { blameDetectMoves } from '../core/renamed-settings';
@@ -88,12 +89,16 @@ export async function blameOptions(git: Pick<GitExecutor, 'configValues'>, root:
  * at the root. **Existence is checked before the flag is passed**, because pointing
  * `--ignore-revs-file` at a missing file is fatal — `fatal: could not open object name list` —
  * and blame would fail entirely in every repository that has not got one.
+ *
+ * Git 2.98 uses `.git-blame-ignore-revs` by itself, before the files of the configuration, and an empty value turns off
+ * all that is before it. The flag is still passed: an older git needs it.
  */
 export async function ignoreRevsFile(git: Pick<GitExecutor, 'configValues'>, root: string): Promise<string | null> {
   const named = await configured(git, root);
   if (named === false) return null;
   for (const candidate of [named, DEFAULT_FILE]) {
-    if (!candidate) continue;
+    // A link that leaves the repository names a file that is not the repository's to read.
+    if (!candidate || containedOnDisk(root, candidate) === null) continue;
     try {
       await vscode.workspace.fs.stat(vscode.Uri.file(`${root}/${candidate}`));
       return candidate;
@@ -109,11 +114,7 @@ export async function ignoreRevsFile(git: Pick<GitExecutor, 'configValues'>, roo
 export async function ignoredIn(git: Pick<GitExecutor, 'configValues'>, root: string): Promise<ReadonlySet<string>> {
   const file = await ignoreRevsFile(git, root);
   if (!file) return new Set();
-  try {
-    return ignoredRevisions(await readFile(join(root, file), 'utf8'));
-  } catch {
-    return new Set();
-  }
+  return ignoredRevisions(nodeFileSystem.readFile(join(root, file)) ?? '');
 }
 
 /**
@@ -121,20 +122,9 @@ export async function ignoredIn(git: Pick<GitExecutor, 'configValues'>, root: st
  * repository and outside `.git`. A committed symbolic link is the repository's choice, not the
  * user's, and must not turn "add a line here" into a write somewhere else on the machine.
  */
-async function writablePath(root: string, file: string): Promise<string | null> {
-  const realRoot = await realpath(root);
-  const target = join(root, file);
-  let real: string;
-  try {
-    real = await realpath(target);
-  } catch {
-    try {
-      real = join(await realpath(dirname(target)), file.split('/').pop()!);
-    } catch {
-      return null;
-    }
-  }
-  return containedPath(relative(realRoot, real).split('\\').join('/')) === null ? null : real;
+function writablePath(root: string, file: string): string | null {
+  const target = containedOnDisk(root, file);
+  return target === null ? null : landing(target);
 }
 
 /**
@@ -145,16 +135,17 @@ async function writablePath(root: string, file: string): Promise<string | null> 
  */
 export async function addToIgnoreRevsFile(git: GitExecutor, root: string, hashes: readonly string[]): Promise<boolean> {
   // A file written in the working tree without git, so `GitExecutor`'s trust gate never sees it.
-  if (refuseWhenUntrusted('Add to Ignore-Revs File')) return false;
+  if (refuseWhenUntrusted('Add to Ignore-Revs File', undefined, { git, root })) return false;
   const named = await configured(git, root);
   const file = named === undefined || named === false ? DEFAULT_FILE : named;
-  const real = file === null ? null : await writablePath(root, file);
-  if (file === null || real === null) {
+  const real = file === null ? null : writablePath(root, file);
+  const refused = (): false => {
     void safeWindow.showWarningMessage(vscode.l10n.t(
-      'The ignore-revs file git names is not inside this repository, so nothing was written. Set blame.ignoreRevsFile to a file in the repository, or unset it to use {0}.',
+      'The ignore-revs file git names is not inside this repository, or it is a symbolic link that leads nowhere, so nothing was written. Set blame.ignoreRevsFile to a file in the repository, or unset it to use {0}.',
       DEFAULT_FILE));
     return false;
-  }
+  };
+  if (file === null || real === null) return refused();
 
   const full: string[] = [];
   for (const hash of hashes) {
@@ -164,16 +155,12 @@ export async function addToIgnoreRevsFile(git: GitExecutor, root: string, hashes
   }
   if (full.length === 0) return false;
 
-  let text = '';
-  try {
-    text = await readFile(real, 'utf8');
-  } catch (error) {
-    // Missing is the ordinary first time; anything else (a folder by that name, no permission)
-    // must not be overwritten with a fresh file.
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      void safeWindow.showWarningMessage(vscode.l10n.t('Could not read {0}, so nothing was written: {1}.', file, String(error)));
-      return false;
-    }
+  // Missing is the ordinary first time; anything else that is no text (a folder by that name, no permission)
+  // must not be overwritten with a fresh file.
+  let text = textToChange(real);
+  if (text === null) {
+    void safeWindow.showWarningMessage(vscode.l10n.t('Could not read {0}, so nothing was written.', file));
+    return false;
   }
   const before = text;
   for (const hash of full) text = addRevision(text, hash).text;
@@ -181,7 +168,14 @@ export async function addToIgnoreRevsFile(git: GitExecutor, root: string, hashes
     void safeWindow.showInformationMessage(vscode.l10n.t('Already in {0}.', file));
     return false;
   }
-  await writeFile(real, text, 'utf8');
+  // Asked again: git ran and the file was read since the check above, and the text was read from `real`.
+  if (writablePath(root, file) !== real) return refused();
+  try {
+    writeNoFollow(real, text);
+  } catch (error) {
+    void safeWindow.showWarningMessage(vscode.l10n.t('Could not write {0}, so nothing was added: {1}.', file, String(error)));
+    return false;
+  }
   changed.fire();
   void safeWindow.showInformationMessage(
     vscode.l10n.t('Added to {0}. Blame skips these commits; commit the file to share it.', file),

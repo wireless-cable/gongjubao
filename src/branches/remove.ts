@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import {
-  restoreArgs, deleteRemoteArgs, trackedBranchOf,
+  restoreArgs, trackedBranchOf,
   deleteNotification, unmergedConfirmation, deleteManyConfirmation, deleteManyNotification,
   cleanupListArgs, mergedProbeArgs, cleanupCandidates, cleanupDetail,
   holdersArgs, holdersOf, lostCommitsArgs, deleteRefArgs, localConfigArgs, branchConfigOf, removeBranchSectionArgs, restoreConfigArgs, heldBranches,
@@ -8,15 +8,19 @@ import {
   type WorktreeState,
   reflogArgs, parseReflog, recoveryPoints, describeReflogEntry,
 } from '../core/branches/remove';
-import { remoteHeadArgs, remoteDefaultRefusal } from '../core/branches/manage';
+import { deleteRemoteBranchArgs, remoteBranchMoved, remoteHeadArgs, remoteDefaultRefusal } from '../core/branches/manage';
 import { localise } from '../l10n';
-import { parseOutgoing } from '../core/sync/push';
+import { forceRefusal, parseOutgoing } from '../core/sync/push';
 import { resolveRef } from '../git/operations';
 import { failed, gitReason } from '../core/git/delimited';
+import { nodeFileSystem } from '../repository/filesystem';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { resolveRepository } from '../git/operations';
 import { safeWindow } from '../notify/messages';
-import { readFile, readdir } from 'node:fs/promises';
+import type { Asking } from '../core/question';
+import { askEither, changedMeanwhile, titled } from '../notify/question';
+import { remotesNow, runUnchanged, unchanged } from '../commit/files-now';
+import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 /** What deleting a branch costs, read before the question. */
@@ -52,16 +56,16 @@ const shortened = (commit: { hash: string; subject: string }) => ({ hash: commit
  * directory's `HEAD`, `rebase-merge/head-name`, `rebase-apply/head-name` and `BISECT_START`. Read at each delete.
  */
 async function heldBy(target: Repository): Promise<Map<string, string>> {
-  const read = (path: string) => readFile(path, 'utf8').catch(() => '');
+  const read = (path: string) => nodeFileSystem.readFile(path) ?? '';
   const records = join(target.commonDir, 'worktrees');
   const directories = [target.commonDir, ...(await readdir(records).catch(() => [] as string[])).map((id) => join(records, id))];
   const states: WorktreeState[] = await Promise.all(directories.map(async (directory) => ({
     // A linked worktree's `gitdir` names its `.git` file; the main worktree is the common directory's parent.
-    path: dirname(directory === target.commonDir ? directory : (await read(join(directory, 'gitdir'))).trim()),
-    head: await read(join(directory, 'HEAD')),
-    rebasing: (await read(join(directory, 'rebase-merge', 'head-name'))) || (await read(join(directory, 'rebase-apply', 'head-name'))),
-    bisecting: await read(join(directory, 'BISECT_START')),
-    updating: await read(join(directory, 'rebase-merge', 'update-refs')),
+    path: dirname(directory === target.commonDir ? directory : (read(join(directory, 'gitdir'))).trim()),
+    head: read(join(directory, 'HEAD')),
+    rebasing: (read(join(directory, 'rebase-merge', 'head-name'))) || (read(join(directory, 'rebase-apply', 'head-name'))),
+    bisecting: read(join(directory, 'BISECT_START')),
+    updating: read(join(directory, 'rebase-merge', 'update-refs')),
   })));
   return heldBranches(states);
 }
@@ -85,21 +89,21 @@ export class BranchRemover {
    * Four jobs: read what the branch is worth, ask if that is more than nothing, delete, then offer the way back.
    * The delete is `removeBranch`'s, shared with several branches: it deletes only the commit the user was shown.
    */
-  async delete(branch: string, repository?: Repository): Promise<void> {
+  async delete(branch: string, repository?: Repository, page?: Asking): Promise<void> {
     const target = await resolveRepository(this.repositories, repository);
     if (!target) return;
 
     const fact = await this.factsFor(target, branch);
     if (!fact) return;
     // Symbolic branches pointing to it would dangle: the several-branch question names them.
-    if (fact.aliases.length > 0) return this.deleteListed(target, [branch]);
-    if (fact.unmerged && !(await this.confirmUnmerged(branch, fact.lost))) return;
+    if (fact.aliases.length > 0) return this.deleteListed(target, [branch], page);
+    if (fact.unmerged && !(await this.confirmUnmerged(target, branch, fact.lost, page))) return;
 
     const saved = await this.removeBranch(target, branch, fact);
     await this.repositories.rescan();
     if (!saved) return;
     await this.offerUndo(target, { branch, sha: fact.sha, upstream: fact.symbolic ? null : fact.upstream, unmerged: fact.unmerged,
-      ...(fact.symbolic ? { symbolic: fact.symbolic } : {}) }, fact.tracking, saved);
+      ...(fact.symbolic ? { symbolic: fact.symbolic } : {}) }, fact.tracking, saved, page);
   }
 
   /**
@@ -107,11 +111,11 @@ export class BranchRemover {
    * one Restore for the lot. One branch is `delete`'s own path. REQ-BRN-031's Delete Tracked Branch is not offered
    * here: Delete on Remote on the selected remote rows is that, with its own single question.
    */
-  async deleteMany(branches: readonly string[], repository?: Repository): Promise<void> {
-    if (branches.length === 1) return this.delete(branches[0]!, repository);
+  async deleteMany(branches: readonly string[], repository?: Repository, page?: Asking): Promise<void> {
+    if (branches.length === 1) return this.delete(branches[0]!, repository, page);
     const target = await resolveRepository(this.repositories, repository);
     if (!target || branches.length === 0) return;
-    return this.deleteListed(target, branches);
+    return this.deleteListed(target, branches, page);
   }
 
   /**
@@ -119,7 +123,7 @@ export class BranchRemover {
    * or that are merged into the current branch, the safe merged ones ticked already; then one question for
    * what was picked, even for one branch, and one Restore for the lot.
    */
-  async cleanUp(repository?: Repository): Promise<void> {
+  async cleanUp(repository?: Repository, page?: Asking): Promise<void> {
     const target = await resolveRepository(this.repositories, repository);
     if (!target) return;
     const { git } = this.repositories;
@@ -156,11 +160,11 @@ export class BranchRemover {
       },
     );
     if (!picked || picked.length === 0) return;
-    return this.deleteListed(target, picked.map((item) => item.candidate.branch));
+    return this.deleteListed(target, picked.map((item) => item.candidate.branch), page);
   }
 
   /** The several-branch question, the deletes and the one Restore for the lot. */
-  private async deleteListed(target: Repository, branches: readonly string[]): Promise<void> {
+  private async deleteListed(target: Repository, branches: readonly string[], page: Asking | undefined): Promise<void> {
     const facts: (Facts & { branch: string })[] = [];
     for (const branch of branches) {
       const fact = await this.factsFor(target, branch);
@@ -170,8 +174,13 @@ export class BranchRemover {
     const question = deleteManyConfirmation(facts.map((fact) => ({ ...fact, lost: fact.lost.map(shortened) })));
     const lost = facts.filter((fact) => fact.unmerged);
     // REQ-BRN-030's View Commits on every path that loses a commit.
-    const answer = await safeWindow.showWarningMessage(localise(question.message),
-      { modal: true, detail: question.detail.map(localise).join('\n') }, ...(lost.length > 0 ? [VIEW_COMMITS] : []), question.action);
+    const detail = question.detail.map(localise);
+    const answer = await askEither(page, {
+      repository: { git: this.repositories.git, root: target.root },
+      message: localise(question.message), detail: detail.join('\n'),
+      page: { title: localise(question.title), text: question.text === null ? '' : localise(question.text), list: detail.filter((line) => line !== '') },
+      buttons: [...(lost.length > 0 ? [VIEW_COMMITS] : []), question.action], primary: question.action,
+    });
     if (answer === VIEW_COMMITS) {
       await viewCommits(lost.length === 1 ? lost[0]!.lost
         : lost.flatMap((fact) => fact.lost.map((commit) => ({ hash: commit.hash, subject: `${fact.branch}: ${commit.subject}` }))));
@@ -216,15 +225,20 @@ export class BranchRemover {
       return null;
     }
     // The third field, the remote-tracking ref, is for the default-branch check after the delete.
-    const line = await git.text(
-      ['for-each-ref', '--format=%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream)', '--end-of-options', `refs/heads/${branch}`],
-      { cwd: target.root },
-    );
+    const line = await this.upstreamLine(target, branch);
     // A symbolic branch keeps no commit of its own; deleting it removes only the ref.
     const lost = symbolic ? [] : await this.lostCommits(target, branch, sha);
     if (!lost) return null;
     return { sha, upstream: trackedBranchOf(line), tracking: line.trim().split('\t')[2] ?? '', lost, unmerged: lost.length > 0,
       aliases: symbolic ? [] : aliasesOf(heads, branch), ...(symbolic ? { symbolic } : {}) };
+  }
+
+  /** The remote, the branch there and the remote-tracking ref of `branch`'s upstream, with tabs between them. */
+  private upstreamLine(target: Repository, branch: string): Promise<string> {
+    return this.repositories.git.text(
+      ['for-each-ref', '--format=%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream)', '--end-of-options', `refs/heads/${branch}`],
+      { cwd: target.root },
+    );
   }
 
   /** Where `branch` points when it is a symbolic ref, its target gone or not; undefined when it is not one. */
@@ -281,35 +295,45 @@ export class BranchRemover {
     if (!restorableName(branch)) {
       return refuse(vscode.l10n.t('{0} was not deleted: git branch cannot create a branch of that name again, so it could not be restored. Delete it with git update-ref -d refs/heads/{0} if you mean to.', branch));
     }
-    const heads = await this.symbolicHeads(target);
-    if (!heads) return null;
-    const held = await heldBy(target);
-    // A worktree on a symbolic branch pointing here holds this one too: its HEAD would dangle.
-    const holder = [branch, ...aliasesOf(heads, branch)].map((name) => held.get(`refs/heads/${name}`)).find((path) => path !== undefined);
-    if (holder !== undefined) {
-      return refuse(vscode.l10n.t('{0} was not deleted: the worktree at {1} has it checked out, or a rebase or bisect there uses it. Switch that worktree to another branch, or end the rebase or bisect, and then delete again.', branch, holder));
-    }
-    const now = await resolveRef(git, target.root, `refs/heads/${branch}`);
-    if (now !== fact.sha) {
-      return refuse(now === ''
-        ? vscode.l10n.t('{0} was not deleted: it is gone already.', branch)
-        : vscode.l10n.t('{0} was not deleted: it moved to {1} after the question. Delete it again to see its new commits.', branch, now.slice(0, 7)));
-    }
-    if ((await this.symbolicTarget(target, branch)) !== fact.symbolic) {
-      return refuse(vscode.l10n.t('{0} was not deleted: it changed after the question. Delete it again to see what it is now.', branch));
-    }
-    const lost = fact.symbolic ? [] : await this.lostCommits(target, branch, fact.sha);
-    if (!lost) return null;
-    const named = new Set(fact.lost.map((commit) => commit.hash));
-    if (lost.some((commit) => !named.has(commit.hash))) {
-      return refuse(vscode.l10n.t('{0} was not deleted: it would now make commits unreachable that you were not shown. Delete it again to see its new commits.', branch));
-    }
+    /** Whether the branch is still what the user was shown; else false, and why is said. */
+    const same = async (): Promise<boolean> => {
+      const heads = await this.symbolicHeads(target);
+      if (!heads) return false;
+      // A worktree on a symbolic branch pointing here holds it too: its HEAD would dangle.
+      const held = await heldBy(target);
+      const holder = [branch, ...aliasesOf(heads, branch)].map((name) => held.get(`refs/heads/${name}`)).find((path) => path !== undefined);
+      if (holder !== undefined) {
+        refuse(vscode.l10n.t('{0} was not deleted: the worktree at {1} has it checked out, or a rebase or bisect there uses it. Switch that worktree to another branch, or end the rebase or bisect, and then delete again.', branch, holder));
+        return false;
+      }
+      const now = await resolveRef(git, target.root, `refs/heads/${branch}`);
+      if (now !== fact.sha) {
+        refuse(now === ''
+          ? vscode.l10n.t('{0} was not deleted: it is gone already.', branch)
+          : vscode.l10n.t('{0} was not deleted: it moved to {1} after the question. Delete it again to see its new commits.', branch, now.slice(0, 7)));
+        return false;
+      }
+      if ((await this.symbolicTarget(target, branch)) !== fact.symbolic || ((await this.upstreamLine(target, branch)).trim().split('\t')[2] ?? '') !== fact.tracking) {
+        refuse(vscode.l10n.t('{0} was not deleted: it changed after the question. Delete it again to see what it is now.', branch));
+        return false;
+      }
+      const lost = fact.symbolic ? [] : await this.lostCommits(target, branch, fact.sha);
+      if (!lost) return false;
+      const named = new Set(fact.lost.map((commit) => commit.hash));
+      if (lost.every((commit) => named.has(commit.hash))) return true;
+      refuse(vscode.l10n.t('{0} was not deleted: it would now make commits unreachable that you were not shown. Delete it again to see its new commits.', branch));
+      return false;
+    };
+    // Here too: a review page is not opened for a delete that will not run.
+    if (!(await same())) return null;
     let config = '';
     const read = await git.run(localConfigArgs(), { cwd: target.root, onStdout: (chunk) => (config += chunk) });
     if (failed(read)) return refuse(vscode.l10n.t('{0} was not deleted: its configuration could not be read: {1}.', branch, gitReason(read)));
     const saved = branchConfigOf(config, branch);
 
-    const result = await git.run(fact.symbolic ? deleteSymbolicArgs(branch) : deleteRefArgs(branch, fact.sha), { cwd: target.root, intent: 'mutate' });
+    // A command of ours that was ahead in the queue, or another program while the review page was open, can have changed it since.
+    const result = await runUnchanged(git, fact.symbolic ? deleteSymbolicArgs(branch) : deleteRefArgs(branch, fact.sha), { cwd: target.root }, same);
+    if (result === null) return null;
     if (result.exitCode !== 0) {
       return result.cancelled ? null : refuse(vscode.l10n.t('Could not delete {0}: {1}.', branch, gitReason(result)));
     }
@@ -343,14 +367,14 @@ export class BranchRemover {
   }
 
   /** REQ-BRN-030's confirmation: what would be lost, and the chance to read it in full. */
-  private async confirmUnmerged(branch: string, lost: readonly { hash: string; subject: string }[]): Promise<boolean> {
-    const commits = lost.map(shortened);
-    const picked = await safeWindow.showWarningMessage(
-      localise(unmergedConfirmation(branch, commits.length)),
-      { modal: true, detail: commits.slice(0, 10).map((commit) => `${commit.hash}  ${commit.subject}`).join('\n') },
-      VIEW_COMMITS,
-      'Delete Anyway',
-    );
+  private async confirmUnmerged(target: Repository, branch: string, lost: readonly { hash: string; subject: string }[], page: Asking | undefined): Promise<boolean> {
+    const commits = lost.map(shortened).map((commit) => `${commit.hash}  ${commit.subject}`);
+    const message = localise(unmergedConfirmation(branch, commits.length));
+    const picked = await askEither(page, {
+      repository: { git: this.repositories.git, root: target.root },
+      message, list: commits.slice(0, 10), page: { title: vscode.l10n.t('Delete {0}?', branch), text: message, list: commits },
+      buttons: [VIEW_COMMITS, 'Delete Anyway'], primary: 'Delete Anyway',
+    });
     if (picked === VIEW_COMMITS) {
       await viewCommits(lost);
       return false;
@@ -370,6 +394,7 @@ export class BranchRemover {
     input: { branch: string; sha: string; upstream: { remote: string; branch: string } | null; unmerged: boolean; symbolic?: string },
     tracking: string,
     saved: readonly [string, string][],
+    page: Asking | undefined,
   ): Promise<void> {
     const { branch, sha, upstream } = input;
     const notification = deleteNotification(input);
@@ -392,18 +417,20 @@ export class BranchRemover {
         void safeWindow.showErrorMessage(localise(remoteDefaultRefusal(upstream)));
         return;
       }
-      const confirmed = await safeWindow.showWarningMessage(
-        vscode.l10n.t('Delete {0} from {1}? Everyone else loses it too.', remoteBranch, remote),
-        { modal: true },
-        'Delete on Remote',
-      );
-      if (confirmed !== 'Delete on Remote') return;
-      const pushed = await this.repositories.git.run(deleteRemoteArgs(remote, remoteBranch), {
-        cwd: target.root,
-        intent: 'mutate',
+      const { git } = this.repositories;
+      const ref = tracking || `refs/remotes/${remote}/${remoteBranch}`;
+      const now = () => remotesNow(git, target.root, [ref]);
+      const asked = await now();
+      const confirmed = await askEither(page, {
+        repository: { git: this.repositories.git, root: target.root },
+        ...titled(vscode.l10n.t('Delete {0} from {1}?', remoteBranch, remote), vscode.l10n.t('Everyone else loses it too.')), buttons: ['Delete on Remote'],
       });
+      if (confirmed !== 'Delete on Remote') return;
+      const pushed = await runUnchanged(git, deleteRemoteBranchArgs(upstream, asked?.[ref] ?? ''), { cwd: target.root }, async () => unchanged(asked, await now()));
+      if (pushed === null) return changedMeanwhile(confirmed);
       if (failed(pushed)) {
-        void safeWindow.showErrorMessage(vscode.l10n.t('Could not delete {0}: {1}.', `${remote}/${remoteBranch}`, gitReason(pushed)));
+        void safeWindow.showErrorMessage(forceRefusal(pushed.stderr) ? localise(remoteBranchMoved(upstream))
+          : vscode.l10n.t('Could not delete {0}: {1}.', `${remote}/${remoteBranch}`, gitReason(pushed)));
       }
       await this.repositories.rescan();
     }
@@ -439,7 +466,7 @@ export class BranchRemover {
     );
     if (!picked) return;
 
-    const name = await vscode.window.showInputBox({
+    const name = await safeWindow.showInputBox({
       title: vscode.l10n.t('Create a branch at {0}', picked.entry.hash.slice(0, 7)),
       prompt: vscode.l10n.t('{0}', picked.entry.message),
       validateInput: (value) => (value.trim() === '' ? 'A name is required' : undefined),

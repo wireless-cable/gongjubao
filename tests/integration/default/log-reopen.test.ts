@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, reset, write, git } from '../support/harness';
+import { api, reset, write, git, giveBackViews, showStub } from '../support/harness';
 
 /**
  * Reopening the log paints what it last drew (REQ-LOG-120).
@@ -21,6 +21,7 @@ import { api, reset, write, git } from '../support/harness';
  * against the defect.
  */
 describe('IT-LOG-120 — the log reopens on the page it last drew', function () {
+  after(giveBackViews);
   this.timeout(120_000);
 
   /** A webview that records what the extension posts to it, and when. */
@@ -66,14 +67,14 @@ describe('IT-LOG-120 — the log reopens on the page it last drew', function () 
     // One open to establish a drawn page. Which state the shared extension was left in by an
     // earlier suite does not matter: what this needs is that *a* page has been drawn.
     const first = stubView();
-    extension.graph.resolveWebviewView(first.view);
+    showStub(extension.graph, first.view);
     await extension.graph.receive({ kind: 'ready' });
     const drawn = graphs(first.posted).at(-1)?.rows as unknown[] | undefined;
     assert.ok(drawn && drawn.length > 0, 'nothing was drawn, so there is nothing to cache');
 
     // Reopening. A fresh stub is exactly what a torn-down webview is: a new page, no rows.
     const warm = stubView();
-    extension.graph.resolveWebviewView(warm.view);
+    showStub(extension.graph, warm.view);
     await extension.graph.receive({ kind: 'ready' });
 
     /**
@@ -120,9 +121,14 @@ describe('IT-LOG-120 — the log reopens on the page it last drew', function () 
  * delivers them (measured: the visibility event about 250 ms before the page's `ready`).
  */
 describe('IT-PERF-116 — showing a view again draws it once', function () {
+  after(giveBackViews);
   this.timeout(120_000);
 
-  const stubView = () => {
+  // A stub that stays would be on show in each later suite: it is hidden, and the page of VS Code comes back.
+  const back: (() => void)[] = [];
+  afterEach(() => { for (const each of back.splice(0)) each(); });
+
+  const stubView = (owner: object) => {
     const posted: Record<string, unknown>[] = [];
     const visibility = new vscode.EventEmitter<void>();
     const view = {
@@ -147,13 +153,19 @@ describe('IT-PERF-116 — showing a view again draws it once', function () {
       view.visible = visible;
       visibility.fire();
     };
+    const held = owner as { view: vscode.WebviewView | undefined };
+    const before = held.view;
+    back.push(() => {
+      toggle(false);
+      held.view = before;
+    });
     return { view, posted, toggle };
   };
 
   it('the Log: one reload and two pages (the cached one and git\'s) per show', async () => {
     const extension = await api();
-    const { view, posted, toggle } = stubView();
-    extension.graph.resolveWebviewView(view as unknown as vscode.WebviewView);
+    const { view, posted, toggle } = stubView(extension.graph);
+    showStub(extension.graph, view as unknown as vscode.WebviewView);
     await extension.graph.receive({ kind: 'ready' });
     // The control: the first open drew a page, so the show below has a cached one to paint.
     assert.ok(posted.some((message) => message.kind === 'graph' && (message.rows as unknown[]).length > 0), 'the first open drew nothing');
@@ -184,7 +196,7 @@ describe('IT-PERF-116 — showing a view again draws it once', function () {
   it('a tree page (Branches): its rows once per show, after a change made while hidden', async () => {
     const extension = await api();
     const page = extension.branchListTree;
-    const { view, posted, toggle } = stubView();
+    const { view, posted, toggle } = stubView(page);
     page.resolveWebviewView(view as unknown as vscode.WebviewView);
     await page.receive({ type: 'ready' });
     toggle(false);

@@ -132,6 +132,8 @@ describe('UT-TST-020 — the runner declares every labelled configuration', () =
     distinct(halves.map((half) => half.workspaceFolder));
     for (const option of ['--user-data-dir', '--extensions-dir']) distinct(halves.map(({ launchArgs }) => launchArgs[launchArgs.indexOf(option) + 1]));
     expect(byLabel.get('sha256Reftable1').env.GIT_DEFAULT_HASH).toBe('sha256');
+    // REQ-TST-065: no label takes the upcoming git of an `insiders` that runs beside it (vitest loads no upcoming git).
+    for (const entry of configs) expect(entry.env.GONGJUBAO_GIT_NEXT, entry.label).toBe('system');
     expect(() => halfLabels('companion')).toThrow('companion');
   });
 

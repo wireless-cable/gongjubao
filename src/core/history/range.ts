@@ -17,7 +17,7 @@
  * to catch, which is why the marker below is unconditional.
  */
 
-import { RECORD_SEPARATOR as RECORD, UNIT_SEPARATOR as FIELD } from '../git/delimited';
+import { isFullOid } from '../git/object-id';
 import { message, type Message } from '../l10n/message';
 
 /** One revision in a range's history. */
@@ -32,7 +32,17 @@ export interface RangeRevision {
   readonly path: string;
 }
 
-export const RANGE_FORMAT = '%x1e%H%x1f%an%x1f%aI%x1f%s';
+/**
+ * A header line: U+001E, then the values with NUL between them, which no value can hold.
+ *
+ * `-L` prints diffs, so NUL cannot tell the revisions apart: a changed line can hold any byte. But git puts
+ * `+`, `-`, a space, `@`, `\` or a word of its own in front of each line it prints of a diff, and no value of the
+ * header can hold a newline, so only the format starts a line with U+001E.
+ */
+const RANGE_FORMAT = '%x1e%H%x00%an%x00%aI%x00%s';
+const RANGE_VALUES = 4;
+/** `\n` itself, not `^` with the `m` flag, which also matches after a carriage return in a changed line. */
+const RANGE_START = /(?:^|\n)\u001e/;
 
 /**
  * Build the command.
@@ -52,32 +62,51 @@ export function rangeArgs(path: string, start: number, end: number, revision = '
 /**
  * Parse the stream.
  *
- * Measured layout: the format field, a blank line, then a unified diff, then the next
- * record. Records are separated by the leading `\x1e`, and the diff is everything between
- * one record's header and the next.
+ * Measured layout: the header line, a blank line, then a unified diff, then the next header. A header
+ * with another number of values or without an object id is left out.
  */
 export function parseRangeLog(stdout: string): RangeRevision[] {
   const revisions: RangeRevision[] = [];
-  for (const chunk of stdout.split(RECORD)) {
-    if (chunk.trim() === '') continue;
+  for (const chunk of stdout.split(RANGE_START)) {
     const lineBreak = chunk.indexOf('\n');
-    const header = lineBreak < 0 ? chunk : chunk.slice(0, lineBreak);
-    const parts = header.split(FIELD);
+    const values = (lineBreak < 0 ? chunk : chunk.slice(0, lineBreak)).split('\0');
+    const [hash = '', author = '', date = '', subject = ''] = values;
+    if (values.length !== RANGE_VALUES || !isFullOid(hash)) continue;
     const diff = lineBreak < 0 ? '' : chunk.slice(lineBreak + 1).replace(/^\n+/, '');
     // `diff --git a/<path> b/<path>` names the path as it was at this revision, which is
-    // how a rename shows up without asking for it.
-    const named = /^diff --git a\/(.+?) b\//m.exec(diff);
+    // how a rename shows up without asking for it. The first line only: a changed line can hold this text.
+    const named = /^diff --git a\/(.+?) b\//.exec(diff);
     revisions.push({
-      hash: (parts[0] ?? '').trim(),
-      author: parts[1] ?? '',
-      date: parts[2] ?? '',
-      // Subject last, rejoined: it is the field whose content is the user's.
-      subject: parts.slice(3).join(FIELD).trimEnd(),
+      hash,
+      author,
+      date,
+      subject: subject.trimEnd(),
       diff: diff.trimEnd(),
       path: named?.[1] ?? '',
     });
   }
   return revisions;
+}
+
+/**
+ * `rangeArgs`' output as it arrives. Only the revision that is still arriving is parsed again with each chunk: all
+ * of it each time costs the square of the output.
+ */
+export class RangeStream {
+  /** The revisions that are whole: another one started after them. */
+  readonly whole: RangeRevision[] = [];
+  private rest = '';
+
+  /** The revisions so far, the last of which can still be arriving. */
+  push(chunk: string): RangeRevision[] {
+    this.rest += chunk;
+    const last = this.rest.lastIndexOf('\n\u001e');
+    if (last > 0) {
+      this.whole.push(...parseRangeLog(this.rest.slice(0, last)));
+      this.rest = this.rest.slice(last);
+    }
+    return [...this.whole, ...parseRangeLog(this.rest)];
+  }
 }
 
 /**

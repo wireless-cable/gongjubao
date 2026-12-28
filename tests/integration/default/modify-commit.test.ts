@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, reset, write, waitFor, git, root, statusOf, dropBackupRefs } from '../support/harness';
+import { api, reset, write, waitFor, git, root, statusOf, dropBackupRefs, hideChanges } from '../support/harness';
 import { ticketFor, type Plan, type PlanStep } from '../../../src/core/review/plan';
 
 /**
@@ -41,6 +41,7 @@ describe('IT-RWR-005 — Modify Commit stops with the commit staged, Amend repla
 
   beforeEach(async () => {
     await reset();
+    await hideChanges();
     start = git('rev-parse', 'HEAD').trim();
     // main is protected by default, which refuses every rewrite.
     git('checkout', '-q', '-B', 'work');
@@ -139,6 +140,24 @@ describe('IT-RWR-005 — Modify Commit stops with the commit staged, Amend repla
     assert.equal(statusOf('a.txt'), ' M');
     assert.deepEqual(subjects(), ['C', 'B', 'A']);
     assert.equal(git('stash', 'list').trim(), '', 'no stash left');
+  });
+
+  it('stops the Amend when the index changed while its question was open, and the Modify waits', async () => {
+    commit('a.txt', 'a1\n', 'A');
+    const b = commit('b.txt', 'b1\n', 'B');
+    commit('c.txt', 'c1\n', 'C');
+    await modify(b);
+    const parent = git('rev-parse', 'HEAD').trim();
+    write('a.txt', 'a1\nLATER\n');
+    answer = (_text, items) => {
+      git('add', '--', 'a.txt');
+      return items.find((item) => item === 'Amend and Keep Them for Later');
+    };
+    await vscode.commands.executeCommand('gongjubao.commit');
+    assert.equal(git('rev-parse', 'HEAD').trim(), parent);
+    assert.ok(rebasing());
+    assert.deepEqual([statusOf('a.txt'), git('stash', 'list').trim()], ['M ', '']);
+    assert.match(asked.join(' | '), /Amend was not started: the files or the repository changed/);
   });
 
   it('with only a submodule dirty, starts as git\'s rebase would, and leaves the submodule\'s change', async () => {

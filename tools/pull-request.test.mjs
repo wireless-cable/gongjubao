@@ -281,10 +281,12 @@ describe('UT-EDT-057 — the merge and the object a pull request is read from', 
   });
 
   it('reads parents and message from one git answer', () => {
-    expect(messageArgs(SHA)).toEqual(['log', '-1', '--format=%P%n%B', '--end-of-options', SHA]);
-    expect(parseCommit(`${'a'.repeat(40)} ${'b'.repeat(40)}\nMerge pull request #1 from o/x\n\nbody\n`))
+    expect(messageArgs(SHA)).toEqual(['log', '-1', '--format=%P%x00%B', '--end-of-options', SHA]);
+    expect(parseCommit(`${'a'.repeat(40)} ${'b'.repeat(40)}\0Merge pull request #1 from o/x\n\nbody\n`))
       .toEqual({ parents: ['a'.repeat(40), 'b'.repeat(40)], message: 'Merge pull request #1 from o/x\n\nbody\n' });
-    expect(parseCommit('\nroot commit\n')).toEqual({ parents: [], message: 'root commit\n' });
+    expect(parseCommit('\0root commit\n')).toEqual({ parents: [], message: 'root commit\n' });
+    // No commit out of another form: an empty message would read as a root commit's.
+    for (const other of ['', 'text\0m', `${'a'.repeat(40)}\nm`, 'a\0b\0c']) expect(parseCommit(other)).toBeNull();
   });
 
   it('GitLab\'s own line is the last "See merge request" line', () => {

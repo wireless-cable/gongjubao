@@ -15,11 +15,12 @@ import { commandTokens } from '../core/review/page';
 import { icon, iconButton } from './icons';
 import { announce } from './waiting';
 import { guardSelection } from './selection';
+import { questions } from './question';
 
 // The selected text's colour, when the theme's own would not read.
 guardSelection();
 
-interface VsCodeApi { postMessage(message: FromSwitchPage): void }
+interface VsCodeApi { postMessage(message: unknown): void }
 declare function acquireVsCodeApi(): VsCodeApi;
 const vscode = acquireVsCodeApi();
 
@@ -61,6 +62,8 @@ toolbar.append(tally, element('span', 'rv-spacer'), cancel, apply);
 const page = element('main', 'rv-page sw-page');
 document.body.append(page, toolbar);
 document.addEventListener('keydown', (event) => {
+  // The question over the page has the keyboard.
+  if ((event.target as Element).closest('dialog')) return;
   if (event.key === 'Escape' && !event.defaultPrevented) send({ kind: 'cancel' });
   // Ctrl+Enter (⌘+Enter on macOS) is Apply, as on the review page.
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -68,6 +71,10 @@ document.addEventListener('keydown', (event) => {
     apply.click();
   }
 });
+
+// A question that the host asks over this page (REQ-NTF-021).
+questions((message) => vscode.postMessage({ ...message, nonce }), page);
+vscode.postMessage({ type: 'questions-ready', nonce });
 
 /** Text with its `backticked` runs as <code>, as the review page draws a command in a note. */
 function withCode(target: HTMLElement, text: string): HTMLElement {
@@ -302,6 +309,7 @@ function render(): void {
 
 window.addEventListener('message', (event: MessageEvent<ToSwitchPage>) => {
   const message = event.data;
+  if (!('kind' in message)) return;
   if (message.kind === 'view') {
     const before = view.tally;
     view = message.view;

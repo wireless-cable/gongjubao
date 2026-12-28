@@ -4,12 +4,14 @@
  */
 import { describe, it, expect } from 'vitest';
 import { MultiStream, MAX_STREAMED_ROOTS } from '../src/log/stream.ts';
-import { mergePages } from '../src/core/log/order.ts';
+import { GRAPH_FIELDS, mergePages } from '../src/core/log/order.ts';
+import { gitRecord, oid } from './records.mjs';
 
 /** `count` records for repository `r`, newest first, dates interleaving with the others. */
 const history = (r, count) => Array.from({ length: count }, (_, i) =>
-  `${r}-${i}\x1f${new Date(Date.UTC(2026, 0, 1) - (i * 10 + r) * 1000).toISOString()}`);
-const dateOf = (record) => record.split('\x1f')[1];
+  GRAPH_FIELDS.map((field) => (field === 'hash' ? oid(`${r}-${i}`)
+    : field === 'commitDate' ? new Date(Date.UTC(2026, 0, 1) - (i * 10 + r) * 1000).toISOString() : '')));
+const dateOf = (record) => record[GRAPH_FIELDS.indexOf('commitDate')];
 
 /** An executor whose `git log` in `root` streams that root's whole history at once. */
 const fakeGit = (histories, { failing = new Set() } = {}) => {
@@ -19,7 +21,7 @@ const fakeGit = (histories, { failing = new Set() } = {}) => {
     run(args, options) {
       runs.push(options.cwd);
       const records = histories.get(options.cwd) ?? [];
-      queueMicrotask(() => { if (!failing.has(options.cwd)) options.onStdout(records.map((r) => `${r}\0`).join('')); });
+      queueMicrotask(() => { if (!failing.has(options.cwd)) options.onStdout(records.map((values) => gitRecord(values)).join('')); });
       return Promise.resolve(failing.has(options.cwd) ? { exitCode: 128, cancelled: false } : { exitCode: 0, cancelled: false });
     },
   };

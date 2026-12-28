@@ -15,7 +15,7 @@ The Git console's transcript (REQ-TW-010, REQ-NTF-020).
 - `formatTagged(tag: string, outcome: Message): Message` — A later line of a running command's entry, named by `tag` (`git push`).
 - `outcomeOf(entry: ConsoleEntry): Message` — How a run ended: cancelled, exited, or still running.
 - `heldOpenNote` — Said after git's own lines, so the last one is still git's.
-- `formatEntry(entry: ConsoleEntry): Message` — One entry as it appears in the console.
+- `formatEntry(entry: ConsoleEntry, copied = false): Message` — One entry as it appears in the console.
 
 Requirements: REQ-A11Y-022, REQ-GIT-023, REQ-GIT-060, REQ-NTF-020, REQ-TW-010
 

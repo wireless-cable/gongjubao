@@ -1,0 +1,272 @@
+/*
+ * A confirmation over a view's whole page (REQ-NTF-021, DESIGN.md §9.2). Nothing in it moves, so there is nothing to
+ * hold back under reduced motion.
+ */
+.question {
+  position: fixed;
+  /* The page sets `top`, below its own bar. */
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 16px;
+  border: 0;
+  outline: none;
+  overflow: hidden;
+  /* The browser makes a modal dialog's text selectable; Ctrl+A would then mark all of it. */
+  user-select: none;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--vscode-foreground);
+  background: color-mix(in srgb, var(--vscode-sideBar-background) 94%, transparent);
+}
+
+.question[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+
+.question::backdrop {
+  background: transparent;
+}
+
+.question-sign {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(232px, 80vw, 80vh);
+  height: min(232px, 80vw, 80vh);
+  transform: translate(-50%, -54%);
+  opacity: 0.14;
+  color: var(--vscode-editorWarning-foreground);
+  pointer-events: none;
+}
+
+.question-sign[data-sign='question'],
+.question-sign[data-sign='info'] {
+  color: var(--vscode-editorInfo-foreground);
+}
+
+.question-sign path {
+  stroke-width: 0.9;
+}
+
+body[data-vscode-theme-kind^='vscode-high-contrast'] .question-sign {
+  opacity: 0.22;
+}
+
+/* A name in a right-to-left script orders its own line only. */
+.question h1,
+.question-files li,
+.question-path {
+  unicode-bidi: isolate;
+  direction: ltr;
+}
+
+/* The buttons keep their height. In a low page the title gives way first, to one line that scrolls, then the list, then the text. */
+.question h1,
+.question-body,
+.question-buttons {
+  position: relative;
+  flex: none;
+  margin: 0;
+  max-width: 100%;
+}
+
+.question h1 {
+  font-size: calc(var(--vscode-font-size) * 1.3);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  /* Three lines: the host cuts a long path in the middle; wider characters than that scroll. */
+  line-height: 1.3;
+  max-height: 3.9em;
+  overflow-y: auto;
+  flex: 0 1000 auto;
+  min-height: 1.3em;
+}
+
+.question-body {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  /* Room for the focus rings of the controls at its edges. */
+  box-sizing: border-box;
+  padding: 4px;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
+}
+
+/* One line of the text, which says what is lost. */
+.question-body:has(> :not([hidden])) {
+  min-height: calc(1.4em + 8px);
+}
+
+.question-body > * {
+  flex: none;
+}
+
+.question-body > [hidden] {
+  display: none;
+}
+
+.question p {
+  max-width: 40ch;
+  margin: 0;
+  /* The submodule's sentence is a paragraph of its own. */
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.question .question-files {
+  flex: 0 1 auto;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  text-align: left;
+  scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
+}
+
+/* A list that scrolls has an edge, so a cut line reads as more below. */
+.question-files.scrolls {
+  align-self: stretch;
+  max-height: 40vh;
+  padding: 8px 12px;
+  border: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder, transparent));
+  border-radius: 4px;
+}
+
+.question-files li {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.question-status {
+  flex: none;
+  width: 16px;
+  text-align: center;
+}
+
+.question-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.question-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.question-option {
+  display: flex;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.question-option input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  /* Not the button's background: that is black in high contrast, where the selected choice then looked empty. */
+  accent-color: var(--vscode-focusBorder);
+}
+
+body[data-vscode-theme-kind='vscode-dark'] .question-option input,
+body[data-vscode-theme-kind='vscode-high-contrast'] .question-option input {
+  color-scheme: dark;
+}
+
+.question-hint {
+  display: block;
+  color: var(--vscode-descriptionForeground);
+}
+
+.question-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.question-buttons button {
+  min-width: 72px;
+  height: 28px;
+  padding: 0 16px;
+  border-radius: 2px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.question-buttons button.question-cancel,
+.question-buttons button.question-more {
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-button-secondaryBorder, var(--vscode-contrastBorder, transparent));
+}
+
+.question-buttons button.question-cancel:hover,
+.question-buttons button.question-more:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.question-buttons button.question-confirm,
+.question-buttons button.question-cancel:only-child {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: 1px solid var(--vscode-button-border, var(--vscode-contrastBorder, transparent));
+}
+
+.question-buttons button[aria-disabled] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.question-buttons button.question-confirm:hover,
+.question-buttons button.question-cancel:only-child:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+/* The one focus ring, on `:focus`: the page sets the focus itself, also after a click, where `:focus-visible` is off. */
+.question button:focus,
+.question input:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.question [tabindex]:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+@media (max-height: 320px) {
+  .question h1 {
+    font-size: var(--vscode-font-size);
+  }
+
+  .question {
+    padding: 8px 12px;
+  }
+
+  .question[open],
+  .question-body {
+    gap: 8px;
+  }
+}

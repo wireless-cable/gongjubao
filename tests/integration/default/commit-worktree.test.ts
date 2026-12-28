@@ -201,6 +201,12 @@ describe('IT-HIS-020 — Open This Commit in New Window', function () {
     writeFileSync(join(lure, '.git'), `gitdir: ${store}\n`);
     git(lure, 'config', 'core.worktree', lure);
     assert.equal(git(lure, 'rev-parse', '--path-format=absolute', '--git-common-dir'), join(store, name), 'the control: what git reads');
+    // Its common directory is another repository's, so it is read-only until the user trusts it. A yes is for the place that
+    // the walk found.
+    const { repositories } = await api();
+    await repositories.rescan();
+    const { trust } = repositories as unknown as { trust: { answer(repository: unknown, yes: boolean): Promise<void> } };
+    await trust.answer({ root: lure }, true);
     await choose(lure);
     const { opened } = await run();
     assert.deepEqual(opened, [`${lure}-${old.slice(0, 8)}`]);

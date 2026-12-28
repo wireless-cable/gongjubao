@@ -1,10 +1,11 @@
 import * as assert from 'node:assert/strict';
-import { readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { api, reset, write, git, root, subcommandOf } from '../support/harness';
 import type { SwitchPageInput, SwitchPageAnswer } from '../../../src/branches/switch-page';
 import type { SwitchChoice } from '../../../src/core/branches/switch-page';
+import { copyCommands } from '../../../src/notify/copy-command';
 
 /**
  * REQ-BRN-025: the modal's Show Files (N)… opens the page, one choice per changed
@@ -47,7 +48,7 @@ function fixture(options: { ignored?: boolean; conflict?: boolean } = {}): void 
 interface Seen { input: SwitchPageInput | null; asked: string[]; spawned: string[] }
 
 /** Checkout on `other`: the modal's Show Files, then the page answered by `answer`; the Force confirmation by `confirm`. */
-async function viaPage(answer: (input: SwitchPageInput) => Promise<SwitchPageAnswer>, confirm: string | undefined): Promise<Seen> {
+async function viaPage(answer: (input: SwitchPageInput) => Promise<SwitchPageAnswer>, confirm: string | undefined, row = { name: 'other', kind: 'localBranch' }): Promise<Seen> {
   const { repositories, switchPage } = await api();
   await repositories.rescan();
   const seen: Seen = { input: null, asked: [], spawned: [] };
@@ -67,7 +68,7 @@ async function viaPage(answer: (input: SwitchPageInput) => Promise<SwitchPageAns
   window.showInformationMessage = async (text: string) => { seen.asked.push(text); return undefined; };
   window.showErrorMessage = async (text: string) => { seen.asked.push(text); return undefined; };
   try {
-    await vscode.commands.executeCommand('gongjubao.checkoutBranch', { name: 'other', kind: 'localBranch' });
+    await vscode.commands.executeCommand('gongjubao.checkoutBranch', row);
   } finally {
     watching.dispose();
     switchPage.open = realOpen;
@@ -78,7 +79,7 @@ async function viaPage(answer: (input: SwitchPageInput) => Promise<SwitchPageAns
 
 /** The page's Apply: its confirmation first when a file is on Force, as `SwitchPage` does. */
 const applying = (choices: SwitchChoice[]) => async (input: SwitchPageInput): Promise<SwitchPageAnswer> =>
-  choices.includes('force') && !(await input.confirm(choices)) ? 'cancel' : { choices };
+  choices.includes('force') && !(await input.confirm(choices, { canAsk: false, ask: () => Promise.resolve(undefined) })) ? 'cancel' : { choices };
 
 let stashesBefore = '';
 function cleanUp(): void {
@@ -90,10 +91,44 @@ function cleanUp(): void {
 }
 
 /** @covers REQ-BRN-025 */
+describe('IT-BRN-036 — a branch with the name of an option', function () {
+  this.timeout(30_000);
+  const refs = ['refs/heads/--output=marker', 'refs/remotes/origin/--output=marker'];
+  beforeEach(async () => { await reset(); stashesBefore = git('stash', 'list'); fixture(); });
+  afterEach(() => {
+    for (const ref of refs) git('update-ref', '-d', ref);
+    rmSync(join(root(), 'marker:a.txt'), { force: true });
+    cleanUp();
+  });
+
+  it('is not checked out from the remote branch either, and no command writes the file that the name gives', async () => {
+    for (const ref of refs) git('update-ref', ref, 'refs/heads/other');
+    const seen = await viaPage(async (input) => { await input.diff(0); return 'cancel'; }, undefined, { name: 'origin/--output=marker', kind: 'remoteBranch' });
+    assert.equal(existsSync(join(root(), 'marker:a.txt')), false, 'git show wrote the file');
+    assert.ok(seen.asked.some((text) => text.startsWith('Cannot check out --output=marker: it begins with "-"')), JSON.stringify(seen.asked));
+    assert.equal(git('branch', '--show-current').trim(), 'main');
+  });
+});
+
+/** @covers REQ-BRN-025 */
 describe('IT-BRN-036 — the switch page\'s mixed choices: Smart kept, Keep local untouched, Force backed up', function () {
   this.timeout(30_000);
   beforeEach(async () => { await reset(); stashesBefore = git('stash', 'list'); fixture(); });
   afterEach(cleanUp);
+
+  it('shows a hidden character of the branch as its code in the page', async () => {
+    git('branch', 'oth\u200ber', 'other');
+    try {
+      const seen = await viaPage(applying(['force', 'force', 'keep']), undefined, { name: 'oth\u200ber', kind: 'localBranch' });
+      const view = seen.input!.view(seen.input!.choices);
+      const { commands, ...words } = view;
+      assert.equal(seen.input!.title, 'Switch to oth⟨U+200B⟩er');
+      assert.ok(view.lead.startsWith('oth⟨U+200B⟩er changes 2 of the 3 files'), view.lead);
+      assert.ok(commands.length > 0 && !JSON.stringify(words).includes('\u200b'), JSON.stringify(words));
+    } finally {
+      git('branch', '-D', 'oth\u200ber');
+    }
+  });
 
   it('lists every changed file with its default, and Apply runs the commands it showed', async () => {
     const choices: SwitchChoice[] = ['smart', 'force', 'keep'];
@@ -123,7 +158,7 @@ describe('IT-BRN-036 — the switch page\'s mixed choices: Smart kept, Keep loca
     assert.equal(git('stash', 'show', '--name-only', 'stash@{0}').trim(), 'b.txt', 'the backup holds the Force files only');
   });
 
-  it('Copy gives each command on one plain line, shell-quoted, the restore commented out', async () => {
+  it('Copy gives each command on one plain line, shell-quoted, with no comments, the stash of the restore a plain word', async () => {
     const choices: SwitchChoice[] = ['smart', 'force', 'keep'];
     let copied = '';
     const seen = await viaPage(async (input) => {
@@ -133,13 +168,12 @@ describe('IT-BRN-036 — the switch page\'s mixed choices: Smart kept, Keep loca
     }, undefined);
     const commands = seen.input?.view(choices).commands ?? [];
     const lines = copied.split('\n');
-    assert.equal(lines.length, commands.length * 2, `a comment and one line per command: ${copied}`);
+    assert.equal(lines.length, commands.length, `one line per command: ${copied}`);
     commands.forEach((command, index) => {
-      assert.equal(lines[index * 2], `# ${command.comment}`);
-      const line = lines[index * 2 + 1] ?? '';
+      const line = lines[index] ?? '';
       if (command.placeholders.length > 0) {
-        // `<step 2’s stash>` pasted would be a redirection: the line is there to read, not to run.
-        assert.equal(line, `# ${command.words.join(' ')}`);
+        // `<step 2’s stash>` pasted would be a redirection: a word that git does not know is in its place.
+        assert.equal(line, `${command.words.slice(0, -1).join(' ')} STASH_OF_STEP_2`);
         return;
       }
       assert.equal(line, command.words.join(' '), 'the line as the page draws it');
@@ -149,6 +183,27 @@ describe('IT-BRN-036 — the switch page\'s mixed choices: Smart kept, Keep loca
       assert.ok(!words.some((word) => word.includes("'")), line);
     });
     assert.match(copied, /'gongjubao: force switch other backup' -- ':\(literal\)b\.txt'/, copied);
+  });
+
+  it('Copy leaves the clipboard as it is and says why, when one of the commands has a word that is not safe to paste', async () => {
+    const window = vscode.window as unknown as Window;
+    const warn = window.showWarningMessage;
+    const said: string[] = [];
+    window.showWarningMessage = async (text: string) => { said.push(text); return undefined; };
+    try {
+      await vscode.env.clipboard.writeText('before');
+      assert.equal(await copyCommands({ line: 'git status' }, { unsafe: '$(calc)' }), false);
+      assert.equal(await vscode.env.clipboard.readText(), 'before');
+      assert.deepEqual(said, ['The command was not copied: PowerShell, cmd and Git Bash do not all read "$(calc)" as plain text. Type the command, and quote it for your shell.']);
+      assert.equal(await copyCommands({ line: 'git status' }, { line: 'git diff' }), true);
+      assert.equal(await vscode.env.clipboard.readText(), 'git status\ngit diff');
+      assert.equal(said.length, 1);
+      assert.equal(await copyCommands({ line: 'git status' }, { hidden: 'https://me:***@h.example/r' }), false);
+      assert.equal(await vscode.env.clipboard.readText(), 'git status\ngit diff');
+      assert.match(said[1] ?? '', /^The commands were not copied: "https:\/\/me:\*\*\*@h\.example\/r" has a secret/);
+    } finally {
+      window.showWarningMessage = warn;
+    }
   });
 });
 

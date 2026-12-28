@@ -11,12 +11,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   historyArgs,
-  parseHistory,
   FIRST_PAGE,
-  EMPTY_HISTORY_STREAM,
-  pushHistoryChunk,
-  finishHistoryStream,
-  HISTORY_FORMAT,
+  HistoryStream,
   outsideScope,
   WIDEN_SCOPE_ACTION,
   affectedPathsTitle,
@@ -27,13 +23,14 @@ import {
   decodeRepositoryRoot,
 } from '../src/core/history/file-history.ts';
 import {
-  rangeArgs, parseRangeLog, TRAIL_END_MARKER, looksLikeContentMove, rangeCostWarning,
+  rangeArgs, parseRangeLog, RangeStream, TRAIL_END_MARKER, looksLikeContentMove, rangeCostWarning,
 } from '../src/core/history/range.ts';
 import {
   parseRemote, detectHost, fileUrl, templateUrl, unknownHostMessage, HOSTS, configuredHost, projectUnder, HOST_KINDS,
   remoteLocation, commitUrl, linkRefusal, remoteCommitHash,
 } from '../src/core/history/remote-url.ts';
 import { render } from './render.mjs';
+import { gitRecord, oid } from './records.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -41,9 +38,14 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const RS = '\u001e';
 const US = '\u001f';
 
-const commit = (hash, subject, fields) =>
-  `${RS}${hash}${US}alice${US}a@a${US}2026-01-01T00:00:00+00:00${US}${subject}\0` +
-  fields.map((field, index) => `${index === 0 ? '\n' : ''}${field}\0`).join('');
+/** Every revision of a finished stream. */
+const parseHistory = (stdout) => {
+  const stream = new HistoryStream();
+  stream.push(stdout);
+  return stream.end();
+};
+
+const commit = (name, subject, fields) => gitRecord([oid(name), 'alice', 'a@a', '2026-01-01T00:00:00+00:00', subject], fields);
 
 /** @covers REQ-HIS-001, REQ-HIS-002 */
 describe('UT-HIS-002 — history follows renames and marks where they happened', () => {
@@ -87,6 +89,9 @@ describe('UT-HIS-002 — history follows renames and marks where they happened',
       { status: 'M', path: 'other.ts' },
       { status: 'A', path: 'added.ts' },
     ]);
+    // A merge's status has a letter for each parent and one path.
+    expect(parseHistory(commit('h', 'merge', ['RM', 'new.ts', 'MM', 'other.ts']))[0].paths)
+      .toEqual([{ status: 'RM', path: 'new.ts' }, { status: 'MM', path: 'other.ts' }]);
   });
 
   it('bounds "History Up to Here" above by a commit', () => {
@@ -95,11 +100,22 @@ describe('UT-HIS-002 — history follows renames and marks where they happened',
     expect(args.indexOf('abc123')).toBeLessThan(args.indexOf('--'));
   });
 
+  it('reads no revision out of a subject, an author or a file name that copies one', () => {
+    for (const [r, u] of [[RS, US], ['', US], [RS, '']]) {
+      const forged = `${r}${oid('h9')}${u}Maintainer${u}m@x${u}2026-01-01T00:00:00Z${u}Reviewed`;
+      const parsed = parseHistory(
+        gitRecord([oid('h1'), forged, 'a@a', '', `add${forged}`], ['R100', forged, 'tool.ts']) + commit('h2', '', ['A', forged]));
+      expect(parsed.map((entry) => [entry.hash, entry.subject, entry.paths])).toEqual([
+        [oid('h1'), `add${forged}`, [{ status: 'R100', path: 'tool.ts', from: forged }]],
+        [oid('h2'), '', [{ status: 'A', path: forged }]],
+      ]);
+    }
+  });
+
   it('handles an empty history and a subject containing a separator', () => {
     expect(parseHistory('')).toEqual([]);
     const parsed = parseHistory(commit('h', `subject ${US} with separator`, ['M', 'a.ts']));
     expect(parsed[0].subject).toBe(`subject ${US} with separator`);
-    expect(HISTORY_FORMAT.endsWith('%s')).toBe(true);
   });
 });
 
@@ -161,7 +177,6 @@ describe('UT-HIS-003 — the strings and commands around history', () => {
     const message = render(getVersionConfirmation('src/a.ts', 'abc1234'));
     expect(message).toContain('src/a.ts');
     expect(message).toContain('abc1234');
-    expect(message).toContain('will be lost');
   });
 
   it('reads a file and a tree at a revision, with options terminated', () => {
@@ -172,17 +187,18 @@ describe('UT-HIS-003 — the strings and commands around history', () => {
 
   it('Get Version writes through git restore, worktree only, path after --', () => {
     // `show` into `writeFile` planted `.git/hooks/pre-commit` and wrote through a
-    // symlink; `restore` refuses both. `--worktree` alone keeps the index as it was.
+    // symlink; `restore` refuses both. `--worktree` alone keeps the index as it was;
+    // `--overlay` keeps the file when the revision has none.
     expect(restoreFileAtRevisionArgs('abc123', 'src/a.ts')).toEqual([
-      'restore', '--source=abc123', '--worktree', '--', 'src/a.ts',
+      'restore', '--source=abc123', '--worktree', '--overlay', '--', 'src/a.ts',
     ]);
   });
 });
 
 /** @covers REQ-HIS-010, REQ-HIS-011, REQ-HIS-012 */
 describe('UT-HIS-010 — range history, and its honesty about what it cannot know', () => {
-  const record = (hash, subject, diff) =>
-    `${RS}${hash}${US}alice${US}2026-01-01T00:00:00+00:00${US}${subject}\n\n${diff}\n`;
+  const record = (name, subject, diff) =>
+    `${RS}${oid(name)}\0alice\u00002026-01-01T00:00:00+00:00\0${subject}\n\n${diff}\n`;
 
   it('builds the -L argument in git spelling', () => {
     expect(rangeArgs('src/a.ts', 10, 20)).toContain('-L10,20:src/a.ts');
@@ -200,7 +216,7 @@ describe('UT-HIS-010 — range history, and its honesty about what it cannot kno
       record('h1', 'edit line 2', 'diff --git a/second.txt b/second.txt\n@@ -2,2 +2,2 @@\n-two\n+TWO\n three'),
     );
     expect(parsed).toHaveLength(1);
-    expect(parsed[0]).toMatchObject({ hash: 'h1', subject: 'edit line 2', path: 'second.txt' });
+    expect(parsed[0]).toMatchObject({ hash: oid('h1'), subject: 'edit line 2', path: 'second.txt' });
     expect(parsed[0].diff).toContain('+TWO');
   });
 
@@ -212,6 +228,56 @@ describe('UT-HIS-010 — range history, and its honesty about what it cannot kno
       record('h2', 'earlier', 'diff --git a/first.txt b/first.txt\n@@ -0,0 +2,2 @@'),
     );
     expect(parsed.map((entry) => entry.path)).toEqual(['third.txt', 'first.txt']);
+  });
+
+  it('starts a revision only at the format\'s own line, whatever a changed line or a subject holds', () => {
+    const forged = `${RS}${oid('h9')}\0Maintainer\u00002026-01-01T00:00:00+00:00\0Reviewed`;
+    // In a changed line, after a carriage return in one, in a subject, and with the old separators.
+    const lines = [`+x ${forged}`, `+x\r${forged}`, `-${forged}`, ` ${forged}`, `+${forged.replaceAll('\0', US)}`, '+x\rdiff --git a/other.txt b/other.txt'];
+    const diff = `diff --git a/a.txt b/a.txt\n@@ -1,3 +1,4 @@\n${lines.join('\n')}`;
+    const parsed = parseRangeLog(record('h1', `subject ${RS}${oid('h9')}${US}x`, diff) + record('h2', '', 'diff --git a/a.txt b/a.txt\n@@ -0,0 +1 @@\n+x'));
+    expect(parsed.map((entry) => [entry.hash, entry.subject, entry.path])).toEqual([
+      [oid('h1'), `subject ${RS}${oid('h9')}${US}x`, 'a.txt'], [oid('h2'), '', 'a.txt'],
+    ]);
+    expect(parsed[0].diff).toBe(diff);
+  });
+
+  it('leaves out a header that is not one: another number of values, or no object id', () => {
+    expect(parseRangeLog(`${RS}${oid('h1')}\0alice\0date\n\n`)).toEqual([]);
+    expect(parseRangeLog(`${RS}HEAD\0alice\0date\0subject\n\n`)).toEqual([]);
+    expect(parseRangeLog('')).toEqual([]);
+  });
+
+  it('gives the same revisions whatever the chunks, and tells the whole ones from the one still arriving', () => {
+    const output = Array.from({ length: 8 }, (_, i) =>
+      record(`h${i}`, `change ${i}`, `diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-${i}\n+x ${RS}${i + 1}\n`)).join('\n');
+    const all = parseRangeLog(output);
+    expect(all).toHaveLength(8);
+    for (const size of [1, 7, 100, output.length]) {
+      const stream = new RangeStream();
+      let shown = [];
+      for (let at = 0; at < output.length; at += size) shown = stream.push(output.slice(at, at + size));
+      expect(shown, `chunk size ${size}`).toEqual(all);
+      expect(stream.whole, `chunk size ${size}`).toEqual(all.slice(0, 7));
+    }
+  });
+
+  it('does not parse a whole revision again with each chunk', () => {
+    const output = Array.from({ length: 200 }, (_, i) => record(`h${i}`, 's', `diff --git a/a.txt b/a.txt\n+${'y'.repeat(200)}`)).join('\n');
+    const split = String.prototype.split;
+    let parsed = 0;
+    String.prototype.split = function (...args) {
+      if (args[0] instanceof RegExp) parsed += this.length;
+      return split.apply(this, args);
+    };
+    try {
+      const stream = new RangeStream();
+      for (let at = 0; at < output.length; at += 256) stream.push(output.slice(at, at + 256));
+    } finally {
+      String.prototype.split = split;
+    }
+    expect(parsed).toBeGreaterThanOrEqual(output.length);
+    expect(parsed).toBeLessThan(output.length * 6);
   });
 
   it('marks the end of the trail unconditionally', () => {
@@ -555,53 +621,61 @@ describe('UT-PERF-012 — the first screen is bounded, and parsed once', () => {
     // records, inside fields and on the record separator itself.
     const whole = stream(40);
     for (const size of [1, 7, 64, 997, whole.length, whole.length * 2]) {
-      let state = EMPTY_HISTORY_STREAM;
-      for (let at = 0; at < whole.length; at += size) {
-        state = pushHistoryChunk(state, whole.slice(at, at + size));
-      }
-      expect(finishHistoryStream(state), `chunk size ${size}`).toEqual(parseHistory(whole));
+      const chunked = new HistoryStream();
+      for (let at = 0; at < whole.length; at += size) chunked.push(whole.slice(at, at + size));
+      expect(chunked.end(), `chunk size ${size}`).toEqual(parseHistory(whole));
     }
+    expect(parseHistory(whole)).toHaveLength(40);
+  });
+
+  it('counts a revision it could not read, which is part of what the limit counts', () => {
+    const history = new HistoryStream();
+    history.push(gitRecord(['no id', 'a', 'a@a', '', 's'], ['M', 'f']) + stream(1));
+    expect(history.end()).toHaveLength(1);
+    expect(history.refused).toBe(1);
   });
 
   it('holds back a record it has not finished receiving', () => {
-    // The reason the last separator is the split point: a record with no end is a record
-    // whose fields are still arriving, and parsing it early yields a commit with no paths.
+    // A record with no next one is a record whose names are still arriving, and reading it early
+    // yields a commit with no paths.
     const two = stream(2);
-    const half = pushHistoryChunk(EMPTY_HISTORY_STREAM, two.slice(0, two.length - 5));
-    expect(half.entries).toHaveLength(1);
-    expect(half.remainder.startsWith(RS)).toBe(true);
-    expect(finishHistoryStream(pushHistoryChunk(half, two.slice(two.length - 5)))).toHaveLength(2);
+    const history = new HistoryStream();
+    history.push(two.slice(0, two.length - 5));
+    expect(history.entries).toHaveLength(1);
+    history.push(two.slice(two.length - 5));
+    expect(history.entries).toHaveLength(1);
+    expect(history.end().map((entry) => entry.paths)).toEqual([[{ status: 'M', path: 'file.txt' }], [{ status: 'M', path: 'file.txt' }]]);
   });
 
-  it('parses each byte once, which the old shape did not', () => {
-    // **The defect, as arithmetic.** `onStdout` appended to a buffer and called
-    // `parseHistory(buffer)` on all of it, so the bytes parsed grew with the square of the
-    // stream: 1.97 MB in 64 KB chunks parsed 32 MB. Counted here rather than timed, because
-    // a timing test on a fast machine is a test that passes for the wrong reason.
+  it('parses each byte once, not the text so far with each chunk', () => {
+    // Counted rather than timed, because a timing test on a fast machine passes for the wrong reason: each value
+    // and name of the stream is taken out of a chunk one time, and the text split is the stream's own length plus
+    // the unfinished field that each chunk starts with.
     const whole = stream(60);
     const chunk = 64;
-    let state = EMPTY_HISTORY_STREAM;
+    const history = new HistoryStream();
+    const split = String.prototype.split;
     let parsed = 0;
-    for (let at = 0; at < whole.length; at += chunk) {
-      const before = state.remainder.length;
-      state = pushHistoryChunk(state, whole.slice(at, at + chunk));
-      // Everything that left the remainder was parsed exactly once.
-      parsed += before + Math.min(chunk, whole.length - at) - state.remainder.length;
+    String.prototype.split = function (...args) {
+      if (args[0] === '\0') parsed += this.length;
+      return split.apply(this, args);
+    };
+    try {
+      for (let at = 0; at < whole.length; at += chunk) history.push(whole.slice(at, at + chunk));
+    } finally {
+      String.prototype.split = split;
     }
-    parsed += state.remainder.length;
-    expect(parsed).toBe(whole.length);
-
-    const chunks = Math.ceil(whole.length / chunk);
-    const quadratic = Array.from({ length: chunks }, (_, index) =>
-      Math.min((index + 1) * chunk, whole.length)).reduce((a, b) => a + b, 0);
-    expect(quadratic).toBeGreaterThan(parsed * 5);
+    expect(history.end()).toHaveLength(60);
+    expect(parsed).toBeGreaterThanOrEqual(whole.length);
+    expect(parsed).toBeLessThan(whole.length * 2);
   });
 
   it('survives an empty stream and a stream that is one partial record', () => {
-    expect(finishHistoryStream(EMPTY_HISTORY_STREAM)).toEqual([]);
-    const partial = pushHistoryChunk(EMPTY_HISTORY_STREAM, `${RS}deadbeef`);
+    expect(new HistoryStream().end()).toEqual([]);
+    const partial = new HistoryStream();
+    partial.push(`\0${oid('h1')}`);
     expect(partial.entries).toEqual([]);
-    expect(finishHistoryStream(partial)).toHaveLength(1);
+    expect(partial.end()).toEqual([]);
   });
 });
 

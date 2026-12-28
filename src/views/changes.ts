@@ -7,6 +7,7 @@ import { decorate, propagates, type ChangeStatus } from '../core/changes/decorat
 import { Inclusion } from '../core/changes/inclusion';
 import { groupMark, isPartlyStaged, type Mark } from '../core/changes/rows';
 import { hiddenOf, hiddenChangesOf } from '../commit/hidden';
+import { onDisk } from '../commit/files-now';
 import { isHidden, hiddenExcludes } from '../core/changes/hidden';
 import { incomingMarksOf } from '../git/incoming';
 import { incomingTest } from '../core/changes/incoming';
@@ -26,10 +27,14 @@ import { repositoryColour } from '../core/workspace/identity';
 import { orderByLabel } from '../core/workspace/scope';
 import { localise } from '../l10n';
 import { readFileSync } from 'node:fs';
+import { workingEntry } from '../git/working-tree';
+import { basename, join, sep } from 'node:path';
 import { conflictBlocksIn } from '../core/conflicts/markers';
-import { markersLeftQuestion } from '../core/conflicts/framing';
+import { markersLeftParts, markersLeftQuestion } from '../core/conflicts/framing';
 import type { Repository, RepositoryManager } from '../repository/manager';
+import type { Asking } from '../core/question';
 import { safeWindow } from '../notify/messages';
+import { askEither, changedMeanwhile } from '../notify/question';
 
 /**
  * The changes tree (REQ-CMT-010…015).
@@ -132,7 +137,6 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
   /** Rebuild from the single `git status` each repository's state already holds, with what the actions under way will have done. */
   refresh(): void {
     this.refreshes++;
-    const resolver = this.repositories.resolver;
     // Per repository, against its own root, then concatenated — never pooled first.
     // REQ-LOG-106 / REQ-TW-004: the scope is a filter over the repositories whose entries
     // are gathered, applied *before* the tree is built so the tree's shape is the shape it
@@ -143,15 +147,8 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     this.incoming = new Map(included.map((repository) => [repository.workspacePath, incomingTest(incomingMarksOf(repository))]));
     // REQ-CMT-082: hidden paths are not in the tree or its counts; the view's description says how many.
     this.hiddenCount = 0;
-    const gathered = included.flatMap((repository) => {
-      const hidden = hiddenOf(repository);
-      const shown = this.repositories.expected.statusOf(repository.root, repository.state.status);
-      const status = hidden.length === 0 ? shown : { ...shown, entries: shown.entries.filter((entry) => !isHidden(entry.path, hidden)) };
-      this.hiddenCount += hiddenChangesOf(repository).length;
-      return entriesFor(repository.workspacePath, status, resolver, repository.offset);
-    });
-    // REQ-CMT-092: a file staged and changed again is one row, under Staged.
-    this.gathered = partlyStagedOnce(gathered);
+    for (const repository of included) this.hiddenCount += hiddenChangesOf(repository).length;
+    this.gathered = this.entriesOf(included);
 
     // REQ-CMT-020: the index is the model, so the checkbox state is read from it.
     this.inclusion = Inclusion.fromIndex(this.gathered);
@@ -159,6 +156,17 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     this.included = included;
     this.narrow();
     void this.readHeaders(included);
+  }
+
+  /** The changes of `repositories` that are not hidden. */
+  private entriesOf(repositories: readonly Repository[]): ChangeEntry[] {
+    // REQ-CMT-092: a file staged and changed again is one row, under Staged.
+    return partlyStagedOnce(repositories.flatMap((repository) => {
+      const hidden = hiddenOf(repository);
+      const shown = this.repositories.expected.statusOf(repository.root, repository.state.status);
+      const status = hidden.length === 0 ? shown : { ...shown, entries: shown.entries.filter((entry) => !isHidden(entry.path, hidden)) };
+      return entriesFor(repository.workspacePath, status, this.repositories.resolver, repository.offset);
+    }));
   }
 
   /** Whether the strip counts an entry: an ignored file only while the tree shows it. */
@@ -444,6 +452,7 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
    */
   async onDidChangeCheckbox(
     items: ReadonlyArray<[TreeNode, vscode.TreeItemCheckboxState]>,
+    page?: Asking,
   ): Promise<void> {
     const stage: string[] = [];
     const unstage: string[] = [];
@@ -468,7 +477,7 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
         else if (!checked && (file.section === 'staged' || pending)) unstage.push(file.path);
       }
     }
-    await this.asAsked(asked, { stage, unstage });
+    await this.asAsked(asked, { stage, unstage }, page);
   }
 
   /**
@@ -476,11 +485,12 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
    * nothing is asked, a row whose result is not known drawn as asked where it is (`inclusion.assuming`), the view's
    * progress bar while git works, and the index read again after. `asked`: each clicked row, and whether its files are to be staged.
    */
-  async asAsked(asked: readonly (readonly [TreeNode, boolean])[], paths: { stage?: readonly string[]; unstage?: readonly string[] }): Promise<void> {
+  async asAsked(asked: readonly (readonly [TreeNode, boolean])[], paths: { stage?: readonly string[]; unstage?: readonly string[] }, page?: Asking): Promise<void> {
     const { stage = [], unstage = [] } = paths;
     const before = this.refreshes;
     const work = (async () => {
-      if (stage.length > 0) await this.stage(stage);
+      // Refused, the click does nothing at all: the message says that nothing was changed.
+      if (stage.length > 0 && !(await this.stage(stage, page))) return;
       if (unstage.length > 0) await this.unstage(unstage);
     })();
     for (const [node, checked] of asked) this.inclusion = this.inclusion.assuming(filesIn(node), checked);
@@ -512,9 +522,9 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     for (const [root, group] of byRoot) {
       const status = await this.repositories.git.text(
         ['status', '--porcelain', '-z', '--untracked-files=all', '--', ...group.map(repositoryPathOf)], { cwd: root });
-      // `-z`: a rename's source is a field of its own, with no `XY ` before it, so it is never read as `?? `.
-      const untracked = new Set(status.split('\0').filter((record) => record.startsWith('?? ')).map((record) => record.slice(3)));
-      for (const entry of group) if (untracked.has(repositoryPathOf(entry))) out.add(entry);
+      // A nested repository is one record that ends in `/`. `-z`: a rename's source is a field of its own, with no `XY ` before it, so it is never read as `?? `.
+      const untracked = new Set(status.split('\0').filter((record) => record.startsWith('?? ')).map((record) => record.slice(3).replace(/\/$/, '')));
+      for (const entry of group) if (untracked.has(repositoryPathOf(entry).replace(/\/$/, ''))) out.add(entry);
     }
     return out;
   }
@@ -522,26 +532,60 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
   /** The repositories that hold `paths`, each with its own paths as git names them. */
   private fan(paths: readonly string[]): ReturnType<typeof fanOut> {
     // A submodule pointer row is staged in its host, not in the submodule its path names.
-    const pointers = new Map(this.gathered.filter((entry) => entry.submodule !== undefined).map((entry) => [entry.path, entry.repository]));
+    const pointers = new Map(this.entriesOf(this.repositories.all).filter((entry) => entry.submodule !== undefined).map((entry) => [entry.path, entry.repository]));
     return fanOut(this.repositories.resolver, paths, pointers);
   }
 
-  /** REQ-CMT-021, fanned out to whichever repositories the paths live in (REQ-GIT-034). */
-  async stage(paths: readonly string[]): Promise<void> {
+  /**
+   * REQ-CMT-021, fanned out to whichever repositories the paths live in (REQ-GIT-034). `page` asks when it was started there.
+   * False when its question was cancelled or came to nothing: the caller goes no further.
+   */
+  async stage(paths: readonly string[], page?: Asking): Promise<boolean> {
     const marked = this.markersLeft(paths);
-    if (marked.length > 0 && !(await this.markersAccepted(marked))) return;
+    if (marked.length > 0) {
+      const state = (files: typeof marked) => JSON.stringify(files.map(({ entry, path, count }) => [path, count, onDisk(this.uriFor(entry).fsPath)]));
+      const asked = state(marked);
+      if (!(await this.markersAccepted(marked, page))) return false;
+      if (state(this.markersLeft(paths)) !== asked) {
+        changedMeanwhile(vscode.l10n.t('Stage'));
+        return false;
+      }
+    }
     await this.apply(paths, (repositoryPaths, version) => stageArgs(repositoryPaths, version), 'stage');
+    return true;
+  }
+
+  /**
+   * Stage in the Explorer's Git menu: the files at or under `uris`, in each repository, also one that the filters of the view
+   * leave out. As with a folder row of the view, a folder does not stage its files with a conflict: each has its own Stage.
+   */
+  async stageUris(uris: readonly vscode.Uri[]): Promise<void> {
+    const under = (file: string) => uris.some(({ fsPath }) => file === fsPath || file.startsWith(fsPath + sep));
+    const named = new Set(uris.map(({ fsPath }) => fsPath));
+    const files = this.entriesOf(this.repositories.all).map((entry) => ({ entry, file: this.uriFor(entry).fsPath })).filter(({ file }) => under(file));
+    const stage = [...new Set(shownToStage(files.filter(({ entry, file }) => entry.status !== 'conflicted' || named.has(file)).map(({ entry }) => entry), false))];
+    if (stage.length > 0) return this.asAsked([], { stage });
+    const names = uris.map(({ fsPath }) => basename(fsPath)).join(', ');
+    void safeWindow.showInformationMessage(files.some(({ entry }) => entry.status === 'conflicted')
+      ? vscode.l10n.t('Nothing was staged: {0} has only files with a conflict. Resolve each of them, or stage it by itself.', names)
+      : this.repositories.all.some((repository) => hiddenChangesOf(repository).some((path) => under(join(repository.root, path))))
+        ? vscode.l10n.t('Nothing was staged: the changes in {0} are hidden from the Changes view.', names)
+        : vscode.l10n.t('There is nothing to stage: no unstaged changes in {0}.', names));
   }
 
   /** The conflicted files of `paths` whose text still has conflict blocks. */
   private markersLeft(paths: readonly string[]): { entry: ChangeEntry; path: string; count: number }[] {
     const wanted = new Set(paths);
-    const read = [...new Map(this.gathered.filter((entry) => entry.status === 'conflicted' && wanted.has(entry.path))
+    // Of each repository: the Explorer also stages in one that the filter leaves out.
+    const read = [...new Map(this.entriesOf(this.repositories.all).filter((entry) => entry.status === 'conflicted' && wanted.has(entry.path))
       .map((entry) => [entry.path, entry])).values()]
       .map((entry) => {
         let text = '';
         try {
-          text = readFileSync(this.uriFor(entry).fsPath, 'utf8');
+          // A symbolic link holds no markers, and the file it points at is not the one that is staged.
+          const root = this.repositories.absoluteRoot(entry.repository);
+          const at = root === undefined ? null : workingEntry(root, repositoryPathOf(entry));
+          if (at !== null && 'file' in at) text = readFileSync(at.file, 'utf8');
         } catch {
           // Deleted, or not a file: no markers to stage.
         }
@@ -556,10 +600,16 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
    * REQ-CNF-036: a conflicted file whose text still has conflict blocks is staged only after
    * *Stage Anyway*; *Open in Merge View* opens the first in the merge view, and then, as on Cancel, nothing is staged.
    */
-  private async markersAccepted(marked: ReturnType<ChangesView['markersLeft']>): Promise<boolean> {
+  private async markersAccepted(marked: ReturnType<ChangesView['markersLeft']>, page: Asking | undefined): Promise<boolean> {
     const anyway = vscode.l10n.t('Stage Anyway');
     const merge = vscode.l10n.t('Open in Merge View');
-    const picked = await safeWindow.showWarningMessage(localise(markersLeftQuestion(marked)), { modal: true }, anyway, merge);
+    const { title, text } = markersLeftParts(marked);
+    const { git } = this.repositories;
+    const root = marked.map(({ entry }) => this.repositories.absoluteRoot(entry.repository)).find((each) => each !== undefined && !git.trusts(each));
+    const picked = await askEither(page, {
+      repository: root === undefined ? null : { git, root },
+      message: localise(markersLeftQuestion(marked)), page: { title: localise(title), text: localise(text) }, buttons: [anyway, merge], safe: merge,
+    });
     if (picked === merge) await vscode.commands.executeCommand('gongjubao.openMergeEditor', this.uriFor(marked[0]!.entry));
     return picked === anyway;
   }
@@ -570,12 +620,12 @@ export class ChangesView implements vscode.TreeDataProvider<TreeNode>, vscode.Di
     'unstage');
   }
 
-  async stageAll(tracked: boolean): Promise<void> {
+  async stageAll(tracked: boolean, page?: Asking): Promise<void> {
     // REQ-CMT-106: with a filter on, the files the view shows, and the others are said.
     if (this.narrowed) {
       const shown = shownToStage(this.entries, tracked);
       const left = shownToStage(this.gathered, tracked).length - shown.length;
-      if (shown.length > 0) await this.stage(shown);
+      if (shown.length > 0 && !(await this.stage(shown, page))) return;
       if (left > 0) void safeWindow.showInformationMessage(localise(stageAllLeft(left)));
       return;
     }

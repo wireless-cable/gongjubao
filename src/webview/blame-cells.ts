@@ -1,3 +1,4 @@
+import { visibleText } from '../core/l10n/shown';
 import type { BlameColumn, BlameRow } from '../core/blame/columns';
 import { BLAME_TEXT_ID, blameText } from '../core/blame/toggle';
 
@@ -29,7 +30,7 @@ export function paintCell(cell: HTMLElement, row: BlameRow | undefined, width: n
 export function whyTooltip(show: boolean, panes: readonly (BlameColumn | undefined)[] | null, names: readonly string[]): string {
   const why = (panes ?? []).flatMap((pane, index) => {
     const reason = pane && ('why' in pane ? pane.why : pane.note);
-    return reason ? [`${names[index] ?? ''}: ${reason}`] : [];
+    return reason ? [`${visibleText(names[index] ?? '')}: ${reason}`] : [];
   });
   return [show ? BLAME_TEXT.hide : BLAME_TEXT.show, ...why].join('\n');
 }

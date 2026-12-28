@@ -1,5 +1,5 @@
 /**
- * The architectural rules — UT-ARC-011, UT-ARC-012, UT-ARC-013 (UT-ARC-020, the layer imports, is ESLint's: tools/lint-layers.test.mjs).
+ * The architectural rules — UT-ARC-011, UT-ARC-012, UT-ARC-013, UT-ARC-020.
  *
  * Each rule is proven both ways: a fixture that must be rejected, and one that must be
  * accepted. A rule that only ever sees clean code has not been shown to work.
@@ -7,11 +7,11 @@
  * Fixtures are written to a temp directory, as REQ-TST-001 requires of tier 1.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { checkArchitecture, collectSources } from './architecture.mjs';
+import { checkArchitecture, checkLayers, collectSources } from './architecture.mjs';
 import { parseRequirements } from './spec.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -226,5 +226,138 @@ describe('every embedded webview script parses as JavaScript', () => {
   it('rejects the TypeScript cast that shipped in two of them', () => {
     const broken = "const el = document.querySelector('button');\nif (el) (el as HTMLElement).focus();\n";
     expect(() => new Function(broken)).toThrow(/Unexpected identifier/);
+  });
+});
+
+/**
+ * One import for each case of the layer check: name, file, source, and a part of the message (null: the import is allowed).
+ */
+const LAYER_CASES = [
+  // Each form of an import.
+  ['a value import', 'src/core/x.ts', "import * as vscode from 'vscode';", 'src/core imports no package'],
+  ['a side-effect import', 'src/core/x.ts', "import 'vscode';", 'src/core imports no package'],
+  ['a type-only import', 'src/core/x.ts', "import type { T } from 'node:path';", 'src/core imports no package'],
+  ['an inline type import', 'src/core/x.ts', "import { type T } from 'node:path';", 'src/core imports no package'],
+  ['a named re-export', 'src/core/x.ts', "export { y } from 'vscode';", 'src/core imports no package'],
+  ['a type-only re-export', 'src/core/x.ts', "export type { T } from 'vscode';", 'src/core imports no package'],
+  ['a star re-export', 'src/core/x.ts', "export * from 'vscode';", 'src/core imports no package'],
+  ['a namespace re-export', 'src/core/x.ts', "export * as v from 'vscode';", 'src/core imports no package'],
+  ['a dynamic import', 'src/core/x.ts', "export const v = import('vscode');", 'src/core imports no package'],
+  ['a dynamic import in a function', 'src/core/x.ts', "export async function f() {\n  return (await import('vscode')).l10n;\n}", 'src/core imports no package'],
+  ['a dynamic import in parentheses', 'src/core/x.ts', "export const v = import(('vscode'));", 'src/core imports no package'],
+  ['a deferred dynamic import', 'src/core/x.ts', "export const v = import.defer('vscode');", 'src/core imports no package'],
+  ['a deferred import', 'src/core/x.ts', "import defer * as v from 'vscode';", 'src/core imports no package'],
+  ['a require call', 'src/core/x.ts', "export const v = require('vscode');", 'src/core imports no package'],
+  ['an optional require call', 'src/core/x.ts', "export const v = require?.('vscode');", 'src/core imports no package'],
+  ['a require call in parentheses', 'src/core/x.ts', "export const v = (require)(('vscode'));", 'src/core imports no package'],
+  ['an import-equals', 'src/core/x.ts', "import v = require('vscode');", 'src/core imports no package'],
+  ['a type-only import-equals', 'src/core/x.ts', "import type v = require('vscode');", 'src/core imports no package'],
+  ['an import type', 'src/core/x.ts', "export type T = import('vscode').Uri;", 'src/core imports no package'],
+  ['a typeof import type', 'src/core/x.ts', "export type T = typeof import('vscode');", 'src/core imports no package'],
+  ['an import in a declared module', 'src/core/x.ts', "declare module 'm' {\n  import { Uri } from 'vscode';\n}", 'src/core imports no package'],
+  // What is not an import with a literal specifier.
+  ['a dynamic import of a variable', 'src/core/x.ts', 'export const f = (name: string) => import(name);', null],
+  ['a dynamic import of a template', 'src/core/x.ts', 'export const v = import(`vscode`);', null],
+  ['a require of a template', 'src/core/x.ts', 'export const v = require(`vscode`);', null],
+  ['a require without an argument', 'src/core/x.ts', 'export const v = require();', null],
+  ['a method with the name require', 'src/core/x.ts', "export const v = module.require('vscode');", null],
+  ['require.resolve', 'src/core/x.ts', "export const v = require.resolve('vscode');", null],
+  ['the name of a declared module', 'src/core/x.ts', "declare module 'vscode' {}", null],
+  ['an import-equals of a namespace', 'src/core/x.ts', 'import v = A.B;', null],
+  ['an export without a module', 'src/core/x.ts', 'const v = 1;\nexport { v };', null],
+  ['a comment and a string', 'src/core/x.ts', "// import 'vscode';\n/** @type {import('vscode')} */\nexport const v = \"import 'vscode'\";", null],
+  // The files that the check reads.
+  ['a declaration file', 'src/core/x.d.ts', "import 'vscode';", 'src/core imports no package'],
+  ['a folder with the name out', 'src/core/out/x.ts', "import 'vscode';", 'src/core imports no package'],
+  ['a .tsx file', 'src/core/x.tsx', "import 'vscode';", null],
+  ['a .mts file', 'src/core/x.mts', "import 'vscode';", null],
+  ['a .js file', 'src/core/x.js', "import 'vscode';", null],
+  ['a file in node_modules', 'src/core/node_modules/m/x.ts', "import 'vscode';", null],
+  ['a file outside src', 'companion/src/x.ts', "import 'node:child_process';", null],
+  // src/core.
+  ['core: another layer', 'src/core/a/x.ts', "import '../../git/executor';", 'src/core imports only src/core'],
+  ['core: src/webview', 'src/core/x.ts', "import '../webview/main';", 'src/core imports only src/core'],
+  ['core: a folder that starts with core', 'src/core/x.ts', "import '../core-two/x';", 'src/core imports only src/core'],
+  ['core: child_process', 'src/core/x.ts', "import 'node:child_process';", 'child_process is imported only by'],
+  ['core: @codemirror', 'src/core/x.ts', "import '@codemirror/view';", 'src/core imports no package'],
+  ['core: core', 'src/core/a/x.ts', "import '../b/y';\nexport * from '..';", null],
+  ['core: node:crypto', 'src/core/x.ts', "import 'node:crypto';", null],
+  ['core: node:util', 'src/core/x.ts', "import 'node:util';", null],
+  ['core: jsonc-parser', 'src/core/x.ts', "import 'jsonc-parser';", null],
+  // src/webview.
+  ['webview: a feature', 'src/webview/x.ts', "import '../views/changes';", 'src/webview imports only'],
+  ['webview: a package', 'src/webview/x.ts', "import 'lit';", 'src/webview imports no package'],
+  ['webview: vscode', 'src/webview/x.ts', "import 'vscode';", 'src/webview imports no package'],
+  ['webview: the bare @codemirror scope', 'src/webview/x.ts', "import '@codemirror/';", 'src/webview imports no package'],
+  ['webview: @codemirror', 'src/webview/x.ts', "import '@codemirror/view';", null],
+  ['webview: webview and core', 'src/webview/x.ts', "import './icons';\nimport '../core/log/protocol';", null],
+  // The host and src/extension.ts.
+  ['host: src/webview', 'src/diff/x.ts', "import '../webview/side-by-side';", 'the host does not import src/webview'],
+  ['extension: src/webview', 'src/extension.ts', "import './webview/main';", 'the host does not import src/webview'],
+  ['host: src/extension.ts', 'src/views/x.ts', "import type { A } from '../extension';", 'nothing imports src/extension.ts'],
+  ['host: src/extension.ts, with .ts', 'src/views/x.ts', "import '../extension.ts';", 'nothing imports src/extension.ts'],
+  ['host: src/extension.ts, with .js', 'src/views/x.ts', "import '../extension.js';", 'nothing imports src/extension.ts'],
+  ['host: src/extension.ts, with .mjs', 'src/views/x.ts', "import '../extension.mjs';", 'nothing imports src/extension.ts'],
+  ['core: src/extension.ts', 'src/core/x.ts', "import '../extension';", 'nothing imports src/extension.ts'],
+  ['extension: itself', 'src/extension.ts', "import './extension';", null],
+  ['host: vscode, a package, a feature and core', 'src/diff/x.ts', "import 'vscode';\nimport 'node:fs';\nimport '../views/x';\nimport '../core/x';", null],
+  // Processes.
+  ['host: node:child_process', 'src/log/x.ts', "import 'node:child_process';", 'child_process is imported only by'],
+  ['host: child_process', 'src/log/x.ts', "import 'child_process';", 'child_process is imported only by'],
+  ['the executor: child_process', 'src/git/executor.ts', "import 'node:child_process';", null],
+  ['the external tools: child_process', 'src/diff/external-tools.ts', "import 'child_process';", null],
+  ['the signature trust: child_process', 'src/log/signature-trust.ts', "import 'node:child_process';", null],
+];
+
+/** @covers REQ-ARC-020 */
+describe('UT-ARC-020 — layer imports', () => {
+  it.each(LAYER_CASES)('%s in %s', (_name, file, code, message) => {
+    mkdirSync(join(root, 'src'), { recursive: true });
+    writeFileSync(join(root, 'src/allowed.ts'), 'export {};\n');
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), `${code}\n`);
+    expect(checkLayers(root)).toEqual(message === null ? [] : [
+      { rule: 'REQ-ARC-020', file, line: expect.any(Number), message: expect.stringContaining(message) },
+    ]);
+  });
+
+  it('gives the line of the module name', () => {
+    mkdirSync(join(root, 'src/core'), { recursive: true });
+    writeFileSync(join(root, 'src/core/x.ts'), "import 'node:util';\nimport {\n  Uri,\n} from 'vscode';\n");
+    expect(checkLayers(root).map((v) => v.line)).toEqual([4]);
+  });
+
+  it('refuses a root without a file to check', () => {
+    const none = [{ rule: 'REQ-ARC-020', file: 'src', line: 0, message: expect.stringContaining('no .ts file') }];
+    expect(checkLayers(root)).toEqual(none);
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src/x.js'), "import 'vscode';\n");
+    expect(checkLayers(root)).toEqual(none);
+  });
+
+  it.each([
+    ['fails', "import 'vscode';", 1],
+    ['passes', "import 'node:util';", 0],
+  ])('npm run check:architecture %s on a file with %s', async (_name, code, status) => {
+    for (const dir of ['src/core', 'tests']) mkdirSync(join(root, dir), { recursive: true });
+    writeFileSync(join(root, 'package.json'), '{}');
+    writeFileSync(join(root, 'tests/review-exemptions.baseline'), '');
+    writeFileSync(join(root, 'src/core/x.ts'), `${code}\n`);
+    const { argv } = process;
+    const exit = vi.spyOn(process, 'exit').mockImplementation((n) => { throw new Error(`exit ${n}`); });
+    const lines = [];
+    for (const method of ['log', 'error']) vi.spyOn(console, method).mockImplementation((line) => lines.push(line));
+    try {
+      process.argv = [argv[0], 'check-architecture.mjs', root];
+      vi.resetModules();
+      const run = import('./check-architecture.mjs');
+      if (status) await expect(run).rejects.toThrow('exit 1');
+      else await run;
+    } finally {
+      process.argv = argv;
+      vi.restoreAllMocks();
+    }
+    expect(exit).toHaveBeenCalledTimes(status);
+    expect(lines.join('\n')).toContain(status ? 'REQ-ARC-020  src/core/x.ts:1' : 'architecture checks passed — 1 source file(s)');
   });
 });

@@ -24,7 +24,7 @@ import {
   overwrittenUntracked, stashChange, IGNORECASE_ARGS, strandedAutostash, type RepositoryMark,
 } from '../core/sync/rebase-run';
 import { EXEMPT } from '../core/review/scope';
-import { readFileSync } from 'node:fs';
+import { nodeFileSystem } from '../repository/filesystem';
 import type { Message } from '../core/l10n/message';
 import { conflictedEntries } from '../core/repository/status';
 import { continueArgs, CONTINUE_ENV } from '../core/repository/operation';
@@ -228,9 +228,12 @@ export class Updater {
       },
       async (progress, token) => {
         const signal = abortOn(token);
+        // For one repository, git's refusal says it. Among several, the others go on.
+        const readOnly = targets.length > 1 && vscode.workspace.isTrusted ? targets.filter((each) => !this.repositories.git.trusts(each.root)) : [];
+        for (const each of readOnly) refused.set(each.root, message('skipped: the repository is read-only'));
         // REQ-SYN-014: every repository's state, read before any of them starts.
         if (asRun) {
-          const recorded = await Promise.all(targets.map(async (each) => {
+          const recorded = await Promise.all(targets.filter((each) => !refused.has(each.root)).map(async (each) => {
             // An operation of the user's own (a rebase stopped before the run) is never the run's to abort.
             const busy = pullSkipReason(each.state) ?? (rebasing(each.gitDir) ? message('a rebase is in progress') : null);
             if (busy) { refused.set(each.root, busy); return null; }
@@ -301,7 +304,7 @@ export class Updater {
     const repository = this.repositoryOf(entry);
     if (!repository || !stoppedRebase(repository.gitDir)) return;
     const at = ['rebase-merge/msgnum', 'rebase-apply/next'].map((file) => join(repository.gitDir, file)).find((file) => existsSync(file));
-    const step = at === undefined ? '' : readFileSync(at, 'utf8').trim();
+    const step = at === undefined ? '' : (nodeFileSystem.readFile(at) ?? '').trim();
     if (entry.stop?.step === step) return;
     const tree = await autoMerge(this.repositories.git, entry.root);
     entry.stop = { step, tree: tree === entry.merged ? null : tree };
@@ -485,7 +488,7 @@ export class Updater {
         if (failedAt !== null) { leave(vscode.l10n.t('a copy of {0} could not be kept, so its rebase was not aborted', failedAt)); continue; }
         // `rebase --abort` puts the branch back and applies git's own autostash.
         const autostashFile = join(repository.gitDir, 'rebase-merge', 'autostash');
-        const autostash = existsSync(autostashFile) ? readFileSync(autostashFile, 'utf8').trim() : '';
+        const autostash = (nodeFileSystem.readFile(autostashFile) ?? '').trim();
         const aborted = await git.run(['rebase', '--abort'], { cwd: entry.root, intent: 'mutate' });
         if (aborted.exitCode !== 0 || aborted.cancelled) {
           // A half-made rebase that cannot be aborted; where git keeps the work is said.

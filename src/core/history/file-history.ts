@@ -2,10 +2,12 @@
  * File and directory history (REQ-HIS-001…007, REQ-HIS-020, REQ-HIS-021).
  */
 
-import { RECORD_SEPARATOR as RECORD, UNIT_SEPARATOR as FIELD, groupRecords } from '../git/delimited';
+import { readable, RecordSplitter, type GitRecord } from '../git/delimited';
 import { message, type Message } from '../l10n/message';
 
-export const HISTORY_FORMAT = '%x1e%H%x1f%an%x1f%ae%x1f%aI%x1f%s';
+/** In `RecordSplitter`'s form, so neither a subject nor a file name can start a revision. */
+const HISTORY_FORMAT = '%x00%H%x00%an%x00%ae%x00%aI%x00%s';
+const HISTORY_VALUES = 5;
 
 export interface HistoryEntry {
   readonly hash: string;
@@ -55,14 +57,6 @@ export function historyArgs(
 }
 
 /**
- * Parse the stream.
- *
- * The same shape as the commit index's: a header field, then NUL-separated status and
- * path fields, with a leading newline on the first. A rename carries three fields — the
- * `R<score>` status and two paths — and a parser assuming pairs reads everything after it
- * one field out of step.
- */
-/**
  * How many revisions the first screen asks for (REQ-PERF-012).
  *
  * **Unbounded until WP-5.20**:
@@ -93,83 +87,61 @@ export function historyArgs(
  */
 export const FIRST_PAGE = 500;
 
-/** What `pushHistoryChunk` carries between chunks. */
-interface HistoryStream {
-  readonly entries: readonly HistoryEntry[];
-  /** The tail of the stream that is not yet a complete record. */
-  readonly remainder: string;
-}
-
-export const EMPTY_HISTORY_STREAM: HistoryStream = { entries: [], remainder: '' };
-
 /**
- * Parse what has arrived, and keep what has not (REQ-PERF-012, REQ-PERF-008).
+ * The revisions of a history as git prints them (REQ-PERF-012, REQ-PERF-008).
  *
- * **The parse was quadratic**, and on a long history that is the whole cost. `onStdout`
- * appended each chunk to a buffer and called `parseHistory(buffer)` on *all of it*, so a
- * 1.97 MB stream arriving in 64 KB chunks parsed **32 MB** rather than 2 MB - on the
- * extension-host main thread, which is the thread the webview's own messages arrive on. It
- * is therefore a REQ-PERF-008 breach as well as a slow parse.
- *
- * A record begins with the record separator and nothing else in the stream does, so the
- * last one in the buffer is where the complete records stop. Everything before it is parsed
- * once and kept; everything from it on waits for the rest of itself. Each chunk costs its
- * own size and nothing more.
+ * Each chunk costs its own size: only what is not yet whole is kept between chunks. Parsing the text so
+ * far again with each chunk made a 1.97 MB stream in 64 KB chunks 32 MB of parsing, on the
+ * extension-host main thread, which is the thread the webview's own messages arrive on.
  */
-export function pushHistoryChunk(state: HistoryStream, chunk: string): HistoryStream {
-  const buffer = state.remainder + chunk;
-  const start = buffer.lastIndexOf(RECORD);
-  // `0` means the buffer holds the beginning of one record and no end for it - there is
-  // nothing complete to take yet, and slicing at 0 would re-parse it on every chunk, which
-  // is the behaviour being removed.
-  if (start <= 0) return { entries: state.entries, remainder: buffer };
-  return {
-    entries: [...state.entries, ...parseHistory(buffer.slice(0, start))],
-    remainder: buffer.slice(start),
-  };
-}
+export class HistoryStream {
+  readonly entries: HistoryEntry[] = [];
+  private readonly records = new RecordSplitter(HISTORY_VALUES, true);
 
-/** The last record has no separator after it, so it is parsed when the stream ends. */
-export function finishHistoryStream(state: HistoryStream): HistoryEntry[] {
-  return [...state.entries, ...parseHistory(state.remainder)];
-}
-
-export function parseHistory(stdout: string): HistoryEntry[] {
-  const entries: HistoryEntry[] = [];
-  for (const { head, fields } of groupRecords(stdout)) {
-    const paths: { status: string; path: string; from?: string }[] = [];
-    for (let index = 0; index < fields.length; ) {
-      const status = fields[index] ?? '';
-      const renameLike = status.startsWith('R') || status.startsWith('C');
-      if (renameLike) {
-        const from = fields[index + 1];
-        const to = fields[index + 2];
-        if (from === undefined || to === undefined) break;
-        paths.push({ status, path: to, from });
-        index += 3;
-      } else {
-        const path = fields[index + 1];
-        if (path === undefined) break;
-        paths.push({ status, path });
-        index += 2;
-      }
-    }
-    const current = {
-      hash: (head[0] ?? '').trim(),
-      author: head[1] ?? '',
-      authorEmail: head[2] ?? '',
-      date: head[3] ?? '',
-      subject: head.slice(4).join(FIELD).trimEnd(),
-      paths,
-    };
-    const renamed = paths.find((entry) => entry.from !== undefined);
-    entries.push(renamed ? { ...current, rename: { from: renamed.from as string, to: renamed.path } } : current);
+  /** How many revisions git printed that could not be read: not rows, but part of what the limit counts. */
+  get refused(): number {
+    return this.records.refused;
   }
 
-  // Deliberately no filtering by the requested path. `--follow` already selected these
-  // commits, and filtering again here would drop the very rename commits REQ-HIS-002
-  // requires be shown — they touch the *old* name, not the one the user asked about.
-  return entries;
+  push(chunk: string): void {
+    for (const record of readable(this.records.push(chunk))) this.entries.push(historyEntry(record));
+  }
+
+  /** The last revision has none after it to end it, so it is read when git has exited. */
+  end(): HistoryEntry[] {
+    for (const record of readable(this.records.end())) this.entries.push(historyEntry(record));
+    return this.entries;
+  }
+}
+
+/**
+ * One revision. A rename carries three names, the `R<score>` status and two paths, and a parser
+ * assuming pairs reads everything after it one name out of step.
+ *
+ * No filtering by the requested path: `--follow` already selected these commits, and filtering again
+ * would drop the very rename commits REQ-HIS-002 requires be shown, which touch the *old* name.
+ */
+function historyEntry({ head, names }: GitRecord): HistoryEntry {
+  const paths: { status: string; path: string; from?: string }[] = [];
+  for (let index = 0; index < names.length; ) {
+    const status = names[index]!;
+    // With a score, as in `parseNameStatus`: a merge's `RM` has one path.
+    if (/^[RC]\d/.test(status)) {
+      const from = names[index + 1];
+      const to = names[index + 2];
+      if (from === undefined || to === undefined) break;
+      paths.push({ status, path: to, from });
+      index += 3;
+    } else {
+      const path = names[index + 1];
+      if (path === undefined) break;
+      paths.push({ status, path });
+      index += 2;
+    }
+  }
+  const entry = { hash: head[0]!, author: head[1]!, authorEmail: head[2]!, date: head[3]!, subject: head[4]!.trimEnd(), paths };
+  const renamed = paths.find((each) => each.from !== undefined);
+  return renamed ? { ...entry, rename: { from: renamed.from as string, to: renamed.path } } : entry;
 }
 
 /** REQ-HIS-003's verified empty-state strings. */
@@ -189,8 +161,7 @@ export const affectedPathsTitle = (commit: string): Message =>
  * knowing which revision is about to land on top of it.
  */
 export const getVersionConfirmation = (path: string, revision: string): Message =>
-  message('Overwrite {0} in the working tree with its content at {1}? Local changes to this file'
-    + ' will be lost.', path, revision);
+  message('Overwrite {0} in the working tree with its content at {1}?', path, revision);
 
 /** REQ-HIS-004: one file's content at a revision. */
 export function showFileAtRevisionArgs(revision: string, path: string): string[] {
@@ -202,11 +173,12 @@ export function showFileAtRevisionArgs(revision: string, path: string): string[]
  *
  * `git restore` refuses `.git/…` ("invalid path") and will not write beyond a symlink, which
  * a plain `fs` write of `root/path` happily does — measured, both ways. `--worktree` alone
- * leaves the index as it was, which is what Get Version promises. `revision` is a hash
+ * leaves the index as it was, which is what Get Version promises. `--overlay` because `restore` alone deletes the file,
+ * with exit 0, when the revision has none. `revision` is a hash
  * `isCommitHash` has passed, so `--source=` cannot carry an option.
  */
 export function restoreFileAtRevisionArgs(revision: string, path: string): string[] {
-  return ['restore', `--source=${revision}`, '--worktree', '--', path];
+  return ['restore', `--source=${revision}`, '--worktree', '--overlay', '--', path];
 }
 
 /**

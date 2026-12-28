@@ -10,6 +10,10 @@ import { fallbackNotice, fallbackRange } from '../core/diff/lenses';
 import type { LineRange } from '../core/gutter/line-change';
 import type { RepositoryManager } from '../repository/manager';
 import { safeWindow } from '../notify/messages';
+import { conversionOf } from '../git/conversion';
+import { askedIn, askEither, changedMeanwhile, onOneLine, titled } from '../notify/question';
+import { pathsNow, runUnchanged, unchanged } from '../commit/files-now';
+import type { Asking } from '../core/question';
 
 /**
  * What the view the change came from was showing, when it is known. `text` is the
@@ -38,23 +42,51 @@ export function unsavedEditorOf(uri: vscode.Uri, effect: 'numbers' | 'writes' = 
 }
 
 /**
+ * A file with a `filter` in `.gitattributes`, refused and said: its diff has the lines that the filter made, and the
+ * editor's line numbers can point at other ones. A part of a filter's output (a pointer, an encrypted text) is no file.
+ */
+export async function refuseFiltered(git: Parameters<typeof conversionOf>[0], target: { root: string; path: string }): Promise<boolean> {
+  const conversion = await conversionOf(git, target.root, target.path);
+  if (conversion?.filter === false) return false;
+  if (conversion === null) void safeWindow.showWarningMessage(vscode.l10n.t('git could not say if {0} goes through a filter (.gitattributes). Nothing was done.', target.path));
+  else void safeWindow.showWarningMessage(vscode.l10n.t('{0} goes through a filter before git stores it (.gitattributes), so its lines here are not the lines that git has. A part of it cannot be staged, unstaged or rolled back. Nothing was done. Act on the whole file.', target.path));
+  return true;
+}
+
+/**
+ * A patch made here from a diff that was read as text, refused and said when the diff had bytes that are no UTF-8: they
+ * are U+FFFD in it, which git would write into the file or the index in their place.
+ */
+export function refuseChangedBytes(patch: string, path: string): boolean {
+  if (!patch.includes('\uFFFD')) return false;
+  void safeWindow.showWarningMessage(vscode.l10n.t('{0} has text here that is not UTF-8, and this action would change that text. Nothing was done. Act on the whole file, or use git in a terminal.', path));
+  return true;
+}
+
+/**
  * One commit's change to one file, or the selected lines of it, applied or reverted into the
  * working tree only (REQ-LOG-112, REQ-APL-024, REQ-HIS-032): the Log's file menu and the History's
  * row menu both run this, so the same act refuses, asks and reports the same way.
  *
  * Refused over an editor with unsaved changes to the file (its next save would
- * overwrite what git wrote), checked with `git apply --check`, confirmed in a modal (nothing here undoes it), applied unstaged, the one repository refreshed **before** the
+ * overwrite what git wrote), checked with `git apply --check`, confirmed over `page` (nothing here undoes it), applied unstaged, the one repository refreshed **before** the
  * status bar says so (REQ-HIS-033).
  */
 export async function applyCommitChange(
   repositories: RepositoryManager,
   change: { root: string; hash: string; path: string; patch: string; reverse: boolean; lines: boolean },
+  page?: Asking,
 ): Promise<void> {
   const { root, hash, path, patch, reverse, lines } = change;
+  if (refuseChangedBytes(patch, path)) return;
+  if (lines && await refuseFiltered(repositories.git, { root, path })) return;
   if (unsavedEditorOf(vscode.Uri.file(join(root, path)), 'writes')) return;
-  const run = (args: string[]) => repositories.git.run(args, { cwd: root, intent: 'mutate', stdin: patch });
+  const { git } = repositories;
+  const now = () => pathsNow(git, root, [path]);
+  const before = await now();
+  const options = { cwd: root, intent: 'mutate' as const, stdin: patch };
 
-  const checked = await run(applyArgs(1, { check: true, reverse }));
+  const checked = await git.run(applyArgs(1, { check: true, reverse }), options);
   // Cancel on a review page ran nothing and is not an error (the check is a write's run too).
   if (checked.cancelled) return;
   if (checked.exitCode !== 0) {
@@ -66,16 +98,28 @@ export async function applyCommitChange(
   }
   const short = hash.slice(0, 12);
   const confirm = reverse ? vscode.l10n.t('Revert') : vscode.l10n.t('Apply');
-  const question = lines
+  const shown = onOneLine(path);
+  const title = lines
     ? (reverse
-      ? vscode.l10n.t('Revert the selected lines of the changes {0} made to {1}? The file on disk changes, and this cannot be undone here.', short, path)
-      : vscode.l10n.t('Apply the selected lines of the changes {0} made to {1} to the working tree? The file on disk changes, and this cannot be undone here.', short, path))
+      ? vscode.l10n.t('Revert the selected lines of the changes {0} made to {1}?', short, shown)
+      : vscode.l10n.t('Apply the selected lines of the changes {0} made to {1} to the working tree?', short, shown))
     : (reverse
-      ? vscode.l10n.t('Revert the changes {0} made to {1}? The file on disk changes, and this cannot be undone here.', short, path)
-      : vscode.l10n.t('Apply the changes {0} made to {1} to the working tree? The file on disk changes, and this cannot be undone here.', short, path));
-  if (await safeWindow.showWarningMessage(question, { modal: true }, confirm) !== confirm) return;
+      ? vscode.l10n.t('Revert the changes {0} made to {1}?', short, shown)
+      : vscode.l10n.t('Apply the changes {0} made to {1} to the working tree?', short, shown));
+  const asked = { ...titled(title, vscode.l10n.t('The file on disk changes, and this cannot be undone here.')), buttons: [confirm], repository: { git, root } };
+  if (await askEither(page, askedIn(repositories.all, root, asked)) !== confirm) return;
+  // `.gitattributes` can have changed while the question was open.
+  if (lines && await refuseFiltered(repositories.git, { root, path })) return;
 
-  const applied = await run(applyArgs(1, { reverse }));
+  let edited = false;
+  const applied = await runUnchanged(git, applyArgs(1, { reverse }), options, async (seen) => {
+    edited = unsavedEditorOf(vscode.Uri.file(join(root, path)), 'writes');
+    return !edited && unchanged(before, await now(), seen);
+  });
+  if (applied === null) {
+    if (!edited) changedMeanwhile(confirm);
+    return;
+  }
   if (applied.cancelled) return;
   if (applied.exitCode !== 0) {
     void safeWindow.showErrorMessage(reverse
@@ -149,6 +193,7 @@ export class PartialStaging {
       return;
     }
 
+    if (await refuseFiltered(this.repositories.git, target)) return;
     const selection = wholeHunks ? hunksFromRanges(file, ranges) : selectionFromRanges(file, ranges);
     if (selection.hunks.size === 0) {
       void safeWindow.showInformationMessage(vscode.l10n.t('The selection covers no change.'));
@@ -156,7 +201,7 @@ export class PartialStaging {
     }
 
     const patch = this.patchOrRefuse(() => buildPatch([file], new Map([[file.newPath, selection]])));
-    if (patch === null || patch === '') return;
+    if (patch === null || patch === '' || refuseChangedBytes(patch, target.path)) return;
 
     const result = await this.applyToIndex(target.root, target.path, file, 'old', seen, ['apply', '--cached', '--whitespace=nowarn', '-'], patch);
     // Cancel on its review page ran nothing and is not an error.
@@ -199,6 +244,11 @@ export class PartialStaging {
       if (!sameIndexEntry(built, now) || (expected !== undefined && !sameIndexEntry(expected, now)) || !showing) {
         return { exitCode: 1, commandLine: '', cancelled: false, durationMs: 0,
           stderr: vscode.l10n.t('the staged version of {0} changed since this change was read, so nothing was done. Look at it again.', path) };
+      }
+      // The attributes were read before the patch was made: a filter that came since would make other lines.
+      if ((await conversionOf({ textOrNull: (each) => read(each) }, root, path))?.filter !== false) {
+        return { exitCode: 1, commandLine: '', cancelled: false, durationMs: 0,
+          stderr: vscode.l10n.t('the filter of {0} (.gitattributes) changed meanwhile, so nothing was done', path) };
       }
       return { args, stdin: patch };
     });
@@ -252,6 +302,7 @@ export class PartialStaging {
       return;
     }
 
+    if (await refuseFiltered(this.repositories.git, target)) return;
     const selection = wholeHunks ? hunksFromRanges(file, ranges) : selectionFromRanges(file, ranges);
     if (selection.hunks.size === 0) {
       void safeWindow.showInformationMessage(vscode.l10n.t('The selection covers nothing that is staged.'));
@@ -260,7 +311,7 @@ export class PartialStaging {
 
     // Reverse-projected: applied with --reverse, the patch is matched against the index.
     const patch = this.patchOrRefuse(() => buildPatch([file], new Map([[file.newPath, selection]]), true));
-    if (patch === null || patch === '') return;
+    if (patch === null || patch === '' || refuseChangedBytes(patch, target.path)) return;
 
     const result = await this.applyToIndex(target.root, target.path, file, 'new', seen, ['apply', '--cached', '--reverse', '--whitespace=nowarn', '-'], patch);
     // Cancel on its review page ran nothing and is not an error.

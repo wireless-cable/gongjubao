@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { api, reset, write, git, root, waitFor, fileRows, subcommandOf } from '../support/harness';
+import { api, hideBranches, hideChanges, reset, write, git, root, waitFor, fileRows, subcommandOf } from '../support/harness';
 import { ticketFor, type Plan, type PlanStep } from '../../../src/core/review/plan';
 
 /** The commands that write, as the Git console records them; a read of the same name is left out below. */
@@ -33,6 +33,8 @@ describe('IT-RVW-007 — an operation of several commands is one reviewed plan',
   let picked: unknown = [];
 
   beforeEach(async () => {
+    await hideChanges();
+    await hideBranches();
     await reset();
     start = git('rev-parse', 'HEAD').trim();
     await setting().update('reviewMode', 'some', vscode.ConfigurationTarget.Global);
@@ -228,13 +230,13 @@ describe('IT-RVW-007 — an operation of several commands is one reviewed plan',
     assert.equal(git('status', '--porcelain=v1'), '?? n.txt\n', 'every step ran on its ticket; the added file stays, untracked');
   });
 
-  it('rollback with Delete local copies: the deleting step is on the page and said to be final', async () => {
+  it('rollback with its delete button: the deleting step is on the page and said to be final', async () => {
     write('u.txt', 'untracked\n');
     const extension = await api();
     await extension.repositories.rescan();
     await waitFor(() => fileRows(extension.changes).some((row) => row.path === 'u.txt'), 'the untracked row');
     const row = fileRows(extension.changes).find((each) => each.path === 'u.txt');
-    await answered('gongjubao.rollback', (_text, items) => items.find((item) => typeof item === 'string' && item.startsWith('Delete local copies')), undefined, row, [row]);
+    await answered('gongjubao.rollback', (_text, items) => items.find((item) => typeof item === 'string' && item.startsWith('Delete 1 untracked file')), undefined, row, [row]);
     assert.equal(shown.length, 1);
     assert.deepEqual(shown[0]?.steps.map((step) => step.argv.slice(0, 2).join(' ')), ['clean -f']);
     assert.deepEqual(shown[0]?.steps[0]?.title, { message: 'Delete the added files', args: [] });

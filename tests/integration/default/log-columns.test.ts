@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, shownTitles, waitFor, write } from '../support/harness';
+import { api, git, reset, shownTitles, waitFor, write, giveBackViews, showStub } from '../support/harness';
 import { columnContext } from '../../../src/core/log/columns';
 
 /**
@@ -18,7 +18,7 @@ type Posted = Record<string, unknown> & { kind: string };
 async function openLog(): Promise<Posted[]> {
   const extension = await api();
   const posted: Posted[] = [];
-  extension.graph.resolveWebviewView({
+  showStub(extension.graph, {
     visible: true,
     webview: {
       options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: unknown) => uri,
@@ -46,6 +46,7 @@ const rows = (posted: Posted[]): Array<{ hash: string; collapsed?: number }> =>
  * @covers REQ-LOG-020
  */
 describe('IT-LOG-020 — the header hides and shows columns, and the choice persists', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   afterEach(async () => {
     await vscode.workspace.getConfiguration('gongjubao.log').update('hiddenColumns', undefined, vscode.ConfigurationTarget.Global);
@@ -94,6 +95,7 @@ describe('IT-LOG-020 — the header hides and shows columns, and the choice pers
  * @covers REQ-LOG-140
  */
 describe('IT-LOG-140 — the Repository column can be hidden from the column menu', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   afterEach(async () => {
     await vscode.workspace.getConfiguration('gongjubao.log').update('hiddenColumns', undefined, vscode.ConfigurationTarget.Global);
@@ -122,6 +124,7 @@ describe('IT-LOG-140 — the Repository column can be hidden from the column men
  * @covers REQ-LOG-021
  */
 describe('IT-LOG-021 — a dragged column layout is normalised, stored per workspace, and restored', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   afterEach(async () => (await api()).graph.receive({ kind: 'setColumnLayout', layout: {} }));
 
@@ -154,6 +157,7 @@ describe('IT-LOG-021 — a dragged column layout is normalised, stored per works
  * @covers REQ-LOG-008
  */
 describe('IT-LOG-008 — Collapse Linear Branches folds a run into the row above it', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   beforeEach(async () => reset());
   afterEach(async () => {

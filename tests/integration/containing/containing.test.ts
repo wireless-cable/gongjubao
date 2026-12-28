@@ -1,9 +1,12 @@
 import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import * as vscode from 'vscode';
-import { api, waitFor, fileRows } from '../support/harness';
+import { readOnlyRefusal, UNTRUSTED_CONFIG, UNTRUSTED_WINDOWS_REFUSAL } from '../../../src/core/git/invocation';
+import type { RepositoryManager } from '../../../src/repository/manager';
+import { api, waitFor, fileRows, whileUntrusted } from '../support/harness';
 
 /**
  * IT-GIT-040 — a workspace folder below its repository's root has git.
@@ -30,6 +33,235 @@ describe('IT-GIT-040 — the repository that contains the workspace folder is re
       encoding: 'utf8',
       env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
     });
+
+  it('with the rule of Windows: every view says why it is empty and has the button, and no git runs until the user trusts it', async () => {
+    const { repositories: manager, changesPage, branchListTree, worktreesTree, comparePage, graph, history } = await api();
+    const repositories = manager as unknown as RepositoryManager;
+    const trust = repositories.trust as unknown as { state: vscode.Memento; offered: Set<string>; forget(): void };
+    const reset = async () => {
+      await trust.state.update('gongjubao.repositoryTrust', undefined);
+      trust.offered.clear();
+      trust.forget();
+    };
+    await reset();
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const warn = window.showWarningMessage;
+    const asked: [string, ...unknown[]][] = [];
+    let answer: string | undefined;
+    window.showWarningMessage = async (...given: [string, ...unknown[]]) => { asked.push(given); return answer; };
+    const ran: string[] = [];
+    const watch = repositories.git.observe(({ args }) => { ran.push(args.join(' ')); });
+    type Sent = { kind: string; withheld?: { text: string; button: string }; empty?: string | null; trust?: string };
+    const log = graph as unknown as { send(message: Sent): void };
+    const past = history as unknown as { post(message: Sent): void };
+    const send = log.send;
+    const post = past.post;
+    const drawn: { log?: Sent; history?: Sent } = {};
+    log.send = function (message) { if (message.kind === 'filters') drawn.log = message; send.call(this, message); };
+    past.post = function (message) { if (message.kind === 'rows') drawn.history = message; post.call(this, message); };
+    repositories.trust.onlyTrusted = true;
+    // Drawn here and not shown: a shown Changes view takes the questions of the later cases.
+    type Empty = { text: string; links?: { label: string; command: string }[] } | null;
+    const drawnEmpty = (): Empty[] => [changesPage, branchListTree, worktreesTree, comparePage].map((page) => {
+      const drawing = page as unknown as { draw(): void; emptyState: Empty };
+      drawing.draw();
+      return drawing.emptyState;
+    });
+    const says = async (button: string) => {
+      const text = `GongJuBao does not run git in ${repo()}, because it is not trusted. On Windows, git can open paths on other computers that a repository names.`;
+      assert.deepEqual([...repositories.withheld], [repo()]);
+      assert.equal(repositories.all.length, 0);
+      for (const empty of drawnEmpty()) {
+        assert.ok(empty?.text.startsWith(text), empty?.text);
+        assert.deepEqual(empty?.links, [{ label: button, command: 'gongjubao.trustWithheld' }]);
+      }
+      await waitFor(() => drawn.log?.withheld?.button === button && drawn.history?.trust === button, 'the Log and the History');
+      assert.ok(drawn.log?.withheld?.text.startsWith(text));
+      assert.ok(drawn.history?.empty?.startsWith(text));
+      assert.ok(asked.at(-1)?.[0].startsWith(text), String(asked.at(-1)?.[0]));
+      assert.equal((await repositories.git.run(['status'], { cwd: folder() })).stderr, UNTRUSTED_WINDOWS_REFUSAL);
+      assert.deepEqual(ran, [], 'git did not start');
+    };
+    try {
+      await vscode.commands.executeCommand('gongjubao.graph.focus');
+      // The History is not shown: it opens the Changes view beside it, and the questions of later cases would come there.
+      await repositories.rescan();
+      ran.length = 0;
+      await repositories.rescan();
+      await says('Trust Repository…');
+      assert.deepEqual(asked.at(-1)?.slice(1), ['Trust Repository', 'Cancel']);
+
+      // Restricted Mode: the same, and the button is that of VS Code.
+      await whileUntrusted(async () => {
+        await (graph as unknown as { reload(): Promise<void> }).reload();
+        (history as unknown as { publish(): void }).publish();
+        await repositories.rescan();
+        await says('Manage Workspace Trust');
+        assert.deepEqual(asked.at(-1)?.slice(1), ['Manage Workspace Trust', 'Cancel']);
+      });
+
+      // The user trusts the workspace: the pages are told, because their button is another one now.
+      let told = 0;
+      const listening = repositories.onDidChangeWithheld(() => { told += 1; });
+      await repositories.rescan();
+      await repositories.rescan();
+      listening.dispose();
+      assert.equal(told, 1, 'the pages are told once');
+
+      answer = 'Trust Repository';
+      await vscode.commands.executeCommand('gongjubao.trustWithheld');
+      await waitFor(() => repositories.all[0]?.root === repo() && repositories.withheld.length === 0, 'the trusted repository');
+      await waitFor(() => repositories.all[0]?.state.status.branch.head === git('symbolic-ref', '--short', 'HEAD').trim(), 'its state');
+      assert.ok(ran.length > 0, 'the control: git runs');
+      await waitFor(() => drawn.log?.withheld === undefined && drawn.history?.trust === undefined, 'the Log and the History without the message');
+      for (const empty of drawnEmpty()) assert.ok(!empty?.text.startsWith('GongJuBao does not run git'), empty?.text);
+
+      // One walk in which git says nothing about a place changes nothing.
+      const run = repositories.git.run.bind(repositories.git);
+      const own = repositories.git as { run?: typeof run };
+      let failed = 0;
+      own.run = (args, options) => (args.includes('--show-toplevel') ? (failed += 1, run(['rev-parse', '--verify', 'no-such-name'], options)) : run(args, options));
+      try {
+        await repositories.rescan();
+      } finally {
+        delete own.run;
+      }
+      assert.ok(failed >= 2, 'the control: for the folder and for the repository');
+      assert.deepEqual([repositories.all.map(({ root }) => root), [...repositories.withheld], repositories.git.trusts(repo())], [[repo()], [], true]);
+    } finally {
+      repositories.trust.onlyTrusted = process.platform === 'win32';
+      log.send = send;
+      past.post = post;
+      watch.dispose();
+      window.showWarningMessage = warn;
+      await reset();
+      await repositories.rescan();
+    }
+  });
+
+  it('reads it without its programs, and does not change it, until the user trusts it', async function () {
+    const repositories = (await api()).repositories as unknown as RepositoryManager;
+    // On Windows, git does not run there at all: the case before this one.
+    repositories.trust.onlyTrusted = false;
+    const trust = repositories.trust as unknown as { state: vscode.Memento; offered: Set<string> };
+    // An earlier run of this label keeps its answer in the profile.
+    await trust.state.update('gongjubao.repositoryTrust', undefined);
+    trust.offered.clear();
+    (repositories.trust as unknown as { forget(): void }).forget();
+    const marker = join(repo(), '.git', 'monitor-ran');
+    const monitor = join(repo(), '.git', 'monitor.sh');
+    if (process.platform !== 'win32') {
+      // VS Code's own git extension also runs `git status` in this window. Only a run with the options of the executor counts.
+      writeFileSync(monitor, `#!/bin/sh\ncase "$(ps -o args= -p $PPID)" in *log.showSignature=false*) touch '${marker}';; esac\nexit 1\n`);
+      chmodSync(monitor, 0o755);
+      git('config', 'core.fsmonitor', monitor);
+    }
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const warn = window.showWarningMessage;
+    const asked: string[] = [];
+    let pick: (label: string | undefined) => void = () => undefined;
+    window.showWarningMessage = (text: string) => { asked.push(text); return new Promise((resolve) => { pick = resolve; }); };
+    const asks: string[][] = [];
+    const watch = repositories.git.observe(({ cwd, args }) => { if (cwd === folder() && args.includes('--show-toplevel')) asks.push([...args]); });
+    try {
+      await repositories.rescan();
+      await waitFor(() => asked.length === 1, 'the message');
+      assert.ok(asks.length > 0 && asks.every((args) => UNTRUSTED_CONFIG.every((each) => args.includes(each))), 'the question for the root is read-only too');
+      assert.ok(asked[0]?.startsWith(`GongJuBao shows the repository ${repo()} and does not change it.`), asked[0]);
+      await waitFor(() => repositories.all[0]?.state.status.branch.head === git('symbolic-ref', '--short', 'HEAD').trim(), 'its state is read, with the name of its branch');
+      assert.equal((await repositories.git.run(['add', '-A'], { cwd: repo(), intent: 'mutate' })).stderr, readOnlyRefusal(repo()));
+      // The workspace folder is in that repository, so git reads the same configuration there.
+      assert.equal(repositories.git.trusts(folder()), false);
+      assert.equal(existsSync(marker), false);
+      pick('Trust Repository');
+      await waitFor(() => repositories.git.trusts(repo()), () => `the answer: ${JSON.stringify([asked, trust.state.get('gongjubao.repositoryTrust')])}`);
+      await repositories.rescan();
+      if (process.platform !== 'win32') assert.equal(existsSync(marker), true, 'the control: git status starts the program');
+      assert.equal(asked.length, 1);
+    } finally {
+      watch.dispose();
+      repositories.trust.onlyTrusted = process.platform === 'win32';
+      window.showWarningMessage = warn;
+      if (process.platform !== 'win32') git('config', '--unset', 'core.fsmonitor');
+      rmSync(marker, { force: true });
+      rmSync(monitor, { force: true });
+    }
+  });
+
+  it('with the rule of Windows: a file with the name HEAD above the folder is no repository to trust', async () => {
+    const { trust } = (await api()).repositories as unknown as RepositoryManager;
+    const above = realpathSync(mkdtempSync(join(tmpdir(), 'gongjubao-head-')));
+    const at = join(above, 'project');
+    mkdirSync(at);
+    trust.onlyTrusted = true;
+    try {
+      writeFileSync(join(above, 'HEAD'), 'a file of the user\n');
+      assert.equal(trust.withheldFrom(at), null);
+      assert.equal(trust.leavesAlone(at, false), true, 'git still does not run there');
+      // What git takes for a repository without a working tree, and for the git directory of a worktree.
+      mkdirSync(join(above, 'objects'));
+      assert.equal(trust.withheldFrom(at), null);
+      mkdirSync(join(above, 'refs'));
+      assert.equal(trust.withheldFrom(at)?.root, above);
+      rmSync(join(above, 'refs'), { recursive: true });
+      writeFileSync(join(above, 'commondir'), '../..\n');
+      assert.equal(trust.withheldFrom(at)?.root, above);
+      // A repository above such a folder is still found.
+      rmSync(join(above, 'commondir'));
+      mkdirSync(join(at, 'inner'));
+      writeFileSync(join(at, 'HEAD'), 'a file of the user\n');
+      execFileSync('git', ['init', '-q', above]);
+      assert.equal(trust.withheldFrom(join(at, 'inner'))?.root, above);
+    } finally {
+      trust.onlyTrusted = process.platform === 'win32';
+      rmSync(above, { recursive: true, force: true });
+    }
+  });
+
+  it('makes and clones a repository below one that is not registered', async () => {
+    const repositories = (await api()).repositories as unknown as RepositoryManager;
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), 'gongjubao-above-')));
+    const home = process.env.HOME;
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const names = ['showOpenDialog', 'showQuickPick', 'showInputBox', 'showInformationMessage', 'showWarningMessage', 'showErrorMessage'];
+    const own = names.map((name) => window[name]);
+    const containing = (at: string) => (repositories as unknown as { containingRepository(folder: string): Promise<unknown> }).containingRepository(at);
+    const wrong: string[] = [];
+    try {
+      execFileSync('git', ['init', '-q', parent]);
+      writeFileSync(join(parent, '.gitignore'), 'ignored/\n');
+      // The parent is the home folder, or it ignores the folder: neither registers it, and no message offers it.
+      for (const name of ['dotfiles', 'ignored']) {
+        const at = join(parent, name);
+        mkdirSync(at);
+        process.env.HOME = name === 'dotfiles' ? parent : home;
+        assert.equal(await containing(at), undefined, name);
+        process.env.HOME = home;
+        const fresh = join(at, 'fresh');
+        mkdirSync(fresh);
+        let folder = fresh;
+        Object.assign(window, {
+          showOpenDialog: async () => [vscode.Uri.file(folder)],
+          showQuickPick: async (items: unknown[]) => items[0],
+          showInputBox: async () => fresh,
+          showInformationMessage: async () => undefined,
+          showWarningMessage: async (text: string) => { wrong.push(text); return undefined; },
+          showErrorMessage: async (text: string) => { wrong.push(text); return undefined; },
+        });
+        await vscode.commands.executeCommand('gongjubao.initRepository');
+        assert.ok(existsSync(join(fresh, '.git', 'HEAD')), `${name}: Init`);
+        folder = join(at, 'clones');
+        mkdirSync(folder);
+        await vscode.commands.executeCommand('gongjubao.cloneRepository');
+        assert.ok(existsSync(join(folder, 'fresh', '.git', 'HEAD')), `${name}: Clone`);
+      }
+      assert.deepEqual(wrong, []);
+    } finally {
+      process.env.HOME = home;
+      names.forEach((name, at) => { window[name] = own[at]; });
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
 
   it('names a file with unsaved changes as VS Code does, relative to the folder, not the repository (dirtyname)', async () => {
     const inRepo = relative(repo(), join(folder(), 'named.txt')).split(sep).join('/');
@@ -177,7 +409,7 @@ describe('IT-GIT-040 — the repository that contains the workspace folder is re
 
   /**
    * Data loss without the fix: Rollback on a folder row ran at the
-   * repository's root with the folder's path, so it reverted, or with "Delete local copies"
+   * repository's root with the folder's path, so it reverted, or with the delete button
    * deleted, the root's file of the same name, and left the selected one as it was.
    */
   it('rolls back the folder\'s file, never the root\'s file of the same name', async () => {
@@ -192,7 +424,7 @@ describe('IT-GIT-040 — the repository that contains the workspace folder is re
 
     await answering((buttons) => buttons.find((each) => each === 'Rollback'),
       async () => vscode.commands.executeCommand('gongjubao.rollback', await row('twin.ts')));
-    await answering((buttons) => buttons.find((each) => each.startsWith('Delete local copies')),
+    await answering((buttons) => buttons.find((each) => each.startsWith('Delete 1 untracked file')),
       async () => vscode.commands.executeCommand('gongjubao.rollback', await row('new.ts')));
 
     await waitFor(() => readFileSync(join(folder(), 'twin.ts'), 'utf8') === 'committed\n', 'the folder\'s twin.ts to be rolled back');

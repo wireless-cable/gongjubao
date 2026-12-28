@@ -4,6 +4,8 @@
  * webview context menu, and the messages between page and host, checked at the boundary (REQ-ARC-031).
  */
 
+import { isAnswer, type FromQuestion } from './question';
+
 /** One visible row of any tree. */
 export interface VisibleRow<T> {
   node: T;
@@ -120,7 +122,8 @@ export type FromTreePage =
   | { type: 'open'; id: string }
   | { type: 'expand'; id: string; open: boolean }
   | { type: 'action'; command: string; id: string }
-  | { type: 'link'; command: string };
+  | { type: 'link'; command: string }
+  | FromQuestion;
 
 /** The messages every tree page sends, checked at the boundary (REQ-ARC-031): anything else is not one of them. */
 export function isFromTreePage(value: unknown): value is FromTreePage {
@@ -134,7 +137,7 @@ export function isFromTreePage(value: unknown): value is FromTreePage {
     case 'expand': return text('id') && typeof message.open === 'boolean';
     case 'action': return text('id') && text('command');
     case 'link': return text('command');
-    default: return false;
+    default: return isAnswer(value);
   }
 }
 

@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, write, root, waitFor } from '../support/harness';
+import { api, git, hideChanges, reset, write, root, waitFor } from '../support/harness';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 
@@ -82,6 +82,8 @@ describe('IT-HIS-032 — the accordion, and taking a change out of it', function
 
   /** Run `work` with warnings recorded and answered with `answer` (as IT-LOG-112 does). */
   async function answering(answer: string | undefined, work: () => Thenable<unknown>): Promise<string[]> {
+    // The question is in the popup only while the History is hidden (REQ-NTF-021).
+    await hideChanges();
     const window = vscode.window as unknown as Record<string, unknown>;
     const saved = window.showWarningMessage;
     const asked: string[] = [];

@@ -53,6 +53,8 @@ export interface LayoutRow {
    * needs in order to join the next page on without relaying the whole graph.
    */
   readonly edges: readonly Edge[];
+  /** How many of the commit's parents have no segment here (`MAX_LANES`); absent when each has one. */
+  readonly undrawn?: number;
 }
 
 interface Layout {
@@ -60,6 +62,14 @@ interface Layout {
   /** Lanes in use at the widest point, so a renderer can size the gutter once. */
   readonly width: number;
 }
+
+/**
+ * The lanes that second and later parents can open, and the parents of one commit that are drawn. A commit can name any
+ * number of parents, and each open lane costs one segment in every row below it: 50 000 parents made 50 million of them
+ * for one page. A first parent always has its segment, so a page has at most this many lanes and one for each row. The
+ * widest history measured has 51 lanes, and the largest merge known has 66 parents.
+ */
+export const MAX_LANES = 500;
 
 /**
  * Assign lanes and edges.
@@ -90,7 +100,7 @@ interface Layout {
  */
 export function layout(commits: readonly CommitNode[]): Layout {
   const lanes: (string | null)[] = [];
-  const rows: { hash: string; lane: number; edges: Edge[] }[] = [];
+  const rows: { hash: string; lane: number; edges: Edge[]; undrawn?: number }[] = [];
   let width = 0;
 
   const claimFreeLane = (): number => {
@@ -115,7 +125,8 @@ export function layout(commits: readonly CommitNode[]): Layout {
     // A lane may be joined by more than one parent slot only in the degenerate case of a
     // commit listing the same parent twice; a Map keyed by lane would silently drop one.
     const departures: { lane: number; parentIndex: number; parent: string }[] = [];
-    commit.parents.forEach((parent, parentIndex) => {
+    let undrawn = Math.max(0, commit.parents.length - MAX_LANES);
+    commit.parents.slice(0, MAX_LANES).forEach((parent, parentIndex) => {
       if (parentIndex === 0) {
         lanes[lane] = parent;
         departures.push({ lane, parentIndex, parent });
@@ -124,6 +135,10 @@ export function layout(commits: readonly CommitNode[]): Layout {
       // Two commits can share a parent — the second one joins the lane already waiting
       // for it rather than opening a duplicate column for the same line of history.
       const shared = lanes.indexOf(parent);
+      if (shared < 0 && lanes.length >= MAX_LANES && !lanes.includes(null)) {
+        undrawn += 1;
+        return;
+      }
       const target = shared >= 0 ? shared : claimFreeLane();
       lanes[target] = parent;
       departures.push({ lane: target, parentIndex, parent });
@@ -152,7 +167,7 @@ export function layout(commits: readonly CommitNode[]): Layout {
       });
     }
 
-    rows.push({ hash: commit.hash, lane, edges });
+    rows.push({ hash: commit.hash, lane, edges, ...(undrawn > 0 ? { undrawn } : {}) });
     width = Math.max(width, lanes.length);
   }
 

@@ -21,7 +21,11 @@ describe('UT-LOG-122 — incoming commits, per branch, by name', () => {
   });
 
   it('asks for what the upstream has and the branch has not, bounded', () => {
-    expect(incomingArgs(tracking[0])).toEqual(['rev-list', '--max-count=1000', 'refs/remotes/origin/main', '^refs/heads/main', '--']);
+    expect(incomingArgs(tracking[0])).toEqual(['rev-list', '--max-count=1000', '--end-of-options', 'refs/remotes/origin/main', '^refs/heads/main', '--']);
+  });
+
+  it('takes no upstream that is not a ref: a fetch refspec can make it an option that empties a file', () => {
+    expect(parseUpstreams('refs/heads/main\0--output=notes\0[behind 1]\n')).toEqual([]);
   });
 
   it('names the upstream the way the row does', () => {

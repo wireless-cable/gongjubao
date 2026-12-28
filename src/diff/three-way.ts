@@ -2,8 +2,8 @@ import * as vscode from 'vscode';
 import { blameTextElement } from '../blame/toggle-text';
 import { findHistoryElement, receiveFindHistory } from './find-history';
 import { receiveOpenLink } from './open-link';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { visibleText } from '../core/l10n/shown';
 import { createNonce, webviewDocument, scriptPayload, inlineScript } from '../core/log/csp';
 import { PANE_TITLES, yoursColumn, theirsColumn, type PaneRole } from '../core/diff/options';
 import { isCommitHash } from '../core/log/menu';
@@ -12,6 +12,7 @@ import { threeWayData, type ThreeWayPane } from '../core/diff/three-way-view';
 import type { RepositoryManager } from '../repository/manager';
 import { siblingDocuments, type TokenAnswer, type TokenService } from '../theme/tokens';
 import { DiffProvider } from './content';
+import { localText } from './local-files';
 import type { Revision } from '../core/diff/revision';
 import { safeWindow } from '../notify/messages';
 import { read } from '../settings';
@@ -116,14 +117,7 @@ export class ThreeWayView implements WrapTab {
     const version = async (revision: string | null): Promise<string> => {
       if (revision === null) {
         // The editor's text when the file is open, unsaved edits included (REQ-DIF-092).
-        const open = vscode.workspace.textDocuments.find((document) => document.uri.scheme === 'file'
-          && document.uri.fsPath === join(repository.root, contained));
-        if (open) return open.getText();
-        try {
-          return await readFile(join(repository.root, contained), 'utf8');
-        } catch {
-          return '';
-        }
+        return localText(vscode.Uri.file(join(repository.root, contained)).fsPath, repository.root);
       }
       // `:path` with no revision is the index — git's own spelling, and the reason this
       // takes revision strings rather than a union of cases. Written as a positive test
@@ -157,7 +151,7 @@ export class ThreeWayView implements WrapTab {
     // `gongjubao-git` document: `:1`-`:3` are git's stage spellings, `:0` and `''` the index.
     const shownRevisions = ROLES.map((role) => (notes[role] !== undefined ? ':2' : versions[role]));
     this.uris = shownRevisions.map((revision): vscode.Uri => {
-      if (revision === null) return vscode.Uri.file(join(repository.root, contained));
+      if (revision === null) return DiffProvider.workingUri(repository.root, contained);
       const as: Revision = revision === '' || revision === ':0' ? { kind: 'index' } : { kind: 'commit', rev: revision };
       return DiffProvider.uriFor({ repositoryRoot: repository.root, path: contained, revision: as });
     });
@@ -200,7 +194,7 @@ export class ThreeWayView implements WrapTab {
     // text they show; a conflict stage (`:1`-`:3`) holds no commit; an empty pane none.
     this.columns = shownRevisions.map((revision): ColumnBlame => ({ root: repository.root, path: contained,
       source: paneSource(revision) }));
-    panel.title = `Three versions of ${contained}`;
+    panel.title = `Three versions of ${visibleText(contained)}`;
     this.generation++;
     // REQ-DIF-055: the tooltips name the keys the bindings hold, read now.
     const keys = {

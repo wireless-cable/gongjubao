@@ -89,7 +89,7 @@ flowchart TD
 
 ### Git console
 
-An output channel named **GongJuBao Git Console**. It records every git invocation the extension runs, observed at the executor so call sites cannot forget: time (`HH:MM:SS.mmm`), repository label, the full argument vector with credentials redacted, exit code, duration, and git's own stderr indented underneath. The argument line is printed exactly as passed, so it can be pasted into a terminal.
+An output channel named **GongJuBao Git Console**. It records every git invocation the extension runs, observed at the executor so call sites cannot forget: time (`HH:MM:SS.mmm`), repository label, the full argument vector with credentials redacted, exit code, duration, and git's own stderr indented underneath. Each argument is quoted where a shell would split or expand it, so the line can be pasted into a terminal.
 
 - A cancelled command reads `cancelled after <time>` rather than as a failure.
 - A command that asks a question whose "no" is a non-zero exit (for example `git show :0:<path>`, which VS Code's quick diff runs for every file it opens) is still logged, and its outcome reads `asked and answered no`.
@@ -101,7 +101,7 @@ An output channel named **GongJuBao Git Console**. It records every git invocati
 |---|---|
 | **Show Git Console** | Reveals the channel. Called from a failure notification, the console re-appends that entry as a marked excerpt when it is older than the last line. |
 | **Clear Git Console** | Empties the buffer and the channel. |
-| **Copy Git Console to Clipboard** | Copies the transcript, for bug reports. |
+| **Copy Git Console to Clipboard** | Copies the transcript, for bug reports. On Windows `ARGUMENT_NOT_COPIED` stands for an argument that is not safe to paste. |
 
 The console is read-only by construction (an output channel accepts no input), which is how REQ-TW-012 holds.
 

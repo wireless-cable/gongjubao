@@ -305,17 +305,19 @@ describe('IT-CNF-033 — after Save and Stage the next conflict, then Continue',
     assert.equal(git('log', '-1', '--format=%s').trim(), 'topic 1', 'the first commit is applied');
     assert.equal(statusOf('c.txt'), 'UU');
 
-    // The last commit conflicted, so git leaves REBASE_HEAD behind when it ends; the
+    // The last commit conflicted: before 2.98 git leaves REBASE_HEAD behind when it ends. The
     // rebase is over all the same, and the row goes.
     await activate((await actionRow()) as ChangeRow);
     await waitFor(async () => (await api()).mergeEditor.lastData?.path === 'c.txt', 'c.txt in the merge view');
     await saveAndStage();
     await waitFor(() => !existsSync(join(root(), '.git', 'rebase-merge')), 'the rebase to end with no click');
-    // Asked of git, not of `.git/REBASE_HEAD`: a reftable repository keeps it as a ref, not a file
-    // (measured, git 2.56; this failed only under `sha256Reftable`).
-    const rebaseHead = (() => { try { return git('rev-parse', '--verify', '--quiet', 'REBASE_HEAD').trim(); } catch { return ''; } })();
-    assert.notEqual(rebaseHead, '', 'the control: git left REBASE_HEAD behind');
     await waitFor(async () => (await actionRow()) === undefined, 'the row to go once the rebase ended');
+    // A REBASE_HEAD that stayed, whichever git ended the rebase. Written by git, not as a file: a reftable repository
+    // keeps it as a ref.
+    git('update-ref', 'REBASE_HEAD', 'HEAD');
+    assert.notEqual(git('rev-parse', '--verify', 'REBASE_HEAD').trim(), '', 'the control: REBASE_HEAD is there');
+    await (await api()).repositories.rescan();
+    assert.equal(await actionRow(), undefined, 'a REBASE_HEAD that stayed is not an open rebase');
   });
 
   /** base: f "a"; c1: f "b"; c2: f "c"; c3: g. Rebasing c2 and c3 onto base (c1 dropped) conflicts on c2. */

@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { api, rowsFor, waitFor, withGatedGit } from '../support/harness';
@@ -50,9 +50,6 @@ describe('IT-CMT-096 — the rows of two repositories while git still works', fu
   it('moves both at once, and puts back the one that git refused', async () => {
     const { changes } = await api();
     const second = roots[1]!.root;
-    const attributes = join(second, '.git', 'info', 'attributes');
-    git(second, 'config', 'filter.refuse.clean', 'false');
-    git(second, 'config', 'filter.refuse.required', 'true');
     const error = window.showErrorMessage;
     const failures: string[] = [];
     window.showErrorMessage = async (text: string) => { failures.push(text); return undefined; };
@@ -64,7 +61,9 @@ describe('IT-CMT-096 — the rows of two repositories while git still works', fu
         await waitFor(() => gate.reached('add'), 'git add to be held');
         assert.deepEqual(await sections(), ['staged', 'staged']);
         assert.deepEqual(roots.map(({ root }) => git(root, 'status', '--porcelain', '--', 'quick.txt')), [' M quick.txt\n', ' M quick.txt\n'], 'the control: git has staged nothing');
-        writeFileSync(attributes, 'quick.txt filter=refuse\n');
+        // `git add` refuses the line endings, and `git status` still reads the file.
+        git(second, 'config', 'core.safecrlf', 'true');
+        git(second, 'config', 'core.autocrlf', 'true');
         gate.release('add');
         await stage;
       });
@@ -72,8 +71,7 @@ describe('IT-CMT-096 — the rows of two repositories while git still works', fu
       assert.equal(failures.length, 1, JSON.stringify(failures));
     } finally {
       window.showErrorMessage = error;
-      rmSync(attributes, { force: true });
-      git(second, 'config', '--remove-section', 'filter.refuse');
+      for (const key of ['core.autocrlf', 'core.safecrlf']) git(second, 'config', '--unset-all', key);
     }
   });
 });

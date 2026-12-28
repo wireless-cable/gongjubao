@@ -5,6 +5,8 @@
  * fire on every object write, which is thousands of events for one fetch.
  */
 
+import { withSlashes } from '../workspace/paths';
+
 /** Exact files. */
 export const WATCHED_FILES: readonly string[] = [
   'HEAD',
@@ -36,8 +38,8 @@ export const WATCHED_TREES: readonly string[] = ['refs', 'reftable', 'rebase-mer
  * Whether a change at `path` (inside the git directory) moved a ref: loose refs, `packed-refs`, or
  * (REQ-GIT-050) a reftable repository's `reftable/` tables.
  */
-export function movesRefs(path: string): boolean {
-  return /\/(refs\/|reftable\/|packed-refs$)/.test(path.replace(/\\/g, '/'));
+export function movesRefs(path: string, windows?: boolean): boolean {
+  return /\/(refs\/|reftable\/|packed-refs$)/.test(withSlashes(path, windows));
 }
 
 /** Glob patterns, relative to the git directory, for a filesystem watcher. */
@@ -56,8 +58,8 @@ export function watchPatterns(): string[] {
  * second exclude list maintained beside the user's would be one more thing to disagree
  * with it.
  */
-export function invalidatesWorkingTree(path: string): boolean {
-  return !path.replace(/\\/g, '/').split('/').includes('.git');
+export function invalidatesWorkingTree(path: string, windows?: boolean): boolean {
+  return !withSlashes(path, windows).split('/').includes('.git');
 }
 
 /**
@@ -68,5 +70,6 @@ export function invalidatesWorkingTree(path: string): boolean {
  */
 export function remotesInConfig(config: string | null): string[] {
   if (!config) return [];
-  return [...config.matchAll(/^\s*\[remote\s+"((?:[^"\\]|\\.)*)"\s*\]/gm)].map((match) => match[1] as string);
+  // Not `\s*` in front: it also reads line breaks, so in a run of empty lines each one would read all the others.
+  return [...config.matchAll(/^[\ufeff \t]*\[remote\s+"((?:[^"\\]|\\.)*)"\s*\]/gm)].map((match) => match[1] as string);
 }

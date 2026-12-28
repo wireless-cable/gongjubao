@@ -6,6 +6,7 @@
  * This file only builds the elements and wires the events.
  */
 
+import { characterCode, HIDDEN_CHARACTERS, visibleText } from '../core/l10n/shown';
 import { iconButton, setPressed } from './icons';
 import { findKey, pageFindWidget, type FindTarget } from './find';
 import type { FindMatch, FindRange } from '../core/diff/find';
@@ -92,6 +93,28 @@ const links: SVGSVGElement[] = [];
 /** REQ-BLM-032: each pair's blame strip, left blame | link band | right blame, as in the side-by-side diff. */
 const strips: { readonly layer: HTMLElement; readonly band: HTMLElement }[] = [];
 let blamePanes: readonly (BlameColumn | undefined)[] | null = null;
+/**
+ * Writes the pieces of one line, in order, into an element. A hidden character stays in the text, as the offsets of the
+ * search, the links and a copy count it; the style sheet draws its code over it.
+ */
+function lineWriter(text: string): (into: HTMLElement, from: number, to: number) => void {
+  const hidden = [...text.matchAll(HIDDEN_CHARACTERS)];
+  let next = 0;
+  return (into, from, to) => {
+    let at = from;
+    for (let found = hidden[next]; found && found.index < to; found = hidden[(next += 1)]) {
+      const mark = document.createElement('span');
+      mark.className = 'hidden-character';
+      mark.dataset.code = characterCode(found[0].codePointAt(0) ?? 0);
+      const end = Math.min(found.index + found[0].length, to);
+      mark.textContent = text.slice(found.index, end);
+      into.append(text.slice(at, found.index), mark);
+      at = end;
+    }
+    if (at < to) into.append(text.slice(at, to));
+  };
+}
+
 /** Each pane's line texts and the elements that show them, so a line can be repainted. */
 const paneLines: string[][] = [];
 const paneCells: HTMLElement[][] = [];
@@ -116,10 +139,11 @@ data.panes.forEach((pane, index) => {
   const column = document.createElement('section');
   // REQ-DIF-117: a pane headed read-only is tinted.
   column.className = pane.readOnly ? 'tw-pane tw-ro' : 'tw-pane';
-  column.setAttribute('aria-label', pane.title);
+  const title = visibleText(pane.title);
+  column.setAttribute('aria-label', title);
   const heading = document.createElement('h2');
   heading.className = 'tw-head';
-  heading.textContent = pane.readOnly ? `${pane.title} (read-only)` : pane.title;
+  heading.textContent = pane.readOnly ? `${title} (read-only)` : title;
   const scroller = document.createElement('div');
   scroller.className = 'tw-scroll';
   scroller.tabIndex = 0;
@@ -139,7 +163,7 @@ data.panes.forEach((pane, index) => {
     number.textContent = String(line + 1);
     const content = document.createElement('span');
     content.className = 'tw-text';
-    content.textContent = text;
+    lineWriter(text)(content, 0, text.length);
     paneCells[index]![line] = content;
     row.append(number, content);
     body.append(row);
@@ -428,19 +452,19 @@ function paintLine(pane: number, line: number, quads: unknown): void {
   const cell = paneCells[pane]?.[line];
   const text = paneLines[pane]?.[line];
   if (!cell || text === undefined) return;
-  const pieces: Node[] = [];
+  const write = lineWriter(text);
+  cell.replaceChildren();
   let at = 0;
   for (const span of lineToPaint(quads, text.length, colours.colours)) {
     if (span.from < at) continue;
-    if (span.from > at) pieces.push(document.createTextNode(text.slice(at, span.from)));
+    write(cell, at, span.from);
     const coloured = document.createElement('span');
     coloured.className = span.className;
-    coloured.textContent = text.slice(span.from, span.to);
-    pieces.push(coloured);
+    write(coloured, span.from, span.to);
+    cell.append(coloured);
     at = span.to;
   }
-  if (at < text.length) pieces.push(document.createTextNode(text.slice(at)));
-  cell.replaceChildren(...pieces);
+  write(cell, at, text.length);
 }
 
 // --- Word wrap (REQ-DIF-107) ---------------------------------------------------------------

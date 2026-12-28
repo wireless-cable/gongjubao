@@ -31,6 +31,9 @@ export function splitLines(text: string): string[] {
   return lines;
 }
 
+/** Whether two texts show the same lines, whatever their line ends are. */
+export const sameLines = (a: string, b: string): boolean => splitLines(a).join('\n') === splitLines(b).join('\n');
+
 export function threeWayData(
   panes: readonly [ThreeWayPane, ThreeWayPane, ThreeWayPane],
   conflicts = false,

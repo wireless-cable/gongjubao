@@ -298,24 +298,33 @@ describe('UT-CNF-050 — a Continue git refuses over unstaged changes names the 
     expect(RESTORE_APPLY).toEqual(['apply', '--whitespace=nowarn']);
   });
 
-  it('gives the restore by hand as the code runs it, at the repository root, the revision quoted', () => {
-    // Without -C, run from a subdirectory it restored only the files under it and exited 0.
-    expect(restoreCommand('0123456789ab', '/work/my repo', 'linux')).toBe(
-      "git -C '/work/my repo' diff --binary --no-color --no-ext-diff --no-textconv --no-renames -U3 --src-prefix=a/ --dst-prefix=b/ '0123456789ab^2' 0123456789ab"
-      + " | git -C '/work/my repo' apply --whitespace=nowarn");
+  const HASH = '0123456789abcdef0123456789abcdef01234567';
+  const lines = (...given) => restoreCommand(...given).map((each) => each.line);
+
+  it('gives the restore by hand as the code runs it, at the repository root, with the patch in a file and no pipe', () => {
+    // Without -C, run from a subdirectory it restored only the files under it and exited 0. Windows PowerShell 5.1 changes the bytes in a pipe.
+    expect(lines(HASH, '/work/my repo', '/work/main/.git/worktrees/my repo', 'linux')).toEqual([
+      `git -C '/work/my repo' --no-pager diff '--output=/work/main/.git/worktrees/my repo/gongjubao-restore-${HASH}.patch' --binary --no-color --no-ext-diff --no-textconv --no-renames -U3 --src-prefix=a/ --dst-prefix=b/ '${HASH}^2' ${HASH}`,
+      `git -C '/work/my repo' apply --whitespace=nowarn '/work/main/.git/worktrees/my repo/gongjubao-restore-${HASH}.patch'`]);
   });
 
   it('a root with a backtick, $( ) or a quote is pasted as itself in a POSIX shell, never run', () => {
     const root = "/w/it's $(touch pwned) `id` $HOME";
-    const command = restoreCommand('0123456789ab', root, 'darwin');
     // Inside '…' sh expands nothing; a `'` closes, is escaped, and reopens (sh reads this back as the root, measured).
-    expect(command.startsWith("git -C '/w/it'\\''s $(touch pwned) `id` $HOME' diff ")).toBe(true);
+    const quoted = "/w/it'\\''s $(touch pwned) `id` $HOME";
+    const [diff, apply] = lines(HASH, root, `${root}/.git`, 'darwin');
+    expect(diff.startsWith(`git -C '${quoted}' --no-pager diff '--output=${quoted}/.git/`)).toBe(true);
+    expect(apply).toBe(`git -C '${quoted}' apply --whitespace=nowarn '${quoted}/.git/gongjubao-restore-${HASH}.patch'`);
   });
 
-  it("on Windows the form cmd reads: double quotes, which no Windows path can hold, and a byte-exact pipe", () => {
-    expect(restoreCommand('0123456789ab', 'C:\\work\\my repo', 'win32')).toBe(
-      'git -C "C:\\work\\my repo" diff --binary --no-color --no-ext-diff --no-textconv --no-renames -U3 --src-prefix=a/ --dst-prefix=b/ "0123456789ab^2" 0123456789ab'
-      + ' | git -C "C:\\work\\my repo" apply --whitespace=nowarn');
+  it('on Windows double quotes, which PowerShell, cmd and Git Bash read, and no command for a path that one of them expands', () => {
+    expect(restoreCommand(HASH, 'C:/w/$(calc)', 'C:/w/$(calc)/.git', 'win32')).toContainEqual({ unsafe: 'C:/w/$(calc)' });
+    // A linked worktree: the root is safe, its git directory is not.
+    const file = `C:/m/$(calc)/.git/worktrees/w/gongjubao-restore-${HASH}.patch`;
+    expect(restoreCommand(HASH, 'C:/w', 'C:/m/$(calc)/.git/worktrees/w', 'win32')).toEqual([{ unsafe: `--output=${file}` }, { unsafe: file }]);
+    expect(lines(HASH, 'C:\\work\\my repo', 'C:\\work\\my repo/.git', 'win32')).toEqual([
+      `git -C "C:\\work\\my repo" --no-pager diff "--output=C:\\work\\my repo/.git/gongjubao-restore-${HASH}.patch" --binary --no-color --no-ext-diff --no-textconv --no-renames -U3 --src-prefix=a/ --dst-prefix=b/ "${HASH}^2" ${HASH}`,
+      `git -C "C:\\work\\my repo" apply --whitespace=nowarn "C:\\work\\my repo/.git/gongjubao-restore-${HASH}.patch"`]);
   });
 
   it('names the operation inside a sentence', () => {
@@ -722,5 +731,13 @@ describe('UT-CNF-036 — staging a conflicted file that still has conflict marke
     expect(render(markersLeftQuestion([{ path: 'a.txt', count: 1 }, { path: 'b.txt', count: 3 }])))
       .toBe('2 files still have conflicts: a.txt and b.txt. Stage them anyway?');
     expect(render(markersLeftQuestion([{ path: 'x\ny', count: 1 }]))).toContain('⟨U+000A⟩');
+  });
+
+  it('says the same in two parts over the page', async () => {
+    const { markersLeftParts } = await import('../src/core/conflicts/framing.ts');
+    for (const files of [[{ path: 'a.txt', count: 1 }], [{ path: 'README.md', count: 2 }], [{ path: 'a.txt', count: 1 }, { path: 'x\ny', count: 3 }]]) {
+      const { title, text } = markersLeftParts(files);
+      expect(`${render(text)} ${render(title)}`).toBe(render(markersLeftQuestion(files)));
+    }
   });
 });

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { readOnlyRefusal } from '../core/git/invocation';
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,7 @@ import {
   programOnPath,
 } from '../core/diff/external';
 import { containedPath } from '../core/git/containment';
+import { workingEntry } from '../git/working-tree';
 import { refuseWhenUntrusted } from '../git/operations';
 import { isExecutable } from '../git/locator';
 import { read } from '../settings';
@@ -42,7 +44,7 @@ export class ExternalTools {
    * `false` — having said why — when the caller should open the tab instead.
    *
    * HEAD and Staged are written to a temporary directory that is removed when the tool exits;
-   * Local is the real file, so what is saved in the tool is the working copy.
+   * Local is the real file, so what is saved in the tool is the working copy (a symbolic link: `localFile`).
    * Not awaited to the end: the tool stays open as long as the user likes.
    */
   async threeWay(root: string, path: string): Promise<boolean> {
@@ -53,8 +55,10 @@ export class ExternalTools {
       return false;
     };
     // REQ-ARC-041: no program is started on repository content in an untrusted workspace.
-    if (!vscode.workspace.isTrusted) {
-      return fallback(vscode.l10n.t('The external diff tool is not started in an untrusted workspace; the comparison opens here instead.'));
+    if (!this.repositories.git.trusts(root)) {
+      return fallback(vscode.workspace.isTrusted
+        ? vscode.l10n.t('The comparison opens here, and the external diff tool was not started. {0}.', readOnlyRefusal(root))
+        : vscode.l10n.t('The external diff tool is not started in an untrusted workspace; the comparison opens here instead.'));
     }
     const tool = toolsFor(readTools(read<unknown>('externalTools.diff')), contained)[0];
     const program = tool ? programOnPath(tool.command, process.env.PATH ?? '', isExecutable) : null;
@@ -70,14 +74,18 @@ export class ExternalTools {
       return false;
     }
 
+    const at = workingEntry(root, contained);
+    if (at === null) {
+      return fallback(vscode.l10n.t('The external diff tool was not started: {0} leaves the repository through a symbolic link. The comparison opens here instead.', contained));
+    }
     const directory = await mkdtemp(join(tmpdir(), 'gongjubao-three-way-'));
     const name = posix.basename(contained);
     const head = join(directory, `HEAD-${name}`);
     const staged = join(directory, `Staged-${name}`);
     // Absent from HEAD or the index is a file added since, compared against nothing.
     await writeFile(head, await this.contentAt(root, 'HEAD', contained) ?? Buffer.alloc(0));
-    await writeFile(staged, await this.contentAt(root, '', contained) ?? Buffer.alloc(0));
-    const args = substituteArgs(tool.args, { left: head, right: join(root, contained), base: staged });
+    await writeFile(staged, await this.contentAt(root, ':0', contained) ?? Buffer.alloc(0));
+    const args = substituteArgs(tool.args, { left: head, right: await localFile(at, directory, name), base: staged });
     // Started means spawned: a tool that is on the PATH but cannot start falls back to the tab
     // rather than leaving the user with an error and nothing open.
     const child = spawn(program, args, { cwd: root, windowsHide: true });
@@ -116,8 +124,9 @@ export class ExternalTools {
     const untrusted = kind === 'merge'
       ? vscode.l10n.t('The external merge tool does not run in an untrusted workspace. Trust this folder to enable it.')
       : vscode.l10n.t('The external diff tool does not run in an untrusted workspace. Trust this folder to enable it.');
-    if (refuseWhenUntrusted(kind, untrusted)) return;
     const target = this.repositories.locate(uri);
+    const action = kind === 'merge' ? 'The external merge tool' : 'The external diff tool';
+    if (refuseWhenUntrusted(action, untrusted, target && { git: this.repositories.git, root: target.root })) return;
     const contained = target ? containedPath(target.path) : null;
     if (!target || !contained) return;
 
@@ -141,7 +150,20 @@ export class ExternalTools {
     // text, a Latin-1 or binary side came back with U+FFFD, and a tool copying it wrote that into
     // the working-tree file.
     const name = posix.basename(contained);
-    const file = join(target.root, contained);
+    // The tool writes to the path it is given and follows a symbolic link there: a merge is refused, as the merge view
+    // refuses it, and a diff gets a copy of the link's text (`localFile`).
+    const at = workingEntry(target.root, contained);
+    if (at === null) {
+      void safeWindow.showWarningMessage(kind === 'merge'
+        ? vscode.l10n.t('The external merge tool was not started: {0} leaves the repository through a symbolic link. Nothing was changed.', contained)
+        : vscode.l10n.t('The external diff tool was not started: {0} leaves the repository through a symbolic link. Nothing was changed.', contained));
+      return;
+    }
+    if (kind === 'merge' && 'link' in at) {
+      void safeWindow.showWarningMessage(vscode.l10n.t(
+        'The external merge tool was not started: {0} is a symbolic link, and the result would be written into the file it points at. Nothing was changed. Keep one side from the conflicts list.', contained));
+      return;
+    }
     const sides = kind === 'merge'
       // A merge gets yours (`:2`) and theirs (`:3`) as git stored them, and the working-tree file
       // only as `%4`: as `%2` it was the file with its markers, and theirs never reached the tool.
@@ -154,6 +176,7 @@ export class ExternalTools {
     }
     const directory = await mkdtemp(join(tmpdir(), 'gongjubao-'));
     try {
+      const file = await localFile(at, directory, name);
       const left = join(directory, `${kind === 'merge' ? 'YOURS' : 'HEAD'}-${name}`);
       await writeFile(left, sides.left as Buffer);
       const right = sides.right ? join(directory, `THEIRS-${name}`) : file;
@@ -173,10 +196,13 @@ export class ExternalTools {
     }
   }
 
-  /** The bytes git stored for `path` at `revision`, or null when it has none there. */
+  /**
+   * `path` at `revision` as git would check it out, or null when it has none there: a tool compares it with the working
+   * file or merges it into that file, which has the same form (its filters, its encoding, its line ends).
+   */
   private async contentAt(root: string, revision: string, path: string): Promise<Buffer | null> {
     const chunks: Buffer[] = [];
-    const result = await this.repositories.git.run(['show', '--end-of-options', `${revision}:${path}`], {
+    const result = await this.repositories.git.run(['cat-file', '--filters', `${revision}:${path}`], {
       cwd: root,
       onStdoutBytes: (chunk) => void chunks.push(chunk),
     });
@@ -227,3 +253,13 @@ export class ExternalTools {
   }
 }
 
+/**
+ * The working side a diff tool gets: the file, which the tool may save, or for a symbolic link a read-only copy of its
+ * text in `directory`, which is what git compares.
+ */
+async function localFile(at: NonNullable<ReturnType<typeof workingEntry>>, directory: string, name: string): Promise<string> {
+  if ('file' in at) return at.file;
+  const copy = join(directory, `LINK-${name}`);
+  await writeFile(copy, at.bytes, { mode: 0o444 });
+  return copy;
+}

@@ -40,7 +40,7 @@ Hide a file or folder from the Changes tree (REQ-CMT-082: the list is per reposi
 - `parseHidden(text: string): string[]`
 - `isHidden(path: string, hidden: readonly string[]): boolean` — A folder hides everything under it; a file hides itself.
 - `hiddenCount(paths: readonly string[], hidden: readonly string[]): number`
-- `withHidden(text: string, path: string): string`
+- `withHidden(text: string, path: string): string` — `path` added to the list; the caller refuses one that is not `fitsOnLine`, and it is never written here.
 - `withoutHidden(text: string, path: string): string`
 - `hiddenExcludes(hidden: readonly string[]): string[]` — Stage All's and Stash All's pathspecs that keep the hidden paths out (both run with pathspec magic).
 - `hiddenDescription(count: number): Message` — The Changes view's description, as *3 hidden*.
@@ -98,6 +98,7 @@ Requirements: REQ-CMT-110, REQ-SYN-043, REQ-SYN-044
 The Changes view's file filter (REQ-CMT-106): which paths a typed pattern shows, what the view says of it, and which files an action on "all" takes while it is on.
 
 - `MAX_FILTER` — The longest pattern taken from the page.
+- `wild(pattern: readonly P[], items: readonly T[], star: (part: P) => boolean, one: (part: P, item: T) => boolean): boolean` — Whether `items` match `pattern`, whose stars take any number of items.
 - `type PathTest`
 - `globOf(pattern: string): PathTest` — One pattern, compiled: the filter's rules as they are spelled, without its plain words and commas.
 - `segmentsOf(path: string): string[][]` — A path as a `PathTest` takes it.
@@ -140,7 +141,7 @@ The Changes view as rows for its webview (REQ-CMT-085).
 - `interface ToTabs` — The tabs as the page draws them, with their counts; `open` is null while no repository is open, and no tab shows.
 - `drawnAsAsked(row: Pick<PageRow, 'mark' | 'staged'>): boolean` — REQ-CMT-097: whether `row` was drawn as the user asked of it: its box ticked in Unstaged or cleared in Staged, which `ChangesView.asAsked` draws before git runs (+, −, Space, the box, the menu).
 - `interface EmptyState` — What the page shows when there are no rows: the tree's welcome text and its links.
-- `emptyState(scanning: boolean, hasRepository: boolean, hiddenByFilter = 0, byPath = false): EmptyState` — The tree's three `viewsWelcome` contents, which a webview view does not show (REQ-CMT-090, REQ-GIT-001): looking while a scan runs with no repository yet, Initialize and Clone once it ended without one, else no changes.
+- `emptyState(scanning: boolean, hasRepository: boolean, hiddenByFilter = 0, byPath = false, unread?: { label: string; why: string }): EmptyState` — The tree's three `viewsWelcome` contents, which a webview view does not show (REQ-CMT-090, REQ-GIT-001): looking while a scan runs with no repository yet, Initialize and Clone once it ended without one, else no changes.
 - `type PageIcon` — REQ-CMT-093: a theme icon as the page draws it, an image as a data URI or a character of a theme font.
 - `interface ToPage`
 - `interface IconsUpdate` — What the page is sent of `ToPage`'s icons: those it has not had, the fonts when they changed.

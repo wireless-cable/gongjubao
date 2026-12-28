@@ -6,7 +6,8 @@
  */
 
 import { RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state';
-import { EditorView, Decoration, type DecorationSet } from '@codemirror/view';
+import { EditorView, Decoration, highlightSpecialChars, type DecorationSet } from '@codemirror/view';
+import { characterCode, HIDDEN_CHARACTERS } from '../core/l10n/shown';
 import { lineToPaint, requestWindow } from '../core/theme/paint';
 import { TokenColours } from './token-colours';
 
@@ -30,6 +31,17 @@ export const selectionTheme = EditorView.theme({
   '.cm-selectionBackground': { background: 'var(--vscode-editor-inactiveSelectionBackground, var(--vscode-editor-selectionBackground))' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { background: 'var(--vscode-editor-selectionBackground)' },
   '.cm-content ::selection, .cm-content::selection': { color: 'var(--ij-selection-foreground, inherit)' },
+});
+
+/** Each hidden character drawn as its code. Only the drawing changes: the document, its offsets and what is saved keep it. */
+export const hiddenCharacters = highlightSpecialChars({
+  specialChars: HIDDEN_CHARACTERS,
+  render: (code) => {
+    const mark = document.createElement('span');
+    mark.className = 'hidden-character';
+    mark.dataset.code = characterCode(code);
+    return mark;
+  },
 });
 
 export class CodeMirrorColours {

@@ -172,6 +172,7 @@ describe('IT-APL-010 — Edit commits before rebasing', function () {
       return {
         env: sequencerEnvironment({ execPath: process.execPath, helperPath: helper(), directory }),
         dispose: () => { disposed += 1; },
+        same: async () => true,
       };
     });
     return { apply, target, calls, disposed: () => disposed };

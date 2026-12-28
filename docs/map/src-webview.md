@@ -58,13 +58,14 @@ Requirements: REQ-DIF-059, REQ-DIF-112
 
 The Changes view as a webview (REQ-CMT-090…092; REQ-CMT-096: no box, + and − stage, a partly staged file on a band in the modified colour, with a mark).
 
-Requirements: REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-096, REQ-CMT-102, REQ-CMT-103, REQ-CMT-104, REQ-CMT-106, REQ-CMT-110, REQ-SHV-009, REQ-SHV-011
+Requirements: REQ-CMT-090, REQ-CMT-091, REQ-CMT-093, REQ-CMT-096, REQ-CMT-102, REQ-CMT-103, REQ-CMT-104, REQ-CMT-106, REQ-CMT-110, REQ-NTF-021, REQ-SHV-009, REQ-SHV-011
 
 ## cm-colours.ts
 
 Syntax colours in CodeMirror panes (REQ-DIF-058): one implementation for every page whose panes are CodeMirror views — the side-by-side comparison and the merge view.
 
 - `selectionTheme` — The selection in the theme's colours.
+- `hiddenCharacters` — Each hidden character drawn as its code.
 - `class CodeMirrorColours { extension, attach, restart, retheme, receive }`
 
 Requirements: REQ-DIF-058
@@ -133,7 +134,7 @@ The icons on the diff and merge views' buttons (REQ-DIF-073, REQ-CNF-042: every 
 - `fitMenu(element: HTMLElement, at: { x: number; y: number }, above?: number): void` — Put a menu or popup that is in the page at a point, wholly inside the page (REQ-CMD-033); with `above`, the top of what it belongs to, it goes over that when it does not fit below.
 - `presentMenu(element: HTMLElement, at: { x: number; y: number }, dismiss: () => void = () => element.remove(), opener: HTMLElement | null = null): () => void` — Position an open menu wholly inside the page (REQ-CMD-033), and make it dismissible (REQ-CMD-032): `dismiss` runs on a dismissal (by default the menu is removed).
 
-Requirements: REQ-BLM-030, REQ-BRN-025, REQ-CMD-032, REQ-CMD-033, REQ-CMD-034, REQ-CMT-096, REQ-CMT-098, REQ-CMT-110, REQ-CNF-042, REQ-DIF-073, REQ-DIF-101, REQ-DIF-106, REQ-DIF-121, REQ-DIF-122, REQ-LOG-134, REQ-RWR-005, REQ-SHV-009
+Requirements: REQ-BLM-030, REQ-BRN-025, REQ-CMD-032, REQ-CMD-033, REQ-CMD-034, REQ-CMT-096, REQ-CMT-098, REQ-CMT-110, REQ-CNF-042, REQ-DIF-073, REQ-DIF-101, REQ-DIF-106, REQ-DIF-121, REQ-DIF-122, REQ-LOG-134, REQ-NTF-021, REQ-RWR-005, REQ-SHV-009
 
 ## links.ts
 
@@ -194,7 +195,7 @@ Requirements: REQ-A11Y-020, REQ-CNF-011, REQ-CNF-014, REQ-CNF-016, REQ-CNF-040, 
 
 The merge view's page (REQ-CNF-040…044): the three-way merge.
 
-Requirements: REQ-A11Y-003, REQ-ARC-031, REQ-BLM-031, REQ-CNF-033, REQ-CNF-040, REQ-CNF-042, REQ-CNF-043, REQ-CNF-047, REQ-DIF-053, REQ-DIF-055, REQ-DIF-059, REQ-DIF-102, REQ-DIF-107, REQ-DIF-110, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117, REQ-DIF-118, REQ-DIF-119, REQ-DIF-129
+Requirements: REQ-A11Y-003, REQ-ARC-031, REQ-BLM-031, REQ-CNF-033, REQ-CNF-040, REQ-CNF-042, REQ-CNF-043, REQ-CNF-047, REQ-DIF-053, REQ-DIF-055, REQ-DIF-059, REQ-DIF-102, REQ-DIF-107, REQ-DIF-110, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117, REQ-DIF-118, REQ-DIF-119, REQ-DIF-129, REQ-NTF-021
 
 ## message.ts
 
@@ -207,8 +208,24 @@ Requirements: REQ-CMT-084, REQ-RWR-005
 Tell the host when this page has the keyboard focus, for the view's keys (REQ-CMD-031); now, and at each change.
 
 - `reportFocus(post: (message: PageFocus) => void): void` — Tell the host when this page has the keyboard focus, for the view's keys (REQ-CMD-031); now, and at each change.
+- `keepFocus(): void` — Gives the focus back to the element that had it when the page gets it with no element focused.
 
 Requirements: REQ-CMD-031
+
+## question.ts
+
+A confirmation inside a view's own page (REQ-NTF-021), over all of it: the question in the centre, a large dimmed sign behind it.
+
+- `isAskingNow` — Whether a question is open: the keys and commands of the page behind it do nothing.
+- `questions(post: (message: FromQuestion) => void, fallback: Pick<HTMLElement, 'focus'>, bar?: HTMLElement): void` — Takes the host's questions.
+
+Requirements: REQ-NTF-021
+
+## rebase.ts
+
+The page of the interactive rebase editor (REQ-RWR-040…045).
+
+Requirements: REQ-A11Y-002, REQ-RWR-040, REQ-RWR-042
 
 ## review-result.ts
 
@@ -266,13 +283,13 @@ Requirements: REQ-DIF-071, REQ-DIF-100, REQ-DIF-105, REQ-DIF-108, REQ-DIF-123, R
 
 The side-by-side two-column comparison (REQ-DIF-070…075).
 
-Requirements: REQ-BLM-030, REQ-BLM-032, REQ-CMD-012, REQ-DIF-053, REQ-DIF-055, REQ-DIF-058, REQ-DIF-059, REQ-DIF-070, REQ-DIF-073, REQ-DIF-102, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117, REQ-DIF-118, REQ-DIF-119, REQ-DIF-121, REQ-DIF-122, REQ-DIF-123, REQ-DIF-127, REQ-DIF-128, REQ-DIF-129
+Requirements: REQ-BLM-030, REQ-BLM-032, REQ-CMD-012, REQ-DIF-053, REQ-DIF-055, REQ-DIF-058, REQ-DIF-059, REQ-DIF-070, REQ-DIF-073, REQ-DIF-102, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-116, REQ-DIF-117, REQ-DIF-118, REQ-DIF-119, REQ-DIF-121, REQ-DIF-122, REQ-DIF-123, REQ-DIF-127, REQ-DIF-128, REQ-DIF-129, REQ-NTF-021
 
 ## switch-page.ts
 
 REQ-BRN-025's page: local changes in the way of a branch switch.
 
-Requirements: REQ-BRN-025, REQ-DIF-101, REQ-RVW-022
+Requirements: REQ-BRN-025, REQ-DIF-101, REQ-NTF-021, REQ-RVW-022
 
 ## three-way.ts
 
@@ -292,6 +309,8 @@ Requirements: REQ-DIF-058, REQ-DIF-123
 ## tree-view.ts
 
 The Branches, Worktrees and Compare views as pages: the shared tree page (`tree.ts`); the host says which mode (`choose` for Branches, `single` for Worktrees, `select` for Compare).
+
+Requirements: REQ-NTF-021
 
 ## tree.ts
 
@@ -331,7 +350,7 @@ Requirements: REQ-DIF-107
 
 REQ-BRN-064's page: Create Worktree, sparse by folder, with the nested repositories.
 
-Requirements: REQ-BRN-064, REQ-BRN-069, REQ-RVW-022
+Requirements: REQ-BRN-064, REQ-BRN-069, REQ-NTF-021, REQ-RVW-022
 
 ## write-busy.ts
 

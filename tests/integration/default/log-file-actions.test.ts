@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, git, reset, write, waitFor, root } from '../support/harness';
+import { api, git, reset, write, waitFor, root, giveBackViews, openLog } from '../support/harness';
 import { fileContext } from '../../../src/core/log/files';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -65,6 +65,7 @@ describe('IT-LOG-061 — the changed-files pane\'s actions reach their commands'
  * `data-vscode-context` as its argument; the Log the menu belongs to runs it as the drawn menu's message did.
  */
 describe('IT-LOG-061 — the changed-files menu is VS Code\'s own and runs its items on the right-clicked file', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   const window = vscode.window as unknown as Record<string, unknown>;
   const saved = window.showWarningMessage;
@@ -81,16 +82,9 @@ describe('IT-LOG-061 — the changed-files menu is VS Code\'s own and runs its i
     git('commit', '-q', '--no-gpg-sign', '-m', 'alpha second');
     const extension = await api();
     await extension.repositories.rescan();
-    extension.graph.resolveWebviewView({
-      visible: true,
-      webview: {
-        options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: unknown) => uri,
-        onDidReceiveMessage: () => ({ dispose: () => undefined }), postMessage: () => Promise.resolve(true),
-      },
-      onDidChangeVisibility: () => ({ dispose: () => undefined }),
-      onDidDispose: () => ({ dispose: () => undefined }),
-      show: () => undefined,
-    });
+    await openLog();
+    // The page asks for its rows when it runs; the parent of a commit is read from them.
+    await extension.graph.reload();
     return { head: git('rev-parse', 'HEAD').trim(), parent };
   }
 

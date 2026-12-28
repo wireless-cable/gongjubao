@@ -28,6 +28,8 @@ export interface ContextKeyValues {
    * no repository.
    */
   'gongjubao.scanning': boolean;
+  /** Every repository is left alone until the user trusts it (`RepositoryManager.withheldNotice`). */
+  'gongjubao.withheld': boolean;
   /** How many enabled repositories the workspace holds. */
   'gongjubao.repositoryCount': number;
   /** Which operation, if any, the repository in scope is part-way through. */
@@ -114,6 +116,7 @@ export type ContextKey = keyof ContextKeyValues;
 export const CONTEXT_KEYS: readonly ContextKey[] = [
   'gongjubao.hasRepository',
   'gongjubao.scanning',
+  'gongjubao.withheld',
   'gongjubao.repositoryCount',
   'gongjubao.operationInProgress',
   'gongjubao.branchProtected',
@@ -145,6 +148,7 @@ export const CONTEXT_KEYS: readonly ContextKey[] = [
 export const DEFAULT_CONTEXT: ContextKeyValues = {
   'gongjubao.hasRepository': false,
   'gongjubao.scanning': true,
+  'gongjubao.withheld': false,
   'gongjubao.repositoryCount': 0,
   'gongjubao.operationInProgress': 'none',
   'gongjubao.branchProtected': false,

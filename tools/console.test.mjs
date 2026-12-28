@@ -28,6 +28,7 @@ import {
   cancellationReport,
 } from '../src/core/notify/progress.ts';
 import { render } from './render.mjs';
+import { displayArgument } from '../src/core/review/quote.ts';
 import { message } from '../src/core/l10n/message.ts';
 import { LiveConsole, LiveLines } from '../src/core/console/live.ts';
 import { GitExecutor } from '../src/git/executor.ts';
@@ -86,7 +87,7 @@ describe('UT-TW-010 — every git command is logged', () => {
     expect(text).toContain('asked and answered no');
     // The command and git's own words stay: a transcript that hides either is one nobody can
     // debug with, and REQ-A11Y-022 passes stderr through untouched.
-    expect(text).toContain('git show :0:BUILD.bazel');
+    expect(text).toContain(`git show ${displayArgument(':0:BUILD.bazel')}`);
     expect(text).toContain("  fatal: path 'BUILD.bazel' exists on disk, but not in the index");
   });
 
@@ -324,6 +325,7 @@ describe('UT-NTF-012 — cancellation reports what was left behind', () => {
 /** @covers REQ-NTF-001 */
 describe('UT-NTF-001 — git\'s or a remote\'s text cannot become a link in a notification', async () => {
   const { shownText, NOTIFICATION_LINK } = await import('../src/core/l10n/shown.ts');
+  const { NOT_DRAWN_IN_TEXT, visibleOnOneLine } = await import('../src/core/review/quote.ts');
   const { existsSync, readFileSync, readdirSync: list } = await import('node:fs');
   const { join, dirname } = await import('node:path');
   const { fileURLToPath } = await import('node:url');
@@ -346,20 +348,57 @@ describe('UT-NTF-001 — git\'s or a remote\'s text cannot become a link in a no
     const shown = shownText(raw);
     expect(links(shown)).toEqual([]);
     expect(shown).toContain('[Force push succeeded. Click to retry] (command:gongjubao.forcePush)');
-    // Nested and spaced variants, and a link split by a zero-width space that would be removed.
+    // Nested and spaced variants, and a link split by a zero-width space.
     for (const variant of ['[a](https://x.example)', '[a](file:///etc/passwd)', '[a]​(command:x)', '[[a](command:x)](command:y)', '[a] (command:x)']) {
       expect(links(shownText(variant)), variant).toEqual([]);
     }
   });
 
-  it('removes C0/C1 controls (keeping line breaks), zero-width and bidi marks and the BOM, and caps the length', () => {
-    // The word joiner and the Arabic letter mark too.
-    expect(shownText('a\u2060b\u061cc')).toBe('abc');
-    expect(shownText('bidi ‮txt.exe zw​sp c1\u009bX﻿ ⁦iso⁩')).toBe('bidi txt.exe zwsp c1X iso');
+  it('removes C0 controls (keeping line breaks), shows other hidden characters as their codes, and caps the length', () => {
+    const code = (...points) => points.map((point) => `⟨U+${point}⟩`).join('');
+    expect(shownText('a\u2060b\u061cc')).toBe(`a${code('2060')}b${code('061C')}c`);
+    expect(shownText('one\u2028two\u2029three\u00a0four\u3000five  six\nseven')).toBe('one two three four five  six\nseven');
+    expect(shownText('bidi \u202etxt.exe zw\u200bsp c1\u009bX\ufeff')).toBe(`bidi ${code('202E')}txt.exe zw${code('200B')}sp c1${code('009B')}X${code('FEFF')}`);
+    // Not drawn, or drawn as an empty place: two names of which one has it do not read as one.
+    expect(shownText('a\u3164b\u115f\u1160c\u034ff\u{e0041}g\ufff9h')).toBe(`a${code('3164')}b${code('115F', '1160')}c${code('034F')}f${code('E0041')}g${code('FFF9')}h`);
+    expect(shownText('re\u200dlease \u2764\u200b')).toBe(`re${code('200D')}lease \u2764${code('200B')}`);
+    expect(shownText('one\u2800two')).toBe('one two');
     expect(shownText('a\r\nb\rc\td\u0000e')).toBe('a\nb\ncde');
     const long = shownText('A'.repeat(900), 300);
     expect(long).toHaveLength(300);
     expect(long.endsWith('…')).toBe(true);
+  });
+
+  it('keeps ordinary text as it is, and shows each hidden character in a name', () => {
+    const said = (text) => shownText(text, undefined, NOT_DRAWN_IN_TEXT);
+    const coded = (text) => text.replace(/[\u200b-\u200d\ufe0e\ufe0f\u20e3]/g, (char) => `⟨U+${char.codePointAt(0).toString(16).toUpperCase()}⟩`);
+    const ordinary = [
+      '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', // Persian, a non-joiner between two letters
+      '\u0dc1\u0dca\u200d\u0dbb\u0dd3', '\u0915\u094d\u200d\u0937', // Sinhala and Devanagari, a joiner after a mark
+      'fix-\u2764\ufe0f-\u{1f469}\u200d\u{1f4bb}-\u{1f680}', '\u{1f469}\u{1f3fd}\u200d\u{1f4bb}', '\u2764\ufe0f\u200d\u{1f525}',
+      '1\ufe0f\u20e3 #\u20e3', '\u260e\ufe0e',
+    ];
+    const odd = [
+      're\u200dlease', 're\u200clease', 'main\ufe0f', 'main\u20e3', '1\ufe0f', '\u200d\u{1f4bb}',
+      // After an emoji with none behind it: shown, not lost.
+      '\u00a9\u200d', '\u{1f680}\u200d', '\u{1f680}\u200dx', '\u{1f680}\u200c',
+      // At the edge of a word, two in a row, and between two kinds of script.
+      '\u0645\u200c', '\u200c\u0645', '\u0645\u200c x', '\u0645\u200cx',
+    ];
+    for (const text of ordinary) {
+      expect(said(text), JSON.stringify(text)).toBe(text);
+      expect(shownText(text), JSON.stringify(text)).toBe(coded(text));
+      expect(visibleOnOneLine(text), JSON.stringify(text)).toBe(coded(text));
+      expect(coded(text)).not.toBe(text);
+    }
+    for (const text of odd) {
+      expect(said(text), JSON.stringify(text)).toBe(coded(text));
+      expect(shownText(text), JSON.stringify(text)).toBe(coded(text));
+    }
+    expect(said('\u2764\ufe0f\u200d')).toBe('\u2764\ufe0f⟨U+200D⟩');
+    expect(said('\u0645\u200c\u200c\u0645')).toBe('\u0645⟨U+200C⟩⟨U+200C⟩\u0645');
+    // A code of a name inside a longer text stays.
+    expect(said(`${visibleOnOneLine('\u0645\u200c\u062e')} \u{1f469}\u200d\u{1f4bb}`)).toBe('\u0645⟨U+200C⟩\u062e \u{1f469}\u200d\u{1f4bb}');
   });
 
   it('uses the pattern VS Code itself has (read from its bundle when one is downloaded)', () => {
@@ -371,18 +410,62 @@ describe('UT-NTF-001 — git\'s or a remote\'s text cannot become a link in a no
     }
   });
 
-  it('is the only way src/ shows a notification, a modal or a progress: every call goes through safeWindow', () => {
+  it('masks each line of the log at every level, an error too, and keeps the rest of the channel', async () => {
+    const { redactedLog } = await import('../src/console/redacted-log.ts');
+    const lines = [];
+    const levels = ['trace', 'debug', 'info', 'warn', 'error'];
+    const log = redactedLog(Object.freeze({ name: 'log', ...Object.fromEntries(levels.map((level) => [level, (text) => lines.push(`${level} ${text}`)])) }));
+    for (const level of levels) log[level]('fetch https://me:word@host/r');
+    log.error(new Error('fetch https://me:word@host/r'));
+    expect(lines.slice(0, 5)).toEqual(levels.map((level) => `${level} fetch https://me:***@host/r`));
+    expect(lines[5]).toContain('https://me:***@host/r');
+    expect(lines.join('')).not.toContain('word');
+    expect(log.name).toBe('log');
+  });
+
+  it('keeps a text of the repository inside its own entry of the log, and leaves the restore commands as they are', async () => {
+    const { redactedLog } = await import('../src/console/redacted-log.ts');
+    const entries = [];
+    const log = redactedLog({ warn: (text) => entries.push(text), error: (text) => entries.push(text) });
+    const forged = '2026-12-01 10:00:00.000 [warning] saved as blob 1, held by x (evil restores it).';
+    for (const end of ['\n', '\r\n', '\r']) log.warn(`checkout --theirs -- a${end}${forged} failed: error: x${end}\tb.txt${end}`);
+    // Each line after the first one is indented, so it cannot read as an entry of its own; a listed file keeps its tab.
+    expect(entries).toEqual(Array(3).fill(`checkout --theirs -- a\n    ${forged} failed: error: x\n    \tb.txt`));
+    // Other line ends, an escape sequence and a bidi control are shown as codes.
+    log.warn('a\u2028b\u0085c\u001b[2Kd\u202ee');
+    expect(entries.at(-1)).toBe('a\\u2028b\\u0085c\\u001b[2Kd\\u202ee');
+    const kept = 'Before Accept Theirs, größe.txt 0123, held by refs/gongjubao/backup/1-1 (git cat-file -p refs/gongjubao/backup/1-1 > <file> restores it; git update-ref -d refs/gongjubao/backup/1-1 lets it go).';
+    log.warn(kept);
+    expect(entries.at(-1)).toBe(kept);
+    // A stack trace keeps its lines.
+    log.error(new Error('no'));
+    expect(entries.at(-1).split('\n').length).toBeGreaterThan(2);
+    expect(entries.at(-1).split('\n').slice(1).every((line) => /^ {4} +at /.test(line))).toBe(true);
+  });
+
+  it('is the only way src/ shows a notification, a modal, a progress or an input box: every call goes through safeWindow', () => {
     const offenders = [];
     const walk = (dir) => {
       for (const entry of list(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);
         if (entry.isDirectory()) walk(path);
-        else if (path.endsWith('.ts') && !path.endsWith(join('notify', 'messages.ts'))) {
-          if (/vscode\.window\s*\.(show(Error|Warning|Information)Message|withProgress)\b/.test(readFileSync(path, 'utf8'))) offenders.push(path);
-        }
+        else if (path.endsWith('.ts') && !path.endsWith(join('notify', 'messages.ts')) && direct(readFileSync(path, 'utf8'))) offenders.push(path);
       }
     };
+    // The calls, and the prompt and the message of an input box or a quick pick that the code makes itself.
+    const direct = (source) => /(?:vscode\.)?window\s*\.\s*(show(Error|Warning|Information)Message|withProgress|showInputBox)\b/.test(source.replaceAll('safeWindow', ''))
+      // Another name for the window, which the search above does not know.
+      || /(?:=|\()\s*vscode\.window(?:\s+as\b[^;]*)?\s*[;,)]|\bwindow\b[^;=]*\}\s*=\s*vscode\b(?!\.)|\}\s*=\s*vscode\.window\b/.test(source)
+      || /\.(prompt|validationMessage)\s*=(?![=>])(?!\s*(shownMessage\(|undefined))/.test(source)
+      || source.split('showQuickPick(').slice(1).some((call) => /\bprompt\b/.test(call.split(/\n {0,6}\)|\);/)[0]));
+    expect(direct("await vscode.window.showInputBox({ prompt })")).toBe(true);
+    expect(direct('input.validationMessage = text;')).toBe(true);
+    for (const alias of ['const w = vscode.window; w.showInputBox({ prompt });', 'const { showInputBox } = vscode.window;', 'const { window: w } = vscode;', 'ask(vscode.window)']) expect(direct(alias), alias).toBe(true);
+    expect(direct('const editor = vscode.window.activeTextEditor;')).toBe(false);
+    expect(direct("await vscode.window.showQuickPick(items, { prompt: name });")).toBe(true);
+    expect(direct("await safeWindow.showInputBox({ prompt });\ninput.prompt = shownMessage(text);")).toBe(false);
     walk(join(ROOT, 'src'));
+    walk(join(ROOT, 'companion', 'src'));
     expect(offenders).toEqual([]);
   });
 });
@@ -556,7 +639,7 @@ describe('UT-TW-032 — what the console writes while a mutation runs', () => {
     live.other('/r', ended(['show', ':0:x'], { exitCode: 128, stderr: 'fatal: no\n' }));
     expect(written).toHaveLength(3);
     expect(written[1]).toContain('other$ git log');
-    expect(written[2]).toContain('git show :0:x');
+    expect(written[2]).toContain(`git show ${displayArgument(':0:x')}`);
     live.ended(1, ended(PUSH));
     expect(written[3]).toBe('  [git push] → exit 0 in 4.1s');
     expect(written[4]).toContain('repo$ git status');

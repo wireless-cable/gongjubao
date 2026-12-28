@@ -24,7 +24,8 @@ export class RevisionFileSystem implements vscode.FileSystemProvider {
   readonly onDidChangeFile = this.changed.event;
 
   /**
-   * `known` answers which repository roots this window actually has open.
+   * `known` answers whether this window has the root open (`RepositoryManager.serves`). It waits for the first walk, so
+   * an editor that VS Code opens again at its start is not refused.
    *
    * The root is carried in the URI's authority, so without this check any
    * `gongjubao-rev://<base64url>/…` URI — in a Markdown link, a workspace file, another
@@ -34,7 +35,7 @@ export class RevisionFileSystem implements vscode.FileSystemProvider {
    */
   constructor(
     private readonly git: GitExecutor,
-    private readonly known: () => readonly string[],
+    private readonly known: (root: string) => Promise<boolean>,
   ) {}
 
   /**
@@ -55,9 +56,9 @@ export class RevisionFileSystem implements vscode.FileSystemProvider {
     return vscode.Uri.parse(`${RevisionFileSystem.scheme}://${key}/${revision}/${path}`);
   }
 
-  private parse(uri: vscode.Uri): { root: string; revision: string; path: string } {
+  private async parse(uri: vscode.Uri): Promise<{ root: string; revision: string; path: string }> {
     const root = decodeRepositoryRoot(uri.authority);
-    if (!this.known().includes(root)) throw vscode.FileSystemError.FileNotFound(uri);
+    if (!await this.known(root)) throw vscode.FileSystemError.FileNotFound(uri);
 
     const [revision = '', ...rest] = uri.path.replace(/^\/+/, '').split('/');
     // The revision reaches a git argument list. `--end-of-options` stops it being read as
@@ -76,7 +77,7 @@ export class RevisionFileSystem implements vscode.FileSystemProvider {
   }
 
   async stat(uri: vscode.Uri): Promise<vscode.FileStat> {
-    const { root, revision, path } = this.parse(uri);
+    const { root, revision, path } = await this.parse(uri);
     if (path === '') {
       return { type: vscode.FileType.Directory, ctime: 0, mtime: 0, size: 0, permissions: vscode.FilePermission.Readonly };
     }
@@ -94,7 +95,7 @@ export class RevisionFileSystem implements vscode.FileSystemProvider {
   }
 
   async readDirectory(uri: vscode.Uri): Promise<[string, vscode.FileType][]> {
-    const { root, revision, path } = this.parse(uri);
+    const { root, revision, path } = await this.parse(uri);
     const prefix = path === '' ? '' : `${path}/`;
     const listed = await this.git.text(
       ['ls-tree', '-z', '--end-of-options', revision, '--', prefix === '' ? '.' : prefix],
@@ -115,7 +116,7 @@ export class RevisionFileSystem implements vscode.FileSystemProvider {
   }
 
   async readFile(uri: vscode.Uri): Promise<Uint8Array> {
-    const { root, revision, path } = this.parse(uri);
+    const { root, revision, path } = await this.parse(uri);
     let content = '';
     const result = await this.git.run(showFileAtRevisionArgs(revision, path), {
       cwd: root,

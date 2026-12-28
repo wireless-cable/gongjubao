@@ -308,9 +308,11 @@ describe('IT-CNF-052 — Continue by itself, and the three ways on from a refusa
     // A button, not the command in the prose, and "stopped before its end", not "did not finish".
     assert.equal(named, `warning: Your changes are in the stash ${short}: the rebase stopped before its end. `
       + 'They are restored when the rebase finishes with Continue; if it ends another way, Copy Restore Command gives the command that restores only them. [Show Stash | Drop Stash | Copy Restore Command]');
-    assert.deepEqual(bar, [`Copied the command that restores the stash ${short}.`]);
+    const patch = `gongjubao-restore-${kept}.patch`;
+    assert.deepEqual(bar, [`Copied the commands that restore the stash ${short}. They leave the file ${patch} in the git directory.`]);
     const command = await vscode.env.clipboard.readText();
-    assert.equal(command, `git -C '${root()}' diff --binary --no-color --no-ext-diff --no-textconv --no-renames -U3 --src-prefix=a/ --dst-prefix=b/ '${short}^2' ${short} | git -C '${root()}' apply --whitespace=nowarn`);
+    assert.equal(command, `git -C ${root()} --no-pager diff --output=${root()}/.git/${patch} --binary --no-color --no-ext-diff --no-textconv --no-renames -U3 --src-prefix=a/ --dst-prefix=b/ '${kept}^2' ${kept}\n`
+      + `git -C ${root()} apply --whitespace=nowarn ${root()}/.git/${patch}`);
     // The rebase finished in a terminal, which restores nothing (only Continue does), then the
     // copied command run from sub/: it restores every file, not only sub/s.txt with exit 0, after which
     // Drop Stash would lose d.txt's change.

@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { api, git, reset, root, waitFor, withGatedGit, write } from '../support/harness';
+import { api, git, reset, root, waitFor, withGatedGit, write, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-GIT-011 — after a git action, the Log shows the state the action left.
@@ -22,6 +22,7 @@ import { api, git, reset, root, waitFor, withGatedGit, write } from '../support/
  * rows drawn before.
  */
 describe('IT-GIT-011 — after a git action, the Log shows the state the action left', function () {
+  after(giveBackViews);
   this.timeout(60_000);
 
   const gitDir = () => join(root(), '.git');
@@ -133,7 +134,7 @@ describe('IT-GIT-011 — after a git action, the Log shows the state the action 
   it('draws the rebased history once Stash and Continue has put the changes back', async () => {
     const extension = await api();
     const stub = stubView();
-    extension.graph.resolveWebviewView(stub.view);
+    showStub(extension.graph, stub.view);
     const file = git('ls-files').split('\n')[0] as string;
     write(file, 'uncommitted\n');
     await extension.repositories.rescan();
@@ -171,7 +172,7 @@ describe('IT-GIT-011 — after a git action, the Log shows the state the action 
   it('draws the rebased history after drawing the rebase held part-way', async () => {
     const extension = await api();
     const stub = stubView();
-    extension.graph.resolveWebviewView(stub.view);
+    showStub(extension.graph, stub.view);
     await extension.graph.reload();
     const before = oracle();
     await waitFor(() => isDeepEqual(rowsOf(stub.posted), before), () => `the Log to draw the start: ${rowsOf(stub.posted).join(' ')}`);
@@ -208,7 +209,7 @@ describe('IT-GIT-011 — after a git action, the Log shows the state the action 
   it('draws the stopped state when a conflict stops the rebase', async () => {
     const extension = await api();
     const stub = stubView();
-    extension.graph.resolveWebviewView(stub.view);
+    showStub(extension.graph, stub.view);
     // work-2.txt on the remote branch too, with other content: work-1 is picked, then work-2 conflicts.
     git('checkout', '-q', 'origin/feature/base');
     write('work-2.txt', 'theirs\n');

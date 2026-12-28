@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { join } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { api, reset, write, git, root, waitFor } from '../support/harness';
+import { api, reset, write, git, root, waitFor, hideBranches, hideChanges } from '../support/harness';
 
 /**
  * Update Project, smart pull and smart checkout
@@ -24,6 +24,8 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
   beforeEach(async () => {
     answers = {};
     await reset();
+    await hideChanges();
+    await hideBranches();
     url = git('remote', 'get-url', 'origin').trim();
     tracking = git('rev-parse', 'refs/remotes/origin/main').trim();
     scratch = mkdtempSync(join(tmpdir(), 'popkeep-'));
@@ -122,20 +124,49 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
     git('update-ref', 'refs/remotes/origin/main', base);
   }
 
-  it('where git cannot restore the staging, the changes come back unstaged and the entry is kept', async () => {
-    // Upstream changes line 7, the staged change is line 5,
-    // so the index's patch no longer applies ("conflicts in index. Try without --index.").
+  /** Line 5 staged, then put back in the file, and line 1 changed there: only the index conflicts with an upstream line 5. */
+  function stagedAgainstUpstream(): void {
+    write('a.txt', lines('a', { 5: 'a line 5 staged' }));
+    git('add', '--', 'a.txt');
+    write('a.txt', lines('a', { 1: 'a line 1 mine' }));
+    assert.equal(git('status', '--porcelain=v1', '--untracked-files=no'), 'MM a.txt\n', 'the control: staged, and changed again');
+  }
+
+  it('says what is true when the update changed another line of the staged file', async () => {
+    // Before git 2.98 the index's patch does not apply here; git 2.98 merges the index and restores the staging.
     upstreamAhead(() => {
       write('a.txt', lines('a', { 7: 'a line 7 UPSTREAM' }));
       git('add', '--', 'a.txt');
     });
     write('a.txt', lines('a', { 5: 'a line 5 staged' }));
     git('add', '--', 'a.txt');
-    assert.equal(git('status', '--porcelain=v1', '--untracked-files=no'), 'M  a.txt\n', 'the control: staged');
 
     await updateProject();
 
     assert.equal(readFileSync(join(root(), 'a.txt'), 'utf8'), lines('a', { 5: 'a line 5 staged', 7: 'a line 7 UPSTREAM' }), 'the update arrived and the change came back');
+    const status = git('status', '--porcelain=v1', '--untracked-files=no');
+    const kept = git('stash', 'list', '--format=%H').trim().split('\n').filter(Boolean);
+    if (status === 'M  a.txt\n') {
+      assert.deepEqual(kept, [], 'the staging is back, so no entry is kept');
+      assert.deepEqual(warnings.map((each) => each.text), [], 'and nothing says that it is not');
+    } else {
+      assert.equal(status, ' M a.txt\n', 'back, but unstaged');
+      assert.equal(kept.length, 1, 'the entry is kept: it is the only record of what was staged');
+      assert.ok(warnings.some((each) => each.text.startsWith('Restored your changes, but not which of them were staged')), JSON.stringify(warnings));
+    }
+  });
+
+  it('where git cannot restore the staging, the changes come back unstaged and the entry is kept', async () => {
+    // Upstream changes the staged line ("conflicts in index. Try without --index.").
+    upstreamAhead(() => {
+      write('a.txt', lines('a', { 5: 'a line 5 UPSTREAM' }));
+      git('add', '--', 'a.txt');
+    });
+    stagedAgainstUpstream();
+
+    await updateProject();
+
+    assert.equal(readFileSync(join(root(), 'a.txt'), 'utf8'), lines('a', { 1: 'a line 1 mine', 5: 'a line 5 UPSTREAM' }), 'the update arrived and the change came back');
     assert.equal(git('status', '--porcelain=v1', '--untracked-files=no'), ' M a.txt\n', 'back, but unstaged');
     const kept = git('stash', 'list', '--format=%H').trim().split('\n').filter(Boolean);
     assert.equal(kept.length, 1, 'the entry is kept: it is the only record of what was staged');
@@ -168,12 +199,11 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
 
   it('neither the staging nor an untracked file restored, both named', async () => {
     upstreamAhead(() => {
-      write('a.txt', lines('a', { 7: 'a line 7 UPSTREAM' }));
+      write('a.txt', lines('a', { 5: 'a line 5 UPSTREAM' }));
       write('n.txt', 'upstream n\n');
       git('add', '--', 'a.txt', 'n.txt');
     });
-    write('a.txt', lines('a', { 5: 'a line 5 staged' }));
-    git('add', '--', 'a.txt');
+    stagedAgainstUpstream();
     write('n.txt', 'untracked n\n');
 
     await updateProject();
@@ -188,11 +218,10 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
 
   it('Drop Stash asks, naming the entry by its subject and commit, and drops that entry', async () => {
     upstreamAhead(() => {
-      write('a.txt', lines('a', { 7: 'a line 7 UPSTREAM' }));
+      write('a.txt', lines('a', { 5: 'a line 5 UPSTREAM' }));
       git('add', '--', 'a.txt');
     });
-    write('a.txt', lines('a', { 5: 'a line 5 staged' }));
-    git('add', '--', 'a.txt');
+    stagedAgainstUpstream();
     answers = { 'Restored your changes': 'Drop Stash', 'Drop Stash ': 'Drop Stash' };
 
     await updateProject(() => waitFor(async () => git('stash', 'list') === '', 'the kept entry to be dropped'));
@@ -772,6 +801,7 @@ describe('IT-SYN-022 — what was staged before an update is staged after it', f
 
     beforeEach(async () => {
       await reset();
+      await hideBranches();
       start = git('rev-parse', 'HEAD').trim();
       const executor = (await api()).repositories.git as unknown as { run: (args: readonly string[], ...rest: unknown[]) => Promise<Record<string, unknown>> };
       run = executor.run;

@@ -25,6 +25,7 @@ import {
   FROM_WEBVIEW_KINDS, TO_WEBVIEW_KINDS, parseMessage,
   type FromWebview, type GraphRow, type GraphSettings, type ToWebview,
 } from '../core/log/protocol';
+import { visibleOnOneLine } from '../core/review/quote';
 import { REF_CUE, compactRefs, withTagsHidden } from '../core/log/refs';
 import { RefsHover, RefsOpening } from '../core/log/refs-hover';
 import { CompactGraph, COMPACT_COLUMNS, bundleLinks, unpackEdges, type CompactArrow, type CompactRow } from '../core/log/order';
@@ -44,6 +45,8 @@ import { guardSelection } from './selection';
 import { textOn } from '../core/theme/contrast';
 import { keepSelectAllInFields } from './select-all';
 import { reportFocus } from './page-focus';
+import { questions } from './question';
+import type { FromQuestion } from '../core/question';
 import type { PageFocus } from '../core/page-focus';
 import { continuesRun, repositoryColourVar, repositoryPin } from '../core/workspace/identity';
 
@@ -58,7 +61,7 @@ guardSelection((themeColour) => {
 });
 
 interface VsCodeApi {
-  postMessage(message: FromWebview | PageFocus): void;
+  postMessage(message: FromWebview | PageFocus | FromQuestion | { type: 'questions-ready' }): void;
   getState(): PersistedState | undefined;
   setState(state: PersistedState): void;
 }
@@ -429,18 +432,20 @@ function chipElement(kind: string, name: string): HTMLSpanElement {
   // REQ-LOG-003: the glyph is the non-colour cue, and the label is what a screen reader
   // reads — the colour alone is never the distinction.
   chip.dataset.name = name;
+  // git allows bidirectional and zero-width characters in a name: drawn as they are, one ref can look like another.
+  const shown = visibleOnOneLine(name);
   // The text is a span of its own, which takes the two lines and the ellipsis while the chip
   // centres it. A name may break after each `/` (a `<wbr>`, which adds nothing to the text), then at the space after
   // the glyph, and inside a word only when nothing else fits (DESIGN §11.10: `▶ / main`, not `▶ mai / n`).
   const text = document.createElement('span');
   text.className = 'chip-text';
-  name.split('/').forEach((part, at) => {
+  shown.split('/').forEach((part, at) => {
     if (at > 0) text.append('/', document.createElement('wbr'));
     text.append(part);
   });
   if (cue) text.prepend(`${cue.glyph} `);
   chip.append(text);
-  if (cue) chip.setAttribute('aria-label', `${cue.label} ${name}`);
+  if (cue) chip.setAttribute('aria-label', `${cue.label} ${shown}`);
   return chip;
 }
 
@@ -471,6 +476,7 @@ function buildRow(row: GraphRow): HTMLDivElement {
     refs: withTagsHidden(row.refs, settings.showTagNames).map((ref) => ({ kind: ref.kind, name: ref.name })),
     ...(row.incomingLabel ? { incoming: row.incomingLabel } : {}),
     ...(row.ignoredLabel ? { ignored: row.ignoredLabel } : {}),
+    ...(row.undrawnLabel ? { undrawn: row.undrawnLabel } : {}),
     ...(repository ? { repository: repository.label } : {}),
   }));
   if (row.incoming) element.classList.add('incoming');
@@ -514,10 +520,12 @@ function buildRow(row: GraphRow): HTMLDivElement {
     : row.subject;
   // REQ-BLM-034: listed as usual, with words before the subject (where a long one cannot cut
   // them off) saying blame passes over it.
-  if (row.ignoredLabel) {
+  // The same for a commit with more parents than the graph draws.
+  for (const label of [row.undrawnLabel, row.ignoredLabel]) {
+    if (!label) continue;
     const mark = document.createElement('span');
     mark.className = 'ignored-mark';
-    mark.textContent = row.ignoredLabel;
+    mark.textContent = label;
     subject.prepend(mark, ' ');
   }
 
@@ -1465,6 +1473,8 @@ document.addEventListener('keydown', (event) => {
 // --- The extension's half of the conversation -------------------------------------------
 
 window.addEventListener('message', (event: MessageEvent<unknown>) => {
+  // The question's own (`questions` below).
+  if (/^question/.test(String((event.data as { type?: unknown } | null)?.type))) return;
   const message = parseMessage(event.data, TO_WEBVIEW_KINDS);
   if (!message) {
     // REQ-ARC-031: logged and discarded. A restored webview can outlive the build that
@@ -1586,7 +1596,7 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
       }
       break;
     case 'filters':
-      renderFilters(known.chips, known.empty, known.unborn);
+      renderFilters(known.chips, known.empty, known.unborn, known.withheld, known.reason);
       break;
     case 'tips':
       tips = new Map(known.tips);
@@ -1624,6 +1634,11 @@ if (restored) {
 }
 
 post({ kind: 'ready' });
+// After a question whose row is gone, the focus goes to the row of the keyboard.
+scroller.tabIndex = -1;
+scroller.addEventListener('focus', () => (live.get(focusedHash ?? '') ?? scroller.querySelector<HTMLElement>('.row[tabindex="0"]'))?.focus({ preventScroll: true }));
+questions((message) => vscode.postMessage(message), scroller);
+vscode.postMessage({ type: 'questions-ready' });
 export { FROM_WEBVIEW_KINDS };
 
 // --- The details pane (REQ-LOG-050…053, REQ-LOG-060…063, REQ-LOG-070) ------------------
@@ -1701,7 +1716,7 @@ function containedRow(details: CommitDetails): HTMLDivElement {
     return row;
   }
   const { shown, hidden } = collapseContained(contained.refs, contained.expanded);
-  value.textContent = shown.join(', ');
+  value.textContent = shown.map(visibleOnOneLine).join(', ');
   if (hidden > 0) {
     value.append(' ', linkButton(`Show All (${hidden} more)`, () => {
       if (contained) contained = { ...contained, expanded: true };
@@ -1976,6 +1991,8 @@ function renderFilters(
   chips: readonly { dimension: string; label: string }[],
   empty: boolean,
   unborn?: string,
+  withheld?: { readonly text: string; readonly button: string },
+  reason = 'No commits matching filters',
 ): void {
   let bar = document.getElementById('toolbar');
   if (!bar) {
@@ -2060,13 +2077,25 @@ function renderFilters(
     spacer.append(state);
     return;
   }
+  if (withheld) {
+    const state = document.createElement('div');
+    state.id = 'empty-state';
+    state.className = 'empty';
+    state.textContent = `${withheld.text}  `;
+    const trust = document.createElement('button');
+    trust.textContent = withheld.button;
+    trust.addEventListener('click', () => post({ kind: 'trustWithheld' }));
+    state.append(trust);
+    spacer.append(state);
+    return;
+  }
   if (!empty) return;
   // REQ-LOG-032: the pane says which of the two empty states this is, and offers the way
   // out. An empty log under a filter is not an empty repository.
   const state = document.createElement('div');
   state.id = 'empty-state';
   state.className = 'empty';
-  state.textContent = 'No commits matching filters  ';
+  state.textContent = `${reason}  `;
   const reset = document.createElement('button');
   reset.textContent = 'Reset filters';
   reset.addEventListener('click', () => post({ kind: 'resetFilters' }));

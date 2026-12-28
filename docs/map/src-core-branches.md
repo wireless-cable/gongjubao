@@ -13,7 +13,6 @@ Checking out, and what stands in the way (REQ-BRN-020…024).
 - `detachedWarning(ref: string): Message` — REQ-BRN-023: checking out a tag or a hash leaves HEAD detached, and says so first.
 - `DETACHED_CHOICES`
 - `worktreeConflictMessage(branch: string, worktree: string): Message` — REQ-BRN-024's verified wording for a branch checked out somewhere else.
-- `WORKTREE_CHOICES`
 - `worktreeHolding(porcelain: string, branch: string): string | null` — Which worktree holds a branch, from `git worktree list --porcelain`.
 
 Requirements: REQ-A11Y-022, REQ-BRN-020, REQ-BRN-021, REQ-BRN-023, REQ-BRN-024
@@ -71,22 +70,23 @@ Tags, remotes, worktrees, and operating on every root (REQ-BRN-040…041, 050…
 
 - `createTagArgs(request: TagRequest): string[]` — `git tag` for one request (REQ-BRN-040).
 - `deleteTagArgs(name: string): string[]`
-- `deleteRemoteTagArgs(remote: string, name: string): string[]` — REQ-BRN-041: deleting on a remote is a separate act with its own confirmation.
+- `deleteRemoteTagArgs(remote: string, name: string, expected: string): string[]` — REQ-BRN-041: deleting on a remote is a separate act with its own confirmation.
 - `pushTagArgs(remote: string, name: string): string[]`
+- `remoteBranchMoved` — What a delete on the remote says when git refused it because the ref is not at the expected commit there.
+- `remoteTagMoved`
 - `replaceTagArgs(remote: string, name: string, expected: string): string[]` — Replace the remote's tag, only while it is still `expected` there (never a plain `--force`).
 - `remoteBranchOf(name: string, remotes: readonly string[]): RemoteBranch | null` — Split `origin/feature/x` into its remote and its branch.
-- `deleteRemoteBranchArgs(target: RemoteBranch): string[]` — REQ-BRN-033: git's own deletion, which takes the remote-tracking ref with it.
+- `deleteRemoteBranchArgs(target: RemoteBranch, expected: string): string[]` — REQ-BRN-033: git's own deletion, which takes the remote-tracking ref with it.
 - `isRemoteDefaultBranch(target: RemoteBranch, headTarget: string | null): boolean` — Whether this is the remote's default branch, which MUST be refused before the network.
 - `remoteRefFor(tracking: string, fetch: string): string | null` — The remote's own ref that `tracking` (a `refs/remotes/...` ref) is fetched from, by inverting `remote.<name>.fetch` (`fetch`, one refspec per line, in git's order): `origin/team/foo` under `+refs/heads/*:refs/remotes/origin/team/*` is the r
 - `remoteHeadArgs(remote: string): string[]`
 - `noRemoteHeadDetail(remote: string): Message` — Said when `refs/remotes/<remote>/HEAD` is not recorded, so the default branch was not checked.
 - `remoteDefaultRefusal(target: RemoteBranch): Message` — REQ-BRN-033: refused by name, before the network call.
-- `remoteDeletePrompt(target: RemoteBranch, orphaned: readonly string[]): Message` — REQ-BRN-033's confirmation, in REQ-BRN-041's shape.
-- `remoteDeleteManyPrompt(targets: readonly { target: RemoteBranch; orphaned: readonly string[] }[]): { message: Message; detail: Message[] }` — REQ-BRN-033's confirmation for several remote branches, each with the local branches it leaves behind.
+- `remoteDeletePrompt(target: RemoteBranch, orphaned: readonly string[]): { title: Message; text: Message }` — REQ-BRN-033's confirmation, in REQ-BRN-041's shape.
+- `remoteDeleteManyPrompt(targets: readonly { target: RemoteBranch; orphaned: readonly string[] }[]): { title: Message; text: Message; detail: Message[] }` — REQ-BRN-033's confirmation for several remote branches, each with the local branches it leaves behind.
 - `orphanedBy(target: RemoteBranch, locals: ReadonlyArray<{ name: string; upstream: string | null }>): string[]` — The local branches whose upstream is this remote branch, from `for-each-ref` records.
-- `TAG_FIELD`
 - `tagListArgs(): string[]`
-- `parseTags(records: readonly string[]): TagRef[]` — Read the tag listing.
+- `parseTags(values: readonly string[]): TagRef[]` — Read the tag listing, `tagListArgs`' output split at NUL.
 - `remotePickItem(remote: Remote): { label: string; description: string; detail?: string }` — A remote's row in Manage Remotes: the URLs with any password masked (`redact`), so a screen share shows none; the push URL only when it differs.
 - `parseRemotes(text: string): Remote[]` — Read `git remote -v`: `origin<TAB>../rem.git (fetch)`, then the same for push.
 - `addRemoteArgs(name: string, url: string): string[]`
@@ -100,7 +100,7 @@ Tags, remotes, worktrees, and operating on every root (REQ-BRN-040…041, 050…
 - `WORKTREE_LIST_Z_SINCE` — `worktree list -z`: NUL-terminated fields, so a path keeps a newline or a trailing space (git 2.36 release notes).
 - `worktreeListArgs(version: GitVersion | null = null): string[]` — The listing `parseWorktrees` reads, `-z` where git has it.
 - `parseWorktrees(porcelain: string): Worktree[]` — Read `git worktree list --porcelain`.
-- `removeWorktreeArgs(path: string, force = false): string[]`
+- `removeWorktreeArgs(path: string, force = false, locked = false): string[]`
 - `worktreeLosses(status: string, unreachableHead: string | null, keptAs?: string, nested: readonly NestedRepository[] = []): (Message | string)[]` — What deleting or pruning a worktree loses that git does not refuse over: its ignored files, which `worktree remove` deletes without a word (modified and untracked ones make it refuse), and a detached HEAD on a commit no branch or tag contai
 - `type NestedRepository` — deletenest: a repository inside a worktree that `git worktree remove` would take with it.
 - `unpushedArgs` — Commits on no remote, counted on every ref but the stash (which `stashes` counts), HEAD included.
@@ -181,21 +181,19 @@ Deleting a branch, undoing it, and finding what was lost (REQ-BRN-030…032).
 - `heldBranches(worktrees: readonly WorktreeState[]): Map<string, string>` — The branches git would refuse to delete (checked out, being rebased or bisected), each with the worktree that holds it.
 - `restorableName(branch: string): boolean` — A name `git branch` cannot make again, so Restore could not bring it back: one starting with `-`, or `HEAD` (`git check-ref-format --branch` refuses both; every other ref name under `refs/heads/` it accepts).
 - `restoreArgs(branch: string, sha: string): string[]` — REQ-BRN-031: back to the exact SHA it was at, which is why the SHA is read first.
-- `deleteRemoteArgs(remote: string, branch: string): string[]` — REQ-BRN-031: and the remote branch it tracked, when the user asks for that too.
 - `trackedBranchOf(line: string): { remote: string; branch: string } | null` — The remote branch a local branch tracks, from `%(upstream:remotename)<TAB>%(upstream:remoteref)`: git's own split, where `%(upstream:short)` split at the first `/` misreads a remote or a branch with a slash.
 - `deleteNotification(outcome: DeleteOutcome): { message: Message; actions: string[] }` — What to say after a delete, and what to offer (REQ-BRN-031).
 - `unmergedConfirmation(branch: string, count: number): Message` — REQ-BRN-030: what the confirmation says when the branch has commits nothing else has.
-- `deleteManyConfirmation(branches: readonly { branch: string; sha: string; unmerged: boolean; lost: readonly { hash: string; subject: string }[]; symbolic?: string; /** The symbolic branches pointing to it, left dangling. */ aliases?: readonly string[]; }[]): { message: Message; detail: Message[]; action: string }` — One question for several branches, every one listed and the unmerged ones marked with what they would lose.
-- `cleanupListArgs(): string[]` — REQ-BRN-052: every local branch and the remotes' `HEAD` pointers, in one read.
+- `deleteManyConfirmation(branches: readonly { branch: string; sha: string; unmerged: boolean; lost: readonly { hash: string; subject: string }[]; symbolic?: string; /** The symbolic branches pointing to it, left dangling. */ aliases?: readonly string[]; }[]): { message: Message; title: Message; text: Message | null; detail: Message[]; action: string }` — One question for several branches, every one listed and the unmerged ones marked with what they would lose.
+- `cleanupListArgs(): string[]` — REQ-BRN-052: every local branch and the remotes' `HEAD` pointers, in one read, with NUL after each value: the path of a worktree can hold a newline.
 - `mergedProbeArgs(into: string | null): string[]` — REQ-BRN-052: the branches merged into `into`, by ref; `git branch -d` deletes exactly these when they track nothing.
 - `interface CleanupCandidate`
 - `interface CleanupContext` — What `cleanupCandidates` needs besides git's two listings.
 - `cleanupCandidates(listing: string, merged: string, context: CleanupContext = { detached: false }): CleanupCandidate[]` — REQ-BRN-052: the local branches worth offering for deletion, from `cleanupListArgs` and `mergedProbeArgs`: those whose upstream is gone, and those merged into the current branch.
 - `cleanupDetail(candidate: CleanupCandidate, into: string | null): Message` — REQ-BRN-052: what a candidate's row in the pick says.
 - `deleteManyNotification(deleted: readonly { branch: string; sha: string; symbolic?: string }[]): { message: Message; actions: string[] }` — REQ-BRN-031's offer for several branches, one Restore for the lot and every SHA in the message.
-- `REFLOG_FIELD`
 - `reflogArgs(limit = 200): string[]` — `git reflog` for the recovery view.
-- `parseReflog(records: readonly string[], ref = 'HEAD'): ReflogEntry[]`
+- `parseReflog(values: readonly string[], ref = 'HEAD'): ReflogEntry[]` — `reflogArgs`' entries, from its output split at NUL.
 - `recoveryPoints(entries: readonly ReflogEntry[]): ReflogEntry[]` — The entries worth offering as recovery points (REQ-BRN-032).
 - `describeReflogEntry(entry: ReflogEntry): string` — One row of the recovery view.
 
@@ -226,9 +224,14 @@ Requirements: REQ-BRN-064, REQ-BRN-069
 Reading which submodules a repository has initialised, and the command that fills one in another worktree of it.
 
 - `submoduleConfigArgs` — What `initialisedSubmodules` and `isPartialClone` read, from a repository's own config file.
-- `submodulePathArgs` — The paths in `.gitmodules`, of the commit or of the file in the folder: git itself reads the file.
+- `submodulePathArgs` — The paths in `.gitmodules`, or the paths and the addresses.
+- `submoduleSourceArgs` — What the address of a submodule depends on in the configuration.
+- `entries(stdout: string): [string, string][]` — `git config -z --get-regexp` as [key, value]; a key without a value is git's `true`.
 - `initialisedSubmodules(config: string): Map<string, string>` — The submodules that the repository's user has initialised, as name and URL: git's own sign of it, a URL in the configuration.
 - `submoduleNames(gitmodules: string): Map<string, string>` — The name of the submodule at each path.
+- `submoduleAddress(url: string, base: string): string | null` — The address that `git submodule init` makes from the `url` of `.gitmodules`: one that starts with `./` or `../` is relative to `base`, the address of the repository's own remote.
+- `hostOf(address: string): string | null` — The host that git connects to for `address`: '' for a folder of this computer, and null for a form that a person, git and the program behind it can read as different hosts.
+- `shownAddress(address: string): string | null` — `address` for a question: on one line, with the password hidden and with the host that git connects to; null when that is not certain.
 - `isPartialClone` — Whether objects of the repository can be missing, so that a clone must not count on them.
 - `gitlinks(stdout: string): { path: string; commit: string }[]` — The submodules of a checkout with the commit that each stands at; not those that a sparse checkout leaves out.
 - `fillSubmoduleArgs(path: string, reference?: string, again = false): string[]` — Fills one submodule at the commit its parent records.
@@ -249,7 +252,8 @@ Local changes in the way of a branch switch, as a page (REQ-BRN-025).
 - `interface SwitchStep`
 - `switchPlan(input: { switchArgs: readonly string[]; files: readonly ChangedFile[]; choices: readonly SwitchChoice[]; messages: { backup: string; smart: string; ignored?: string }; /** * Ignored files the target tracks. `git switch` overwrites them without a word (git 2.56, checked), and * no `--include-untracked` stash holds them, so they go first to a stash of their own, `--all` with * exactly their paths, whatever the choices: the one loss the page must not cause. */ ignored?: readonly string[]; }): SwitchStep[]` — The steps the choices run: the Force files' backup stash, the Smart files' stash, the switch and the Smart stash's restore, each only when a file needs it.
 - `interface ShownCommand`
-- `shownCommands(plan: readonly SwitchStep[]): ShownCommand[]` — What the page shows for `plan`: exactly its argv, after `git`.
+- `shownCommands(plan: readonly SwitchStep[], platform?: string): ShownCommand[]` — What the page shows for `plan`: exactly its argv, after `git`.
+- `pastedCommands(plan: readonly SwitchStep[], platform?: string): PasteLine[]` — `plan` for the clipboard, one command a line and no comments: zsh runs a pasted line that starts with `#`, and cmd does too, so the names in a comment would be read as a command.
 - `stepComment(step: SwitchStep, choices: readonly SwitchChoice[], target = ''): Message` — What each step's comment in the command box says (the mockup's `# 1.
 - `interface DiffLine` — One line of a file's diff on the page: the target's side, your side, or both.
 - `diffHunks(target: readonly string[], yours: readonly string[], context = 3): DiffLine[][]` — A file's diff as the page draws it: hunks of changed lines with `context` lines around them, the target's lines first in each block.
@@ -275,11 +279,14 @@ The Create Worktree page's commands (REQ-BRN-061; REQ-BRN-064), built from the f
 - `sparseSetArgs(folders: readonly string[], nested: readonly NestedSource[]): string[]` — The cone set: the checked folders and every plain nested repository kept.
 - `SPARSE_SINCE` — The first git whose `sparse-checkout set` takes `--cone` (v2.35.0; measured 2.34.0/2.35.0): before it `set` took `--cone` as a pattern and removed the top-level files.
 - `sparseUnavailable(version: GitVersion | null): Message | null` — Why sparse checkout is off on this git (REQ-BRN-064, REQ-CI-003), or null from git 2.35; an unknown version is off.
-- `retryCommands(plan: readonly PlannedCommand[], outcomes: readonly { readonly ok: boolean; readonly nested?: string }[]): { cwd: string; args: readonly string[] }[]` — What to run again after a plan stopped: the failed commands, and, when a step on the worktree itself failed, every step after it, which did not run (`runPlan` stops there).
+- `submoduleAddressArgs` — Writes the accepted address of a submodule.
+- `withAddresses(plan: readonly PlannedCommand[], addresses: ReadonlyMap<string, { readonly name: string; readonly address: string } | null>): PlannedCommand[]` — `plan` as the page shows it, with the step that writes the address of each submodule in `addresses`: one whose address only the commit has.
+- `retryCommands(plan: readonly PlannedCommand[], outcomes: readonly { readonly ok: boolean; readonly nested?: string; readonly notStarted?: true }[]): { cwd: string; args: readonly string[] }[]` — What to run again after a plan stopped: the failed commands, but not one that a check of the page stopped (`notStarted`), and, when a step on the worktree itself failed, every step after it, which did not run (`runPlan` stops there).
 - `nestedAddArgs(destination: string, branch: string, source: BranchSource): string[]` — The worktree add for a plain nested repository, by where its branch comes from.
 - `createPlan(form: CreateForm, sources: ReadonlyMap<string, BranchSource> = new Map()): PlannedCommand[]` — Every command Create runs, in order.
-- `shownWords(command: PlannedCommand, root: string): string[]` — The words of `$ git …` as the page shows them, each quoted where the shell would split or expand it.
-- `shown(command: PlannedCommand, root: string): string` — `$ git …` as one line.
+- `shownWords(command: PlannedCommand, root: string, platform?: string): string[]` — The words of `$ git …` as the page shows them, each quoted where the shell would split or expand it.
+- `shown(command: PlannedCommand, root: string, platform?: string): string` — `$ git …` as one line.
+- `pasted(command: PlannedCommand, root: string): PasteLine` — `$ git …` for the clipboard; not with a hidden secret, because the command would write the `***` into the configuration.
 - `defaultPath(root: string, branch: string): string` — The page's default path: beside the main checkout, `<root>-<branch>` with `/` as `-`.
 - `browsedPath(parent: string, root: string, branch: string): string` — Browse…'s path: the worktree inside the folder chosen, named as the default one is.
 - `outcomeNote(branch: string, source: BranchSource | 'submodule', head: string): Message` — A nested repository's result row: what it got, with the commit it is at.
@@ -291,7 +298,7 @@ The Create Worktree page's commands (REQ-BRN-061; REQ-BRN-064), built from the f
 - `boxOf(node: FolderNode, checked: ReadonlySet<string>, unkept: ReadonlySet<string>): Box`
 - `toggleFolder(tree: readonly FolderNode[], checked: ReadonlySet<string>, path: string): Set<string>` — Space on a folder: off or partial checks it, its whole subtree with it; on unchecks it, and a child of a checked parent leaves its siblings checked (cone mode has no "all but").
 - `coneFolders(checked: ReadonlySet<string>): string[]` — The checked folders as the cone set takes them: a checked parent stands for its children.
-- `pageCommands(plan: readonly PlannedCommand[], form: CreateForm): { comment: Message; words: string[] }[]` — The page's code box: each command under its numbered comment, then the nested repositories left out.
+- `pageCommands(plan: readonly PlannedCommand[], form: CreateForm, platform?: string): { comment: Message; words: string[] }[]` — The page's code box: each command under its numbered comment, then the nested repositories left out.
 - `createTally(form: CreateForm): Message` — The toolbar's tally (mockup (b)).
 - `interface PageState` — What the page holds, sent whole on every change; the host builds the form and the commands from it.
 - `type FromWorktreePage`

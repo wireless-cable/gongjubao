@@ -62,6 +62,17 @@ describe('UT-EDT-058 — a branch on its remote, and its pull request', () => {
     expect(linkableUpstream(null, urls, undefined)).toBe(false);
   });
 
+  it('reads an address with a very long run of spaces in it one time, and cuts the spaces around it', () => {
+    const inside = `a${' '.repeat(200_000)}b`;
+    // A submodule's section can hold such a line too, so the control is a remote after it.
+    const config = `[submodule "x"]\n\turl = ${inside}\n[remote "o"]\n\turl = ${inside}  \n[remote "crlf"]\r\n\tURL =  "https://e.invalid/r"  \r\n[remote "none"]\n\turl =\n`;
+    const urls = remoteUrlsInConfig(config);
+    expect(Object.keys(urls)).toEqual(['o', 'crlf', 'none']);
+    expect(urls.o === inside).toBe(true);
+    expect(urls.crlf).toBe('https://e.invalid/r');
+    expect(urls.none).toBe('');
+  });
+
   it('puts both items on Repositories rows whose upstream is linkable and on Log branch chips with a known host', () => {
     const commands = manifest.contributes.commands.map((each) => each.command);
     expect(commands).toEqual(expect.arrayContaining(['gongjubao.openBranchOnRemote', 'gongjubao.openPullRequestForBranch']));

@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
-import { api, closedDocument, reset, write, git, root, waitFor, quiesce, fileRows, dropBackupRefs, shownAsOnDisk, subcommandOf } from '../support/harness';
+import { api, closedDocument, reset, write, git, root, waitFor, quiesce, fileRows, dropBackupRefs, shownAsOnDisk, subcommandOf, hideChanges, whileUntrusted } from '../support/harness';
 
 /**
  * The conflict commands, driven against a real conflict.
@@ -59,7 +59,10 @@ describe('IT-CNF-003 — accepting one side of a conflict', function () {
   const conflicted = async (): Promise<unknown> =>
     fileRows((await api()).changes).find((row) => row.entry?.status === 'conflicted');
 
-  beforeEach(async () => reset());
+  beforeEach(async () => {
+    await reset();
+    await hideChanges();
+  });
   // Taking a side and Keep Deleted keep copies under refs/gongjubao/backup/; left, a later count finds them.
   afterEach(dropBackupRefs);
 
@@ -169,6 +172,19 @@ describe('IT-CNF-003 — accepting one side of a conflict', function () {
     assert.equal(made().length, 1, 'held by one backup ref');
     assert.match(made()[0] ?? '', /^refs\/gongjubao\/backup\/\d{13}-\d+$/, 'a dated one');
     for (const ref of made()) git('update-ref', '-d', ref);
+  });
+
+  it('takes no side in an untrusted workspace, and asks nothing about a file edited by hand', async () => {
+    await conflict();
+    write('both.txt', 'edited by hand\n');
+    const row = await conflicted();
+    for (const [command, title] of [['acceptYours', 'Accept Yours'], ['acceptTheirs', 'Accept Theirs'], ['keepModified', 'Keep Modified'], ['keepDeleted', 'Keep Deleted']]) {
+      const said = await asking('Replace', () => whileUntrusted(async () => { await vscode.commands.executeCommand(`gongjubao.${command}`, row); }));
+      assert.equal(said.length, 1, JSON.stringify(said));
+      assert.ok(said[0]?.includes(`${title} does not run in an untrusted workspace.`), said[0]);
+    }
+    assert.equal(contents(), 'edited by hand\n');
+    assert.equal(git('diff', '--name-only', '--diff-filter=U').trim(), 'both.txt', 'still conflicted');
   });
 
   it('takes a side without a question when the file is as git wrote it (the control)', async () => {
@@ -289,6 +305,214 @@ describe('IT-CNF-003 — accepting one side of a conflict', function () {
       try { git('merge', '--abort'); } catch { /* resolved */ }
       try { git('rm', '-q', '-f', '--cached', 'subm'); } catch { /* gone */ }
       execFileSync('rm', ['-rf', join(root(), 'subm'), join(root(), '.gitmodules'), sub]);
+    }
+  });
+
+  it('asks before it deletes a submodule that has work, and keeps the submodule on Cancel', async function () {
+    this.timeout(120_000);
+    const sub = join(root(), '..', `kept-${Date.now()}`);
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+    const at = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
+    at(root(), 'init', '-q', sub);
+    writeFileSync(join(sub, '.gitignore'), 'local.env\n');
+    for (const text of ['1', '2']) {
+      writeFileSync(join(sub, 's'), `${text}\n`);
+      at(sub, 'add', '-A');
+      at(sub, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--no-gpg-sign', '-m', text);
+    }
+    const inside = (name: string) => join(root(), 'kept', name);
+    const accept = async (answer: string | undefined, first = () => undefined as void) => {
+      const extension = await api();
+      await extension.repositories.rescan();
+      await waitFor(() => fileRows(extension.changes).some((row) => row.entry?.path === 'kept' && row.entry.status === 'conflicted'), 'the row of the submodule');
+      const row = fileRows(extension.changes).find((each) => each.entry?.path === 'kept');
+      first();
+      return asking(answer, () => vscode.commands.executeCommand('gongjubao.acceptTheirs', row));
+    };
+    const ours = git('rev-parse', '--abbrev-ref', 'HEAD').trim();
+    const start = git('rev-parse', 'HEAD').trim();
+    git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'kept');
+    try {
+      git('-C', 'kept', 'checkout', '-q', 'HEAD~1');
+      git('add', 'kept');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'kept@1');
+      git('checkout', '-q', '-B', 'other');
+      git('rm', '-q', '--cached', 'kept');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'no kept');
+      git('checkout', '-q', '-f', ours);
+      git('-C', 'kept', 'checkout', '-q', '-');
+      git('add', 'kept');
+      git('commit', '-q', '--no-gpg-sign', '-m', 'kept@2');
+      const conflict = () => { try { git('merge', 'other'); } catch { /* the conflict */ } };
+      conflict();
+      assert.match(git('ls-files', '-u', '--', 'kept'), /^160000 .* 2\t/m, 'the control: a pointer conflict');
+
+      writeFileSync(inside('s'), 'edited\n');
+      writeFileSync(inside('new.txt'), 'new\n');
+      writeFileSync(inside('local.env'), 'mine\n');
+      const asked = await accept(undefined);
+      assert.equal(asked.length, 1, JSON.stringify(asked));
+      assert.match(asked[0] ?? '', /deletes a folder with all that is in it/);
+      assert.equal(readFileSync(inside('s'), 'utf8'), 'edited\n', 'Cancel keeps the files');
+      assert.notEqual(git('ls-files', '-u', '--', 'kept').trim(), '', 'and the conflict');
+
+      // A repository that git cannot read: nothing is asked and nothing is deleted.
+      const pointer = readFileSync(inside('.git'), 'utf8');
+      // After the row is there: the status of the outer repository fails too, while the submodule is unreadable.
+      const window = vscode.window as unknown as Record<string, unknown>;
+      const error = window.showErrorMessage;
+      const errors: string[] = [];
+      window.showErrorMessage = async (text: string) => { errors.push(text); return undefined; };
+      const refused = await accept('Delete', () => writeFileSync(inside('.git'), 'gitdir: /nowhere\n'));
+      window.showErrorMessage = error;
+      writeFileSync(inside('.git'), pointer);
+      assert.match(errors.join('\n'), /^The submodule kept could not be read/);
+      assert.deepEqual(refused, [], JSON.stringify(refused));
+      assert.equal(readFileSync(inside('new.txt'), 'utf8'), 'new\n');
+
+      // An edit while the question is open, of a file that was already changed: nothing is deleted.
+      const window2 = vscode.window as unknown as Record<string, unknown>;
+      const warn = window2.showWarningMessage;
+      const heard: string[] = [];
+      const extension = await api();
+      await extension.repositories.rescan();
+      await waitFor(() => fileRows(extension.changes).some((row) => row.entry?.path === 'kept'), 'the row again');
+      window2.showWarningMessage = async (text: string, ...rest: unknown[]) => {
+        heard.push(text);
+        if (heard.length === 1) writeFileSync(inside('new.txt'), 'edited meanwhile\n');
+        return rest.find((item) => item === 'Delete');
+      };
+      try {
+        await vscode.commands.executeCommand('gongjubao.acceptTheirs', fileRows(extension.changes).find((each) => each.entry?.path === 'kept'));
+      } finally {
+        window2.showWarningMessage = warn;
+      }
+      assert.equal(existsSync(inside('new.txt')) && readFileSync(inside('new.txt'), 'utf8'), 'edited meanwhile\n', JSON.stringify(heard));
+      assert.match(heard[1] ?? '', /changed while the question was open/);
+
+      // The answer Delete, then a submodule without work: the control, with no question.
+      assert.equal((await accept('Delete')).length, 1);
+      assert.equal(existsSync(inside('s')), false, 'deleted once said');
+      git('merge', '--abort');
+      git('submodule', '--quiet', 'update', '--init');
+      conflict();
+      assert.deepEqual(await accept(undefined), []);
+      assert.equal(existsSync(inside('s')), false);
+    } finally {
+      try { git('merge', '--abort'); } catch { /* resolved */ }
+      git('reset', '-q', '--hard', start);
+      rmSync(join(root(), 'kept'), { recursive: true, force: true });
+      rmSync(join(root(), '.git', 'modules', 'kept'), { recursive: true, force: true });
+      try { git('config', '--remove-section', 'submodule.kept'); } catch { /* not there */ }
+      rmSync(sub, { recursive: true, force: true });
+    }
+  });
+
+  it('asks before a file takes the place of a repository, and says that its commits go too', async () => {
+    const at = (...args: string[]) => execFileSync('git', args, { cwd: join(root(), 'place'), encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } });
+    mkdirSync(join(root(), 'place'));
+    try {
+      at('init', '-q');
+      writeFileSync(join(root(), 'place', 'own.txt'), 'own\n');
+      at('add', 'own.txt');
+      at('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--no-gpg-sign', '-m', 'on no remote');
+      const commit = at('rev-parse', 'HEAD').trim();
+      const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: root(), input: 'a file\n', encoding: 'utf8' }).trim();
+      execFileSync('git', ['update-index', '--index-info'], { cwd: root(), input: `160000 ${commit} 1\tplace\n160000 ${commit} 2\tplace\n100644 ${blob} 3\tplace\n` });
+      const extension = await api();
+      await extension.repositories.rescan();
+      await waitFor(() => fileRows(extension.changes).some((row) => row.entry?.path === 'place'), 'the row');
+      const row = fileRows(extension.changes).find((each) => each.entry?.path === 'place');
+      const window = vscode.window as unknown as Record<string, unknown>;
+      const warn = window.showWarningMessage;
+      const heard: string[] = [];
+      window.showWarningMessage = async (text: string, options?: { detail?: string }) => { heard.push(`${text}\n${options?.detail ?? ''}`); return undefined; };
+      try {
+        await vscode.commands.executeCommand('gongjubao.acceptTheirs', row);
+      } finally {
+        window.showWarningMessage = warn;
+      }
+      assert.equal(at('log', '-1', '--format=%s').trim(), 'on no remote', 'the repository is there');
+      assert.equal(heard.length, 1, JSON.stringify(heard));
+      assert.match(heard[0] ?? '', /1 commit on no remote[^]*so are the commits and the stashes/);
+      assert.equal((await asking('Delete', () => vscode.commands.executeCommand('gongjubao.acceptTheirs', row))).length, 1);
+      assert.equal(readFileSync(join(root(), 'place'), 'utf8'), 'a file\n', 'taken once said');
+    } finally {
+      git('reset', '-q', '--', 'place');
+      rmSync(join(root(), 'place'), { recursive: true, force: true });
+    }
+  });
+
+  it('sees an edit deeper in the folder, refuses with a clone inside, and says that a repository without work goes', async () => {
+    const place = (...names: string[]) => join(root(), 'place', ...names);
+    const at = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } });
+    /** A repository whose one commit is on a remote: nothing in it is work. */
+    const repository = (cwd: string) => {
+      mkdirSync(cwd, { recursive: true });
+      at(cwd, 'init', '-q');
+      writeFileSync(join(cwd, 'own.txt'), 'own\n');
+      at(cwd, 'add', 'own.txt');
+      at(cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--no-gpg-sign', '-m', 'pushed');
+      at(cwd, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    };
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: root(), input: 'a file\n', encoding: 'utf8' }).trim();
+    const pointer = git('rev-parse', 'HEAD').trim();
+    /** Accept Theirs, which has a file at `place`. `during`: runs while the question is open, which is answered with Delete. `first`: runs when the row is there. */
+    const accept = async (during?: () => void, first = () => undefined as void): Promise<{ asked: string[]; errors: string[] }> => {
+      execFileSync('git', ['update-index', '--index-info'], { cwd: root(), input: `0 ${'0'.repeat(pointer.length)}\tplace\n160000 ${pointer} 1\tplace\n160000 ${pointer} 2\tplace\n100644 ${blob} 3\tplace\n` });
+      const extension = await api();
+      await extension.repositories.rescan();
+      await waitFor(() => fileRows(extension.changes).some((row) => row.entry?.path === 'place'), 'the row');
+      const row = fileRows(extension.changes).find((each) => each.entry?.path === 'place');
+      first();
+      const window = vscode.window as unknown as Record<string, unknown>;
+      const { showWarningMessage, showErrorMessage } = window;
+      const asked: string[] = [];
+      const errors: string[] = [];
+      window.showErrorMessage = async (text: string) => { errors.push(text); return undefined; };
+      window.showWarningMessage = async (text: string, options?: { detail?: string }, ...rest: unknown[]) => {
+        asked.push(`${text}\n${options?.detail ?? ''}`);
+        if (asked.length > 1) return undefined;
+        during?.();
+        return during && rest.find((item) => item === 'Delete');
+      };
+      try {
+        await vscode.commands.executeCommand('gongjubao.acceptTheirs', row);
+      } finally {
+        Object.assign(window, { showWarningMessage, showErrorMessage });
+      }
+      return { asked, errors };
+    };
+    try {
+      // No `.git`: git says nothing about the files.
+      mkdirSync(place('sub'), { recursive: true });
+      writeFileSync(place('sub', 'x'), 'x\n');
+      const edited = await accept(() => writeFileSync(place('sub', 'x'), 'edited meanwhile\n'));
+      assert.equal(existsSync(place('sub', 'x')) && readFileSync(place('sub', 'x'), 'utf8'), 'edited meanwhile\n', JSON.stringify(edited));
+      assert.match(edited.asked[1] ?? '', /changed while the question was open/);
+
+      // A clone inside, in such a folder and in a repository.
+      for (const outer of [false, true]) {
+        rmSync(place(), { recursive: true, force: true });
+        if (outer) repository(place());
+        // After the row is there: the view has none for a folder that is not a repository and has one inside.
+        const refused = await accept(() => undefined, () => repository(place('deep', 'clone')));
+        assert.ok(existsSync(place('deep', 'clone', '.git')), `the clone is there: ${JSON.stringify(refused)}`);
+        assert.deepEqual(refused.asked, []);
+        assert.match(refused.errors.join('\n'), /^place would be deleted with the git repository place\/deep\/clone,/);
+      }
+
+      rmSync(place(), { recursive: true, force: true });
+      repository(place());
+      const own = await accept();
+      assert.ok(existsSync(place('.git')), 'the repository is there');
+      assert.equal(own.asked.length, 1, JSON.stringify(own));
+      assert.match(own.asked[0] ?? '', /so are the commits and the stashes of a repository that is in the folder itself/);
+      await accept(() => undefined);
+      assert.equal(readFileSync(place(), 'utf8'), 'a file\n', 'taken once said');
+    } finally {
+      git('reset', '-q', '--', 'place');
+      rmSync(place(), { recursive: true, force: true });
     }
   });
 
@@ -449,6 +673,10 @@ describe('IT-CNF-021 — the conflict lenses, and Resolve Chunk', function () {
     const incoming = lenses.find((lens) => lens.command?.title === 'Accept Theirs')!.command!;
     assert.equal(incoming.command, 'gongjubao.resolveChunk');
     await vscode.commands.executeCommand(incoming.command, incoming.arguments![0], incoming.arguments![1], 'bogus');
+    assert.match(editor.document.getText(), /^<<<<<<< /m);
+
+    // Untrusted, the lens stays and changes nothing.
+    await whileUntrusted(async () => { await vscode.commands.executeCommand(incoming.command, ...(incoming.arguments ?? [])); });
     assert.match(editor.document.getText(), /^<<<<<<< /m);
 
     const drawnFor = incoming.arguments![3];

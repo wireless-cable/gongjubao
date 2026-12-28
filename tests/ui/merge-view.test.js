@@ -24,13 +24,15 @@ const {
   skipBecause,
   ready, leaveWebview, switchToWebviewWith, closeMergeView, runCommandByKeyboard, clickOutsideWebview,
 } = require('./support/chrome');
+const question = require('./support/question');
 
 const REPO = resolve('tests/workspaces/scratch');
 const git = (...args) =>
   execFileSync('git', args, {
     cwd: REPO,
     encoding: 'utf8',
-    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+    // No optional lock: a `git status` in a wait holds index.lock while it reads, and the extension's git can meet it.
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_OPTIONAL_LOCKS: '0' },
   });
 const readme = (text) => writeFileSync(join(REPO, 'README.md'), text);
 
@@ -155,7 +157,13 @@ describe('E2E-CNF-040 — the merge view: the current branch left, the merged te
       return last && laidOut(last) && test(last) ? last : false;
     }, 15_000).catch((error) => assert.fail(`${what}: the view read ${JSON.stringify(last)} (${error.message})`));
   };
-  const click = async (title) => assert.ok(await driver().executeScript(CLICK(title)), `no button titled "${title}…"`);
+  /**
+   * Click the button titled `title`, once it has that title. While the view writes, until its rescan ended, a write
+   * control is off and its tooltip is the reason in place of its own (REQ-DIF-118). The file on disk is written
+   * before that, so a test that read it can be here first. The script clicks in the same turn as it finds the button.
+   */
+  const click = (title) => driver().wait(() => driver().executeScript(CLICK(title)), 15_000).catch(async (error) =>
+    assert.fail(`no button titled "${title}…": the view read ${JSON.stringify(await read().catch(() => null))} (${error.message})`));
 
   /** Where the suite found main, to go back to. */
   let start = '';
@@ -716,9 +724,13 @@ describe('E2E-CNF-040 — the merge view: the current branch left, the merged te
       await driver().executeScript(`[...document.querySelectorAll('.side-by-side-menu button')].find((b) => b.textContent === 'Accept All Theirs').click();`);
       await until((seen) => seen.boxes.length === 0, 'Accept All Theirs to resolve the rest');
       await click('Write the merged file and stage it');
-      const said = await answer('Continue');
-      assert.match(said, /still contains conflict markers/);
-      assert.match(said, /Line 2 of README\.md starts with a conflict marker/);
+      question.over(question.pageOf('#merge .mg-grid'));
+      const { title, text } = await question.asked('Continue');
+      assert.match(title, /still contains conflict markers/);
+      assert.match(text, /Line 2 of README\.md starts with a conflict marker/);
+      await question.press(Key.ENTER);
+      await question.closed();
+      question.over();
       await driver().sleep(1_000);
       untouched('Save and Stage over a stray marker line');
       assert.match(onDisk(), /^scratch\n<<<<<<< /, 'the file is not as git wrote it');
@@ -840,10 +852,19 @@ describe('E2E-CNF-040 — the merge view: the current branch left, the merged te
         await textTab();
         await runCommandByKeyboard('View: Split Editor Right');
         await mergeTab();
+        // VS Code gives a webview the focus in two steps: 50 ms after the first one it sends the frame a message, and the
+        // frame takes the focus when it handles that message, also when an editor got the focus in between. So the page
+        // must have the focus before it moves on. Not with a command from the palette: when that closes, it gives the
+        // focus back to the webview and starts the two steps again.
+        await driver().wait(() => driver().executeScript('return document.hasFocus();'), 10_000, 'the merge view never took the focus');
         await leaveWebview();
-        await runCommandByKeyboard('View: Focus Right Editor Group');
-        // The command moves the focus after it returns: a Ctrl+Home sent before then was lost, and the line went in at
-        // the caret the split copied (the end of the file), so the save was not seen at the top.
+        const rightEditor = await driver().wait(() => driver().executeScript(`
+          const group = [...document.querySelectorAll('.editor-group-container')].find((each) => !each.querySelector('.tab[aria-label^="Merge README.md"]'));
+          return group?.querySelector('.tab.active[aria-label^="README.md"]') ? group.querySelector('.monaco-editor .view-lines') : null;`), 10_000,
+        'the right group never showed README.md');
+        await rightEditor.click();
+        // A Ctrl+Home sent before the editor has the focus is lost, and the line goes in at the caret the split copied
+        // (the end of the file), so the save is not seen at the top.
         await driver().wait(() => driver().executeScript(`const group = document.querySelector('.editor-group-container.active');
           return !!group && group.contains(document.activeElement) && !!document.activeElement.closest('.monaco-editor');`), 10_000,
         'the right group\'s README.md editor never took the focus');
@@ -881,6 +902,10 @@ describe('E2E-CNF-040 — the merge view: the current branch left, the merged te
         assert.ok(!kept.columns[1].text.startsWith('added in the tab'), 'the view reloaded over the take');
         untouched('a focus-change save');
         console.log(`  take to focus change: ${elapsed} ms`);
+      } catch (error) {
+        // The runner takes its screenshot after the cleanup below, when no editor is left.
+        await VSBrowser.instance.takeScreenshot('E2E-CNF-043 onFocusChange, before the cleanup').catch(() => undefined);
+        throw error;
       } finally {
         await leaveWebview();
         writeFileSync(settings, original);

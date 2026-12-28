@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, reset, root, waitFor } from '../support/harness';
+import { api, reset, root, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-GIT-006 — a repository with no commits opens the log with an empty-state message.
@@ -15,6 +15,7 @@ import { api, reset, root, waitFor } from '../support/harness';
  * nothing, so the pane showed no rows and said nothing; it is wired now.
  */
 describe('IT-GIT-006 — a repository with no commits says so in the log', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   const unborn = () => join(root(), 'unborn');
 
@@ -56,7 +57,7 @@ describe('IT-GIT-006 — a repository with no commits says so in the log', funct
 
     extension.scope.set({ kind: 'repositories', roots: ['unborn'] });
     const { view, posted } = stubView();
-    extension.graph.resolveWebviewView(view);
+    showStub(extension.graph, view);
     await extension.graph.receive({ kind: 'ready' });
 
     await waitFor(() => posted.some((message) => message.kind === 'filters'), 'the toolbar state');
@@ -68,7 +69,7 @@ describe('IT-GIT-006 — a repository with no commits says so in the log', funct
   it('says nothing of the kind for a repository that has commits (the control)', async () => {
     const extension = await api();
     const { view, posted } = stubView();
-    extension.graph.resolveWebviewView(view);
+    showStub(extension.graph, view);
     await extension.graph.receive({ kind: 'ready' });
     await waitFor(() => posted.some((message) => message.kind === 'filters'), 'the toolbar state');
     const state = posted.filter((message) => message.kind === 'filters').at(-1) as { unborn?: string };

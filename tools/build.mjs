@@ -169,6 +169,13 @@ const worktreePageOptions = {
   outfile: join(ROOT, 'out', 'worktree-page.js'),
 };
 
+/** REQ-RWR-040's page: the rebase editor. Its styles are in `out/webview.css`. */
+const rebasePageOptions = {
+  ...webviewOptions,
+  entryPoints: [join(ROOT, 'src', 'webview', 'rebase.ts')],
+  outfile: join(ROOT, 'out', 'rebase.js'),
+};
+
 /** REQ-CMT-084's message view (its own bundle, so its menus are the shared `presentMenu`). */
 const messageOptions = {
   ...webviewOptions,
@@ -319,7 +326,7 @@ function copyThirdParty() {
 
 copyThirdParty();
 if (watch) {
-  for (const each of [options, companionOptions, webviewOptions, historyOptions, threeWayOptions, sideBySideOptions, mergeOptions, helperOptions, styleOptions, historyStyleOptions, threeWayStyleOptions, sideBySideStyleOptions, mergeStyleOptions, reviewOptions, reviewStyleOptions, switchPageOptions, switchPageStyleOptions, worktreePageOptions, worktreePageStyleOptions, messageOptions, messageStyleOptions, settingsPageOptions, settingsPageStyleOptions, changesPageOptions, changesPageStyleOptions, treePageOptions, treePageStyleOptions]) {
+  for (const each of [options, companionOptions, webviewOptions, historyOptions, threeWayOptions, sideBySideOptions, mergeOptions, helperOptions, styleOptions, historyStyleOptions, threeWayStyleOptions, sideBySideStyleOptions, mergeStyleOptions, reviewOptions, reviewStyleOptions, switchPageOptions, switchPageStyleOptions, worktreePageOptions, worktreePageStyleOptions, rebasePageOptions, messageOptions, messageStyleOptions, settingsPageOptions, settingsPageStyleOptions, changesPageOptions, changesPageStyleOptions, treePageOptions, treePageStyleOptions]) {
     const ctx = await context(each);
     await ctx.watch();
   }
@@ -327,7 +334,7 @@ if (watch) {
 } else {
   const results = [];
   for (const each of [options, webviewOptions, historyOptions, helperOptions, styleOptions, historyStyleOptions,
-    threeWayOptions, threeWayStyleOptions, sideBySideOptions, sideBySideStyleOptions, mergeOptions, mergeStyleOptions, reviewOptions, reviewStyleOptions, switchPageOptions, switchPageStyleOptions, worktreePageOptions, worktreePageStyleOptions, messageOptions, messageStyleOptions, settingsPageOptions, settingsPageStyleOptions, changesPageOptions, changesPageStyleOptions, treePageOptions, treePageStyleOptions]) {
+    threeWayOptions, threeWayStyleOptions, sideBySideOptions, sideBySideStyleOptions, mergeOptions, mergeStyleOptions, reviewOptions, reviewStyleOptions, switchPageOptions, switchPageStyleOptions, worktreePageOptions, worktreePageStyleOptions, rebasePageOptions, messageOptions, messageStyleOptions, settingsPageOptions, settingsPageStyleOptions, changesPageOptions, changesPageStyleOptions, treePageOptions, treePageStyleOptions]) {
     // absWorkingDir: the metafile's paths are relative to it, and `vscode:prepublish` runs this from
     // companion/ too, where they would not lead to node_modules.
     results.push(await build({ ...each, metafile: true, absWorkingDir: ROOT }));

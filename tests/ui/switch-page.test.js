@@ -17,8 +17,9 @@ const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { By, InputBox, Key, VSBrowser } = require('vscode-extension-tester');
-const { ready, closeEditors, dismissModals, leaveWebview, runCommandByKeyboard, switchToWebviewWith, type, dragSideBar } = require('./support/chrome');
+const { closingKeys, ready, closeEditors, dismissModals, hidePanel, leaveWebview, runCommandByKeyboard, switchToWebviewWith, type, dragSideBar } = require('./support/chrome');
 const { themedScreenshots } = require('./support/blame-columns');
+const question = require('./support/question');
 
 const REPO = resolve('tests/workspaces/scratch');
 const git = (...args) =>
@@ -28,6 +29,15 @@ const git = (...args) =>
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
   });
 const driver = () => VSBrowser.instance.driver;
+/** Runs `script` inside the page, and comes back out. */
+async function inPage(script, ...args) {
+  await switchToWebviewWith('.sw-page');
+  try {
+    return await driver().executeScript(script, ...args);
+  } finally {
+    await leaveWebview();
+  }
+}
 // Twelve files changed locally; sw-other changes the first nine (the mockup's 12 and 9).
 const FILES = Array.from({ length: 12 }, (_, i) => `swp/file-${String(i + 1).padStart(2, '0')}.txt`);
 const THEIRS = FILES.slice(0, 9);
@@ -184,6 +194,8 @@ describe('E2E-BRN-025 — local changes in the way of a branch switch, as a page
 
   before(async () => {
     await ready();
+    // The Branches view would ask in place of the dialog (REQ-NTF-021).
+    await hidePanel();
     start = git('rev-parse', 'HEAD').trim();
     home = git('branch', '--show-current').trim();
     stashes = git('stash', 'list');
@@ -335,14 +347,21 @@ describe('E2E-BRN-025 — local changes in the way of a branch switch, as a page
     await driver().executeScript("document.querySelector('.rv-title').focus();");
     await driver().actions().keyDown(Key.CONTROL).sendKeys(Key.ENTER).keyUp(Key.CONTROL).perform();
     await leaveWebview();
-    const asked = await waitModal('Apply with Force did not ask');
-    assert.equal(asked.message, 'Discard your local changes to 1 file and switch?');
-    assert.match(asked.detail, /swp\/file-01\.txt/);
-    assert.match(asked.detail, /Your changes go to the stash 'gongjubao: force switch sw-other backup' first/);
-    assert.ok(asked.buttons.includes('Discard and Switch'), JSON.stringify(asked.buttons));
-    await themedScreenshots(driver(), 'brn025-confirm');
-    await press('Cancel');
-    await driver().wait(async () => (await modal()) === null, 10_000, 'the confirmation stayed up');
+    question.over({ PAGE: '.sw-page', inPage });
+    const asked = await question.asked();
+    assert.equal(asked.title, 'Discard your local changes to 1 file and switch?');
+    assert.deepEqual(asked.files, ['swp/file-01.txt']);
+    assert.match(asked.text, /Your changes go to the stash 'gongjubao: force switch sw-other backup' first/);
+    assert.deepEqual(asked.buttons, ['Cancel', 'Discard and Switch']);
+    assert.equal(await modal(), null, 'the page asks, not the dialog');
+    if (process.env.E2E_SHOTS) {
+      mkdirSync(process.env.E2E_SHOTS, { recursive: true });
+      await question.shoot('dark-switch-page-force');
+    }
+    // Escape is the question's, not the page's.
+    await question.press(Key.ESCAPE);
+    await question.closed();
+    question.over();
     assert.ok(await pageOpen(), 'the page closed on the confirmation\'s Cancel');
     await switchToWebviewWith('.sw-page');
     const kept = await read();
@@ -465,8 +484,7 @@ describe('E2E-BRN-025 — local changes in the way of a branch switch, as a page
   it('Escape closes the page and changes nothing', async () => {
     await switchToWebviewWith('.sw-page');
     await driver().executeScript("document.querySelector('.rv-title').focus();");
-    await driver().actions().sendKeys(Key.ESCAPE).perform();
-    await leaveWebview();
+    await closingKeys(Key.ESCAPE);
     await driver().wait(async () => !(await pageOpen()), TIMEOUT, 'the page stayed open');
     assert.equal(await modal(), null, 'the modal came back');
     assert.equal(git('branch', '--show-current').trim(), home);

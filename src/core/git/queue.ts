@@ -9,7 +9,7 @@
  * Reads are deliberately not queued. `GIT_OPTIONAL_LOCKS=0` keeps them off the index
  * lock, so making them wait behind a slow mutation would stall the UI for no benefit.
  */
-import { subcommandAt } from '../review/describe';
+import { optionWords, subcommandAt } from '../review/describe';
 
 /**
  * REQ-DIF-119: what a queued job can change, which decides what it locks.
@@ -36,7 +36,7 @@ export function affects(args: readonly string[]): Affects {
   const at = subcommandAt(args);
   const command = at < 0 ? '' : args[at] as string;
   const rest = args.slice(at + 1);
-  const has = (...flags: string[]) => rest.some((arg) => flags.includes(arg));
+  const has = (...flags: string[]) => optionWords(rest).some((arg) => flags.includes(arg));
   if (REFS_ONLY.has(command)) return 'refs';
   // A kept ref (`keptRef`): the backup an Undo or a removal leaves. Any other ref, HEAD among them, counts.
   if (command === 'update-ref') return rest.some((arg) => arg.startsWith('refs/gongjubao/')) && !rest.includes('HEAD') ? 'refs' : 'index';

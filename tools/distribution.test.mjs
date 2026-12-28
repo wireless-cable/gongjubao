@@ -17,7 +17,6 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { load as parseYaml } from 'js-yaml';
-import { channelFor } from './channel.mjs';
 import ts from 'typescript';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -291,7 +290,7 @@ describe('CI-PKG-022 — the VSIX is attached to the release', () => {
 
   it('uploads the files themselves', () => {
     const create = runsOf(release.jobs.release).find((run) => run.includes('gh release create'));
-    expect(create).toMatch(/--notes-file notes\.md \$pre in\/dist\/\*$/m);
+    expect(create).toMatch(/--notes-file notes\.md in\/dist\/\*$/m);
   });
 });
 
@@ -341,26 +340,13 @@ describe('UT-PKG-024 — the Dev Container snippet is present and valid', () => 
 });
 
 /** @covers REQ-PKG-025 */
-describe('CI-PKG-025 — even minors are stable, odd minors are pre-release', () => {
-  it('reads the channel from the version and nothing else', () => {
-    // The Marketplace does not accept semver pre-release tags, which is why the convention
-    // is arithmetic on the minor rather than `-beta.1`.
-    expect(channelFor('1.0.0').prerelease).toBe(false);
-    expect(channelFor('1.1.0').prerelease).toBe(true);
-    expect(channelFor('0.2.7').prerelease).toBe(false);
-    expect(channelFor('2.11.3').prerelease).toBe(true);
-  });
-
-  it('refuses a version the convention cannot read', () => {
-    // Neither default is safe: "stable" would publish a preview to everyone, "pre-release"
-    // would hide a release. So it refuses instead of picking.
-    expect(() => channelFor('1.2')).toThrow(/even\/odd minor/);
-    expect(() => channelFor('1.2.3-beta.1')).toThrow(/even\/odd minor/);
-  });
-
-  it('passes --pre-release through packaging and the GitHub release', () => {
-    expect(runsOf(release.jobs.build).join('\n')).toContain('--pre-release');
-    expect(runsOf(release.jobs.release).join('\n')).toContain('pre="--prerelease"');
+describe('CI-PKG-025 — each release is a normal release, whatever its number', () => {
+  it('marks no package and no GitHub release as a pre-release', () => {
+    const steps = Object.values(release.jobs).map((job) => runsOf(job).join('\n')).join('\n');
+    expect(steps).toMatch(/vsce package --out/);
+    expect(steps).toMatch(/gh release create/);
+    expect(steps).not.toMatch(/pre-?release|\$pre\b/i);
+    expect(read('tools', 'release-local.mjs')).not.toContain('--pre-release');
   });
 });
 
@@ -396,7 +382,7 @@ describe('UT-TEL-002, UT-TEL-003 — there is nothing to send, and nothing that 
    * Bare `fetch(` is deliberately **not** on this list. This extension has `Fetcher.fetch`
    * and a `gongjubao.fetch` command — that is `git fetch` — so matching the word would
    * report four hits that are all the wrong thing, and a check that cries wolf is a check
-   * that gets a `// eslint-disable` rather than a fix. `globalThis.fetch` and `window.fetch`
+   * that people turn off and do not fix. `globalThis.fetch` and `window.fetch`
    * are the spellings that reach the network.
    */
   const TRANSPORTS = [

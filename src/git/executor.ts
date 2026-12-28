@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, resolve, sep } from 'node:path';
 
 /** Whether `path` is a symbolic link (false when it does not exist). */
@@ -7,16 +7,19 @@ function isLink(path: string): boolean {
   try { return lstatSync(path).isSymbolicLink(); } catch { return false; }
 }
 import {
-  buildEnvironment, baseArgs, pathspecEnvFor, UNTRUSTED_REFUSAL, UNTRUSTED_DRIVERS_UNKNOWN, UNTRUSTED_READ_REFUSAL, UNTRUSTED_ENV, untrustedAllows,
-  DRIVER_QUERY, parseDriverKeys, driverOverrides, untrustedArgs, type Intent,
+  buildEnvironment, baseArgs, pathspecEnvFor, UNTRUSTED_REFUSAL, UNTRUSTED_DRIVERS_UNKNOWN, UNTRUSTED_READ_REFUSAL, UNTRUSTED_WINDOWS_REFUSAL, unanswered, unansweredText, UNTRUSTED_ENV, untrustedAllows, mayRebase, readOnlyRefusal, readsNoRepository,
+  DRIVER_QUERY, parseDriverKeys, driverOverrides, driverArguments, untrustedArgs, withAbsolutePath, type Intent,
 } from '../core/git/invocation';
-import { redact, redactCommandLine } from '../core/git/redact';
+import { openAddressAt, redact, redactArgument, redactCommandLine, redactCut } from '../core/git/redact';
 import { RepositoryQueue, affects, type Lock } from '../core/git/queue';
-import { subcommandOf } from '../core/review/describe';
+import { subcommandAt, subcommandOf } from '../core/review/describe';
 import { isWithin } from '../core/workspace/paths';
+import { COMMENT_QUERY, commentMarkerRefusal, commentStringFrom } from '../core/commit/message';
 import { NulSplitter } from '../core/git/delimited';
-import { throughLock } from './lock-retry';
-import { LOCK_RETRY_MS, refusedOnLock } from '../core/git/lock-retry';
+import { operationState, throughLock } from './lock-retry';
+import { textToChange } from '../repository/filesystem';
+import { LOCK_RETRY_MS, STDERR_MAX, continueRefusedOnLock, refusedOnLock } from '../core/git/lock-retry';
+import type { Seen } from '../core/review/fingerprint';
 import { oneStepPlan, ticketFor, verifySpawn, claim, settle, newLedger, displayStepsLast, DISPLAY_ORDER, type Ledger, type Plan, type PlanStep, type ReviewActions, type ReviewAnswer, type ReviewGate, type Ticket } from '../core/review/plan';
 import { addedExecLines, isApplyPlanOf } from '../core/review/apply';
 import { isReviewed, type Exemption } from '../core/review/scope';
@@ -53,7 +56,7 @@ const reviewedEnv = (options: RunOptions): Record<string, string> =>
 /** A read of a planned job: stdout, or null when git failed. */
 export type PlannedRead = (args: readonly string[], options?: PlannedOptions) => Promise<string | null>;
 
-interface RunOptions {
+export interface RunOptions {
   cwd: string;
   intent?: Intent;
   review?: ReviewOption;
@@ -92,8 +95,9 @@ interface RunOptions {
   /**
    * Awaited in the mutation's queue slot, just before git starts, and never for a run that
    * did not start. Commit reads HEAD here, so a command ahead of it that moved HEAD is not taken for its own.
+   * `seen`: the changes that the review page of this command named and the user continued with.
    */
-  onStart?: () => Promise<void>;
+  onStart?: (seen?: Seen) => Promise<void>;
   /** Set by the queue when this run waited for its turn: how long, for the Git console. */
   waitedMs?: number;
   env?: Record<string, string>;
@@ -112,6 +116,8 @@ interface RunOptions {
   withoutSignatureKeys?: boolean;
   /** Written to the child's stdin, for `--pathspec-from-file=-` and `apply`. */
   stdin?: string | Buffer;
+  /** Leave the child's stdin open and write nothing to it: a child that reads it waits until it is stopped. */
+  holdStdin?: boolean;
   /**
    * Called once when nothing more is asked for this mutation: at once, or after Continue on its review page, and before
    * any wait in the queue. Not called when the page was cancelled, or when the page ran the command itself.
@@ -141,6 +147,12 @@ interface RunOptions {
    */
   probe?: boolean;
   /**
+   * Only for the question where a repository is (`RepositoryManager`), and only with the arguments of `PLACE_QUESTIONS`. It can
+   * run also while git runs nothing else there (`leavesAlone`), or one failed answer would be the last. These start no program
+   * that the repository names, so there is no list of those programs to ask for first.
+   */
+  placement?: boolean;
+  /**
    * Nobody is waiting for this one (REQ-PERF-014).
    *
    * The log index is the case it exists for: a full walk of a 250 000-commit repository takes
@@ -154,6 +166,13 @@ interface RunOptions {
   background?: boolean;
 }
 
+const PLACES = ['--absolute-git-dir', '--git-common-dir', '--show-toplevel'];
+const PLACE_QUESTIONS = new Set([['rev-parse', ...PLACES], ...PLACES.map((each) => ['rev-parse', each]), ['config', '--get', 'core.worktree']].map((args) => JSON.stringify(args)));
+
+/** Whether a run is that question (`RunOptions.placement`). */
+const asksPlace = (args: readonly string[], placement: boolean | undefined): boolean =>
+  placement === true && PLACE_QUESTIONS.has(JSON.stringify(args));
+
 export interface RunResult {
   exitCode: number;
   /** Redacted, and safe to write to the Git console (REQ-GIT-023). */
@@ -164,6 +183,8 @@ export interface RunResult {
   durationMs: number;
   /** Git had exited, and a process it started still held its output; the run ended without it. */
   heldOpen?: boolean;
+  /** Cancelled before git started, or stopped by `onStart`. */
+  notStarted?: true;
   /**
    * A cancelled commit's hooks did not stop on SIGINT within `INTERRUPT_GRACE_MS` and were
    * killed, so what a hook was doing (a stash, a rewrite of the working tree) may be half done.
@@ -223,11 +244,12 @@ let runs = 0;
 function byLine(emit: (text: string) => void): { push(chunk: string): void; end(): void } {
   let tail = '';
   let quiet: NodeJS.Timeout | undefined;
+  // Not the address at the end: what comes next can say that it holds a password.
   const flush = () => {
-    if (quiet) clearTimeout(quiet);
     quiet = undefined;
-    const rest = tail;
-    tail = '';
+    const at = openAddressAt(tail);
+    const rest = tail.slice(0, at);
+    tail = tail.slice(at);
     if (rest !== '') emit(redact(rest));
   };
   return {
@@ -239,16 +261,24 @@ function byLine(emit: (text: string) => void): { push(chunk: string): void; end(
       if (cut === 0 && text.length < LINE_MAX) {
         tail = text;
       } else {
-        const done = cut === 0 ? text : text.slice(0, cut);
+        const open = cut === 0 ? openAddressAt(text) : cut;
+        // An address longer than a line may be is no address to wait for.
+        const done = open === 0 ? text : text.slice(0, open);
         tail = text.slice(done.length);
-        emit(redact(done));
+        emit(open === 0 ? redactCut(done) : redact(done));
       }
       if (tail !== '') {
         quiet = setTimeout(flush, PARTIAL_LINE_MS);
         quiet.unref?.();
       }
     },
-    end: flush,
+    end() {
+      if (quiet) clearTimeout(quiet);
+      quiet = undefined;
+      const rest = tail;
+      tail = '';
+      if (rest !== '') emit(redactCut(rest));
+    },
   };
 }
 const PARTIAL_LINE_MS = 1000;
@@ -285,6 +315,9 @@ type SpawnFn = (
   args: readonly string[],
   options: { cwd: string; env: Record<string, string>; windowsHide: boolean; detached: boolean },
 ) => ChildProcessWithoutNullStreams;
+
+/** How long an untrusted read waits for the list of the repository's drivers before it is refused. */
+export const DRIVERS_DEADLINE_MS = 10_000;
 
 /** How long a signature read waits for a key build before it runs without the keys (REQ-LOG-137). */
 export const SIGNATURE_KEYS_WAIT_MS = 10_000;
@@ -328,6 +361,12 @@ export class GitExecutor {
   private readonly observers: CommandObserver[] = [];
   private readonly watchers: Array<(event: RunEvent) => void> = [];
 
+  private report(record: CommandRecord): void {
+    for (const observer of this.observers) {
+      try { observer(record); } catch { /* an observer must never break the command it is observing */ }
+    }
+  }
+
   /** Told of each mutation as it is queued, starts and writes (`RunEvent`). */
   watch(watcher: (event: RunEvent) => void): { dispose(): void } {
     this.watchers.push(watcher);
@@ -341,7 +380,8 @@ export class GitExecutor {
   }
 
   /**
-   * Whether the workspace is trusted (REQ-ARC-041).
+   * `trusted`: whether the repository that holds the folder of a run is trusted (REQ-ARC-041). `ownOrNew` is true for a
+   * run that needs only the trust of the workspace: see `ownOrNew`.
    *
    * Asked per invocation rather than captured once: trust is granted at runtime, and a
    * value read at activation would still say "untrusted" after the user had said
@@ -351,11 +391,35 @@ export class GitExecutor {
   constructor(
     private executable: string,
     spawnFn: SpawnFn = nodeSpawn as unknown as SpawnFn,
-    private readonly trusted: () => boolean = () => true,
+    private readonly trusted: (cwd: string, ownOrNew: boolean) => boolean = () => true,
     /** Review mode, injected as `trusted` is; absent means never on. */
-    private readonly reviewer?: ReviewActions,
+    private readonly reviewer: ReviewActions | undefined,
+    /**
+     * Whether no git at all starts in an untrusted folder (`FolderTrust.leavesAlone`). `elsewhere`: the arguments name another
+     * repository than that of the folder. `place`: the run is a question of `PLACE_QUESTIONS`.
+     */
+    readonly leavesAlone: (cwd: string, elsewhere: boolean, place?: boolean) => boolean,
   ) {
     this.spawn = spawnFn;
+  }
+
+  /** Whether git in `cwd` runs with the repository's own configuration and may change it. */
+  trusts(cwd: string, ownOrNew = this.ownOrNew([], cwd)): boolean {
+    return this.trusted(cwd, ownOrNew);
+  }
+
+  /** The folders that this extension made for itself, besides the sandboxes. */
+  private readonly ownFolders = new Set<string>();
+
+  /** `folder` is one that this extension made, until the answer is called: git runs there when the workspace is trusted. */
+  ownFolder(folder: string): () => void {
+    this.ownFolders.add(folder);
+    return () => { this.ownFolders.delete(folder); };
+  }
+
+  /** Whether a run reads no repository's configuration (Clone and Init are the ones that write), or runs in a folder of this extension's own. */
+  private ownOrNew(args: readonly string[], cwd: string): boolean {
+    return readsNoRepository(args) || [...this.sandboxRoots, ...this.ownFolders].some((folder) => isWithin(folder, cwd) && !isLink(folder));
   }
 
   /**
@@ -422,8 +486,8 @@ export class GitExecutor {
    * commands that cannot run. A feature builds the page's
    * details (remote URLs, hooks) only when this is true, so at level none it spawns what it did.
    */
-  reviewing(): boolean {
-    return this.trusted() && this.reviewer !== undefined && this.reviewer.level() !== 'none';
+  reviewing(cwd: string): boolean {
+    return this.trusts(cwd) && this.reviewer !== undefined && this.reviewer.level() !== 'none';
   }
 
   /** Whether `run` would open a review page for this mutation now. */
@@ -440,29 +504,39 @@ export class GitExecutor {
   /**
    * The page's answer for `plan`. With `gate`, the page may run the plan itself (a dry run and its
    * Apply) on tickets this executor issues for exactly this plan (`ReviewGate`), and answer
-   * with what Apply ran.
+   * with what Apply ran. `check`: the caller's own before git starts, which Apply's run makes in its place.
    */
-  private async ask(plan: Plan, signal: AbortSignal | undefined, gate: boolean): Promise<ReviewAnswer> {
+  private async ask(plan: Plan, signal: AbortSignal | undefined, gate: boolean, check?: Pick<RunOptions, 'onStart' | 'signal'>): Promise<ReviewAnswer> {
     // Checked before any page opens: thrown from the page's Continue (in `ticketFor`), it would
     // leave the page continuing and the operation waiting for ever.
     if (!displayStepsLast(plan)) throw new Error(DISPLAY_ORDER);
     const executable = this.executable;
     if (signal?.aborted) return 'cancel';
-    const answer = this.reviewer && this.reviewing()
-      ? await this.reviewer.review(plan, () => executable, signal, gate ? this.gateFor(plan) : undefined)
+    const seen: Seen = new Map();
+    const answer = this.reviewer && this.reviewing(plan.repository.root)
+      ? await this.reviewer.review(plan, () => executable, signal, gate ? this.gateFor(plan, seen, check) : undefined, seen)
       : ticketFor(plan, () => executable);
     if (answer === 'cancel' || signal?.aborted) return 'cancel';
     if ('applied' in answer) return gate ? answer : 'cancel';
     // A ticket the page ran steps on (`gateFor`, REQ-CMT-095's hooks) keeps its ledger: the claimed steps stay claimed.
     if (!this.issued.has(answer)) this.issued.set(answer, newLedger(answer));
+    this.seen.set(answer, seen);
     return answer;
   }
 
-  private gateFor(plan: Plan): ReviewGate {
+  /** The check of the caller (`onStart`, with its signal) for the first step of a ticket that the page's Apply runs. */
+  private readonly checks = new WeakMap<Ticket, Pick<RunOptions, 'onStart' | 'signal'>>();
+
+  /** What the page of each ticket named as changed (`Seen`). */
+  private readonly seen = new WeakMap<Ticket, Seen>();
+
+  private gateFor(plan: Plan, seen: Seen, check?: Pick<RunOptions, 'onStart' | 'signal'>): ReviewGate {
     const executable = this.executable;
     const issue = (each: Plan): Ticket => {
       const ticket = ticketFor(each, () => executable);
       this.issued.set(ticket, newLedger(ticket));
+      this.seen.set(ticket, seen);
+      if (check?.onStart) this.checks.set(ticket, { onStart: check.onStart, ...(check.signal ? { signal: check.signal } : {}) });
       return ticket;
     };
     return { issue: () => issue(plan), issueApply: (applyPlan) => (isApplyPlanOf(plan, applyPlan) ? issue(applyPlan) : null) };
@@ -529,11 +603,11 @@ export class GitExecutor {
    */
   private readonly sandboxes = new WeakMap<Ticket, { reroots: readonly Reroot[]; env: Readonly<Record<string, string>>; todo: string | null }>();
 
-  /** The copy's rebase todo now, or null. */
+  /** The copy's rebase todo now, '' when there is none, and null when it is no regular file or has no end. */
   private static todoIn(reroots: readonly Reroot[]): string | null {
     const tree = reroots[0]?.to;
     if (!tree) return null;
-    try { return readFileSync(resolve(tree, '.git', 'rebase-merge', 'git-rebase-todo'), 'utf8'); } catch { return null; }
+    return textToChange(resolve(tree, '.git', 'rebase-merge', 'git-rebase-todo'));
   }
 
   /**
@@ -545,8 +619,11 @@ export class GitExecutor {
     const sandbox = this.sandboxes.get(dry);
     if (!sandbox || steps.length === 0 || !steps.every(isContinuation)) return null;
     // `rebase --continue` runs what the copy's todo holds now: not when it gained an `exec` line
-    // since git last stopped on one of this dry run's tickets.
-    if (steps.some((step) => step.argv[0] === 'rebase') && addedExecLines(sandbox.todo, GitExecutor.todoIn(sandbox.reroots)).length > 0) return null;
+    // since git last stopped on one of this dry run's tickets, nor when it cannot be read.
+    if (steps.some((step) => step.argv[0] === 'rebase')) {
+      const todo = GitExecutor.todoIn(sandbox.reroots);
+      if (todo === null || addedExecLines(sandbox.todo, todo).length > 0) return null;
+    }
     const own: Ticket = {
       planId: `${dry.planId}:continue:${createNonce()}`,
       steps: steps.length,
@@ -576,12 +653,12 @@ export class GitExecutor {
       ...(options.env || options.indexFile ? { env: reviewedEnv(options) } : {}),
       ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
       repository: { root: options.cwd, label: options.cwd.split(/[\\/]/).filter(Boolean).pop() ?? options.cwd },
-    }), options.signal, gate);
+    }), options.signal, gate, options);
   }
 
   /** Declined on the review page: nothing ran, reported as a cancel, which callers already say nothing about. */
   private declined(args: readonly string[]): RunResult {
-    return { ...this.refusal(args, ''), exitCode: 130, cancelled: true };
+    return { ...this.refusal(args, ''), exitCode: 130, cancelled: true, notStarted: true };
   }
 
   /**
@@ -609,7 +686,7 @@ export class GitExecutor {
     const review = options.review;
     if (!review || !('ticket' in review)) return;
     const ledger = this.issued.get(review.ticket);
-    if (ledger) settle(ledger, review.ticket, review.step, { exitCode: result.exitCode, refusedOnLock: refusedOnLock(args, result.exitCode, result.stderr) });
+    if (ledger) settle(ledger, review.ticket, review.step, { exitCode: result.exitCode, refusedOnLock: refusedOnLock(args, result.exitCode, result.stderr) || continueRefusedOnLock(args, result.exitCode, result.stderr) });
     // Only a step of git's operation moves the baseline; staging a resolution (Mark as Resolved) does not.
     const sandbox = this.sandboxes.get(review.ticket);
     if (sandbox && args[0] !== 'add') sandbox.todo = GitExecutor.todoIn(sandbox.reroots);
@@ -702,7 +779,7 @@ export class GitExecutor {
     // Refused here rather than at each call site, because "every" is a property of the
     // choke point and a promise each caller has to remember is one somebody will not.
     // Staging, applying and checking out all run the repository's own filter drivers.
-    const untrusted = this.untrustedRefusal(args, intent);
+    const untrusted = this.untrustedRefusal(args, options.cwd, intent, options.placement);
     if (untrusted !== null) return Promise.resolve(this.refusal(args, untrusted));
 
     // Review mode: asked before the queue, so no repository waits while a person reads.
@@ -718,13 +795,16 @@ export class GitExecutor {
 
     if (intent === 'mutate') {
       options.onApproved?.();
+      const check = options.review && 'ticket' in options.review && options.review.step === 0 ? this.checks.get(options.review.ticket) : undefined;
+      if (check && !options.onStart) return this.queued(args, { ...options, ...check });
       return this.queued(args, options);
     }
     const keys = this.signatureTrust.pending;
     if (keys && !options.withoutSignatureKeys && readsSignatures(args)) {
       return this.keysReady(keys, options.signal).then((ready) => this.run(args, ready ? options : { ...options, withoutSignatureKeys: true }));
     }
-    if (!this.trusted()) return this.untrustedRead(args, options);
+    // The listing of the programs would read the repository around the folder; such a run reads none.
+    if (!this.trustsRun(args, options.cwd) && !asksPlace(args, options.placement) && !(readsNoRepository(args) && this.leavesAlone(options.cwd, false))) return this.untrustedRead(args, options);
     return this.execute(args, options, intent);
   }
 
@@ -734,21 +814,23 @@ export class GitExecutor {
    * (a stalled fetch held a cancelled push for minutes). While it waits, `onWait` says for what.
    */
   private queued(args: readonly string[], options: RunOptions): Promise<RunResult> {
-    const label = args.slice(0, 3).join(' ');
+    // Shown as the command ahead and in the diagnostics.
+    const label = redact(args.slice(0, 3).join(' '));
     // The head of the queue: the job running, or the one about to.
     const ahead = this.queue.snapshot(Date.now())[options.cwd]?.[0]?.label;
     let started = false;
     const queuedAt = Date.now();
     // Built only for a watcher to be told: most mutations wait for nothing and nobody watches.
-    const shownArgs = () => [...baseArgs(this.trusted()), ...args].map((arg) => redact(arg));
+    const shownArgs = () => [...baseArgs(this.trustsRun(args, options.cwd)), ...args].map(redactArgument);
     const ran = this.queue.run(options.cwd, () => {
       started = true;
       if (options.signal?.aborted) return Promise.resolve(this.declined(args));
       if (ahead !== undefined) options.onWait?.(null);
       const run = ahead === undefined ? options : { ...options, waitedMs: Date.now() - queuedAt };
-      const go = () => throughLock(args, () => this.execute(args, run, 'mutate'), options.signal);
+      const go = () => throughLock(args, () => this.execute(args, run, 'mutate'), options.signal, () => this.continueState(options.cwd));
       // Cancel may come while `onStart` runs: then git does not start.
-      return options.onStart ? options.onStart().then(() => (options.signal?.aborted ? this.declined(args) : go())) : go();
+      const seen = options.review && 'ticket' in options.review ? this.seen.get(options.review.ticket) : undefined;
+      return options.onStart ? options.onStart(seen).then(() => (options.signal?.aborted ? this.declined(args) : go())) : go();
     }, label, affects(args), options.signal);
     // Said after `queue.run`, whose job starts no sooner than the next microtask.
     if (ahead !== undefined) {
@@ -770,6 +852,29 @@ export class GitExecutor {
       ran.then((result) => { signal.removeEventListener('abort', abort); resolve(result); },
         (error: unknown) => { signal.removeEventListener('abort', abort); reject(error); });
     });
+  }
+
+  /** HEAD's commit and the operation's files, which a `--continue` must find unchanged to run again (`throughLock`). */
+  private async continueState(cwd: string): Promise<string | null> {
+    const ask = async (args: readonly string[]) => {
+      let out = '';
+      const { exitCode } = await this.spawnNow(['rev-parse', ...args], { cwd, probe: true, onStdout: (chunk) => (out += chunk) }, 'read');
+      return { exitCode, out: out.trimEnd() };
+    };
+    try {
+      const gitDir = await ask(['--absolute-git-dir']);
+      // The commit, and the branch it is on.
+      const head = await ask(['HEAD', '--symbolic-full-name', 'HEAD']);
+      if (gitDir.exitCode !== 0 || head.exitCode !== 0) return null;
+      const operation = await operationState(gitDir.out, async (name) => {
+        const ref = await ask(['--verify', '--quiet', name]);
+        // 1 is "no such ref", an answer.
+        return ref.exitCode === 0 || ref.exitCode === 1 ? ref.out : null;
+      });
+      return operation === null ? null : `${head.out}\n${operation}`;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -796,7 +901,7 @@ export class GitExecutor {
       mutate: (args: readonly string[], options?: PlannedOptions) => Promise<RunResult>,
     ) => Promise<RunResult>,
   ): Promise<RunResult> {
-    if (!this.trusted()) return Promise.resolve(this.refusal([label], UNTRUSTED_REFUSAL));
+    if (!this.trusts(cwd)) return Promise.resolve(this.refusal([label], this.whyRefused(cwd, UNTRUSTED_REFUSAL)));
     return this.queue.run(cwd, async () => {
       const read: PlannedRead = async (args, given = {}) => {
         // A planned read runs inside the repository's queue slot, where a wait for a signature-key
@@ -814,7 +919,7 @@ export class GitExecutor {
           if (answer === 'cancel' || 'applied' in answer) return this.declined(args);
           follows.review = { ticket: answer, step: 0 };
         }
-        return throughLock(args, () => this.execute(args, follows, 'mutate'));
+        return throughLock(args, () => this.execute(args, follows, 'mutate'), undefined, () => this.continueState(cwd));
       };
       // Another program's index.lock is waited out as `throughLock`
       // does for a plain mutation, but by running the **whole plan** again, so what it read is read
@@ -851,11 +956,27 @@ export class GitExecutor {
   /**
    * The untrusted gate (REQ-ARC-041), asked in `run` and again at the spawn: every mutation, and every
    * read not on the allow-list (`untrustedAllows`), whatever its intent. Null while trusted.
+   *
+   * Where `leavesAlone` says so, every read of a repository too: switching off its programs is not enough on Windows, where git
+   * opens the paths on other computers that the repository names, and signs in there with the user's account.
    */
-  private untrustedRefusal(args: readonly string[], intent: Intent): string | null {
-    if (this.trusted()) return null;
-    if (intent === 'mutate') return UNTRUSTED_REFUSAL;
-    return untrustedAllows(args) ? null : UNTRUSTED_READ_REFUSAL;
+  private untrustedRefusal(args: readonly string[], cwd: string, intent: Intent, placement?: boolean): string | null {
+    if (this.trustsRun(args, cwd)) return null;
+    const elsewhere = args.slice(0, Math.max(0, subcommandAt(args))).some((arg) => /^(?:-C|--git-dir|--work-tree)/.test(arg));
+    if (intent !== 'mutate' && !this.ownOrNew(args, cwd) && this.leavesAlone(cwd, elsewhere, asksPlace(args, placement))) {
+      return unanswered.has(cwd) ? unansweredText(cwd) : UNTRUSTED_WINDOWS_REFUSAL;
+    }
+    if (intent !== 'mutate' && untrustedAllows(args)) return null;
+    return this.whyRefused(cwd, intent === 'mutate' ? UNTRUSTED_REFUSAL : UNTRUSTED_READ_REFUSAL);
+  }
+
+  private trustsRun(args: readonly string[], cwd: string): boolean {
+    return this.trusted(cwd, this.ownOrNew(args, cwd));
+  }
+
+  /** `restricted` when the whole workspace is not trusted; else the text that names the repository. */
+  private whyRefused(cwd: string, restricted: string): string {
+    return this.trusted(cwd, true) ? readOnlyRefusal(cwd) : restricted;
   }
 
   private refusal(args: readonly string[], stderr: string): RunResult {
@@ -869,49 +990,77 @@ export class GitExecutor {
   }
 
   /**
-   * The repository's attribute drivers, listed once per working directory.
+   * The keys that disarm the repository's drivers and configured hooks (`parseDriverKeys`), and whether this git
+   * reads them from the environment. Null when they cannot be known: the listing failed, was stopped, or gave a
+   * name git cannot be given back.
    *
-   * ponytail: cached for the executor's lifetime, so a driver added to `.git/config` after
-   * the first read in that directory is not disarmed until the window reloads. Upgrade path:
-   * key the cache on the config file's mtime as well.
+   * `where`: the read's own options before its subcommand (`-C`, `--git-dir`), so that the repository asked is the
+   * repository read.
+   *
+   * `marker` is a key no repository can know, set through the environment: git before 2.31 does not list it, which
+   * answers for the git that runs here, with no second process to ask its version.
+   *
+   * **Its stdin stays open and silent.** A configuration can include the process's own standard input
+   * (`include.path = /dev/stdin`, or a link to it): with an ended stdin the listing sees an empty file, and the read
+   * takes what it is given on stdin, such as the text of a working file, as configuration. Held open, that listing
+   * never ends and the read is refused at the deadline, by whatever path the input is reached and also when git reads
+   * its configuration twice. Where stdin is a socket, as Node makes it, Linux refuses to open it by path and git stops.
    */
-  private readonly drivers = new Map<string, Promise<string[] | null>>();
-
-  private driverKeys(cwd: string): Promise<string[] | null> {
-    let found = this.drivers.get(cwd);
-    if (!found) {
-      found = this.listDrivers(cwd);
-      this.drivers.set(cwd, found);
-    }
-    return found;
-  }
-
-  private async listDrivers(cwd: string): Promise<string[] | null> {
-    let out = '';
+  async driverKeys(options: Pick<RunOptions, 'cwd' | 'signal'>, where: readonly string[] = []): Promise<{ keys: string[]; environment: boolean } | null> {
+    if (options.signal?.aborted) return null;
+    const marker = `filter.gongjubao-${createNonce()}.required`;
+    const stopped = new AbortController();
+    const stop = () => stopped.abort();
+    // An included file can be a named pipe or git's own stdin, and git waits on it for ever.
+    const deadline = setTimeout(stop, DRIVERS_DEADLINE_MS);
+    options.signal?.addEventListener('abort', stop, { once: true });
+    const chunks: Buffer[] = [];
     try {
-      const result = await this.spawnNow(DRIVER_QUERY, { cwd, probe: true, onStdout: (chunk) => (out += chunk) }, 'read');
-      // 1 is git config's "no key matched": an answer, and the common one.
-      if (result.exitCode === 0 || result.exitCode === 1) return parseDriverKeys(out);
+      const result = await this.execute([...where, ...DRIVER_QUERY], {
+        cwd: options.cwd, probe: true, signal: stopped.signal, env: driverOverrides([marker], process.env),
+        holdStdin: true, onStdoutBytes: (chunk) => chunks.push(chunk),
+      }, 'read');
+      // Stopped once git had exited, the run is not `cancelled` and its output may be cut short: no list either.
+      // 1 is git config's "no key matched": an answer.
+      if (stopped.signal.aborted || (result.exitCode !== 0 && result.exitCode !== 1)) return null;
     } catch {
-      // Not spawned: the same as not answered.
+      return null;
+    } finally {
+      clearTimeout(deadline);
+      options.signal?.removeEventListener('abort', stop);
     }
-    // Not cached, so the next read asks again rather than staying refused.
-    this.drivers.delete(cwd);
-    return null;
+    const listed = parseDriverKeys(Buffer.concat(chunks));
+    return listed && { keys: listed.filter((key) => key !== marker), environment: listed.includes(marker) };
   }
 
   /**
-   * A read while untrusted: every attribute driver disarmed, or nothing run.
+   * A read while untrusted: every driver and configured hook disarmed, or nothing run. Refusing when the list cannot
+   * be had is the fail-closed half: a read that might run a repository's program is not a read.
    *
-   * **Asynchronous by one spawn the first time per directory**, which gives up the
-   * same-turn spawn `admit` describes — only while untrusted, and only because the drivers
-   * cannot be known without asking git. Refusing when the list cannot be had is the
-   * fail-closed half: a read that might run a repository's program is not a read.
+   * **Asked before every read, never remembered**: the configuration can change while the window is open (an archive
+   * unpacked into the folder, a shared folder), and what it includes, and on which condition, only git can say. The
+   * price is one more process for each untrusted read.
+   *
+   * A background read waits for the foreground once, before the listing: the deadline is git's time and not that wait,
+   * and nothing holds the read back between the listing and its own start.
+   *
+   * ponytail: a change between the listing and the read is not seen. Git has no way to read one
+   * configuration for both.
    */
   private async untrustedRead(args: readonly string[], options: RunOptions): Promise<RunResult> {
-    const keys = await this.driverKeys(options.cwd);
-    if (keys === null) return this.refusal(args, UNTRUSTED_DRIVERS_UNKNOWN);
-    return this.execute(args, { ...options, env: { ...options.env, ...driverOverrides(keys, process.env) } }, 'read');
+    if (options.background) await this.waitForIdle();
+    const drivers = await this.driverKeys(options, args.slice(0, Math.max(0, subcommandAt(args))));
+    if (options.signal?.aborted) return this.declined(args);
+    const config = drivers && (drivers.environment ? [] : driverArguments(drivers.keys));
+    if (!drivers || !config) {
+      // In the console too: most callers take a failed read for an empty answer and show no reason.
+      const refused = this.refusal(args, UNTRUSTED_DRIVERS_UNKNOWN);
+      this.report({ cwd: options.cwd, args: args.map(redactArgument), exitCode: refused.exitCode, durationMs: 0, stderr: refused.stderr, cancelled: false });
+      return refused;
+    }
+    const env = drivers.environment ? driverOverrides(drivers.keys, process.env) : {};
+    const disarmed = { ...options, env: { ...options.env, ...env } };
+    return options.background ? this.admit([...config, ...args], disarmed, 'read') : this.execute([...config, ...args], disarmed, 'read');
   }
 
   /**
@@ -1149,31 +1298,53 @@ export class GitExecutor {
   }
 
   private spawnNow(args: readonly string[], options: RunOptions, intent: Intent, parking?: Parking): Promise<RunResult> {
-    const refused = this.untrustedRefusal(args, intent) ?? this.reviewRefusal(args, options, intent);
+    const refused = this.untrustedRefusal(args, options.cwd, intent, options.placement) ?? this.reviewRefusal(args, options, intent);
     if (refused !== null) return Promise.resolve(this.refusal(args, refused));
-    return this.spawnChild(args, options, intent, parking).then((result) => {
+    const ran = mayRebase(args) ? this.rebaseChild(args, options, intent, parking) : this.spawnChild(args, options, intent, parking);
+    return ran.then((result) => {
       this.settleReview(args, options, result);
       return result;
     });
   }
 
+  /**
+   * A run that can rebase: not with a comment marker that adds a command to the todo (`commentMarkerRefusal`), read as this
+   * run reads it. The marker found goes with the run, because a pull with `submodule.recurse` also rebases submodules, each
+   * with a configuration of its own, and an option of git reaches them.
+   */
+  private async rebaseChild(args: readonly string[], options: RunOptions, intent: Intent, parking?: Parking): Promise<RunResult> {
+    let config = '';
+    // An included file can be a named pipe, which git waits on for ever.
+    const deadline = AbortSignal.timeout(DRIVERS_DEADLINE_MS);
+    const read = await this.spawnChild([...args.slice(0, subcommandAt(args)), ...COMMENT_QUERY], {
+      cwd: options.cwd, probe: true, onStdout: (chunk) => { config += chunk; },
+      ...(options.env ? { env: options.env } : {}), signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
+    }, 'read');
+    if (options.signal?.aborted) return this.declined(args);
+    // 1 is git config's "no such key".
+    const refused = commentMarkerRefusal(!deadline.aborted && (read.exitCode === 0 || read.exitCode === 1) ? config : null);
+    if (refused) return this.refusal(args, renderMessage(refused, (pattern) => pattern, 'en'));
+    return this.spawnChild(['-c', `core.commentString=${commentStringFrom(config)}`, ...args], options, intent, parking);
+  }
+
   private spawnChild(args: readonly string[], options: RunOptions, intent: Intent, parking?: Parking): Promise<RunResult> {
-    const trusted = this.trusted();
+    const trusted = this.trustsRun(args, options.cwd);
     // REQ-LOG-137: not while untrusted, where `gpg.program` and `gpg.ssh.program` are disarmed anyway, and
     // never on a mutation, so no write, hook or signing can get the keys.
     const keys = trusted && intent !== 'mutate' && !options.withoutSignatureKeys && readsSignatures(args) ? this.signatureTrust.config : null;
     const argv = [...baseArgs(trusted), ...(keys?.config ?? []), ...(trusted ? args : untrustedArgs(args))];
     const commandLine = redactCommandLine(this.executable, argv);
-    const redactedArgs = argv.map((arg) => redact(arg));
+    const redactedArgs = argv.map(redactArgument);
     const startedAt = Date.now();
 
     return new Promise<RunResult>((resolve, reject) => {
       let child: ChildProcessWithoutNullStreams;
+      const env = buildEnvironment(process.env, intent, { ...pathspecEnvFor(args), ...(options.privateKeyring ? keys?.env : undefined), ...options.env, ...(trusted ? {} : UNTRUSTED_ENV) });
       try {
         child = this.spawn(this.executable, argv, {
           cwd: options.cwd,
           env: {
-            ...buildEnvironment(process.env, intent, { ...pathspecEnvFor(args), ...(options.privateKeyring ? keys?.env : undefined), ...options.env, ...(trusted ? {} : UNTRUSTED_ENV) }),
+            ...(trusted ? env : withAbsolutePath(env, process.platform)),
             ...(options.indexFile ? { GIT_INDEX_FILE: options.indexFile } : {}),
           },
           windowsHide: true,
@@ -1214,7 +1385,7 @@ export class GitExecutor {
       const stderrLines = byLine((safe) => {
         if (run !== undefined) this.tell({ kind: 'output', run, stream: 'err', text: safe });
         // Bounded: stderr is an error message, but a broken hook can loop.
-        if (stderr.length < 64 * 1024) stderr += safe;
+        if (stderr.length < STDERR_MAX) stderr += safe;
         options.onStderr?.(safe);
       });
       const stdoutLines = byLine((text) => { if (run !== undefined) this.tell({ kind: 'output', run, stream: 'out', text }); });
@@ -1243,9 +1414,18 @@ export class GitExecutor {
           child.stdout.resume();
         }
       };
+      // An error that is thrown and not a rejected promise stops the walk too: in a stream's event nobody catches it.
+      const give = (chunk: string): unknown => {
+        try {
+          return options.onStdout?.(chunk);
+        } catch (error) {
+          failed(error);
+          return undefined;
+        }
+      };
       const deliverLater = async (chunk: string) => {
         if (!cancelled) {
-          const pending = options.onStdout?.(chunk);
+          const pending = give(chunk);
           if (pending instanceof Promise) await pending.catch(failed);
         }
         settled();
@@ -1278,7 +1458,7 @@ export class GitExecutor {
           delivering = delivering.then(() => deliverLater(chunk));
           return;
         }
-        const pending = options.onStdout?.(chunk);
+        const pending = give(chunk);
         if (!(pending instanceof Promise)) return;
         waiting = 1;
         child.stdout.pause();
@@ -1300,7 +1480,7 @@ export class GitExecutor {
       // What git started may hold its output after it exited; the run ends without it.
       // Not while a consumer holds stdout paused: what git wrote may still be in the pipe, so
       // the stream is let go only once the consumer has caught up (`settled`).
-      // Only for a mutation: a read is ours to wait for, and its consumer wants all of it.
+      // For a mutation and for a cancelled read. Any other read is ours to wait for: its consumer wants all of it.
       const holdOn = () => {
         late = false;
         // One turn after the timer, so output already read is handled first (`late`).
@@ -1326,7 +1506,8 @@ export class GitExecutor {
         const info = this.running.get(spawned);
         if (info) info.exitedAt = Date.now();
         // A cancelled commit's hooks are what Cancel waits for (`INTERRUPT_GRACE_MS`), not let go of.
-        if (intent === 'mutate' && !(cancelled && interrupting)) holdOn();
+        // Nobody takes the rest of a cancelled read, so what still holds its pipe is let go too.
+        if (intent === 'mutate' ? !(cancelled && interrupting) : cancelled) holdOn();
       });
 
       // REQ-ARC-025: cancellation kills the child, so no orphan `git` is left behind.
@@ -1366,24 +1547,18 @@ export class GitExecutor {
         if (killTimer && !cancelled) clearTimeout(killTimer);
         options.signal?.removeEventListener('abort', cancel);
         const durationMs = Date.now() - startedAt;
-        for (const observer of this.observers) {
-          try {
-              observer({
-              cwd: options.cwd,
-              args: redactedArgs,
-              exitCode,
-              durationMs,
-              stderr,
-              cancelled,
-              ...(options.probe ? { probe: true } : {}),
-              ...(options.review && 'ticket' in options.review && options.review.ticket.dryRun ? { dryRun: true } : {}),
-              ...(heldOpen ? { heldOpen: true } : {}),
-              ...(run !== undefined ? { run } : {}),
-            });
-          } catch {
-            // An observer must never break the command it is observing.
-          }
-        }
+        this.report({
+          cwd: options.cwd,
+          args: redactedArgs,
+          exitCode,
+          durationMs,
+          stderr,
+          cancelled,
+          ...(options.probe ? { probe: true } : {}),
+          ...(options.review && 'ticket' in options.review && options.review.ticket.dryRun ? { dryRun: true } : {}),
+          ...(heldOpen ? { heldOpen: true } : {}),
+          ...(run !== undefined ? { run } : {}),
+        });
         if (consumerError !== undefined) reject(consumerError);
         else resolve({ exitCode, commandLine, stderr, cancelled, durationMs, ...(heldOpen ? { heldOpen } : {}), ...(hooksKilled ? { hooksKilled } : {}) });
       };
@@ -1428,7 +1603,7 @@ export class GitExecutor {
       // EPIPE from a child that exits unread is its result to report, not an uncaught exception.
       child.stdin.on('error', () => undefined);
       if (options.stdin !== undefined) child.stdin.end(options.stdin);
-      else child.stdin.end();
+      else if (!options.holdStdin) child.stdin.end();
     });
   }
 }

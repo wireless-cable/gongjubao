@@ -95,11 +95,6 @@ export function worktreeConflictMessage(branch: string, worktree: string): Messa
   return message("Branch '{0}' is already checked out in a worktree at: {1}", branch, worktree);
 }
 
-export const WORKTREE_CHOICES = {
-  open: 'Open That Worktree',
-  anyway: 'Checkout Anyway',
-} as const;
-
 /**
  * Which worktree holds a branch, from `git worktree list --porcelain`.
  *

@@ -6,30 +6,35 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  INDEX_FORMAT, streamIndexArgs, IndexStreamSplitter, indexHeaderLine, parseIndexStream, serialiseIndex, parseIndex, indexAnswers, queryIndex, indexingDisabledReason, indexProgress, indexIsStale, queryIndexText,
+  streamIndexArgs, IndexStreamSplitter, indexHeaderLine, parseIndexHeader, serialiseIndex, parseIndex, indexAnswers, queryIndex, indexingDisabledReason, indexProgress, indexIsStale, queryIndexText,
 } from '../src/core/log/commit-index.ts';
 import { render } from './render.mjs';
+import { gitRecord, oid } from './records.mjs';
 
 // Escapes, never literal control bytes — a raw one makes git class the file binary
 // and `grep` then skips it silently in every scan.
-const RS = '\u001e';
 const US = '\u001f';
 
-/** The stream shape measured from git 2.55, built here so the parser is tested on it. */
-const record = (hash, author, email, message, paths) =>
-  `${RS}${hash}${US}${author}${US}${email}${US}${message}\0` +
-  paths.map((path, index) => `${index === 0 ? '\n' : ''}${path}\0`).join('');
+/** The stream shape measured from git 2.25.0 to 2.56.1, built here so the parser is tested on it. */
+const record = (name, author, email, message, paths) =>
+  gitRecord([oid(name), author, email, message], paths);
+
+/** Every commit of a finished stream. */
+const parseIndexStream = (stdout) => {
+  const splitter = new IndexStreamSplitter();
+  return [...splitter.push(stdout), ...splitter.end()];
+};
 
 /** @covers REQ-LOG-101 */
 describe('UT-LOG-101 — the index record, as git actually emits it', () => {
   it('parses a commit and its paths', () => {
-    // Measured byte layout: `\x1e<hash>\x1f<author>\x1f<email>\x1f<message>\0` then
+    // Measured byte layout: `\0<hash>\0<author>\0<email>\0<message>\0` then
     // `\n<path>\0<path>\0`, with the newline on the first path only.
     const parsed = parseIndexStream(
       record('abc123', 'alice', 'a@a', 'subject here', ['src/a.ts', 'src/b.ts']),
     );
     expect(parsed).toEqual([{
-      hash: 'abc123', author: 'alice', authorEmail: 'a@a',
+      hash: oid('abc123'), author: 'alice', authorEmail: 'a@a',
       message: 'subject here', paths: ['src/a.ts', 'src/b.ts'],
     }]);
   });
@@ -53,10 +58,10 @@ describe('UT-LOG-101 — the index record, as git actually emits it', () => {
     expect(parsed[0].message).toBe(body);
   });
 
-  it('survives a separator inside the message, because the message is last', () => {
+  it('survives a unit separator inside the message', () => {
     const parsed = parseIndexStream(record('h', 'alice', 'a@a', `has ${US} inside`, []));
     expect(parsed[0].message).toBe(`has ${US} inside`);
-    expect(parsed[0].hash).toBe('h');
+    expect(parsed[0].hash).toBe(oid('h'));
   });
 
   it('returns nothing for an empty stream', () => {
@@ -74,7 +79,6 @@ describe('UT-LOG-101 — the index record, as git actually emits it', () => {
     expect(args.some((arg) => arg.startsWith('--max-count'))).toBe(false);
     expect(args.at(-1)).toBe('--end-of-options');
     expect(streamIndexArgs()).not.toContain('--skip=0');
-    expect(INDEX_FORMAT.endsWith('%B')).toBe(true);
   });
 
   it('round-trips through the on-disk form', () => {
@@ -88,7 +92,7 @@ describe('UT-LOG-101 — the index record, as git actually emits it', () => {
     // state rather than corruption — which is why the format is one record per line.
     const good = serialiseIndex(parseIndexStream(record('h1', 'a', 'a@a', 'm', [])));
     const truncated = `${good}{"hash":"h2","auth`;
-    expect(parseIndex(truncated).map((entry) => entry.hash)).toEqual(['h1']);
+    expect(parseIndex(truncated).map((entry) => entry.hash)).toEqual([oid('h1')]);
   });
 
   it('reports progress, including the degenerate empty repository', () => {
@@ -126,9 +130,9 @@ describe('UT-LOG-101 — the streamed build: chunks, header and resume', () => {
 
   it('holds back the record still arriving until it is whole', () => {
     const splitter = new IndexStreamSplitter();
-    const cut = stream.indexOf('h3') - 1;
-    expect(splitter.push(stream.slice(0, cut + 3)).map((r) => r.hash)).toEqual(['h1', 'h2']);
-    expect(splitter.end().map((r) => r.hash)).toEqual(['h3']);
+    const cut = stream.indexOf(oid('h3'));
+    expect(splitter.push(stream.slice(0, cut + 60)).map((r) => r.hash)).toEqual([oid('h1'), oid('h2')]);
+    expect(splitter.push(stream.slice(cut + 60)).concat(splitter.end()).map((r) => r.hash)).toEqual([oid('h3')]);
   });
 
   it('marks the header complete without changing its length', () => {
@@ -136,8 +140,45 @@ describe('UT-LOG-101 — the streamed build: chunks, header and resume', () => {
     const open = indexHeaderLine(tips, false);
     const done = indexHeaderLine(tips, true);
     expect(Buffer.byteLength(done)).toBe(Buffer.byteLength(open));
-    expect(JSON.parse(done)).toEqual({ tips, complete: true });
-    expect(JSON.parse(open)).toEqual({ tips, complete: false });
+    expect(parseIndexHeader(done)).toEqual({ tips, complete: true });
+    expect(parseIndexHeader(open)).toEqual({ tips, complete: false });
+  });
+
+  it('does not take a file of another version, so it is built again', () => {
+    const tips = ['a'.repeat(40)];
+    expect(parseIndexHeader(JSON.stringify({ tips, complete: true }))).toBe(null);
+    expect(parseIndexHeader(JSON.stringify({ version: 1, tips, complete: true }))).toBe(null);
+    expect(parseIndexHeader('{"version":2,"tips":["a"],"comp')).toBe(null);
+    expect(parseIndexHeader('null')).toBe(null);
+  });
+
+  it('says when a commit was not readable, so the file is not taken as whole', () => {
+    const splitter = new IndexStreamSplitter();
+    splitter.push(record('h1', 'a', 'a@a', 'm', []) + gitRecord(['not an id', 'a', 'a@a', 'm'], ['f']));
+    expect(splitter.whole).toBe(true);
+    expect(splitter.end()).toEqual([]);
+    expect(splitter.whole).toBe(false);
+  });
+
+  it('refuses a commit that is larger than the limit, in its message or in its paths', () => {
+    const small = record('h1', 'alice', 'a@a', 'first', ['src/a.ts']);
+    const inPieces = (text, limit) => {
+      const splitter = new IndexStreamSplitter(limit);
+      const got = [];
+      for (let at = 0; at < text.length; at += 100) got.push(...splitter.push(text.slice(at, at + 100)));
+      return { hashes: got.concat(splitter.end()).map((each) => each.hash), whole: splitter.whole };
+    };
+    const message = record('h2', 'bob', 'b@b', 'x'.repeat(5_000), []);
+    const paths = record('h2', 'bob', 'b@b', 'many', Array.from({ length: 1_000 }, (_, at) => `p${at}`));
+    for (const large of [message, paths]) {
+      const refused = inPieces(small + large + record('h3', 'c', 'c@c', 'last', []), 2_000);
+      expect(refused.whole).toBe(false);
+      expect(refused.hashes).toEqual([oid('h1')]);
+      // The control: the same stream with room for it.
+      expect(inPieces(small + large, 10_000)).toMatchObject({ whole: true, hashes: [oid('h1'), oid('h2')] });
+    }
+    // The limit is for one commit, not for all of them.
+    expect(inPieces(small.repeat(500), 2_000).whole).toBe(true);
   });
 });
 
@@ -156,13 +197,17 @@ describe('UT-LOG-102 — the index never changes an answer, only the speed', () 
     // The measurement that decided the record format: `git log --grep=FINDME` returned a
     // commit whose *subject* is "subject here" and whose body carries FINDME. A
     // subject-only index would have missed it and disagreed with git.
-    expect(queryIndex(records, { ...base, text: 'FINDME' })).toEqual(['h1']);
+    expect(queryIndex(records, { ...base, text: 'FINDME' })).toEqual([oid('h1')]);
   });
 
   it('honours Match Case and Regex the way git does', () => {
-    expect(queryIndex(records, { ...base, text: 'findme', matchCase: false })).toEqual(['h1']);
+    expect(queryIndex(records, { ...base, text: 'findme', matchCase: false })).toEqual([oid('h1')]);
     expect(queryIndex(records, { ...base, text: 'findme', matchCase: true })).toEqual([]);
-    expect(queryIndex(records, { ...base, text: 'FIND.*ME', regex: true })).toEqual(['h1']);
+    expect(queryIndex(records, { ...base, text: 'FIND.*ME', regex: true })).toEqual([oid('h1')]);
+    // git matches line by line: the ends are the ends of a line, and nothing takes a line break.
+    for (const [text, found] of [['^body', true], ['here$', true], ['^here', false], ['here\\s', false], ['here[^x]', false], ['^$', true], ['findme|zzz', true]]) {
+      expect(queryIndex(records, { ...base, text, regex: true }).includes(oid('h1')), text).toBe(found);
+    }
     // Regex off means literal: the dot is a dot.
     expect(queryIndex(records, { ...base, text: 'FIND.*ME', regex: false })).toEqual([]);
   });
@@ -170,13 +215,13 @@ describe('UT-LOG-102 — the index never changes an answer, only the speed', () 
   it('matches an author by substring, over name and email alike', () => {
     // Measured on git 2.55: `--author=ali` matched `alice`, and `--author=b@b` matched
     // `bob <b@b>`. Matching only the name would make the index disagree with git.
-    expect(queryIndex(records, { ...base, users: ['ali'] })).toEqual(['h1']);
-    expect(queryIndex(records, { ...base, users: ['b@b'] })).toEqual(['h2']);
+    expect(queryIndex(records, { ...base, users: ['ali'] })).toEqual([oid('h1')]);
+    expect(queryIndex(records, { ...base, users: ['b@b'] })).toEqual([oid('h2')]);
   });
 
   it('matches a path prefix, and a directory only at a boundary', () => {
-    expect(queryIndex(records, { ...base, paths: ['src'] })).toEqual(['h1']);
-    expect(queryIndex(records, { ...base, paths: ['src/a.ts'] })).toEqual(['h1']);
+    expect(queryIndex(records, { ...base, paths: ['src'] })).toEqual([oid('h1')]);
+    expect(queryIndex(records, { ...base, paths: ['src/a.ts'] })).toEqual([oid('h1')]);
     // `src` must not match `srcfoo/…`; the boundary is what makes a prefix a directory.
     const other = parseIndexStream(record('h3', 'x', 'x@x', 'm', ['srcfoo/c.ts']));
     expect(queryIndex(other, { ...base, paths: ['src'] })).toEqual([]);
@@ -184,7 +229,7 @@ describe('UT-LOG-102 — the index never changes an answer, only the speed', () 
 
   it('ANDs the dimensions, as git does', () => {
     expect(queryIndex(records, { ...base, text: 'FINDME', users: ['bob'] })).toEqual([]);
-    expect(queryIndex(records, { ...base, text: 'FINDME', users: ['alice'] })).toEqual(['h1']);
+    expect(queryIndex(records, { ...base, text: 'FINDME', users: ['alice'] })).toEqual([oid('h1')]);
   });
 
   it('refuses the filters it cannot answer exactly', () => {
@@ -212,7 +257,7 @@ describe('UT-LOG-102 — the index never changes an answer, only the speed', () 
   });
 
   it('returns everything when no filter is set', () => {
-    expect(queryIndex(records, base)).toEqual(['h1', 'h2']);
+    expect(queryIndex(records, base)).toEqual([oid('h1'), oid('h2')]);
     expect(queryIndex([], { ...base, text: 'x' })).toEqual([]);
   });
 });
@@ -345,7 +390,7 @@ describe('UT-PERF-006 — the index is searched before it is built into objects'
 describe('UT-LOG-101 — extending the index with only what is new', async () => {
   const { extendIndexArgs, extendIndexStdin, droppedTipsStdin } = await import('../src/core/log/commit-index.ts');
   it('walks the new tips minus the indexed ones, skipping an indexed tip git no longer has', () => {
-    expect(extendIndexArgs()).toEqual(['log', '--format=%x1e%H%x1f%an%x1f%ae%x1f%B', '--name-only', '-z', '--no-renames', '--ignore-missing', '--stdin', '--end-of-options']);
+    expect(extendIndexArgs()).toEqual(['log', '--format=%x00%H%x00%an%x00%ae%x00%B', '--name-only', '-z', '--no-renames', '--ignore-missing', '--stdin', '--end-of-options']);
     expect(extendIndexStdin(['b', 'c'], ['a', 'b'])).toBe('b\nc\n^a\n^b\n');
   });
   it('asks whether every tip that went is still reachable, or null when none went', () => {

@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readlinkSync } from 'node:fs';
 import * as vscode from 'vscode';
-import { api, waitFor } from '../support/harness';
+import { api, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /**
  * M14 — a multi-root Log reads its pages from one parked `git log` per repository.
@@ -73,6 +73,7 @@ const liveLogs = (roots: readonly string[]): number[] =>
   gitLogs(roots).filter((each) => each.argv.includes('--decorate=full')).map((each) => each.pid);
 
 describe('IT-TW-021 — the multi-root Log\'s pages from parked processes', function () {
+  after(giveBackViews);
   this.timeout(180_000);
   let roots: string[] = [];
 
@@ -115,7 +116,7 @@ describe('IT-TW-021 — the multi-root Log\'s pages from parked processes', func
   it('draws five pages exactly as the paged route draws them, with no walk after the first', async () => {
     const extension = await api();
     const streamed = stubView();
-    extension.graph.resolveWebviewView(streamed.view);
+    showStub(extension.graph, streamed.view);
     extension.graph.streaming = true;
     await extension.graph.reload();
     const walks: string[][] = [];
@@ -137,7 +138,7 @@ describe('IT-TW-021 — the multi-root Log\'s pages from parked processes', func
     assert.equal(liveLogs(roots).length, 3, `one parked stream per repository: ${JSON.stringify(gitLogs(roots))}`);
 
     const paged = stubView();
-    extension.graph.resolveWebviewView(paged.view);
+    showStub(extension.graph, paged.view);
     extension.graph.streaming = false;
     await pages(5);
     extension.graph.streaming = true;
@@ -151,7 +152,7 @@ describe('IT-TW-021 — the multi-root Log\'s pages from parked processes', func
 
   it('ends every repository\'s stream on a reload', async () => {
     const extension = await api();
-    extension.graph.resolveWebviewView(stubView().view);
+    showStub(extension.graph, stubView().view);
     extension.graph.streaming = true;
     await pages(2);
     const parked = liveLogs(roots);

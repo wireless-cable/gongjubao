@@ -14,12 +14,13 @@ import {
   parseStatus, conflictedEntries, EMPTY_STATUS,
 } from '../src/core/repository/status.ts';
 import {
-  detectOperation, sequencerKind,
+  detectOperation, leftOutByContinue, sequencerKind,
   describeOperation,
   operationArgs,
   operationSummary,
   OPERATION_MARKERS,
 } from '../src/core/repository/operation.ts';
+import { sequenceOptions } from '../src/core/conflicts/framing.ts';
 import {
   watchPatterns, invalidatesWorkingTree, WATCHED_FILES, WATCHED_TREES, remotesInConfig, movesRefs,
 } from '../src/core/repository/watch.ts';
@@ -152,7 +153,7 @@ describe('UT-GIT-011 — watching the right files', () => {
     expect(movesRefs('/r/.git/reftable/tables.list')).toBe(true);
     expect(movesRefs('/r/.git/refs/heads/main')).toBe(true);
     expect(movesRefs('/r/.git/packed-refs')).toBe(true);
-    expect(movesRefs('C:\\r\\.git\\reftable\\0x01.ref')).toBe(true);
+    expect(movesRefs('C:\\r\\.git\\reftable\\0x01.ref', true)).toBe(true);
     expect(movesRefs('/r/.git/index')).toBe(false);
   });
 
@@ -166,6 +167,9 @@ describe('UT-GIT-011 — watching the right files', () => {
     expect(remotesInConfig(config)).toEqual(['origin', 'up stream']);
     expect(remotesInConfig('[core]\n\tbare = false\n')).toEqual([]);
     expect(remotesInConfig(null)).toEqual([]);
+    expect(remotesInConfig('\ufeff[remote "a"]\r\n\r\n  [remote "b"]\r\n')).toEqual(['a', 'b']);
+    // git takes any number of empty lines: they are read one time, not again from each line.
+    expect(remotesInConfig(`${config}${'\n'.repeat(200_000)}x`)).toEqual(['origin', 'up stream']);
   });
 
   it('produces watcher patterns covering files and trees', () => {
@@ -201,8 +205,8 @@ describe('UT-GIT-014 — what a working-tree change invalidates', () => {
   });
 
   it('reads a Windows path the same way', () => {
-    expect(invalidatesWorkingTree('src\\main.ts')).toBe(true);
-    expect(invalidatesWorkingTree('repo\\.git\\index')).toBe(false);
+    expect(invalidatesWorkingTree('src\\main.ts', true)).toBe(true);
+    expect(invalidatesWorkingTree('repo\\.git\\index', true)).toBe(false);
   });
 });
 
@@ -318,9 +322,35 @@ describe('UT-GIT-013 — in-progress operations offer exactly what git accepts',
     expect(sequencerKind('')).toBe('cherry-pick');
   });
 
+  it('names the commit that Continue would leave out while git has not moved past it', () => {
+    const todo = '# comment\npick 1234567 one: two\npick 89abcde two\n';
+    const head = 'a'.repeat(40);
+    expect(leftOutByContinue(todo, `${head}\n`, head)).toEqual({ id: '1234567', subject: 'one: two' });
+    expect(leftOutByContinue('revert 1234567 one\n', head, head)).toEqual({ id: '1234567', subject: 'one' });
+    // HEAD moved: the user committed the resolution, and git is right to go on.
+    expect(leftOutByContinue(todo, `${'b'.repeat(40)}\n`, head)).toBeNull();
+    // A single commit has no todo, and an unborn HEAD answers nothing.
+    expect(leftOutByContinue('', head, head)).toBeNull();
+    expect(leftOutByContinue(todo, '', '')).toBeNull();
+  });
+
+  // `git config --null --list` of a `sequencer/opts` that git 2.56 wrote.
+  it('names each option of a sequence that changes the commit, and no other', () => {
+    expect(sequenceOptions([
+      'options.edit\ntrue', 'options.allow-empty\ntrue', 'options.signoff\ntrue', 'options.record-origin\ntrue', 'options.mainline\n1',
+      'options.strategy\nort', 'options.strategy-option\npatience', 'options.strategy-option\nsubtree=a b', 'options.gpg-sign\n', 'options.allow-ff\ntrue',
+    ], 'linux')).toEqual({ noCommit: false, words: ['--allow-empty', '-s', '-x', '-m 1', '--strategy=ort', '-Xpatience', "-X'subtree=a b'", '-S'] });
+  });
+
+  it('has no options without the file, and says when the sequence makes no commits', () => {
+    expect(sequenceOptions([])).toEqual({ noCommit: false, words: [] });
+    expect(sequenceOptions(['options.signoff\nfalse', 'options.no-commit\ntrue'])).toEqual({ noCommit: true, words: [] });
+  });
+
   it('does not take a REBASE_HEAD left behind, or an am, for a rebase', () => {
     // git leaves REBASE_HEAD after a rebase whose last commit conflicted and was continued.
     expect(detectOperation(['REBASE_HEAD'])).toBe('none');
+    expect(detectOperation([`rebase-merge${'/'.repeat(200_000)}x`, 'MERGE_HEAD//'])).toBe('merge');
     // `git am` keeps rebase-apply with `applying` in it; a rebase --apply has `rebasing`.
     expect(detectOperation(['rebase-apply', 'rebase-apply/applying'])).toBe('none');
     expect(detectOperation(['rebase-apply', 'rebase-apply/rebasing'])).toBe('rebase');

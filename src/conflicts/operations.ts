@@ -1,26 +1,33 @@
 import * as vscode from 'vscode';
 import { localise } from '../l10n';
 import { message, type Message } from '../core/l10n/message';
-import { readFileSync, existsSync, lstatSync, statSync } from 'node:fs';
+import { readFileSync, lstatSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { GITLINK, kindOfStages, parseUnmerged, withoutMarkerLabels, type Stage, type Unmerged } from '../core/conflicts/unmerged';
 import { conflictKind, conflictLabel, actionsFor, resolveArgs, keepSide } from '../core/conflicts/types';
+import { hasWork, submoduleWork, workLine, type SubmoduleWork } from './submodule-work';
 import { sidesFor, columnTitles, type ConflictContext } from '../core/conflicts/sides';
-import { framingFor, continueTooltip, canContinue, mergedWithConflicts, notedSource, sourceFraming, paneTitles, UNSTAGED_READ, unstagedPaths, refusedForUnstaged, continueNeedsStaged, unstagedRefusal, namedFiles, stageUnstagedArgs, stashUnstagedArgs, restoreDiffArgs, RESTORE_APPLY, restoreCommand, operationNoun } from '../core/conflicts/framing';
+import { framingFor, continueTooltip, canContinue, mergedWithConflicts, notedSource, sourceFraming, paneTitles, UNSTAGED_READ, unstagedPaths, refusedForUnstaged, continueNeedsStaged, unstagedRefusal, namedFiles, stageUnstagedArgs, stashUnstagedArgs, restoreDiffArgs, RESTORE_APPLY, restoreCommand, restorePatchName, operationNoun, sequenceOptions } from '../core/conflicts/framing';
 import { markerSizeArgs } from '../core/conflicts/markers';
 import { markerSizeAt } from './marker-size';
 import { conflictedEntries } from '../core/repository/status';
-import { describeOperation, continueArgs, CONTINUE_ENV, rowsNeedingEditor } from '../core/repository/operation';
+import { describeOperation, continueArgs, CONTINUE_ENV, leftOutByContinue, rowsNeedingEditor } from '../core/repository/operation';
 import { gitReason, printable } from '../core/git/delimited';
 import { fanOut } from '../core/workspace/fanout';
+import type { PasteLine } from '../core/review/quote';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import type { GitExecutor, RunResult } from '../git/executor';
 import { keptRef, keptToDrop, listKeptArgs, dropStdin, DROP_ARGS } from '../core/repository/kept-refs';
+import type { Asking } from '../core/question';
 import { safeWindow } from '../notify/messages';
-import { stashAll, dropStashEntry, offerKeptStash, stashPushFailed, restoreAside, restoreAsideCommand, stashesBefore, takeStranded, waitingAsides, type SetAside } from '../git/operations';
+import { askEither, changedMeanwhile } from '../notify/question';
+import { diskNow, onDisk, repositoryNow, unchanged } from '../commit/files-now';
+import { refuseWhenUntrusted, resolveRef, stashAll, dropStashEntry, offerKeptStash, stashPushFailed, restoreAside, restoreAsideCommand, stashesBefore, takeStranded, waitingAsides, type SetAside } from '../git/operations';
+import { stdinPaths } from '../core/review/fingerprint';
 import { EXEMPT } from '../core/review/scope';
 import { stashListArgs, parseStashList } from '../core/stash/stash';
 import { modifyWaits } from '../core/rewrite/modify';
+import { nodeFileSystem } from '../repository/filesystem';
 
 /** A failure git's own output explains further, with the Git console one click away. */
 function failed(text: string): void {
@@ -51,11 +58,9 @@ export async function keepCopies(
   git: GitExecutor, cwd: string, paths: readonly string[], before: string, output: vscode.LogOutputChannel,
 ): Promise<string | null> {
   if (paths.length === 0) return null;
-  // One path per line, in git's C-style quotes: a name can hold a newline, end in CR or start with a quote.
-  const quoted = (path: string) => `"${path.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r')}"\n`;
   let listed = '';
   const result = await git.run(['hash-object', '-w', '--stdin-paths'],
-    { cwd, intent: 'mutate', stdin: paths.map(quoted).join(''), onStdout: (chunk) => (listed += chunk), review: EXEMPT.backupRefs });
+    { cwd, intent: 'mutate', stdin: stdinPaths(paths), onStdout: (chunk) => (listed += chunk), review: EXEMPT.backupRefs });
   const ids = listed.split('\n').filter(Boolean);
   // git stops at the first path it cannot read, after the ids of those before it.
   if (result.exitCode !== 0 || ids.length !== paths.length) return paths[ids.length] ?? paths[0] ?? '';
@@ -292,21 +297,21 @@ export class ConflictOperations {
   }
 
   /** REQ-CNF-003: works on a multi-selection, taking one side wholesale. */
-  async acceptYours(paths: readonly string[]): Promise<void> {
-    await this.acceptSide('yours', paths);
+  async acceptYours(paths: readonly string[], page?: Asking): Promise<void> {
+    await this.acceptSide('yours', paths, page);
   }
 
-  async acceptTheirs(paths: readonly string[]): Promise<void> {
-    await this.acceptSide('theirs', paths);
+  async acceptTheirs(paths: readonly string[], page?: Asking): Promise<void> {
+    await this.acceptSide('theirs', paths, page);
   }
 
   /** REQ-CNF-034: a delete/modify conflict's two outcomes, on a multi-selection; each file's side from its kind. */
-  async keepModified(paths: readonly string[]): Promise<void> {
-    await this.acceptSide('modified', paths);
+  async keepModified(paths: readonly string[], page?: Asking): Promise<void> {
+    await this.acceptSide('modified', paths, page);
   }
 
-  async keepDeleted(paths: readonly string[]): Promise<void> {
-    await this.acceptSide('deleted', paths);
+  async keepDeleted(paths: readonly string[], page?: Asking): Promise<void> {
+    await this.acceptSide('deleted', paths, page);
   }
 
   /**
@@ -315,15 +320,16 @@ export class ConflictOperations {
    * repository-relative paths in the first repository with any conflict, with the folder
    * below its repository's root, Accept on `x.ts` would resolve the root's `x.ts`.
    */
-  private async acceptSide(side: Choice, paths: readonly string[]): Promise<void> {
+  private async acceptSide(side: Choice, paths: readonly string[], page?: Asking): Promise<void> {
     // A submodule pointer's path is also the submodule's root; its conflict is the host's.
     const pointers = new Map(this.repositories.all.flatMap((repository) => repository.state.status.entries
       .filter((entry) => entry.submodule !== undefined)
       .map((entry) => [repository.workspacePath === '' ? entry.path : `${repository.workspacePath}/${entry.path}`, repository.workspacePath] as const)));
+    const done: string[] = [];
     for (const batch of fanOut(this.repositories.resolver, paths, pointers).batches) {
       const target = this.repositories.all.find((candidate) => candidate.workspacePath === batch.repository.root);
-      // Cancel on one repository's page stops the others' too.
-      if (target && !(await this.accept(target, side, batch.repositoryPaths))) break;
+      // Cancel in one repository, on its question or its review page, stops the others' too.
+      if (target && !(await this.accept(target, side, batch.repositoryPaths, page, done))) break;
     }
   }
 
@@ -346,9 +352,15 @@ export class ConflictOperations {
    * - A submodule pointer (mode 160000) is staged by id: `checkout --theirs` cannot take a
    *   gitlink from a stage, and staged ours instead, silently.
    *
-   * False only when a review page was cancelled: the caller asks no other repository.
+   * False on Cancel, in an untrusted workspace, or when the files changed while the question was open: the caller goes on to
+   * no other repository.
+   * `done` has the repositories where it resolved something before; this one is added when it does.
    */
-  private async accept(target: Repository, choice: Choice, paths: readonly string[]): Promise<boolean> {
+  private async accept(target: Repository, choice: Choice, paths: readonly string[], page?: Asking, done: string[] = []): Promise<boolean> {
+    // Git's own refusal comes only with the first command that writes, after the question below.
+    if (refuseWhenUntrusted(CHOICE_TITLES[choice], undefined, { git: this.repositories.git, root: target.root })) return false;
+    // Read before all that the question says, for the comparison after its answer.
+    const disk = diskNow(target.root, paths);
     const found = await this.unmergedNow(target, paths);
     if (found === null) return true;
     // REQ-CNF-034: Keep Modified and Keep Deleted take each file's side from the stages git holds now; a file the
@@ -373,19 +385,68 @@ export class ConflictOperations {
       return true;
     }
 
+    // Where the chosen side has no submodule, git deletes its folder with all in it, and keeps no copy: `rm -f` for no
+    // file, and `checkout` to write a file there, which deletes a plain folder too.
+    const chosenOf = (stages: Readonly<Partial<Record<1 | 2 | 3, Stage>>>) => stages[sideOf(stages) === 'yours' ? 2 : 3];
+    const submodules = [...unmerged].filter(([path, stages]) => chosenOf(stages)?.mode !== GITLINK
+      && (Object.values(stages).some((stage) => stage.mode === GITLINK) || onDisk(join(target.root, path)) === 'folder')).map(([path]) => path);
+    const work = await this.workIn(target, submodules);
+    if (work === null) return true;
+    // `git rm` moves the submodule's own repository into `modules` first; `checkout` deletes it with the folder.
+    const goes = (path: string) => work.get(path)?.own === true && chosenOf(unmerged.get(path) ?? {}) !== undefined;
+    const held = submodules.filter((path) => goes(path) || hasWork(work.get(path) as SubmoduleWork));
+    if (held.length > 0) {
+      const asked = await repositoryNow(this.repositories.git, target.root);
+      const remove = vscode.l10n.t('Delete');
+      const picked = await askEither(page, {
+        repository: { git: this.repositories.git, root: target.root },
+        message: localise(message('{0} deletes {1,choice,1#a folder|2#{1} folders} with all that is in {1,choice,1#it|2#them}.', CHOICE_TITLES[choice], held.length)),
+        list: held.map((path) => localise(workLine(path, work.get(path) as SubmoduleWork))),
+        detail: held.some(goes)
+          ? vscode.l10n.t('The files are lost, and so are the commits and the stashes of a repository that is in the folder itself: no copy is kept. Push the commits first to keep them.')
+          : vscode.l10n.t('The changed and the ignored files are lost: no copy is kept. The commits and the stashes stay in the git directory of this repository, under modules.'),
+        buttons: [remove],
+      });
+      if (picked !== remove) {
+        this.cancelledAt(target, choice, done);
+        return false;
+      }
+      if (diskNow(target.root, paths) !== disk || !unchanged(asked, await repositoryNow(this.repositories.git, target.root))) {
+        changedMeanwhile(CHOICE_TITLES[choice], { repository: target.identity.label, done });
+        await this.repositories.rescan();
+        return false;
+      }
+    }
+
     // What was changed by hand since git wrote it, saved once the user says replace it.
     const edited: { path: string }[] = [];
     for (const [path, stages] of unmerged) {
       if (!(await this.asGitWrote(target, path, stages))) edited.push({ path });
     }
     if (edited.length > 0) {
+      const asked = await repositoryNow(this.repositories.git, target.root);
       const replace = vscode.l10n.t('Replace');
-      const picked = await safeWindow.showWarningMessage(
-        localise(message('{0} {0,choice,1#file has|2#files have} changes made after the conflict, which taking a side replaces: {1}',
+      const copies = vscode.l10n.t('A copy of each is kept in git\'s object store; the GongJuBao log names it.');
+      const picked = await askEither(page, {
+        repository: { git: this.repositories.git, root: target.root },
+        message: localise(message('{0} {0,choice,1#file has|2#files have} changes made after the conflict, which taking a side replaces: {1}',
           edited.length, edited.map((each) => each.path))),
-        { modal: true, detail: vscode.l10n.t('A copy of each is kept in git\'s object store; the GongJuBao log names it.') },
-        replace);
-      if (picked !== replace) return true;
+        page: {
+          title: localise(message('Replace the changes made after the conflict?')),
+          text: `${localise(message('{0} {0,choice,1#file has|2#files have} changes made after the conflict, which taking a side replaces.', edited.length))}\n\n${copies}`,
+          list: edited.map((each) => each.path),
+        },
+        detail: copies, buttons: [replace],
+      });
+      if (picked !== replace) {
+        this.cancelledAt(target, choice, done);
+        return false;
+      }
+      if (diskNow(target.root, paths) !== disk || !unchanged(asked, await repositoryNow(this.repositories.git, target.root))) {
+        changedMeanwhile(CHOICE_TITLES[choice], { repository: target.identity.label, done });
+        await this.repositories.rescan();
+        return false;
+      }
       for (const { path } of edited) {
         if (!(await keepCopy(this.repositories.git, target.root, path,
           `Before ${CHOICE_TITLES[choice]}, changed after the conflict`, this.output))) {
@@ -395,11 +456,22 @@ export class ConflictOperations {
       }
     }
 
+    // Read again as late as possible: a question was open, and a submodule's files are in no comparison above.
+    if (submodules.length > 0) {
+      const now = await this.workIn(target, submodules);
+      if (now === null) return true;
+      if (submodules.some((path) => now.get(path)?.seen !== work.get(path)?.seen)) {
+        changedMeanwhile(CHOICE_TITLES[choice], { repository: target.identity.label, done });
+        await this.repositories.rescan();
+        return false;
+      }
+    }
+
     const pointers: string[][] = [];
     const bySide = new Map<string, string[]>();
     for (const [path, stages] of unmerged) {
       const side = sideOf(stages) as 'yours' | 'theirs';
-      const chosen = stages[side === 'yours' ? 2 : 3];
+      const chosen = chosenOf(stages);
       // A gitlink is staged by its id.
       if (chosen?.mode === GITLINK) {
         pointers.push(['update-index', '--cacheinfo', `${GITLINK},${chosen.sha},${path}`]);
@@ -423,9 +495,34 @@ export class ConflictOperations {
         await this.repositories.rescan();
         return !result.cancelled;
       }
+      if (!done.includes(target.identity.label)) done.push(target.identity.label);
     }
     await this.repositories.rescan();
     return true;
+  }
+
+  /** The work in each of these submodules; null, said, when one could not be read. */
+  private async workIn(target: Repository, submodules: readonly string[]): Promise<Map<string, SubmoduleWork> | null> {
+    const found = new Map<string, SubmoduleWork>();
+    for (const path of submodules) {
+      const work = await submoduleWork(this.repositories.git, target.root, path);
+      if (work === null) {
+        void safeWindow.showErrorMessage(vscode.l10n.t('The submodule {0} could not be read, so what would be lost with it is unknown. Nothing was resolved.', path));
+        return null;
+      }
+      if ('repository' in work) {
+        void safeWindow.showErrorMessage(vscode.l10n.t('{0} would be deleted with the git repository {1}, and no copy is kept of its commits. Nothing was resolved. Move the repository to another place first.', path, work.repository));
+        return null;
+      }
+      found.set(path, work);
+    }
+    return found;
+  }
+
+  /** Says where a choice over several repositories stopped, when it was done in one before. */
+  private cancelledAt(target: Repository, choice: Choice, done: readonly string[]): void {
+    if (done.length === 0) return;
+    void safeWindow.showInformationMessage(localise(message('{0} was cancelled at the repository {1}. {0} was already done in {2}.', CHOICE_TITLES[choice], target.identity.label, done)));
   }
 
   /** The index's unmerged stages for these paths, now; null when git could not say. */
@@ -476,6 +573,34 @@ export class ConflictOperations {
     return mine !== undefined && mine === await hash(withoutMarkerLabels(output), ['--no-filters']);
   }
 
+  /** A cherry-pick or revert that git stopped before a commit: its Continue would drop that commit and end with 0. */
+  private async refusedToLeaveOut(target: Repository): Promise<boolean> {
+    const { operation } = target.state;
+    if (operation !== 'cherry-pick' && operation !== 'revert') return false;
+    const label = describeOperation(operation).labels.continue;
+    // Before a command for a terminal is named: git would run it there with the configuration of this repository.
+    if (refuseWhenUntrusted(label, undefined, { git: this.repositories.git, root: target.root })) return true;
+    const state = (name: string): string => nodeFileSystem.readFile(join(target.gitDir, 'sequencer', name)) ?? '';
+    const git = this.repositories.git;
+    const left = leftOutByContinue(state('todo'), state('abort-safety'), await resolveRef(git, target.root, 'HEAD'));
+    // The heads are asked of git: a reftable repository has no files for them.
+    if (!left || await resolveRef(git, target.root, 'CHERRY_PICK_HEAD') !== '' || await resolveRef(git, target.root, 'REVERT_HEAD') !== '') return false;
+    const options = sequenceOptions((await git.records(['config', '--file', join(target.gitDir, 'sequencer', 'opts'), '--null', '--list'], { cwd: target.root })).records);
+    // With `--no-commit` HEAD never moves and a conflict writes no head: this can be any stop, and git's own answer holds.
+    if (options.noCommit) return false;
+    // A skip runs `reset --merge`, which deletes a staged new file from the disk too: no way on is named until nothing is
+    // staged. Git's own answer here, "commit your changes", would move HEAD and hide the commit that is left out.
+    if ((await git.run(['diff', '--cached', '--quiet', '--ignore-submodules=none', 'HEAD', '--'], { cwd: target.root })).exitCode !== 0) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('{0} was not started: git stopped at {1} "{2}", and would now go on with the commit after it. There are staged changes, which can be lost on the way to go on. Unstage or stash them first, then choose {0} again.', label, left.id, left.subject));
+      return true;
+    }
+    const command = ['git', operation, ...options.words, left.id].join(' ');
+    void safeWindow.showWarningMessage(operation === 'cherry-pick'
+      ? vscode.l10n.t('{0} was not started: git stopped at {1} "{2}", and would now go on with the commit after it. To apply {1}, run {3} in a terminal, and when that succeeded, choose Skip Commit. To leave {1} out, choose only Skip Commit.', label, left.id, left.subject, command)
+      : vscode.l10n.t('{0} was not started: git stopped at {1} "{2}", and would now go on with the commit after it. To revert {1}, run {3} in a terminal, and when that succeeded, run git revert --skip. To leave {1} out, run only git revert --skip.', label, left.id, left.subject, command));
+    return true;
+  }
+
   /**
    * REQ-CNF-031: Continue is offered only when nothing is unresolved.
    *
@@ -512,15 +637,13 @@ export class ConflictOperations {
 
     const args = continueArgs(target.state.operation);
     if (!args) return false;
+    if (await this.refusedToLeaveOut(target)) return false;
     // A rebase planned in this extension's editor continues with its own plan
     // (its reworded messages), and only that rebase; a reword or squash no plan answers (a rebase
     // started elsewhere, or a row added since with --edit-todo) is not continued here.
     const planned = target.state.operation === 'rebase' ? this.plannedRebase(target) : undefined;
     if (target.state.operation === 'rebase') {
-      const rebaseFile = (name: string): string => {
-        const path = join(target.gitDir, 'rebase-merge', name);
-        return existsSync(path) ? readFileSync(path, 'utf8') : '';
-      };
+      const rebaseFile = (name: string): string => nodeFileSystem.readFile(join(target.gitDir, 'rebase-merge', name)) ?? '';
       const rows = rowsNeedingEditor(rebaseFile('done'), rebaseFile('git-rebase-todo'), planned?.todo);
       if (rows.length > 0) {
         void safeWindow.showWarningMessage(
@@ -635,7 +758,7 @@ export class ConflictOperations {
     // The entry one click away, as every other message that keeps one.
     const kept = (): void => void offerKeptStash(this.repositories.git, target, ref, {
       text: localise(message('Your changes are in the stash {0}: {1} stopped before its end. They are restored when {1} finishes with Continue; if it ends another way, Copy Restore Command gives the command that restores only them.', short, noun)),
-      copy: restoreCommand(short, target.root),
+      ...restoring(target, ref),
     });
     let finished: Continued;
     try {
@@ -742,7 +865,7 @@ export class ConflictOperations {
           text: localise(action === 'abort'
             ? message('Aborted {1} in {2}, so your changes were not restored: they are still in the stash {0}. Copy Restore Command gives the command that restores only them.', short, noun, target.identity.label)
             : message('The rebase in {1} ended after a Skip, so your changes were not restored: they are still in the stash {0}. Copy Restore Command gives the command that restores only them.', short, target.identity.label)),
-          copy: restoreCommand(short, target.root),
+          ...restoring(target, ref),
           // HEAD is back at the start (or past the resolved commits, after a Skip), so the list's Pop and Apply conflict on every resolved file.
           show: false,
         });
@@ -760,7 +883,7 @@ export class ConflictOperations {
     if (this.now(target).state.operation !== 'none') {
       void offerKeptStash(this.repositories.git, target, ref, {
         text: localise(message('Continued {1} in {2}, but another operation is in progress, so your changes were not restored: they are still in the stash {0}. Once that operation has ended, Copy Restore Command gives the command that restores only them.', short, noun, target.identity.label)),
-        copy: restoreCommand(short, target.root),
+        ...restoring(target, ref),
       });
       return false;
     }
@@ -774,7 +897,7 @@ export class ConflictOperations {
       // Kept, all of it: `apply` changes nothing when any hunk does not fit.
       void offerKeptStash(this.repositories.git, target, ref, {
         text: localise(message('Continued {1} in {2}, but your changes could not be restored over the new commits: they are still in the stash {0}. Once the files allow it, Copy Restore Command gives the command that restores only them.', short, noun, target.identity.label)),
-        copy: restoreCommand(short, target.root),
+        ...restoring(target, ref),
       });
       return false;
     }
@@ -829,10 +952,7 @@ export class ConflictOperations {
   private async contextFor(target: Repository): Promise<ConflictContext & { author: string | null; incomingSha: string | null }> {
     // `gitDir`, not `<root>/.git`: in a linked worktree `.git` is a file naming the real one.
     const gitDir = target.gitDir;
-    const readIf = (relative: string): string | null => {
-      const path = join(gitDir, relative);
-      return existsSync(path) ? readFileSync(path, 'utf8').trim() : null;
-    };
+    const readIf = (relative: string): string | null => nodeFileSystem.readFile(join(gitDir, relative))?.trim() ?? null;
 
     const onto = readIf('rebase-merge/onto');
     // REQ-GIT-050: through git, since a reftable repository keeps all but MERGE_HEAD as refs.
@@ -892,6 +1012,10 @@ function operationTitle(operation: string): string {
   return operation === 'cherry-pick' ? 'Cherry-Pick' : operation.charAt(0).toUpperCase() + operation.slice(1);
 }
 
+/** The restore of the named files from the entry `ref`, for a message that keeps the entry. */
+const restoring = (target: Repository, ref: string): { copy: PasteLine[]; leaves: string } =>
+  ({ copy: restoreCommand(ref, target.root, target.gitDir), leaves: restorePatchName(ref) });
+
 /**
  * Which rebase is in progress in `target`: where it started and what it replays onto, as git keeps
  * them for as long as it runs, and when it started (`onto`'s time, written once at the start and
@@ -903,7 +1027,9 @@ function rebaseId(target: Repository): string {
   for (const dir of ['rebase-merge', 'rebase-apply']) {
     try {
       const onto = join(target.gitDir, dir, 'onto');
-      return [...['orig-head', 'onto'].map((name) => readFileSync(join(target.gitDir, dir, name), 'utf8').trim()), String(statSync(onto, { bigint: true }).mtimeNs)].join(' ');
+      const heads = ['orig-head', 'onto'].map((name) => nodeFileSystem.readFile(join(target.gitDir, dir, name))?.trim());
+      if (heads.includes(undefined)) continue;
+      return [...heads, String(statSync(onto, { bigint: true }).mtimeNs)].join(' ');
     } catch {
       // Not this one.
     }

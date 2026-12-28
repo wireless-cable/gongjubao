@@ -35,6 +35,17 @@ describe('UT-A11Y-003 — what a screen reader is told', () => {
     expect(rowLabel(row)).toContain('tag v1.0');
   });
 
+  it('says how many parents of a commit the graph does not draw', () => {
+    expect(rowLabel({ ...row, undrawn: '49 500 parents not drawn' })).toContain('tag v1.0, 49 500 parents not drawn');
+  });
+
+  it('says an invisible character of a ref\'s name as its code, so two names are never read as one', () => {
+    const named = (name) => rowLabel({ ...row, refs: [{ kind: 'branch', name }], incoming: `incoming from ${name}` });
+    expect(named('rel\u200base')).toContain('branch rel⟨U+200B⟩ase, incoming from rel⟨U+200B⟩ase');
+    expect(named('a\u202eb')).toContain('branch a⟨U+202E⟩b');
+    expect(named('größe/檔案')).toContain('branch größe/檔案');
+  });
+
   it('names the repository after the hash when there is one to name', () => {
     expect(rowLabel({ ...row, refs: [], repository: 'app' }))
       .toBe('Fix the parser, by Ada, 2 hours ago, commit abc12345, in app');
@@ -178,43 +189,14 @@ describe('UT-A11Y-006 — motion is suppressed when the user asks', () => {
 
 /** @covers REQ-A11Y-001 */
 /** @covers REQ-A11Y-002 */
-describe('UT-A11Y-002 — the webview scripts are operable, and their code is real', () => {
-  // Embedded scripts: TypeScript never checks a line of them. The merge view's is not in this list:
-  // it is `src/webview/merge.ts`, which tsc checks; the operability checks below still
-  // read it, as `pages`.
-  const scripts = [
-    ['src/rewrite/rebase-editor.ts', 'interactive rebase editor'],
-  ];
-  const pages = [...scripts, ['src/webview/merge.ts', 'merge view']];
-
-  const blockOf = (path) => (path.startsWith('src/webview/') ? read(path)
-    : (read(path).match(/<script nonce=[\s\S]*?<\/script>/) ?? [''])[0]);
-
-  it('calls nothing it has not defined', () => {
-    // These scripts live inside template literals, so TypeScript never type-checks a line of
-    // them — `post('escape', {})` was written into the merge view where no `post` exists, and
-    // nothing but this assertion would have caught it before a user pressed Escape.
-    const provided = new Set(['acquireVsCodeApi']);
-    for (const [path, what] of scripts) {
-      const block = blockOf(path);
-      const called = new Set([...block.matchAll(/(?<![.\w])([a-z][A-Za-z]*)\s*\(/g)].map((m) => m[1]));
-      const defined = new Set([
-        ...[...block.matchAll(/function ([A-Za-z]+)\s*\(/g)].map((m) => m[1]),
-        ...[...block.matchAll(/const ([A-Za-z]+) =/g)].map((m) => m[1]),
-      ]);
-      const keywords = new Set(['if', 'for', 'while', 'switch', 'return', 'catch', 'typeof']);
-      const unknown = [...called].filter(
-        (name) => !defined.has(name) && !keywords.has(name) && !provided.has(name),
-      );
-      expect(unknown, `${what} calls something undefined`).toEqual([]);
-    }
-  });
+describe('UT-A11Y-002 — the webview scripts are operable', () => {
+  const pages = [['src/webview/rebase.ts', 'interactive rebase editor'], ['src/webview/merge.ts', 'merge view']];
 
   it('focuses a first element and listens for Escape', () => {
     // REQ-A11Y-002: opening places focus somewhere sensible, and Escape dismisses. Without
     // the first, a keyboard user tabs in from the workbench before anything can be done.
     for (const [path, what] of pages) {
-      const block = blockOf(path);
+      const block = read(path);
       expect(block, `${what} focuses something`).toContain('.focus()');
       expect(block, `${what} handles Escape`).toContain("event.key === 'Escape'");
     }
@@ -224,14 +206,14 @@ describe('UT-A11Y-002 — the webview scripts are operable, and their code is re
     // REQ-A11Y-002: "Focus MUST NOT be trapped." Nothing here intercepts Tab, so Escape is
     // the way out rather than the only way out.
     for (const [path, what] of pages) {
-      expect(blockOf(path), `${what} intercepts Tab`).not.toContain("'Tab'");
+      expect(read(path), `${what} intercepts Tab`).not.toContain("'Tab'");
     }
   });
 
   it('gives every rebase row a keyboard route to reorder it', () => {
     // REQ-A11Y-001: "No function may require a mouse", and drag is the one gesture with no
     // keyboard equivalent unless one is written.
-    const block = blockOf('src/rewrite/rebase-editor.ts');
+    const block = read('src/webview/rebase.ts');
     expect(block).toContain('tabIndex = 0');
     expect(block).toContain("event.key === 'ArrowUp'");
     expect(block).toContain("event.key === 'ArrowDown'");

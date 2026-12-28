@@ -414,7 +414,7 @@ export interface CompanionSignatureKeys {
 
 const keyPath = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= MAX_KEY_PATH && !/[\u0000-\u001f]/.test(value);
-const base64Bytes = (value: string): number => Math.floor((value.length * 3) / 4) - (value.match(/=+$/)?.[0].length ?? 0);
+const base64Bytes = (value: string): number => Math.floor((value.length * 3) / 4) - (value.match(/(?<!=)=+$/)?.[0].length ?? 0);
 
 /**
  * `gongjubaoCompanion.signatureKeys`: the key files the companion's own settings name, as data.

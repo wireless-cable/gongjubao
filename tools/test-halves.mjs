@@ -30,6 +30,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { downloadAndUnzipVSCode } from '@vscode/test-electron';
 import { sharedVSCode } from './test-cache.mjs';
+import { gitNextEnv, upcomingGit } from './git-next.mjs';
 import { createAllWorkspaces, createHalfWorkspaces, halfLabels, SPLIT_VERSIONS } from './test-workspaces.mjs';
 import { runStep, STALL_SECONDS } from './release-local.mjs';
 
@@ -83,7 +84,10 @@ async function run(label, coverage) {
 export async function runHalves(labels, { coverage = false } = {}) {
   const halves = labels.flatMap(halfLabels);
   createAllWorkspaces();
-  for (const label of labels) createHalfWorkspaces(label);
+  // REQ-TST-065: one upcoming git for the repositories and both halves of `insiders`, or for none of them.
+  const next = labels.includes('insiders') ? await upcomingGit() : null;
+  if (labels.includes('insiders')) process.env.GONGJUBAO_GIT_NEXT = next?.prefix ?? 'system';
+  for (const label of labels) createHalfWorkspaces(label, label === 'insiders' ? gitNextEnv(next) : undefined);
   // REQ-TST-063: into the shared cache the halves run from; into this checkout only with the cache off.
   for (const version of new Set(labels.map((label) => SPLIT_VERSIONS[label]))) {
     if (!(await sharedVSCode(version))) await downloadAndUnzipVSCode(version);

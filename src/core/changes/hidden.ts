@@ -1,3 +1,4 @@
+import { fitsOnLine } from '../git/delimited';
 import { message, type Message } from '../l10n/message';
 
 /**
@@ -22,8 +23,9 @@ export function hiddenCount(paths: readonly string[], hidden: readonly string[])
   return paths.filter((path) => isHidden(path, hidden)).length;
 }
 
+/** `path` added to the list; the caller refuses one that is not `fitsOnLine`, and it is never written here. */
 export function withHidden(text: string, path: string): string {
-  if (parseHidden(text).includes(path)) return text;
+  if (!fitsOnLine(path) || parseHidden(text).includes(path)) return text;
   return `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${path}\n`;
 }
 

@@ -2,26 +2,27 @@
  * The commit details pane (REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053).
  */
 
-/**
- * The details record, one `git show --no-patch`.
- *
- * Unit separator between fields for the same reason the graph uses it: a commit message
- * contains anything at all, newlines included, so nothing else is a safe delimiter.
- *
- * `%B` is **last**, and that is the whole point of the ordering. The first version put it
- * ninth of twelve, with the three signature fields after it — so a commit message
- * containing a unit separator would have shifted `%G?` along and made an unsigned commit
- * report somebody else's signature state. A message is the one field whose content is
- * entirely the user's, so it is the one field that must have nothing after it.
- */
-export const DETAILS_FORMAT =
-  '%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI%x1f%G?%x1f%GS%x1f%GK%x1f%B';
+import { readRecords } from '../git/delimited';
 
-/** Index of `%B` in `DETAILS_FORMAT`. Everything from here on is the message. */
-export const MESSAGE_FIELD = 11;
+/** The details record's values, in order. `body` is `%B`; `code`, `signer` and `key` are `%G?`, `%GS` and `%GK`. */
+const DETAILS_FIELDS = [
+  'hash', 'abbreviated', 'author', 'authorEmail', 'authorDate', 'committer', 'committerEmail', 'commitDate',
+  'code', 'signer', 'key', 'body',
+] as const;
 
-/** Index of `%G?` in `DETAILS_FORMAT`; `%GS` and `%GK` follow it. */
-export const SIGNATURE_FIELD = 8;
+/** One commit's details, in `RecordSplitter`'s form: a separator in a name cannot move the signature values. */
+const DETAILS_FORMAT = '%x00%H%x00%h%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%G?%x00%GS%x00%GK%x00%B';
+
+export function detailsArgs(hash: string): string[] {
+  return ['show', '--no-patch', `--format=${DETAILS_FORMAT}`, '--end-of-options', hash];
+}
+
+/** What `detailsArgs` printed, or null when it is not one commit's record. */
+export function parseDetails(stdout: string): Record<(typeof DETAILS_FIELDS)[number], string> | null {
+  const [record] = readRecords(stdout, DETAILS_FIELDS.length, false);
+  if (record === undefined) return null;
+  return Object.fromEntries(DETAILS_FIELDS.map((name, index) => [name, record.head[index]])) as Record<(typeof DETAILS_FIELDS)[number], string>;
+}
 
 /**
  * Signature state, from `%G?` (REQ-LOG-050).
@@ -174,11 +175,13 @@ export function linkifyMessage(
     }
   }
 
+  // Only an issue link can overlap a hash: two matches of one pattern never do.
+  const issues = [...links];
   for (const match of message.matchAll(HASH)) {
     if (match.index === undefined) continue;
     const start = match.index;
     const end = start + match[0].length;
-    if (links.some((link) => start < link.end && end > link.start)) continue;
+    if (issues.some((link) => start < link.end && end > link.start)) continue;
     links.push({ start, end, text: match[0], kind: 'commit', target: match[0].toLowerCase() });
   }
 

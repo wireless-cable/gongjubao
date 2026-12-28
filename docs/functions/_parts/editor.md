@@ -31,6 +31,7 @@ Four actions act on a single hunk and nothing else. Reach them from the Git subm
 - **Staged changes are reachable.** Rollback and Copy Previous Content first look at the unstaged diff, then fall back to `git diff HEAD`. A staged change is rolled back out of the index and the working tree in one act (`git apply --reverse --index`), and the confirmation says so: "It is staged, so this removes it from the index and reverts the file in one act."
 - **Rollback is never silent.** It is a modal. If you cancel, nothing changes. A selection or caret that covers no change answers "The selection covers no change." and does nothing.
 - **Inline change widget.** Clicking a marker opens VS Code's inline widget, which carries **Stage This Change** and **Rollback This Change** (contributed on `scm/change/title`, and only on GongJuBao's own markers). The widget passes the exact line range of its change, so only those lines are staged, even when git merges neighbouring edits into one hunk. An out-of-range widget index does nothing rather than acting on a different change.
+- **Files with a filter.** Stage, Unstage and Rollback This Change, and Stage Selected Lines, refuse a file that has a `filter` in `.gitattributes`; Apply This Hunk, Revert This Hunk and the actions on the selected lines of a commit do too, and a change whose text is not UTF-8. A message says why. Act on the whole file.
 - **Selection staging.** **Stage Selected Lines** (`Ctrl+Alt+Shift+A` in the editor) stages only the selected lines. It is described in the commit area; it is in the same menus.
 
 ### Moving between changes
@@ -80,6 +81,7 @@ A file decoration provider (shared with the changes tree) puts the same badge an
 - **Reach it:** the Git submenu of the editor context menu (only while the active file is untracked), the Git submenu of the Explorer context menu (always offered), right-click in the Changes view, or the Command Palette (acts on the active editor).
 - **Pattern:** anchored to the repository root with a leading `/` (`/build/out.log`), a trailing `/` for directories, with `\ * ? [ ]` and a trailing space escaped so git reads the name literally.
 - **You see the line first.** For one file an input box shows the exact pattern, editable, naming the target file and who will see it ("committed, so everyone who clones this repository gets it" or "private to this checkout, and never committed"). An empty pattern is refused. For several files a modal lists all patterns and asks "Add N patterns to .gitignore?". Cancelling writes nothing.
+- **A name with a line break is refused.** An ignore file has no way to write one, and the rest of the name would be a rule of its own, for example `!.env`. A message names the file with the break as `\n`; the other files of the selection are added.
 - **Tracked files are refused.** Git ignores the ignore files for tracked paths, so the action shows a modal explaining this and giving the fix: "`git rm --cached <path>`". In the editor menu the entries are hidden for tracked files. In the Explorer they are offered and refuse at the point of use, because Explorer menus cannot ask a path's git status.
 - **Selection can span repositories:** each repository's patterns go to that repository's own file; files outside any tracked repository are reported and skipped.
 - After writing, the ignore file opens at the new line. A pattern already present is not added again ("Already in .gitignore."). Line endings follow the file (CRLF stays CRLF). The status is rescanned so badges update.
@@ -134,6 +136,8 @@ flowchart TD
 | Ignore | Add to .gitignore…, Add to .git/info/exclude… |
 
 Four rows of the specification's table are absent because there is no command behind them: Commit File…, Show Current Revision, Reset HEAD… and Clone…. A missing command is omitted, not greyed out. Update Project and Fetch All Remotes are deliberately not in this menu because they are every-repository operations.
+
+**Stage** stages the file, or each changed file in the folder, also in a repository that the filter of the Changes view leaves out. A folder does not stage its files with a conflict. A file with conflict markers asks first (REQ-CNF-036). When nothing is staged, a message gives the reason: no unstaged changes, only conflicts, or changes that are hidden from Changes.
 
 **Repository scope.** Repository-level rows (Push, Pull, Fetch, Merge, Rebase, Branches, New Branch, New Tag, Stash Changes, Show Git Stash, Manage Remotes: eleven) act on the innermost repository containing the clicked file, never on the first repository or on all of them. A branch created from a file in a nested repository appears there and nowhere else. VS Code cannot change a submenu label after load, so the repository is named in the dialog the row opens instead.
 

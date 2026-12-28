@@ -33,6 +33,13 @@ export const OPERATION_PATHS_READ = ['rev-parse', ...OPERATION_PATHS.flatMap((pa
 /** `hash-object --stdin-paths`: one object id per path, for the changed files' content. */
 export const CONTENT_READ = ['hash-object', '--no-filters', '--stdin-paths'];
 
+/**
+ * The input of `hash-object --stdin-paths`: one path for each line, in git's C-style quotes, because a name can start with
+ * a quote, end with a return or hold a newline. git stops at the first line that it cannot read, and hashes no file after it.
+ */
+export const stdinPaths = (paths: readonly string[]): string =>
+  paths.map((path) => `"${path.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r')}"\n`).join('');
+
 export interface Fingerprint {
   /** HEAD's object id, or null in a repository with no commit. */
   readonly head: string | null;
@@ -85,11 +92,9 @@ export function changedRefs(before: Readonly<Record<string, string>>, after: Rea
 /**
  * The changed files whose content to hash: not deleted, staged or not (`D` in either column: there
  * is no file to hash, and `hash-object` would fail), sorted.
- * ponytail: `hash-object --stdin-paths` reads one path per line, so a path with a newline in it is
- * left out (its status still counts); a `-z` form of the read would include it.
  */
 export function contentPaths(status: Readonly<Record<string, string>>): string[] {
-  return Object.entries(status).filter(([path, code]) => !code.includes('D') && !path.includes('\n')).map(([path]) => path).sort();
+  return Object.entries(status).filter(([, code]) => !code.includes('D')).map(([path]) => path).sort();
 }
 
 export function fingerprintOf(reads: {
@@ -164,6 +169,48 @@ export function remoteRefsRead(plan: Pick<Plan, 'steps' | 'recovery'>, refs: Rea
     || (word !== 'HEAD' && name.endsWith(`/${word}`) && !Object.hasOwn(refs, `refs/heads/${word}`) && !Object.hasOwn(refs, `refs/tags/${word}`)));
 }
 
+/** The references that the page names in one sentence; it counts the others. */
+const NAMED_REFS = 3;
+
+/** The references that moved, of those that count for `plan`: a remote-tracking one only when the plan may read it (`remoteRefsRead`). */
+function movedRefs(before: Fingerprint, after: Fingerprint, plan?: Pick<Plan, 'steps' | 'recovery'>): ReturnType<typeof changedRefs> {
+  const reads = plan ? remoteRefsRead(plan, before.refs) : () => true;
+  return changedRefs(before.refs, after.refs).filter(({ name }) => !name.startsWith('refs/remotes/') || reads(name));
+}
+
+/**
+ * The changes that the page named before the last Continue: `head`, `index`, `operation` or the full name of a reference, with its
+ * value when the page opened and the value that the page last named ('' for none). The names and values are those of `Now`.
+ */
+export type Seen = Map<string, { readonly from: string; readonly to: string }>;
+
+/**
+ * Adds to `seen` what `drift` names between two fingerprints. The files are not in it: the page names some of them only, and none
+ * for a change of content, so it cannot say which file the user knows about. A change that no page named, between two that were
+ * named, starts it again: its `from` is then not the value from before the page.
+ */
+export function addSeen(seen: Seen, before: Fingerprint, after: Fingerprint, plan?: Pick<Plan, 'steps' | 'recovery'>): void {
+  if (before.unreadable || after.unreadable) return;
+  const add = (name: string, from: string, to: string) => {
+    if (from === to) return;
+    const earlier = seen.get(name);
+    seen.set(name, { from: earlier?.to === from ? earlier.from : from, to });
+  };
+  add('head', before.head ?? '', after.head ?? '');
+  add('index', before.index, after.index);
+  add('operation', before.operation, after.operation);
+  for (const { name } of movedRefs(before, after, plan).slice(0, NAMED_REFS)) add(name, before.refs[name] ?? '', after.refs[name] ?? '');
+}
+
+/**
+ * The pair with every part that git could read: when the content of the changed files is not known on one side, it is taken
+ * as the same on both. For a page that says so itself.
+ */
+export function readPart(before: Fingerprint, after: Fingerprint): [Fingerprint, Fingerprint] {
+  const unread = before.unreadable || after.unreadable;
+  return [{ ...before, unreadable: false, ...(unread ? { contents: after.contents } : {}) }, { ...after, unreadable: false }];
+}
+
 /**
  * What moved, as sentences, or an empty list. With the plan the page shows, a remote-tracking ref
  * (`refs/remotes/…`) that a fetch moved counts only when the plan may read it (`remoteRefsRead`).
@@ -173,8 +220,7 @@ export function drift(before: Fingerprint, after: Fingerprint, plan?: Pick<Plan,
   // A failed read is never "unchanged": empty output on both sides would hash the same.
   if (before.unreadable || after.unreadable) said.push(message('The repository could not be read completely, so it cannot be shown unchanged.'));
   if (before.head !== after.head) said.push(message('HEAD moved from {0} to {1}.', short(before.head), short(after.head)));
-  const reads = plan ? remoteRefsRead(plan, before.refs) : () => true;
-  const refs = changedRefs(before.refs, after.refs).filter(({ name }) => !name.startsWith('refs/remotes/') || reads(name));
+  const refs = movedRefs(before, after, plan);
   if (refs.length > 0) said.push(refsChanged(refs));
   if (before.operation !== after.operation) said.push(message('A merge, rebase, cherry-pick or revert started, stopped or moved on.'));
   if (before.index !== after.index) said.push(message('The staged changes are different.'));
@@ -191,7 +237,7 @@ export function drift(before: Fingerprint, after: Fingerprint, plan?: Pick<Plan,
 function refsChanged(refs: readonly { name: string; change: 'added' | 'removed' | 'moved' }[]): Message {
   const item = ({ name, change }: { name: string; change: string }): Message =>
     message(change === 'added' ? '{0} (added)' : change === 'removed' ? '{0} (removed)' : '{0} (moved)', visibleOnOneLine(name));
-  const named = refs.slice(0, 3).map(item);
+  const named = refs.slice(0, NAMED_REFS).map(item);
   const extra = refs.length - named.length;
   return message('Changed references: {0}.', extra === 0 ? named : [...named, message('{0} more', extra)]);
 }

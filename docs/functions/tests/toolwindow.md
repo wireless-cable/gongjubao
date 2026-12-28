@@ -115,7 +115,7 @@ A real window. The Log page sent no chips: no tint, the toolbar named *Log filte
 <a id="it-tw-010"></a>
 ## IT-TW-010 — the Git console can be copied and cleared
 
-**Where:** `tests/integration/default/view-commands.test.ts:178` · **Covers:** REQ-TW-010 (the code also tags REQ-TST-054)
+**Where:** `tests/integration/default/view-commands.test.ts:179` · **Covers:** REQ-TW-010 (the code also tags REQ-TST-054)
 
 A rescan makes the extension run real git commands. The test empties the clipboard, runs **Copy Git Console to Clipboard**, and asserts something was copied that mentions a git command. It then runs **Clear Git Console**, puts a sentinel on the clipboard, copies again, and asserts the copy is shorter than before. It asserts "shorter", not "empty", because the console may record the copy command itself.
 
@@ -168,7 +168,7 @@ flowchart TD
 <a id="it-tw-004"></a>
 ## IT-TW-004 — Filter by Repository narrows Changes to the picked repository
 
-**Where:** `tests/integration/multi-root/repository-filter.test.ts:16` · **Covers:** REQ-TW-004, REQ-LOG-106
+**Where:** `tests/integration/multi-root/repository-filter.test.ts:17` · **Covers:** REQ-TW-004, REQ-LOG-106
 
 Multi-root workspace with three repositories. A new untracked file is written into each of two repositories, and the Changes view (which follows the same scope as the Log) is read until both files are listed; that is the control that shows the test could fail. Then `gongjubao.setRepositoryScope` is run with the quick pick answered for the second repository: only that repository's file may be listed. Running it again answering **All repositories** must list both again. The files and the scope are cleaned up afterwards. Before, the picker set only the Repositories list's own filter and the Changes tree kept every file. The Log is not read directly; the Changes view is the observable stand-in.
 
@@ -184,7 +184,7 @@ flowchart LR
 <a id="it-tw-021"></a>
 ## IT-TW-021 — the log follows the repository selection
 
-**Where:** `tests/integration/multi-root/multi-root.test.ts:130`, `tests/integration/multi-root/log-stream.test.ts:75` · **Covers:** REQ-TW-021
+**Where:** `tests/integration/multi-root/multi-root.test.ts:138`, `tests/integration/multi-root/log-stream.test.ts:75` · **Covers:** REQ-TW-021
 
 Three repositories. The selection is set through the extension's own scope holder and the log is refreshed; the assertion is on where `git log` ran, because a tier-2 host has no webview to read rows from. With nothing selected it must read all three. With two selected it must read exactly those two and not the third. After clearing, it must read all three again. Only `git log` runs that started inside the refresh count: the executor tells observers when a run ends, and the previous case's walk of `docs` ending inside the window was counted as read for a selection without it (the suite's intermittent failure, on loaded machines). A fourth case makes that timing certain: `docs`' `git log` from an all-repositories refresh is held open (its `close` withheld through the executor's spawn) and released inside the next refresh, which selects only `app` and `sdk`. The walk is seen ending in the window (the control), and the selection still reads only `app` and `sdk`; with the old count, every run that ended in the window, the case fails (run once by hand). Only the Log's page reads count, the `git log` runs carrying `--decorate=full` (every route that gives the view rows uses it): the webview's signature lookup for rows already on screen (`log --no-walk=unsorted`, REQ-LOG-115) and the commit index (`log --name-only --stdin`) run in every repository on their own clock and read no page; counted, a lookup of `docs`' row from the page before, asked inside the next window, failed the suite in 2 of 3 release runs and 3 of 6 runs with every core busy (mrflake), and in the fourth case it was the lookup, not the walk, that got held. The M14 suite's "no walk after the first page" counts page reads the same way.
 
@@ -202,14 +202,14 @@ The parked streams (second block): each of the three repositories gets a side br
 <a id="ut-pkg-024"></a>
 ## UT-PKG-024 — the Dev Container snippet is present and valid
 
-**Where:** `tools/distribution.test.mjs:328` · **Covers:** REQ-PKG-024 (outside this area; test id assigned here by override)
+**Where:** `tools/distribution.test.mjs:327` · **Covers:** REQ-PKG-024 (outside this area; test id assigned here by override)
 
 Finds the `{ "customizations": … }` snippet in the README, parses it as JSON, and asserts it lists `wireless-cable.gongjubao`. A second case asserts that `<publisher>.<name>` from the manifest is that identifier, so the snippet cannot name an extension that does not exist.
 
 <a id="ut-pkg-027"></a>
 ## UT-PKG-027 — the Commit container icon
 
-**Where:** `tools/distribution.test.mjs:490` · **Covers:** REQ-PKG-027 (outside this area; test id assigned here by override)
+**Where:** `tools/distribution.test.mjs:476` · **Covers:** REQ-PKG-027 (outside this area; test id assigned here by override)
 
 The `gongjubao-commit` container icon is `assets/commit.svg`, not a borrowed codicon. That file is in the packaged file list snapshot `tests/vsix-files.snapshot`. The SVG uses `currentColor` and no hard-coded `fill` or `stroke` colour, so it follows the theme and the active state.
 
@@ -242,7 +242,7 @@ Same block as [UT-TW-001](#ut-tw-001). The manifest binds Show Git Panel to `alt
 <a id="ut-tw-032"></a>
 ## UT-TW-032 — a running mutation is in the console while it runs
 
-**Where:** `tools/console.test.mjs:391` · **Covers:** REQ-TW-032
+**Where:** `tools/console.test.mjs:474` · **Covers:** REQ-TW-032
 
 `LiveLines` splits a running command's output into lines: a line ending in `\n` (or `\r\n`) is written as it completes, a line git redraws with `\r` keeps only its latest value, which `flush` writes once and not again until it changes, and `end` writes what is left. A counter finished with `\r` and then `\n` is written once. `formatLive` says `waiting for …` or `running…` under the entry's own head line. The executor tells a watcher (`watch`) of a mutation's start, its stderr and its stdout when no caller reads it, redacted and with its stream, and nothing of a read; a mutation queued behind another is reported with the command ahead (redacted) and starts with `waitedMs`.
 
@@ -276,7 +276,7 @@ The second block covers `codeSpan`, which the Repositories, Changes and Worktree
 <a id="it-tw-005"></a>
 ## IT-TW-005 — the Log names each row's repository with more than one, and none with one
 
-**Where:** `tests/integration/multi-root/log-root-names.test.ts:25`, `tests/integration/default/log-settings-live.test.ts:63` · **Covers:** REQ-TW-005
+**Where:** `tests/integration/multi-root/log-root-names.test.ts:25`, `tests/integration/default/log-settings-live.test.ts:64` · **Covers:** REQ-TW-005
 
 `multiRoot` (three repositories, `app`, `sdk`, `docs`): the Log's settings list the three repositories in the host's order, each labelled with its folder's name and in three different colour slots; every row of the first page carries the index of a repository, git finds the row's commit in that repository and in no other, and rows come from all three. `default` (one repository, the control that the label has one): the settings list no repository and no row carries one. Before: `log.showRootNames` was read and sent, and nothing drew it.
 
@@ -298,7 +298,7 @@ Unit test of `continuesRun`, `repositoryPin` and `SLOT_COLOURS` in `src/core/wor
 <a id="ut-tw-010"></a>
 ## UT-TW-010 — every git command is logged
 
-**Where:** `tools/console.test.mjs:48` · **Covers:** REQ-TW-010
+**Where:** `tools/console.test.mjs:49` · **Covers:** REQ-TW-010
 
 Unit test of `formatEntry` and `formatDuration`, the code that turns an executor record into a console line. A line carries the `HH:MM:SS.mmm` time, the repository label, the full `git` argument line, the exit code and the duration. The argument line is printed exactly as passed so it can be re-run in a terminal. Stderr is printed indented underneath. A probe that fails with exit 128 (the `git show:0:<path>` that VS Code's quick diff runs for every file) reads `asked and answered no` while still printing the command and git's own words. A probe that succeeds, and a real command that fails, do not get that note. Credentials arrive redacted from the executor and the console does not reconstruct them. A cancelled command reads `cancelled after` and not `exit 128`. Durations print as `120ms` and `2.4s`. A run in a review-mode dry run's sandbox starts with `dry run:`, and only that one. The observer at the executor that guarantees nothing runs unlogged is tested in `tools/git-core.test.mjs:772`, which carries no test ID in its title.
 
@@ -322,14 +322,14 @@ With the panel closed, no visible editor is the "GongJuBao Git Console" output (
 <a id="ut-tw-013"></a>
 ## UT-TW-013 — the repository and worktree lists are searchable
 
-**Where:** `tools/log-details.test.mjs:597` · **Covers:** REQ-TW-013
+**Where:** `tools/log-details.test.mjs:639` · **Covers:** REQ-TW-013
 
 Unit test of `searchList`: a case-insensitive substring match (`sdk` finds both `app-vendor-sdk` and `SDK`), an empty or blank query is no filter rather than no matches, no fuzzy matching (`avs` finds nothing), and no match returns an empty list without throwing.
 
 <a id="ut-tw-014"></a>
 ## UT-TW-014 — when the worktree list is stale
 
-**Where:** `tools/state.test.mjs:455` · **Covers:** REQ-TW-014
+**Where:** `tools/state.test.mjs:485` · **Covers:** REQ-TW-014
 
 Unit test of `worktreesCouldHaveChanged` and `worktreeSignals`. The list is stale before the first read; not stale when only working-tree status changed; stale when a worktree is added, removed or has its HEAD moved, when the branch moves or goes detached, and when the repository set changes. A last case asserts the signal carries only root, branch, detached and worktrees, which is what stops a status change from counting.
 
@@ -385,7 +385,7 @@ flowchart TD
 <a id="ut-tw-021"></a>
 ## UT-TW-021 — the log shows the repositories that are selected
 
-**Where:** `tools/log-scope.test.mjs:17`, `:73`, `:131` and `:181`, `tools/log-multistream.test.mjs:42` (five describes with this ID) · **Covers:** REQ-TW-021
+**Where:** `tools/log-scope.test.mjs:17`, `:73`, `:131` and `:181`, `tools/log-multistream.test.mjs:44` (five describes with this ID) · **Covers:** REQ-TW-021
 
 Three groups of unit tests.
 

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { visibleOnOneLine } from '../core/review/quote';
 import { colourRepositoryRow } from '../theme/repository-colour';
 import { basename } from 'node:path';
 import { branchListArgs, parseBranchRefs, parseTrack, type BranchRef } from '../core/branches/popup';
@@ -11,6 +12,7 @@ import { localise } from '../l10n';
 import type { BranchManagement } from './manage';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import type { ScopeHolder } from '../workspace/scope-holder';
+import { withoutEndSlashes } from '../core/workspace/paths';
 import { gitReason } from '../core/git/delimited';
 import { viewProgress } from '../notify/messages';
 import { debounce, REFRESH_DEBOUNCE } from '../core/repository/debounce';
@@ -155,8 +157,8 @@ export class BranchListView implements vscode.TreeDataProvider<BranchListNode>, 
       ]);
       if (read < (this.shownRead.get(cwd) ?? 0)) return;
       this.shownRead.set(cwd, read);
-      const here = cwd.replace(/\/+$/, '');
-      const others = worktrees.filter((worktree) => worktree.branch !== null && worktree.path.replace(/\/+$/, '') !== here);
+      const here = withoutEndSlashes(cwd);
+      const others = worktrees.filter((worktree) => worktree.branch !== null && withoutEndSlashes(worktree.path) !== here);
       const branchOf = (worktree: { branch: string | null }) => worktree.branch!.replace(/^refs\/heads\//, '');
       this.listings.set(cwd, {
         refs: parseBranchRefs(listed.records), remotes, fetchedAt, detached, head,
@@ -309,7 +311,18 @@ export class BranchListView implements vscode.TreeDataProvider<BranchListNode>, 
     return this.parents.get(node);
   }
 
+  /** The row, with a hidden character of a name as its code; the node keeps the name. */
   getTreeItem(node: BranchListNode): vscode.TreeItem {
+    const item = this.itemOf(node);
+    const shown = visibleOnOneLine(typeof item.label === 'string' ? item.label : item.label?.label ?? '');
+    item.label = typeof item.label === 'string' ? shown : { label: shown, highlights: [[0, shown.length]] };
+    if (typeof item.description === 'string') item.description = visibleOnOneLine(item.description);
+    if (typeof item.tooltip === 'string') item.tooltip = visibleOnOneLine(item.tooltip);
+    if (item.accessibilityInformation) item.accessibilityInformation = { label: visibleOnOneLine(item.accessibilityInformation.label) };
+    return item;
+  }
+
+  private itemOf(node: BranchListNode): vscode.TreeItem {
     const state = vscode.TreeItemCollapsibleState;
     switch (node.kind) {
       case 'repository': {

@@ -32,15 +32,11 @@ Requirements: REQ-EDT-058
 
 File and directory history (REQ-HIS-001…007, REQ-HIS-020, REQ-HIS-021).
 
-- `HISTORY_FORMAT`
 - `interface HistoryEntry`
 - `type HistoryScope`
 - `historyArgs(path: string, scope: HistoryScope, options: { directory?: boolean; limit?: number; until?: string } = {}): string[]` — Build the history command.
 - `FIRST_PAGE` — How many revisions the first screen asks for (REQ-PERF-012).
-- `EMPTY_HISTORY_STREAM: HistoryStream`
-- `pushHistoryChunk(state: HistoryStream, chunk: string): HistoryStream` — Parse what has arrived, and keep what has not (REQ-PERF-012, REQ-PERF-008).
-- `finishHistoryStream(state: HistoryStream): HistoryEntry[]` — The last record has no separator after it, so it is parsed when the stream ends.
-- `parseHistory(stdout: string): HistoryEntry[]`
+- `class HistoryStream { refused, push, end }` — The revisions of a history as git prints them (REQ-PERF-012, REQ-PERF-008).
 - `outsideScope` — REQ-HIS-003's verified empty-state strings.
 - `WIDEN_SCOPE_ACTION`
 - `affectedPathsTitle` — REQ-HIS-005: the dialog's verified title.
@@ -87,7 +83,7 @@ The pull request a commit came from (REQ-EDT-057).
 - `validNumber(value: unknown): number | null` — A pull request number as a host or a message gives it: a positive safe integer, or `null`.
 - `pullRequestNumber(location: PullRequestLocation, message: string, merge = false): number | null` — The pull request number a commit message names, in the detected host's forms only, or `null`.
 - `interface CommitMessage` — A commit as `messageArgs` prints it: its parents, then its message.
-- `parseCommit(output: string): CommitMessage` — `messageArgs`' answer: the first line is the parents (empty for a root commit), the rest the message.
+- `parseCommit(output: string): CommitMessage | null` — `messageArgs`' answer: the parents (empty for a root commit) and the message.
 - `offlineNumber(location: PullRequestLocation, own: CommitMessage, bringing: string | null): number | null` — The pull request a commit came from, offline.
 - `defaultBranchRef(remote: string): string` — The ref that names the remote's default branch: its `HEAD`, as `git clone` sets it (`git remote set-head <remote> --auto` sets it later).
 - `messageArgs(sha: string): string[]` — A commit's parents and whole message (`parseCommit`).
@@ -107,9 +103,9 @@ Requirements: REQ-EDT-057
 History for a selected range (REQ-HIS-010, REQ-HIS-011, REQ-HIS-012).
 
 - `interface RangeRevision` — One revision in a range's history.
-- `RANGE_FORMAT`
 - `rangeArgs(path: string, start: number, end: number, revision = 'HEAD'): string[]` — Build the command.
 - `parseRangeLog(stdout: string): RangeRevision[]` — Parse the stream.
+- `class RangeStream { push }` — `rangeArgs`' output as it arrives.
 - `TRAIL_END_MARKER` — REQ-HIS-011: the trail's end is always marked, never implied.
 - `looksLikeContentMove(diff: string): boolean` — Whether a revision replaced the range wholesale.
 - `rangeCostWarning(revisions: number, threshold: number): Message | null` — REQ-HIS-012: warn before running on a file with many revisions.

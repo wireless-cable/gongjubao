@@ -583,10 +583,25 @@ flowchart TB
 > **REQ-ARC-041 (MUST)** — Declare workspace trust posture
 > **Requirement:** `capabilities.untrustedWorkspaces` MUST be declared. Because the
 > extension executes the `git` binary against workspace content and honours repository-local
-> configuration, it MUST declare `"supported": "limited"` at most, and MUST NOT run any
-> repository-configured hook or `core.fsmonitor` helper while `workspace.isTrusted` is false.
-> **Acceptance:** In an untrusted workspace, read-only surfaces (log, history, diff) work
-> and every mutating command is disabled with an explanatory message.
+> configuration, it MUST declare `"supported": "limited"` at most, and MUST NOT start any
+> program that the repository's configuration or attributes name, and MUST NOT write a file,
+> except the extension's own files outside the repository and a file that the user chooses in
+> a save dialog, while `workspace.isTrusted` is false. When it cannot switch such a program
+> off, it MUST refuse the read with a message. The same applies to a repository whose folder
+> is outside the workspace folders, until the user trusts it. The same applies to a
+> repository whose git directory is elsewhere and does not name its folder, until the
+> user trusts that folder. The same applies when one of these leads through a link to
+> another place: `HEAD`, `index`, `config`, `packed-refs`, `refs`, `refs/heads`,
+> `reftable`, `objects`, `logs`. The question MUST name each such place, and the yes
+> MUST hold only for exactly these places. A place inside a named one counts as named.
+> While git does not say where a repository is and no earlier answer holds, the
+> extension MUST NOT change the repository and MUST show git's message. A linked
+> worktree has the trust of the repository that holds its git directory. On Windows, git
+> MUST NOT run in a repository that the user does not trust, because git can open paths
+> on other computers that the repository names. The extension itself MUST NOT open such
+> a path before that. A message MUST say so and offer to trust the folder.
+> **Acceptance:** In an untrusted workspace, read-only surfaces (log, history, diff) work, but
+> not on Windows, and every mutating command is disabled with an explanatory message.
 > **Tests:** `IT-ARC-041` (trusted config), (planned) `IT-ARC-042` (untrusted config), `UT-ARC-041`
 
 > **REQ-ARC-042 (MUST)** — Declare virtual-workspace posture
@@ -705,8 +720,9 @@ flowchart TB
 > repository; and a containing repository that **ignores the workspace folder**
 > (`git check-ignore`) is **not registered**, since it does not cover those files.
 > **Registered silently, with one hard floor:** a
-> containing repository whose root lies above the workspace is registered **without asking**,
-> like any discovered repository. The floor: a root that is the user's **home directory** or a
+> containing repository whose root lies above the workspace is registered without asking, and
+> is read-only until the user trusts it; one message for each window offers this until the
+> user answers. The floor: a root that is the user's **home directory** or a
 > **filesystem root** is never registered automatically — a home-directory repository is the
 > lure where Stash removes every untracked file — and can only be added by hand
 > ([REQ-GIT-002](#41-repository-discovery)); the output channel says so once, naming the root.
@@ -716,8 +732,8 @@ flowchart TB
 > **Acceptance:** In a workspace containing `a/.git`, `a/vendor/sdk/.git` (untracked by
 > `a`, with no `.gitmodules` entry) and `docs/.git`, all three are discovered. A workspace
 > folder at `repo/a/b/c/d`, with `.git` only in `repo`, lists `repo` in Repositories and the
-> Log without a prompt, and a change to a file under `d` can be committed from the Commit tool
-> window. A change to `repo/x.txt`, outside the workspace folder, appears in Changes and can
+> Log and, after the user trusts the repository, a change to a file under `d` can be committed
+> from the Commit tool window. A change to `repo/x.txt`, outside the workspace folder, appears in Changes and can
 > be staged and committed. A workspace under a repository whose root is the home directory, or `/`, registers
 > nothing automatically and the output channel names the root once; adding that root by hand
 > in Repositories works. A workspace folder inside a directory its containing repository
@@ -732,7 +748,9 @@ flowchart TB
 > [REQ-SET-004](#191-contribution-rules) and MUST NOT be XML. Users MUST be able to disable
 > a discovered repository and to add one discovery missed. Exclusion globs MUST be
 > supported. A disabled or excluded repository MUST NOT be scanned, watched or shown, and
-> no `git` process may be spawned against it.
+> no `git` process may be spawned against it. Before a repository outside the workspace
+> folders is added, the extension MUST ask if the user trusts it. The answer MUST be kept for
+> its path.
 > JSON only. The `repositories.registryFormat` setting offered
 > `yaml` and wrote JSON whatever it said; it is removed rather than given a YAML parser, so a
 > hand-edited registry cannot silently misparse. The exclusion globs are the
@@ -947,9 +965,17 @@ flowchart TB
 > **REQ-GIT-021 (MUST)** — Use `-z` and NUL-delimited output wherever git offers it
 > **Requirement:** `git status`, `git diff --name-status`, `git ls-files` and equivalents
 > MUST be invoked with `-z`. Line-based parsing of paths is forbidden.
+> Text from a repository MUST NOT be read as another value or another record. Where a format
+> holds text that an author controls, NUL MUST separate the values and their number MUST be
+> fixed. A record that does not fit MUST NOT be guessed.
 > **Rationale:** paths may contain newlines.
-> **Acceptance:** A tracked file whose name contains a newline is listed correctly.
-> **Tests:** `UT-GIT-021`
+> **Acceptance:** A tracked file whose name contains a newline is listed correctly. A commit
+> whose author name, subject, file name or file content copies a record adds no row and
+> changes no other value.
+> Exception: `git log -L` prints the lines of the file as they are, also with `-z`. There, a
+> revision starts only at U+001E at the start of a line, with a full object ID and a fixed
+> number of values with NUL between them.
+> **Tests:** `UT-GIT-021`, `IT-GIT-021`
 
 > **REQ-GIT-022 (MUST)** — Bounded argument lists
 > **Requirement:** Commands taking a path list MUST chunk arguments to stay under the
@@ -959,7 +985,8 @@ flowchart TB
 
 > **REQ-GIT-023 (MUST)** — Never leak credentials to logs
 > **Requirement:** Command lines written to the Git console or to telemetry MUST have
-> credentials in remote URLs redacted.
+> credentials in remote URLs redacted, in every message, log and diagnostic text, also a token in
+> place of the user name.
 > **Acceptance:** Pushing to `https://user:token@host/repo.git` writes `https://user:***@host/repo.git`
 > to the console.
 > **Tests:** `UT-GIT-023`
@@ -971,6 +998,8 @@ flowchart TB
 > MUST end at once, as cancelled, and MUST NEVER start. While a commit or push waits, its progress
 > notification MUST say *"Waiting for git <first words of the command ahead> to finish…"*, with
 > any credential redacted (REQ-GIT-023).
+> When another program holds `index.lock`, `--continue` of a merge, cherry-pick or revert MAY be repeated for about 1.5 s, only
+> while HEAD and the operation's files are as before the first try; `rebase --continue` MUST NOT be repeated.
 > **Acceptance:** Triggering stage and commit in rapid succession never produces an
 > `index.lock` error. A push queued behind a fetch that never ends, then cancelled, ends at once
 > as cancelled, and is never spawned when the fetch ends.
@@ -1060,6 +1089,8 @@ flowchart TB
 > folder's name (`name/../../x`) would normalise the name away, so files above a folder are
 > **not listed**, and the first folder's offset is used (a known limit). A path that climbs
 > out of the repository itself (`../../../../../etc/hosts`) resolves to nothing.
+> Two workspace folders with the same name MUST have different first segments. A backslash is a separator on Windows
+> only.
 > **Acceptance:** A file at `app/vendor/sdk/client.ts` is displayed and copied as that path,
 > not as `client.ts` under a repository node. With the workspace folder at `repo/a/b/c/d` and
 > the repository at `repo`, a change to `d/x.ts` is shown as `x.ts` and staged as
@@ -1178,7 +1209,8 @@ Owner request of 2026-10-19: *"We also need scalar and sha256 support as git doe
 > **Requirement:** Initialize Repository and Clone MUST offer the object format (`sha1`,
 > `sha256`) and the ref format (`files`, `reftable`), each preselected to what git itself would use
 > (`init.defaultObjectFormat`, `init.defaultRefFormat`, the `GIT_DEFAULT_HASH` and
-> `GIT_DEFAULT_REF_FORMAT` environment), and passed as `--object-format=` and `--ref-format=`. For
+> `GIT_DEFAULT_REF_FORMAT` environment), and passed as `--object-format=` and `--ref-format=`.
+> The preselection also follows `init.defaultRefStorageFormat` and `GIT_DEFAULT_REF_STORAGE_FORMAT` when the installed git reads them. For
 > Clone, the object format is the remote's and is not asked for: the offer is the ref format only, and
 > the object format is shown as detected (`git ls-remote` reports it; how, and from which git version,
 > is to verify). A format the installed git does not know is not offered and the reason is stated
@@ -1669,8 +1701,10 @@ flowchart LR
 
 > **REQ-LOG-001 (MUST)** — Correct topology
 > **Requirement:** The graph MUST render one row per commit with lanes and edges derived
-> from the true parent set. Merge commits with more than two parents (octopus) MUST render
-> every edge. Criss-cross merges MUST NOT produce crossed-but-unlabelled edges.
+> from the true parent set. Merge commits with more than two parents (octopus) MUST
+> render every edge, up to 500 parents and lanes. The first parent MUST keep its edge.
+> The row MUST say how many parents are not drawn. Criss-cross merges MUST NOT produce
+> crossed-but-unlabelled edges.
 > **Acceptance:** For the fixture repository `octopus.fixture`, the rendered lane
 > assignment equals the expected snapshot.
 > **Tests:** `UT-LOG-001` (layout algorithm, pure function), `IT-LOG-001`, `E2E-LOG-001`, `UT-PERF-117`, `IT-PERF-117` (the page sent without the segments the row above implies)
@@ -2714,6 +2748,7 @@ index already does — the clearest case of *adapt, don't clone*. See
 > *"Pushing <branch> to <remote>"* progress notification, with `--progress`, which shows git's
 > and its hooks' stderr line by line as it arrives, as Push does (REQ-SYN-030). A Cancel stops the
 > push, keeps the commit, and the repository's row says *"could not push: the push was cancelled"*.
+> When git had sent the commits, the row says what REQ-SYN-030 finds: pushed, or that the remote may have them.
 > A Cancel of Commit that came after git made the commit keeps it and pushes nothing (REQ-TW-032).
 > **Acceptance:** Commit and Push across two repositories pushes both and reports both;
 > with one remote unreachable, the other still pushes and the failure is named. With a pre-push
@@ -2728,21 +2763,32 @@ index already does — the clearest case of *adapt, don't clone*. See
 > `Ctrl+Alt+Z`; the action's display text is `Rollback` (verified
 > `changes.action.rollback.text`).
 > **Requirement:** A Rollback action bound to `Ctrl+Alt+Z` MUST discard changes to the
-> selected files after a confirmation listing them. The confirmation MUST offer a
-> "Delete local copies of added files" option for untracked files in the selection.
+> selected files after a confirmation listing them. The confirmation MUST offer an
+> option that deletes the untracked files in the selection. The option also deletes the staged
+> added files of the selection. Its label MUST count each file that it deletes, and the text MUST be true for each
+> button. When nothing can be rolled back, a message without a **Rollback** button MUST tell this. From the Explorer, this is
+> also true for a file or a folder with no change. For a folder with changes, a message MUST point to the Changes view.
+> When git fails or does not start for one repository, a message MUST tell this, and the next repositories MUST still run.
 > **Acceptance:** Rolling back a modified and an added file reverts the former and, only
 > with the option checked, deletes the latter.
-> **Tests:** (planned) `IT-CMT-061`, `UT-CMT-060`, `IT-CMT-060`
+> In the Changes view the confirmation is the one of
+> [REQ-NTF-021](docs/requirements/field-batches.md#2944-a-confirmation-inside-its-view), and the option is a check box.
+> **Tests:** (planned) `IT-CMT-061`, `UT-CMT-060`, `IT-CMT-060`, `UT-NTF-021`, `IT-NTF-021`, `E2E-NTF-021`
 
 > **REQ-CMT-061 (MUST)** — Rollback is never silent
 > **Requirement:** Rollback MUST NOT proceed without confirmation, and the confirmation MUST
 > state the file count. A "don't ask again" option MUST NOT be offered for whole-file
 > rollback.
+> When Rollback writes over something on disk that is not the file of the selected row, or that is no longer in the
+> index, the confirmation MUST name it. It MUST name only what the restore writes over, MUST say when this is a folder with all
+> its contents, and MUST say for a file if the staged or the committed version comes back.
+> Rollback MUST NOT delete a git repository. When a folder that Rollback would replace is or contains one, Rollback MUST NOT
+> run for any file of the selection, and a message MUST name the folder.
 > **Rationale:** this is the most common irreversible data loss in a Git UI.
 > **Acceptance:** Rolling back three files shows a confirmation that states "3 files";
 > declining changes no file on disk. The confirmation has no "don't ask again" control for
 > whole-file rollback.
-> **Tests:** (planned) `IT-CMT-062`, `UT-CMT-061`
+> **Tests:** (planned) `IT-CMT-062`, `UT-CMT-061`, `UT-NTF-021`, `IT-NTF-021`, `E2E-NTF-021`
 
 ## 8. Diff viewer
 
@@ -2874,6 +2920,7 @@ The reference implementation's option enums, verified verbatim from the diff mes
 > **Requirement:** The extension SHOULD support launching a configured external diff or
 > merge tool, using the same four placeholders, with a per-tool "trust exit code" option
 > controlling whether success is inferred from exit status or confirmed by the user.
+> The merge tool does not start on a symbolic link. A message says how to end the conflict.
 > no `Enable external
 > tools` switch: a configured tool is offered. The tool tables stay `machine`-scoped, so a repository cannot name a
 > program, and an untrusted workspace runs none (REQ-ARC-041). `externalTools.enabled` is dropped.
@@ -3142,7 +3189,8 @@ extension cannot host another program's window (and Wayland forbids it outright)
 > and `%2` Local — HEAD and Staged written to temporary files that are removed when the tool
 > exits, Local the real file, so edits saved there are the working copy's — without a shell, and
 > not at all in an untrusted workspace (REQ-ARC-041). If no tool is configured or found, the
-> webview MUST open instead, saying why.
+> webview MUST open instead, saying why. Local is the real file or, for a symbolic link, a read-only copy of its target
+> path.
 > **Acceptance:** With `external` set and a tool configured, the tool starts with the three
 > versions; with no tool, the webview opens and a message names the setting.
 > **Tests:** `UT-DIF-060`, `IT-DIF-060`
@@ -3213,6 +3261,8 @@ a setting selects.
 > re-compared as they are made, and a change to the file from elsewhere MUST reload the
 > column unless it has unsaved edits, in which case the user MUST be asked. The other sides
 > MUST be read-only (REQ-DIF-003). The editor component is CodeMirror 6, bundled.
+> Save writes only inside the repository and refuses a symbolic link. A handed-over comparison saves through a link that
+> stays inside. A refused save keeps the text.
 > **Acceptance:** In a comparison whose right side is the file on disk, typing, undo, redo
 > and find work in that column and `Ctrl+S` writes the file; the blocks are recomputed as
 > you type. A change to the file from outside reloads the column, unless it has unsaved
@@ -3229,6 +3279,7 @@ a setting selects.
 > taking a working-tree block into the index stages exactly that block, taking an index block
 > back unstages it, and discarding a working-tree block restores the index's text. A side
 > that is a commit MUST NOT be a target.
+> A symbolic link is staged as a link, and only as a whole.
 > **Acceptance:** Clicking a block's arrow replaces the other side's block with this one;
 > Shift+click deletes it; Ctrl+click offers Copy up and Copy down. With the index as the
 > target, taking a working-tree block stages exactly that block (`git diff --cached` shows
@@ -3406,6 +3457,8 @@ dialog)"* — *"if possible"*.
 > side that is a writable file on disk being the editable column. It MUST NOT replace a diff
 > this extension opened itself (`diff.viewer: native`, the binary fallback), a notebook diff,
 > or anything while `diff.viewer` is `native`.
+> Save writes only inside the repository and refuses a symbolic link. A handed-over comparison saves through a link that
+> stays inside. A refused save keeps the text.
 > **Constraint:** VS Code has no API to choose the editor another extension's `vscode.diff`
 > opens in; the replacement is made when the tab appears, so the native editor may show for an
 > instant first.
@@ -3566,7 +3619,7 @@ dialog)"* — *"if possible"*.
 > only the file whose history is open.
 > **Acceptance:** From a revision in the file history, the command lists every path that
 > commit touched, including files other than the one whose history is open.
-> **Tests:** (planned) `IT-HIS-006`, `UT-HIS-003`
+> **Tests:** `IT-HIS-006`, (planned) `UT-HIS-003`
 
 > **REQ-HIS-006 (SHOULD)** — Directory history
 > **Requirement:** History SHOULD be openable for a directory, listing commits touching
@@ -3647,6 +3700,7 @@ from VS Code Git extensions.
 > **Reference implementation:** `Vcs.GetVersion`.
 > **Requirement:** A command SHOULD overwrite the working-tree copy of a file with its
 > content at a chosen revision, after confirmation naming both.
+> When the revision has no file at the path, the command MUST say so and change nothing.
 > **Acceptance:** The confirmation names the file and the revision; declining changes
 > nothing.
 > **Tests:** `IT-HIS-022`, `UT-HIS-003`
@@ -3774,6 +3828,7 @@ from VS Code Git extensions.
 > extension's: the file is always used, and git's own
 > `git config blame.ignoreRevsFile ""` turns it off, the auto-detected `.git-blame-ignore-revs` too, while no other value
 > of that key names a file (git applies every value that names one, so a global file stays in use beside a local `""`).
+> From git 2.98, an empty value turns off every file that git read before it, a global one included.
 > `blame.useIgnoreRevsFile` is dropped.
 > **Rationale:** this is a deliberate improvement on the reference implementation. A
 > repository that has had a mass reformat is unreadable without it.
@@ -4089,7 +4144,7 @@ from VS Code Git extensions.
 > `foo` tracking `origin/foo`. If local `foo` exists and differs, the user MUST be asked
 > rather than silently reset.
 > **Acceptance:** `git rev-parse --abbrev-ref foo@{upstream}` returns `origin/foo`.
-> **Tests:** `IT-BRN-020`, (planned) `IT-BRN-021`, `UT-BRN-020`
+> **Tests:** `IT-BRN-020`, (planned) `IT-BRN-021`, `UT-BRN-020`, `IT-NTF-023`, `E2E-NTF-023`
 
 > **REQ-BRN-021 (MUST)** — Smart checkout
 > **Reference implementation (verified):** dialog title `Git {0} Problem`, body *"Your local changes to the
@@ -4132,12 +4187,12 @@ from VS Code Git extensions.
 > **Reference implementation (verified):** dialog `Worktree Conflict`, *"Branch '{0}' is already checked out
 > in a worktree at: {1}"*, with a `Checkout Anyway` override.
 > **Requirement:** Checking out a branch already checked out in another worktree SHOULD name
-> that worktree and offer to open it instead of forcing.
-> **Tests:** (planned) `IT-BRN-027`
+> that worktree and offer to open it. It MUST NOT offer to do the checkout, because git refuses it.
+> **Tests:** (planned) `IT-BRN-027`, `IT-NTF-023`
 
 > **REQ-BRN-025 (SHOULD)** — Local changes in the way, as a page
 > **Requirement:** When a branch switch is refused because local changes would be overwritten, REQ-BRN-021's
-> modal stays the first step, and Smart Checkout stays one click there; its **Show Files (N)…** opens a page in
+> dialog stays the first step, and Smart Checkout stays one click there; its **Show Files (N)…** opens a page in
 > place of the file list. The page lists every changed file in two groups, *in the way* (the target changes it)
 > and *not in the way*, each with its own choice: **Smart** (stash, switch, restore), **Keep local** (leave it as
 > it is; offered only where the target does not change the file, otherwise shown off with the reason), **Force**
@@ -4174,14 +4229,14 @@ from VS Code Git extensions.
 > **Requirement:** Deleting a branch MUST detect unmerged commits and say so, rather than
 > failing with git's raw error. The confirmation MUST offer to view those commits.
 > **Acceptance:** Deleting an unmerged branch offers "View Commits" before proceeding.
-> **Tests:** `IT-BRN-030`, `UT-BRN-030`
+> **Tests:** `IT-BRN-030`, `UT-BRN-030`, `IT-NTF-023`, `E2E-NTF-023`
 
 > **REQ-BRN-031 (MUST)** — Restore after delete
 > **Reference implementation (verified):** the post-delete notification carries a `Restore` action, and for
 > a tracking branch also `Delete Tracked Branch`.
 > **Requirement:** After deleting a branch the extension MUST show a notification offering
 > to restore it to the exact prior SHA (its own `refs/heads/<name>`, never a tag's of the same name), and, where the branch tracked a remote, offering to
-> delete the remote branch too. The restore offer MUST remain available in the Notifications
+> delete the remote branch too (with the refusal of [REQ-BRN-033](docs/requirements/field-batches.md) for a commit that is not known here). The restore offer MUST remain available in the Notifications
 > view for the session.
 > **Acceptance:** Deleting and then restoring yields a branch at the identical SHA.
 > **Tests:** `IT-BRN-031`, (planned) `IT-BRN-032`
@@ -4214,6 +4269,8 @@ from VS Code Git extensions.
 > **Reference implementation:** `Git.Tag.Push`, and a `Git.Push.Tags` group in the branch menu.
 > **Requirement:** Tags MUST be deletable locally and, separately and explicitly, on a
 > remote. Deleting a tag on a remote MUST require its own confirmation naming the remote.
+> It MUST NOT delete the tag when the tag on the remote is not the same as the local tag. The message MUST tell the user to
+> fetch the tag first.
 > **Acceptance:** Deleting locally does not touch the remote.
 > **Tests:** `IT-BRN-041`, (planned) `IT-BRN-042`, `UT-BRN-041`
 
@@ -4227,7 +4284,7 @@ from VS Code Git extensions.
 > **Acceptance:** The remotes view lists each remote with its fetch and push URLs. Add,
 > rename, edit URL and remove each change `git remote -v` accordingly; remove asks first,
 > and declining leaves the remote.
-> **Tests:** `IT-BRN-050`, `UT-BRN-050`
+> **Tests:** `IT-BRN-050`, `UT-BRN-050`, `IT-NTF-023`
 
 > **REQ-BRN-051 (SHOULD)** — Prune
 > **Requirement:** The extension SHOULD offer to prune remote-tracking branches that no
@@ -4246,7 +4303,7 @@ from VS Code Git extensions.
 > branch (the target of `refs/remotes/<remote>/HEAD`), and no name `git branch` cannot make again (one starting with
 > `-`, or `HEAD`). Only a merged branch with no live upstream is picked already, and not with HEAD detached or when
 > its name is `main`, `master` or `init.defaultBranch`; a gone branch with commits of its own is not.
-> **Constraint:** the picked branches MUST be confirmed in one modal question that names
+> **Constraint:** the picked branches MUST be confirmed in one question that names
 > each branch with its full tip hash, and the commits that become unreachable (those no other branch, tag or
 > remote-tracking branch has, a detached HEAD not counted; ten named, the rest counted), also when only one branch
 > is picked; with any such commit the action is *Delete Anyway*.
@@ -4310,10 +4367,13 @@ Worktree UI is present in the reference implementation — verified actions `Git
 > **REQ-BRN-061 (SHOULD)** — Create a worktree with its nested repositories
 > **Requirement:** Create Worktree… SHOULD open the page of REQ-BRN-064. The branch is an existing one or a new
 > one from a ref; the path defaults to `<root>-<branch>`. Every nested repository left checked comes along in full
-> at the same branch: a submodule at the commit the main repository records, cloned from its URL; a plain nested
-> repository as a worktree of itself, on its local branch of that name, else a new one tracking
-> `origin/<branch>`, else a new one from its HEAD. A local branch the nested repository's own checkout (or another
-> of its worktrees) has is taken detached at that branch's commit, since git refuses a branch in two worktrees.
+> at the same branch: a submodule at the commit the main repository records, cloned from its URL (when only the
+> commit names it, the page MUST first show it and ask; without a yes it MUST NOT clone and MUST say so; an
+> accepted address stays in the configuration that all worktrees share, also when the clone fails); a plain
+> nested repository as a worktree of itself, on its local branch of that name, else a new one tracking
+> `origin/<branch>`, else a new one from its HEAD. A local branch the nested repository's own checkout (or
+> another of its worktrees) has is taken detached at that branch's commit, since git refuses a branch in two
+> worktrees.
 > The result says for each nested repository which of these happened. A submodule clone uses git's defaults (no
 > `protocol.file.allow` override): one git refuses or cannot reach is reported like any failure. If one fails, the rest is kept (nothing is rolled back) and the result names the failure, the command
 > to retry and a *Remove This Worktree…* action (REQ-BRN-065's confirmation). It offers to open the new worktree
@@ -4343,12 +4403,15 @@ Worktree UI is present in the reference implementation — verified actions `Git
 > remote, never as an ignored file. A nested worktree is removed in its own repository first, and its changes stop
 > the delete; a submodule with changes or commits on no remote stops it; `--force`, which only a submodule needs,
 > is never used while a repository with changes or such commits is inside.
-> **Tests:** `IT-BRN-062`, `UT-BRN-062`
+> When git cannot read the state of a worktree whose folder exists, the delete MUST be refused, and the message MUST give the
+> reason of git. A worktree whose folder is gone can still be deleted, unless git keeps a submodule repository of it that has a
+> commit on no remote or a stash. The delete MUST then be refused, and the message MUST name the submodule.
+> **Tests:** `IT-BRN-062`, `UT-BRN-062`, `IT-NTF-023`, `E2E-NTF-023`
 
 > **REQ-BRN-063 (SHOULD)** — Prune worktrees
 > **Requirement:** A command SHOULD remove git's records for worktrees whose directories no
 > longer exist, listing them first.
-> **Tests:** `IT-BRN-063`
+> **Tests:** `IT-BRN-063`, `IT-NTF-023`
 
 > **REQ-BRN-064 (SHOULD)** — The Create Worktree page, sparse by folder
 > **Requirement:** The page SHOULD be a webview editor with the branch and path fields, a choice between
@@ -4585,10 +4648,14 @@ Worktree UI is present in the reference implementation — verified actions `Git
 > about to be pushed and the target ref, before anything is sent. The target ref MUST be
 > editable inline.
 > **Observed:** a push whose git exited 0 MUST be reported as pushed, also when the
-> user pressed Cancel after git had exited.
+> user pressed Cancel after git had exited. The remote moves its branch before git exits. When Cancel stops git after
+> git sent the commits, the extension MUST ask the remote (`git ls-remote`, at most 5 s). Git and ssh MUST ask nothing for this. If the
+> branch there is at the pushed commit and no tags were to be pushed, the push MUST be reported as pushed. If not, or
+> without an answer in that time, a warning MUST say that the remote may already have the commits. A Cancel before that says nothing.
 > **Acceptance:** Pushing 3 commits shows all 3 with their subjects and the target branch. With a
 > pre-push hook that leaves `sleep 20 &`, Cancel after the remote moved still says *"Pushed main
-> to origin."* within 10 s.
+> to origin."* within 10 s, and so it does while a `post-receive` hook of the remote sleeps 20 s. Cancel while a
+> `pre-receive` hook of the remote sleeps gives the warning.
 > **Tests:** `IT-SYN-030`, `UT-SYN-030`
 
 > **REQ-SYN-031 (MUST)** — Push tags
@@ -4624,7 +4691,9 @@ Worktree UI is present in the reference implementation — verified actions `Git
 > **Reference implementation (verified):** advanced setting `Use Safe Force Push` — *"Use
 > '--force-with-lease' when calling force push from IDE instead of just '--force'"*.
 > **Requirement:** Force push MUST send `--force-with-lease --force-if-includes` by default.
-> With `gongjubao.useSafeForcePush` off it MUST send `--force-with-lease` alone, and the
+> With `gongjubao.useSafeForcePush` off it MUST send `--force-with-lease` without the other option. The lease MUST then name
+> the last known commit of the remote branch, when there is one: `--force-with-lease=refs/heads/<target>:<commit>`. The push
+> MUST be the kind of force that the confirmation named. The
 > setting's description MUST say what each choice costs. Plain `--force` MUST NOT be sent
 > under any setting. The confirmation (REQ-SYN-035) MUST list up to 10 commits the push would
 > drop, those in `refs/heads/<branch>..refs/remotes/<remote>/<target>`.
@@ -5081,12 +5150,15 @@ that distinction — and its vocabulary — is a hard requirement.
 > buttons `Cancel Reword` and `Keep Editing`; and *"Discard changes and cancel rebase?"* with
 > `Discard` / `Continue Rebasing` / `Cancel Rebase`.
 > **Requirement:** Closing the editor with unsaved message edits or a non-default plan MUST
-> confirm before discarding.
+> confirm before discarding. The question has two buttons: the one that discards, and `Keep Editing` or `Continue Rebasing`. The
+> second one MUST have the focus, and **Escape** MUST give the same answer. It loses nothing: the editor shows the text or the plan
+> as the user left it. This includes text that the user typed and left with **Escape**. The editor holds one plan: a second
+> Interactive Rebase MUST show the open one.
 > **Acceptance:** Closing the reword editor with edited text asks first; Keep Editing
 > returns to the text intact, Cancel Reword discards it. Closing the rebase plan with a
 > non-default plan asks the same way; closing an unmodified one does not ask (this last
 > clause is inferred, not verified against the reference implementation).
-> **Tests:** (planned) `IT-RWR-045`, (planned) `IT-RWR-046`, `UT-RWR-045`
+> **Tests:** `IT-NTF-024`, `UT-RWR-045`
 
 > **REQ-RWR-046 (MUST)** — Noop rebase
 > **Reference implementation (verified):** dialog `Git Rebase`, *"There are no commits to rebase because the
@@ -5363,6 +5435,8 @@ that distinction — and its vocabulary — is a hard requirement.
 > **N7 — kept:** unchanged: Continue waits for every file to be staged by Save and Stage.
 > **Requirement:** The Continue action for the in-progress operation MUST be disabled while
 > any conflict remains unstaged, with a tooltip naming the count.
+> When git stopped a cherry-pick or revert of several commits before it applied the next commit, Continue MUST NOT run. A warning
+> MUST name that commit and say how to apply it or leave it out.
 > **Acceptance:** With two of three files resolved, Continue is disabled and says "1
 > unresolved file".
 > **Tests:** `IT-CNF-031`, `UT-CNF-031` (the Continue git refuses over unstaged changes, `UT-CNF-050` and `IT-CNF-050`, is REQ-CNF-050's)
@@ -5476,15 +5550,17 @@ that distinction — and its vocabulary — is a hard requirement.
 > ([REQ-CNF-041](#155-the-three-way-merge-view-the-default)).
 > **Constraint:** the file's own conflict style (`merge`, `diff3`, `zdiff3`) does not change
 > what the tab shows; the sides and the base are read from the index stages, not parsed from
-> markers.
+> markers. The merge view MUST NOT open a file that goes through a filter or an encoding between git and the disk. The
+> message MUST name the other ways: Accept Yours, Accept Theirs, or an external merge tool.
 > **Acceptance:** A conflicted `app.ts` with two conflicts and two one-sided changes opens as
 > one tab with the toolbar above and three aligned columns, your branch on the left
 > and incoming on the right, each headed with its commit and ref; the one-sided changes are
 > already in the merged column, and each conflict is one red `CONFLICT` box there. No
 > `<<<<<<<` line is displayed. Typing in either side column is refused. The toggle's *Base*
 > shows the merge base in the middle column, read-only, and *Merged* brings the merged text
-> back. With `gongjubao.merge.incomingSide` set to `left` the sides swap.
-> **Tests:** `UT-CNF-040`, `IT-CNF-040`, `E2E-CNF-040`
+> back. With `gongjubao.merge.incomingSide` set to `left` the sides swap. A conflicted file with a `filter` attribute does not open,
+> and the message names the three other ways (IT-CNF-017 in `tests/integration/default/file-conversion.test.ts`).
+> **Tests:** `UT-CNF-040`, `IT-CNF-040`, `E2E-CNF-040`, `IT-CNF-017`
 
 > **REQ-CNF-041 (MUST)** — A conflict is resolved when both sides are decided: take or deny, each side
 > a side's blocks are tinted by kind (added green, changed
@@ -5594,6 +5670,23 @@ that distinction — and its vocabulary — is a hard requirement.
 > was), and the tab stays open (REQ-CNF-047). **Cancel** MUST leave the file as it was, asking first when the
 > merged text was edited since the view opened or since the last Save. The file leaves the conflicts list only when `git add` has cleared its unmerged
 > entry ([REQ-CNF-018](#152-the-merge-views-counts-actions-and-exit-guards)), and a workspace that is not trusted refuses to write.
+> Text and decisions that are not saved MUST NOT be lost without the question of **Cancel** (*Exit*):
+> - When the user closes the tab and does not press *Exit*, the view MUST open again with the text, the decisions and the open
+>   conflicts as they were.
+> - When another file is opened in the view, the question MUST come first. When the view refuses that file, the view
+>   MUST stay as it is.
+> - When the same file is opened again, the view MUST only come to the front.
+> - When the user changes the merged text while Save and Stage runs, the view MUST stay open with the change. When the
+>   change comes before git stages the file, the file MUST be saved and MUST NOT be staged.
+> - When the user closes the view or opens another file in it while a save runs, the save MUST NOT write, stage or close
+>   the other file. A file that is saved but not staged for this reason MUST be named in a message.
+>
+> The question MUST come one time for each of these actions.
+> When the user closes a comparison with edits that are not saved, a question MUST ask first. Without the answer *Discard Edits*,
+> the comparison MUST open again with the typed text.
+> When a comparison is closed while a save runs or while its question is open, and the user keeps the unsaved text of the
+> other comparison in the tab, the text of the closed comparison MUST go into a new text editor that is not saved. A message
+> MUST name the file (IT-NTF-025, "text of a closed comparison does not replace the unsaved edits of the file that is shown then").
 > **Acceptance:** With one conflict left, Save and Stage is refused and says "1 conflict
 > left"; Save writes the file and `git status` still lists it as unmerged. With none left,
 > Save and Stage writes and stages it, and it leaves the list. Cancel after an edit asks, and
@@ -5606,8 +5699,9 @@ that distinction — and its vocabulary — is a hard requirement.
 > a decision keeps the decision and asks, and the view's Save afterwards writes; a half-edited block or a file with
 > `conflict-marker-size=10`, saved in the tab, stages nothing. A `>>>>>>>` line typed into the merged text is not staged
 > by Save and Stage, and the question names its line. With `files.autoSave` `onFocusChange`, a take followed by the focus
-> change that saves the dirty text tab keeps the take and asks.
-> **Tests:** `UT-CNF-043`, `IT-CNF-043`, `E2E-CNF-043`
+> change that saves the dirty text tab keeps the take and asks. A tab that is closed with typed text, and then **Cancel** in the
+> question, shows the typed text again.
+> **Tests:** `UT-CNF-043`, `IT-CNF-043`, `E2E-CNF-043`, `IT-NTF-025`, `E2E-NTF-025`
 
 > **REQ-CNF-044 (SHOULD)** — Syntax colouring as in the editor
 > **N7 — amended:** the columns are named as in REQ-CNF-040.
@@ -5715,8 +5809,8 @@ Only the stash side is in scope. The one genuine capability the shelf adds — s
 > and *Clear All Stashes?* (detail *{count} stashes. This cannot be undone.*, button *Clear All
 > Stashes*); the reference implementation's *Remove* stays on the line above as provenance.
 > **Acceptance:** Drop asks, naming the stash and its message; Clear asks and says it cannot
-> be undone. Declining either leaves `git stash list` unchanged.
-> **Tests:** (planned) `IT-SHV-005`, (planned) `IT-SHV-006`, `UT-SHV-005`
+> be undone. Declining either leaves `git stash list` unchanged. REQ-NTF-021 says where they ask.
+> **Tests:** (planned) `IT-SHV-005`, (planned) `IT-SHV-006`, `UT-SHV-005`, `IT-NTF-022`, `E2E-NTF-022`
 
 > **REQ-SHV-006 (MUST)** — Unstash conflicts are recoverable
 > **Requirement:** If applying a stash conflicts, the stash MUST NOT be dropped, even when
@@ -5805,6 +5899,7 @@ Only the stash side is in scope. The one genuine capability the shelf adds — s
 > **Reference implementation:** `ChangesView.ApplyPatch`, `ChangesView.ApplyPatchFromClipboard` (verified).
 > **Requirement:** Commands MUST apply a patch from a file or the clipboard, showing a
 > preview of affected files and allowing per-file base-path correction before applying.
+> The preview MUST name each file that git will write, as git names it at the strip level of the apply.
 > **Acceptance:** A patch with an extra leading directory can be applied after stripping it.
 > **Tests:** `IT-SHV-021`, `IT-SHV-022`, `UT-SHV-021`
 
@@ -7525,11 +7620,10 @@ refactor.
 > **Acceptance:** The snippet is present and syntactically valid.
 > **Tests:** `UT-PKG-024`
 
-> **REQ-PKG-025 (SHOULD)** — Pre-release channel
-> **Requirement:** Pre-release builds SHOULD be published with `--pre-release`, using the
-> convention that even minor versions are stable and odd minor versions are pre-release,
-> because semver pre-release tags are not supported by the Marketplace.
-> **Acceptance:** A pre-release publish uses an odd minor version.
+> **REQ-PKG-025 (MUST)** — Each release is a normal release
+> **Requirement:** Each release in the public repository MUST be a normal release, whatever its version number. The
+> release MUST NOT mark a package or a GitHub release as a pre-release.
+> **Acceptance:** A release with an odd minor version, such as 1.3.0, is the latest release.
 > **Tests:** `CI-PKG-025`
 
 > **REQ-PKG-026 (MUST)** — No proposed-API manifest key
@@ -8041,6 +8135,8 @@ The count column is the scheduled load; [REQ-DEL-002](#281-rules) caps it at 20.
 | `WP-5.148` | The changes of all files as one list: in a diff from the Changes view, Next Change, Previous Change and Space go on to the next or previous file | DIF-127 | 1 |
 | `WP-5.149` | The current change is marked in the two-column comparison: a frame in both columns, the band outlined, bold line numbers, a tag with the state and what Space does | DIF-128 | 1 |
 | `WP-5.150` | A long line does not stop the comparison: a changed line over 10 000 characters is marked whole, not compared within, and the status says so | DIF-129 | 1 |
+| `WP-5.151` | Rollback started in the Changes view asks over that view, by keyboard; elsewhere in the modal dialog | NTF-021 | 1 |
+| `WP-5.152` | Agent tooling: the label `insiders` runs with the upcoming git and its breaking changes, as a signal | TST-065 | 1 |
 
 **Safety-critical in that group:** the settings writes (REQ-SET-032, REQ-SET-033), the sparse apply (REQ-GIT-083, REQ-GIT-084) and the Unshallow fetch (REQ-GIT-070) and the SHA-256 upgrade swap (REQ-GIT-056) change a user's repository; each git operation they run is proven against real repositories before it ships, in `WP-5.60` and `WP-5.61` too.
 

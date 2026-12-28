@@ -1,18 +1,22 @@
 import * as vscode from 'vscode';
 import { gitReason } from '../core/git/delimited';
-import { isAbsolute, join, sep } from 'node:path';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { basename, isAbsolute, join, sep } from 'node:path';
+import { lstatSync, mkdtempSync, realpathSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { abortOn } from '../git/operations';
+import { abortOn, refuseWhenUntrusted } from '../git/operations';
+import { resolveAt } from '../core/repository/discovery';
+import { real } from './folder-trust';
 import { gitDeadlineMs } from '../core/git/deadline';
 import type { GitExecutor } from '../git/executor';
 import type { RepositoryManager } from './manager';
 import { gitProgress, safeWindow } from '../notify/messages';
 import {
-  OBJECT_FORMATS, REF_FORMATS, formatSupport, preselected, initArgs, initDefaultArgs, initDefaultFrom, cloneArgs, remoteObjectFormat, cloneFolderName, lsRemoteTarget, refusedTransport,
+  OBJECT_FORMATS, REF_FORMATS, formatSupport, preselected, PROBE_FORMATS, PROBE_INIT, initArgs, cloneArgs, remoteObjectFormat, cloneFolderName, lsRemoteTarget, refusedTransport, isCloneFolderName, isPlainCloneName,
   type FormatSupport,
 } from '../core/git/new-repository';
 import { refusedCloneUrl } from '../core/git/scalar';
+import { storageElsewhere } from '../core/review/sandbox';
 
 /**
  * Initialize Repository and Clone, each offering the object and ref formats git knows (REQ-GIT-051).
@@ -61,7 +65,7 @@ function notOffered(flags: string[], detected?: string): void {
  * whose parent is a discovery ceiling, so no repository's config is read; only `git init` and
  * `git clone` themselves run where the user chose (the clone reads no enclosing config, measured).
  */
-async function inNeutralDirectory<T>(command: string, body: (cwd: string, env: Record<string, string>) => Promise<T>): Promise<T | undefined> {
+async function inNeutralDirectory<T>(git: GitExecutor, command: string, body: (cwd: string, env: Record<string, string>) => Promise<T>): Promise<T | undefined> {
   // A TMPDIR that does not exist (relative ones resolve against the window's own working directory)
   // stops here, before any git runs, and says so.
   let base: string, cwd: string;
@@ -72,25 +76,56 @@ async function inNeutralDirectory<T>(command: string, body: (cwd: string, env: R
     void safeWindow.showErrorMessage(vscode.l10n.t('{0} was not started: no empty directory could be made in the temporary directory "{1}" (TMPDIR): {2}.', command, tmpdir(), (error as Error).message));
     return undefined;
   }
+  const done = git.ownFolder(cwd);
   try {
     return await body(cwd, { GIT_CEILING_DIRECTORIES: base });
   } finally {
-    rmSync(cwd, { recursive: true, force: true });
+    done();
+    // On Windows a file of the git that just ended can still be held for a moment.
+    await rm(cwd, { recursive: true, force: true, maxRetries: 10 });
   }
 }
 
+/** Whether anything has this path, a link that leads nowhere included. */
+function taken(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+}
+
+/**
+ * The new folder in `parent` that a clone of `url` goes into, as git names it. When that name is not one for a new folder,
+ * or is there already, the person gives one; undefined when they give none.
+ */
+export async function cloneTarget(parent: string, url: string): Promise<string | undefined> {
+  const named = cloneFolderName(url);
+  if (isPlainCloneName(named) && !taken(join(parent, named))) return join(parent, named);
+  const problem = (name: string): string | undefined => {
+    if (!isCloneFolderName(name)) return vscode.l10n.t('A clone cannot go into a folder of this name.');
+    return taken(join(parent, name)) ? vscode.l10n.t('{0} is in {1} already.', name, parent) : undefined;
+  };
+  const name = await safeWindow.showInputBox({
+    title: vscode.l10n.t('Folder of the clone'),
+    prompt: vscode.l10n.t('Name of the new folder in {0}', parent),
+    value: isCloneFolderName(named) ? named : '',
+    ignoreFocusOut: true,
+    validateInput: problem,
+  });
+  return name && problem(name) === undefined ? join(parent, name) : undefined;
+}
+
 export function registerNewRepository(manager: RepositoryManager, git: () => GitExecutor): vscode.Disposable[] {
-  // `git init` and `clone` read no repository's own config (measured: an enclosing repository's local
-  // init.defaultObjectFormat is ignored). Read from the neutral directory there is none; the local and
-  // worktree scopes are left out besides.
-  const setting = async (cwd: string, env: Record<string, string>, key: string) =>
-    initDefaultFrom(await git().text(initDefaultArgs(key), { cwd, env }));
-  /** What the installed git offers for `subcommand` and what it would pick, asked from a neutral directory. */
-  const probe = (cwd: string, env: Record<string, string>, subcommand: 'init' | 'clone') => Promise.all([
-    support(git(), cwd, env, subcommand),
-    setting(cwd, env, 'init.defaultObjectFormat'),
-    setting(cwd, env, 'init.defaultRefFormat'),
-  ]).then(([knows, object, ref]) => ({ knows, chosen: preselected(process.env, { object, ref }) }));
+  /**
+   * What the installed git offers for `subcommand` and what it would pick, asked from a neutral directory: the formats of an
+   * empty repository made there. `git init` and `clone` read no repository's own config (measured), so the answer is the
+   * same where the person makes the new one. When git cannot make it, nothing is preselected. Nor when a variable puts the
+   * references or the objects at a path (`<format>://<path>`): git would write them there, in a folder of the person.
+   */
+  const probe = async (cwd: string, env: Record<string, string>, subcommand: 'init' | 'clone') => {
+    const knows = await support(git(), cwd, env, subcommand);
+    if (storageElsewhere('', '', process.env)) return { knows, chosen: preselected('') };
+    const at = join(cwd, 'defaults');
+    const made = (await git().run(PROBE_INIT(at), { cwd, env, probe: true })).exitCode === 0;
+    return { knows, chosen: preselected(made ? await git().text(PROBE_FORMATS, { cwd: at, env }) : '') };
+  };
 
   const init = vscode.commands.registerCommand('gongjubao.initRepository', async () => {
     const here = vscode.workspace.workspaceFolders?.[0]?.uri;
@@ -99,7 +134,11 @@ export function registerNewRepository(manager: RepositoryManager, git: () => Git
       openLabel: vscode.l10n.t('Initialize'), ...(here ? { defaultUri: here } : {}),
     }))?.[0]?.fsPath;
     if (!folder) return;
-    const probed = await inNeutralDirectory(vscode.l10n.t('Initialize Repository'), (cwd, env) => probe(cwd, env, 'init'));
+    // A folder that is a repository already: git changes it, and does not make one.
+    // One that is withheld above the folder does not count: the new one is not a part of it.
+    const isRepository = resolveAt(manager.trust.files, folder) !== null || manager.trust.withheldFrom(folder)?.root === real(folder);
+    if (isRepository && refuseWhenUntrusted('Initialize Repository', undefined, { git: git(), root: folder })) return;
+    const probed = await inNeutralDirectory(git(), vscode.l10n.t('Initialize Repository'), (cwd, env) => probe(cwd, env, 'init'));
     if (!probed) return;
     const { knows, chosen } = probed;
     const object = knows.objectFormat
@@ -118,7 +157,7 @@ export function registerNewRepository(manager: RepositoryManager, git: () => Git
 
   // No URL argument: only the person types what is cloned, never a command link or another extension.
   const clone = vscode.commands.registerCommand('gongjubao.cloneRepository', async () => {
-    const url = await vscode.window.showInputBox({
+    const url = await safeWindow.showInputBox({
       title: vscode.l10n.t('Clone'), prompt: vscode.l10n.t('Repository URL or path'), ignoreFocusOut: true,
     });
     if (!url?.trim()) return;
@@ -135,10 +174,11 @@ export function registerNewRepository(manager: RepositoryManager, git: () => Git
       canSelectFolders: true, canSelectFiles: false, canSelectMany: false, openLabel: vscode.l10n.t('Clone Here'),
     }))?.[0]?.fsPath;
     if (!parent) return;
-    const target = join(parent, cloneFolderName(url.trim()));
+    const target = await cloneTarget(parent, url.trim());
+    if (target === undefined) return;
     // The object format is the remote's: shown as detected, not asked for. Read from a neutral directory,
     // cancellable and within the executor's deadline.
-    const asked = await inNeutralDirectory(vscode.l10n.t('Clone Repository'), async (cwd, env) => safeWindow.withProgress(
+    const asked = await inNeutralDirectory(git(), vscode.l10n.t('Clone Repository'), async (cwd, env) => safeWindow.withProgress(
       { location: vscode.ProgressLocation.Notification, title: vscode.l10n.t('Reading {0}', url.trim()), cancellable: true },
       async (_progress, token) => {
         let listed = '';
@@ -161,6 +201,11 @@ export function registerNewRepository(manager: RepositoryManager, git: () => Git
       ref = picked;
     } else {
       notOffered(['--ref-format'], detected);
+    }
+    // git clones into an empty folder too, and the folder can be there since the questions.
+    if (taken(target)) {
+      void safeWindow.showErrorMessage(vscode.l10n.t('{0} is in {1} already.', basename(target), parent));
+      return;
     }
     const result = await gitProgress(
       { title: vscode.l10n.t('Cloning into {0}', target) },

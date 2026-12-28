@@ -11,6 +11,9 @@ Review mode, Apply after a dry run (design §4.4).
 - `interface Outcome`
 - `outcomeContentPaths(status: Readonly<Record<string, string>>): string[]` — The changed paths whose content `OUTCOME_CONTENT_READ` hashes, in this order.
 - `outcomeOf(reads: { tree: string | null; branch: string | null; refs: string; index: string; status: string; contents: string; paths?: readonly string[]; unreadable?: boolean }): Outcome` — `paths` are the paths `contents` hashed, in order, when the host hashed fewer than `outcomeContentPaths` names (it leaves out what is not a regular file).
+- `interface BeforeSteps` — The working tree before the first step, as the copy reads it and as the real repository does.
+- `asRealShows(after: Outcome, { copy, real }: BeforeSteps): Outcome` — What the dry run left (`after`), as the real repository would show it.
+- `changedFilesOf(staged: string, outcome: Outcome): { status: string; path: string }[]` — The files the dry run changed, from `diff --cached --name-status --no-renames -z <HEAD before>` in the copy and its outcome: neither reads a file through a filter.
 - `interface OutcomeDifference` — One way the real run's outcome differs from the dry run's: for the error page's debug block.
 - `compareOutcomes(dryRun: Outcome, real: Outcome): OutcomeDifference[]` — Where the real run's outcome differs from the dry run's, or an empty list.
 - `differenceLines(differences: readonly OutcomeDifference[]): Message[]` — The debug block's lines, one per difference; the values are git data, the words around them localised.
@@ -20,6 +23,7 @@ Review mode, Apply after a dry run (design §4.4).
 - `applyPlanFor(plan: Plan, at: number, resolutions: readonly RecordedResolution[], blobs: ReadonlyMap<string, Uint8Array>, continueWith: readonly PlanStep[]): Plan` — Apply's plan after a dry run that stopped at step `at` and was resolved (without asking again): the approved plan with, right after that step, the exact steps that replay the resolution, so they are reviewed once, with the plan, and run on 
 - `addedExecLines(before: string | null, now: string | null): string[]` — The `exec` lines of the copy's rebase todo now that the approved plan's todo (`before`, as git left it when the dry run stopped) did not have, each counted.
 - `execAddedRefusal(lines: readonly string[]): Message` — Why the dry run is not continued: the todo in the copy runs a command the plan did not.
+- `todoUnreadableRefusal(): Message` — Why the dry run is not continued: what the todo in the copy runs is not known.
 - `differenceSentence(each: OutcomeDifference, code: (data: string) => string = (data) => data): Message` — One difference as a sentence for the page; the raw values stay in the debug block (`differenceLines`).
 - `isApplyPlanOf(plan: Plan, applyPlan: Plan): boolean` — Whether `applyPlan` is `plan` with only a dry run's replay added (`applyPlanFor`): the same steps, in order, around one added range of `hash-object -w --stdin`, `update-index --cacheinfo` or `--force-remove` and a plain continuation, every 
 
@@ -49,6 +53,7 @@ Review mode: what an operation does, in words, for the review page.
 - `interface OperationDescription`
 - `subcommandOf(argv: readonly string[]): string | null` — Git's subcommand in an argv: the first argument after the global options and their values, or null when there is none.
 - `subcommandAt(argv: readonly string[]): number` — Where `subcommandOf` finds the subcommand in `argv`, or -1.
+- `optionWords(argv: readonly string[]): readonly string[]` — The words that git can read as options: a file, a branch or a tag after `--` or `--end-of-options` can have the name of one.
 - `isSubcommand(word: string | null): word is string` — Whether a word can be a git subcommand at all (not a path, not a value): callers fail closed on false.
 - `reachesNetwork(argv: readonly string[]): boolean` — Whether a command reaches the network (the page says so, and a dry run never runs it).
 - `pathsOf(argv: readonly string[]): string[]` — The paths after `--`, without the `:(literal)` magic the extension puts before each.
@@ -77,6 +82,7 @@ Review mode: the repository's state when a plan was shown, to tell whether it mo
 - `OPERATION_PATHS` — The operation's own files under the git directory; the host reads each, absent as null.
 - `OPERATION_PATHS_READ` — `rev-parse --git-path` for each, one path per line, in that order.
 - `CONTENT_READ` — `hash-object --stdin-paths`: one object id per path, for the changed files' content.
+- `stdinPaths` — The input of `hash-object --stdin-paths`: one path for each line, in git's C-style quotes, because a name can start with a quote, end with a return or hold a newline.
 - `interface Fingerprint`
 - `parseStatus(output: string): Record<string, string>` — `status --porcelain=v1 -z` → path → `XY`.
 - `parseRefs(output: string): Record<string, string>` — `for-each-ref --format=%(refname) %(objectname)` → name → object id.
@@ -85,6 +91,9 @@ Review mode: the repository's state when a plan was shown, to tell whether it mo
 - `fingerprintOf(reads: { head: string; refs: string; index: string; status: string; /** Each of `OPERATION_PATHS`' content, or null when absent. */ operation: readonly (string | null)[]; /** `hash-object --stdin-paths` over `contentPaths`. */ contents: string; /** Any of these reads failed or timed out. */ unreadable?: boolean; }): Fingerprint`
 - `changedFiles(before: Fingerprint, after: Fingerprint): string[]` — The files whose status differs, sorted.
 - `remoteRefsRead(plan: Pick<Plan, 'steps' | 'recovery'>, refs: Readonly<Record<string, string>>): (name: string) => boolean` — Whether a plan may read the remote-tracking ref `name`.
+- `type Seen` — The changes that the page named before the last Continue: `head`, `index`, `operation` or the full name of a reference, with its value when the page opened and the value that the page last named ('' for none).
+- `addSeen(seen: Seen, before: Fingerprint, after: Fingerprint, plan?: Pick<Plan, 'steps' | 'recovery'>): void` — Adds to `seen` what `drift` names between two fingerprints.
+- `readPart(before: Fingerprint, after: Fingerprint): [Fingerprint, Fingerprint]` — The pair with every part that git could read: when the content of the changed files is not known on one side, it is taken as the same on both.
 - `drift(before: Fingerprint, after: Fingerprint, plan?: Pick<Plan, 'steps' | 'recovery'>): Message[]` — What moved, as sentences, or an empty list.
 
 ## hooks.ts
@@ -174,12 +183,22 @@ Requirements: REQ-ARC-031, REQ-CMT-095, REQ-RVW-024
 
 ## quote.ts
 
-Review mode: a command line as the review page shows it.
+A command line as the pages, the messages and the clipboard give it.
 
-- `displayArgument(arg: string): string` — One argument as shown: redacted, then as it is, single-quoted, or ANSI-C quoted.
+- `HOST_PLATFORM` — The system that git runs on.
+- `displayArgument(arg: string, platform: string = HOST_PLATFORM): string` — One argument as shown: redacted, then as it is or quoted for the shells of `platform`.
+- `NOT_COPIED` — Stands for an argument that has no safe form, in a text for the clipboard.
+- `copiedArgument` — `displayArgument` for a text that is copied whole: an argument with no form that is safe in each shell is left out by name.
 - `executableName(executable: string): string` — The basename of an executable path, on either separator.
-- `displayWords(executable: string, argv: readonly string[]): string[]` — Each word of the command line, quoted; the page puts each in its own isolated span.
-- `displayCommandLine(executable: string, argv: readonly string[]): string`
+- `displayWords(executable: string, argv: readonly string[], platform: string = HOST_PLATFORM): string[]` — Each word of the command line, quoted; the page puts each in its own isolated span.
+- `displayCommandLine(executable: string, argv: readonly string[], platform: string = HOST_PLATFORM): string`
+- `type PasteLine` — A command line for the clipboard, or the word of it that has no form that is safe in each shell, or the word, as it is shown, with a secret that the redaction hides.
+- `pasteLine(commands: readonly (readonly [executable: string, ...argv: string[]])[], platform: string = HOST_PLATFORM): PasteLine` — `displayCommandLine` for the clipboard.
+- `codeOf` — What is shown in the place of a character that cannot be seen: `⟨U+202E⟩`.
+- `NOT_DRAWN` — For a name of a ref, a path or a remote: each of them shows, as two names must not look the same.
+- `NOT_DRAWN_IN_TEXT` — `NOT_DRAWN` for ordinary text, such as a line of git or a subject: only where the character is no part of the text.
+- `visible(text: string): string` — Text as the page may draw it: every Cc/Cf/Zl/Zp character but a newline and a tab replaced by a visible `⟨U+202E⟩`, so a bidi override in a rebase todo, a commit message, a path or an environment value cannot make it read as something else.
+- `visibleOnOneLine(text: string): string` — `visible`, with a newline and a tab escaped too: git data inside a sentence that stays on one line.
 
 Requirements: REQ-GIT-023
 
@@ -197,6 +216,19 @@ The dry-run sandbox, planned (design §4).
 - `symlinkRefusal(relative: string): Message` — A symbolic link inside the copied git directory: git would write through it.
 - `nestedRepositoryRefusal(relative: string): Message` — A directory in the working-tree listing: an untracked repository nested in this one.
 - `worktreeRefusal(): Message` — `core.worktree` is set somewhere the copy reads it: git would work on that tree, not the copy.
+- `refStorageRefusal(value: string): Message` — The reference store is at a path of its own: git in the copy would write the references there.
+- `objectStorageRefusal(value: string): Message` — The object store is at a path of its own: git in the copy would write the objects there.
+- `REF_STORAGE_QUERY: readonly string[]` — Read where git keeps the references, and the objects.
+- `OBJECT_STORAGE_QUERY: readonly string[]`
+- `storageElsewhere(refStores: string, objectStores: string, env: Readonly<Record<string, string | undefined>>): Message | null` — Why there is no dry run with these stores, or null, from the outputs of `REF_STORAGE_QUERY` and `OBJECT_STORAGE_QUERY`.
+- `INCLUDE_QUERY: readonly string[]` — Lists the files that the configuration includes, each with the file that names it, also when the condition is not met.
+- `includedFromTree(stdout: string, tree: string): string | null` — The first include of `INCLUDE_QUERY`'s output that names a file of the working tree at `tree`, or null.
+- `includedFromTreeRefusal(path: string): Message` — The configuration includes a file of the working tree.
+- `driversChangedRefusal(keys: readonly string[]): Message` — The configuration of the copy has programs that the environment of the dry run does not switch off.
+- `gitTooOldRefusal(version: string): Message | null` — Why this git makes no dry run, from the output of `git --version`; null when it can.
+- `configUnreadRefusal(): Message` — A read of the configuration ended with an error, or did not end.
+- `resultUnreadRefusal(): Message` — What the dry run left is not known, so there is nothing that Apply could compare with.
+- `driversRefusal(): Message` — The programs of the copy's configuration are not known, or git cannot be told to switch one of them off.
 - `notOwnRepositoryRefusal(path: string): Message` — The copy's git does not see the copy as its own repository.
 - `storageRefusal(path: string): Message` — The sandbox's own directory, or one above it, is a symbolic link.
 - `copiedFromGitDir(relative: string): boolean` — Whether a path inside the real git directory, relative and with `/`, is copied.
@@ -231,6 +263,8 @@ The dry-run sandbox, planned (design §4).
 - `rerootTicket(ticket: Ticket, reroots: readonly Reroot[], env: Readonly<Record<string, string>>): Ticket | null` — The approved plan's ticket as the sandbox runs it: each spawn's directory re-rooted and the sandbox's environment over the spawn's own, the executable, argv and stdin unchanged.
 - `isContinuation(step: Pick<PlanStep, 'argv' | 'env' | 'stdin'>): boolean` — Whether a step only concludes a stopped operation, which the dry run's page may run in the sandbox on the dry run's own ticket (`GitExecutor.continuationTicket`): `commit --no-edit`, `<merge|rebase|cherry-pick|revert|am> --continue`, or `ad
 
+Requirements: REQ-GIT-052
+
 ## scope.ts
 
 Review mode: which git commands are reviewed, by the setting `gongjubao.reviewMode`.
@@ -254,8 +288,6 @@ Requirements: REQ-BRN-051
 
 Review mode: the page's view of a plan, built by the host.
 
-- `visible(text: string): string` — Text as the page may draw it: every Cc/Cf/Zl/Zp character but a newline and a tab replaced by a visible `⟨U+202E⟩`, so a bidi override in a rebase todo, a commit message, a path or an environment value cannot make it read as something else.
-- `visibleOnOneLine(text: string): string` — `visible`, with a newline and a tab escaped too: git data inside a sentence that stays on one line.
 - `planView(plan: Plan, nonce: string, render: (m: Message) => string, options: { readonly executableFor: (step: PlanStep) => string; readonly batch: (index: number, of: number) => Message; readonly followup: (when: string, then: 'asks' | 'stops') => Message; readonly links: readonly string[]; /** Whether the sandbox is there at all; `dryRunAllowed` decides for this plan. */ readonly dryRun: boolean; }): PlanView`
 
 Requirements: REQ-CMT-095, REQ-GIT-023

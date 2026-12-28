@@ -4,9 +4,12 @@
  * Records, per repository: where it is, whether discovery found it or a user added it,
  * and whether it is enabled. JSON or YAML, never XML (REQ-SET-004) — the reference implementation's
  * project-level VCS mapping file is the model worth taking, its serialisation is not.
+ *
+ * Windows gives one folder several spellings: `c:\w` from VS Code, `c:/w` from the walk, `C:/w` from git. They are one
+ * entry here, which keeps the spelling of discovery, as the repositories are looked up by it.
  */
 
-import type { DiscoveredRepository } from './discovery';
+import { canonical, samePath, type DiscoveredRepository } from './discovery';
 
 type RepositoryOrigin = 'discovered' | 'manual';
 
@@ -36,12 +39,12 @@ export function reconcile(
   previous: Registry,
   discovered: readonly DiscoveredRepository[],
 ): Registry {
-  const byPath = new Map(previous.repositories.map((entry) => [entry.path, entry]));
-  const discoveredPaths = new Set(discovered.map((repository) => repository.root));
+  const byPath = new Map(previous.repositories.map((entry) => [canonical(entry.path), entry]));
+  const discoveredPaths = new Set(discovered.map((repository) => canonical(repository.root)));
   const repositories: RegistryEntry[] = [];
 
   for (const repository of discovered) {
-    const existing = byPath.get(repository.root);
+    const existing = byPath.get(canonical(repository.root));
     repositories.push({
       path: repository.root,
       origin: existing?.origin ?? 'discovered',
@@ -50,7 +53,7 @@ export function reconcile(
   }
 
   for (const entry of previous.repositories) {
-    if (discoveredPaths.has(entry.path)) continue;
+    if (discoveredPaths.has(canonical(entry.path))) continue;
     // Keep what a user added; drop what discovery once found and no longer sees.
     if (entry.origin === 'manual') repositories.push({ ...entry });
   }
@@ -68,14 +71,14 @@ export function setEnabled(registry: Registry, path: string, enabled: boolean): 
   return {
     ...registry,
     repositories: registry.repositories.map((entry) =>
-      entry.path === path ? { ...entry, enabled } : entry,
+      samePath(entry.path, path) ? { ...entry, enabled } : entry,
     ),
   };
 }
 
 /** Add a repository discovery missed, or re-add one a user removed. */
 export function addManual(registry: Registry, path: string): Registry {
-  if (registry.repositories.some((entry) => entry.path === path)) {
+  if (registry.repositories.some((entry) => samePath(entry.path, path))) {
     return setEnabled(registry, path, true);
   }
   const repositories = [...registry.repositories, { path, origin: 'manual' as const, enabled: true }];
@@ -97,16 +100,18 @@ export function parseRegistry(text: string): Registry {
   if (typeof raw !== 'object' || raw === null) return { ...EMPTY_REGISTRY };
 
   const record = raw as Record<string, unknown>;
-  const repositories: RegistryEntry[] = [];
+  const byPath = new Map<string, RegistryEntry>();
   if (Array.isArray(record.repositories)) {
     for (const item of record.repositories) {
       if (typeof item !== 'object' || item === null) continue;
       const entry = item as Record<string, unknown>;
       if (typeof entry.path !== 'string' || entry.path === '') continue;
-      repositories.push({
-        path: entry.path,
-        origin: entry.origin === 'manual' ? 'manual' : 'discovered',
-        enabled: entry.enabled !== false,
+      // An earlier version could save one folder in two spellings. What the user did to either of them stays.
+      const other = byPath.get(canonical(entry.path));
+      byPath.set(canonical(entry.path), {
+        path: other?.path ?? entry.path,
+        origin: entry.origin === 'manual' || other?.origin === 'manual' ? 'manual' : 'discovered',
+        enabled: entry.enabled !== false && other?.enabled !== false,
       });
     }
   }
@@ -115,7 +120,7 @@ export function parseRegistry(text: string): Registry {
     ? record.exclude.filter((g): g is string => typeof g === 'string')
     : [];
 
-  return { version: 1, exclude, repositories };
+  return { version: 1, exclude, repositories: [...byPath.values()] };
 }
 
 export function serialiseRegistry(registry: Registry): string {

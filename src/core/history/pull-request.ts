@@ -9,7 +9,9 @@
 
 import { bitbucketServerRepository, type Host, type RemoteLocation } from './remote-url';
 import { isFullOid } from '../git/object-id';
+import { redactUrls } from '../git/redact';
 import { shownText } from '../l10n/shown';
+import { NOT_DRAWN_IN_TEXT } from '../review/quote';
 
 /**
  * Where a repository's pages are: `remoteLocation` in `remote-url.ts` (the configured server first, then the
@@ -86,11 +88,11 @@ export interface CommitMessage {
   readonly message: string;
 }
 
-/** `messageArgs`' answer: the first line is the parents (empty for a root commit), the rest the message. */
-export function parseCommit(output: string): CommitMessage {
-  const newline = output.indexOf('\n');
-  const first = newline < 0 ? output : output.slice(0, newline);
-  return { parents: first.split(' ').filter((each) => each !== ''), message: newline < 0 ? '' : output.slice(newline + 1) };
+/** `messageArgs`' answer: the parents (empty for a root commit) and the message. Null for any other form: it is no commit. */
+export function parseCommit(output: string): CommitMessage | null {
+  const [first = '', message, ...more] = output.split('\0');
+  const parents = first.split(' ').filter((each) => each !== '');
+  return message === undefined || more.length > 0 || !parents.every(isFullOid) ? null : { parents, message };
 }
 
 /**
@@ -120,7 +122,7 @@ export function defaultBranchRef(remote: string): string {
 
 /** A commit's parents and whole message (`parseCommit`). The operand is a full hash the caller resolved. */
 export function messageArgs(sha: string): string[] {
-  return ['log', '-1', '--format=%P%n%B', '--end-of-options', sha];
+  return ['log', '-1', '--format=%P%x00%B', '--end-of-options', sha];
 }
 
 /**
@@ -266,5 +268,5 @@ export function parseApiAnswer(host: Host, body: unknown): FoundPullRequest[] {
  * (`shownText`), and no `$(` that VS Code would draw as an icon; at most 200 characters.
  */
 export function shownTitle(title: string): string {
-  return shownText(title.replace(/\s+/g, ' '), 200).replaceAll('$(', '$ (');
+  return shownText(redactUrls(title.replace(/\s+/g, ' ')), 200, NOT_DRAWN_IN_TEXT).replaceAll('$(', '$ (');
 }

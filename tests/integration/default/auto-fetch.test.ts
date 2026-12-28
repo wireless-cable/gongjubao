@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { GitExecutor } from '../../../src/git/executor';
 import * as vscode from 'vscode';
 import { execFileSync } from 'node:child_process';
-import { api, git, reset, root, waitFor, withWorkspaceSettings } from '../support/harness';
+import { api, git, reset, root, waitFor, withWorkspaceSettings, giveBackViews, showStub } from '../support/harness';
 
 /**
  * The automatic fetch: it runs unasked, and it never holds the repository (REQ-SYN-002).
@@ -19,6 +19,7 @@ import { api, git, reset, root, waitFor, withWorkspaceSettings } from '../suppor
  * another fetch behind it. Measured with an `ssh` that never answers.
  */
 describe('IT-SYN-002 — the automatic fetch updates refs unasked and never holds the repository', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   beforeEach(async () => reset());
 
@@ -232,7 +233,7 @@ describe('IT-SYN-002 — the automatic fetch updates refs unasked and never hold
       };
       view = stub;
       const extension = await api();
-      extension.graph.resolveWebviewView(stub as never);
+      showStub(extension.graph, stub as never);
       await extension.graph.receive({ kind: 'ready' });
       await waitFor(() => posted.some((each) => each.kind === 'graph' && (each.rows ?? 0) > 0), 'the Log\'s first page');
       // The first page's own messages settle before the period starts.

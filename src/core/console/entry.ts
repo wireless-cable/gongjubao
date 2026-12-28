@@ -7,6 +7,7 @@
  */
 
 import { message, type Message } from '../l10n/message';
+import { copiedArgument, displayArgument } from '../review/quote';
 
 export interface ConsoleEntry {
   id: number;
@@ -84,7 +85,7 @@ export class ConsoleBuffer {
    * and must not decide the text.
    */
   toText(): readonly Message[] {
-    return this.entries.map((entry) => formatEntry(entry));
+    return this.entries.map((entry) => formatEntry(entry, true));
   }
 }
 
@@ -101,9 +102,9 @@ export function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-/** The command line itself is data, not prose: printed exactly as passed, so it can be copied and re-run. */
-function headOf(entry: Pick<ConsoleEntry, 'timestamp' | 'repository' | 'args' | 'program'>): string {
-  return `[${formatTimestamp(entry.timestamp)}] ${entry.repository}$ ${entry.program ?? 'git'} ${entry.args.join(' ')}`;
+/** The command line itself is data, not prose: each argument quoted by `quoted` for the shells of this system. */
+function headOf(entry: Pick<ConsoleEntry, 'timestamp' | 'repository' | 'args' | 'program'>, quoted: (arg: string) => string = displayArgument): string {
+  return `[${formatTimestamp(entry.timestamp)}] ${entry.repository}$ ${entry.program ?? 'git'} ${entry.args.map((arg) => quoted(arg)).join(' ')}`;
 }
 
 /**
@@ -144,11 +145,11 @@ export const heldOpenNote = (): Message => message('git exited; a process it sta
 /**
  * One entry as it appears in the console.
  *
- * The argument vector is printed exactly as it was passed, so the line can be copied
- * into a terminal and re-run — which is the point of a transcript.
+ * Every argument is there, quoted. For the clipboard (`copied`) one that has no form that is safe in each shell of the
+ * system is `NOT_COPIED`.
  */
-export function formatEntry(entry: ConsoleEntry): Message {
-  const head = headOf(entry);
+export function formatEntry(entry: ConsoleEntry, copied = false): Message {
+  const head = headOf(entry, copied ? copiedArgument : displayArgument);
   const outcome = outcomeOf(entry);
   // Git's own stderr, indented and passed through untouched (REQ-A11Y-022).
   const stderr = entry.stderr.trimEnd();

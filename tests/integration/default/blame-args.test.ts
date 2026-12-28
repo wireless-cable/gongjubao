@@ -5,6 +5,8 @@ import { api, reset, write, git, root, waitFor } from '../support/harness';
 import {
   blameArgs, parseBlame,
 } from '../../../src/core/blame/blame';
+import { blameOptions } from '../../../src/blame/ignore-revs';
+import type { GitExecutor } from '../../../src/git/executor';
 import { NO_BLAME_OPTIONS } from '../support/spec-tables';
 
 /**
@@ -62,17 +64,33 @@ describe('IT-BLM-001 — blame against real git', function () {
 
   it('reattributes lines listed in an ignore-revs file', () => {
     // REQ-BLM-006's acceptance: with a reformat commit ignored, its lines fall through to
-    // the prior substantive commit.
-    write('.git-blame-ignore-revs', `${second}\n`);
-    const blame = parseBlame(git(...blameArgs('b.txt', {
-      ...NO_BLAME_OPTIONS, ignoreRevsFile: '.git-blame-ignore-revs',
-    })));
+    // the prior substantive commit. Not the name `.git-blame-ignore-revs`: git 2.98 uses that file
+    // without the flag.
+    write('reformat-revs', `${second}\n`);
+    const blame = parseBlame(git(...blameArgs('b.txt', { ...NO_BLAME_OPTIONS, ignoreRevsFile: 'reformat-revs' })));
     assert.equal(blame.lines[1]?.hash, first, 'line 2 now belongs to the first commit');
 
-    // The control: without the file, line 2 belongs to the second commit — so the
+    // The control: without the flag, line 2 belongs to the second commit — so the
     // assertion above is testing the flag and not a shape that was always true.
     const plain = parseBlame(git(...blameArgs('b.txt', NO_BLAME_OPTIONS)));
     assert.equal(plain.lines[1]?.hash, second);
+  });
+
+  it('uses .git-blame-ignore-revs, and git\'s empty blame.ignoreRevsFile turns it off', async () => {
+    write('.git-blame-ignore-revs', `${second}\n`);
+    const executor = (await api()).repositories.git as unknown as GitExecutor;
+    // The option beside the result: git 2.98 gives the same result without the flag.
+    const blamed = async () => {
+      const options = await blameOptions(executor, root());
+      return [options.ignoreRevsFile, parseBlame(git(...blameArgs('b.txt', options))).lines[1]?.hash];
+    };
+    assert.deepEqual(await blamed(), ['.git-blame-ignore-revs', first], 'the file is used with no setting');
+    git('config', 'blame.ignoreRevsFile', '');
+    try {
+      assert.deepEqual(await blamed(), [null, second], 'neither the extension nor git itself uses the file');
+    } finally {
+      git('config', '--unset-all', 'blame.ignoreRevsFile');
+    }
   });
 
   it('is fatal when pointed at a missing ignore-revs file', () => {

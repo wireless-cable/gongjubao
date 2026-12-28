@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, quiesce, waitFor } from '../support/harness';
+import type { ChangesPage } from '../../../src/views/changes-page';
+import { api, hideChanges, quiesce, waitFor } from '../support/harness';
 
 /**
  * IT-CMT-072 — a commit across several repositories says so before anything is written.
@@ -31,6 +32,7 @@ describe('IT-CMT-072 — a commit to several repositories is named as one, on it
   });
 
   it('asks "Commit to 2 Repositories", naming both, and writes nothing when declined', async () => {
+    await hideChanges();
     const extension = await api();
     await extension.repositories.rescan();
     await waitFor(() => extension.repositories.all.length === 3, 'three repositories');
@@ -65,6 +67,19 @@ describe('IT-CMT-072 — a commit to several repositories is named as one, on it
     assert.ok(asked, 'nothing asked before committing to two repositories');
     assert.deepEqual(asked.buttons, ['Commit to 2 Repositories']);
     assert.match(asked.text, /2 repositories/i, asked.text);
+
+    // The same over the Changes view, while it shows.
+    const page = extension.changesPage as unknown as ChangesPage;
+    await vscode.commands.executeCommand('gongjubao.changes.focus');
+    await waitFor(() => page.canAsk, 'the page to run');
+    const done = vscode.commands.executeCommand('gongjubao.commit');
+    await waitFor(() => page.question !== undefined, 'the question over the view');
+    const { id, question } = page.question!;
+    assert.deepEqual([question.title, question.confirm, question.safe], ['Commit to 2 Repositories?', 'Commit to 2 Repositories', true]);
+    assert.equal(question.options[0]!.text.off, `${asked.text}\n\nEach repository gets its own commit with the same message.`, 'the names are in the text, which is not cut');
+    await page.receive({ type: 'answer', id, confirm: false, choice: 0, checked: false });
+    await done;
+    await hideChanges();
     two.forEach((repository, index) => assert.equal(git(repository.root, 'rev-parse', 'HEAD').trim(), heads[index], 'declined, so nothing was committed'));
   });
 });

@@ -126,6 +126,13 @@ describe('UT-CMT-073 — one result, itemised', () => {
     expect(render(row.summary)).toContain('could not push: rejected');
   });
 
+  it('says that the push was made, and says nothing of a push that was not asked for', () => {
+    const made = { label: 'app', root: 'app', fileCount: 1, hash: 'abc1234' };
+    expect(render(summariseRow({ ...made, pushed: true }).summary)).toBe('abc1234  1 file — pushed');
+    expect(summariseRow({ ...made, pushed: true }).ok).toBe(true);
+    expect(render(summariseRow(made).summary)).toBe('abc1234  1 file');
+  });
+
   it('says a failed rollback in one sentence with its count spelled out', () => {
     expect(render(rollbackFailed(['app: error: x']))).toBe('Could not roll back 1 repository: app: error: x.');
     expect(render(rollbackFailed(['app: a', 'sdk: b']))).toBe('Could not roll back 2 repositories: app: a; sdk: b.');

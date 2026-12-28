@@ -11,21 +11,22 @@
 
 import * as vscode from 'vscode';
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type { GitExecutor, RunResult } from '../git/executor';
 import { localise } from '../l10n';
 import { message, type Message } from '../core/l10n/message';
+import type { Fingerprint } from '../core/review/fingerprint';
 import type { Plan, PlanStep, ReviewGate } from '../core/review/plan';
 import type { DifferencePart, DryRunView, RunStepView } from '../core/review/protocol';
-import { visible } from '../core/review/view';
+import { visible, visibleOnOneLine } from '../core/review/view';
 import { displayWords } from '../core/review/quote';
-import { differenceLines, differenceMessage, differenceSentence, replayablePath } from '../core/review/apply';
+import { changedFilesOf, differenceLines, differenceMessage, differenceSentence, replayablePath } from '../core/review/apply';
 import { subcommandOf } from '../core/review/describe';
 import { isContinuation, sizeSummary } from '../core/review/sandbox';
-import { conflictsIn, createSandbox, removeSandbox, sizeOf, type Sandbox } from './sandbox';
+import { conflictsIn, createSandbox, gitInCopy, readCopy, removeSandbox, sizeOf, type Sandbox } from './sandbox';
 import { markerSizeAt } from '../conflicts/marker-size';
 import { conflictBlocksIn } from '../core/conflicts/markers';
+import { diskText } from '../diff/local-files';
 import { applyAfterDryRun, dryRun, resumeDryRun, ticketedSteps, type DryRunRecord, type DryRunResult, type Steps, type StoppedDryRun } from './apply';
 
 /**
@@ -60,6 +61,8 @@ export class DryRun {
   private steps: Steps | undefined;
   private stopped: StoppedDryRun | undefined;
   private record: DryRunRecord | undefined;
+  /** The repository when the dry run began, as Apply then found it, and the plan for which the page named the changes between the two. */
+  drifted: readonly [Fingerprint, Fingerprint, Plan] | undefined;
   /** Set when the person opened the copy in a window or the file manager: it is kept, and swept a day later. */
   private kept = false;
   private phase: DryRunView['phase'] = 'running';
@@ -140,8 +143,8 @@ export class DryRun {
       copy: this.sandbox ? visible(this.sandbox.tree) : null,
       isolation: localise(message('Only the dry run\'s own steps are kept off the network. Commands you run yourself in the opened copy are not: a terminal, git clone or git submodule add can reach it from there.')),
       steps: this.runs,
-      files: this.phase === 'done' ? this.files.map((each) => ({ status: visible(each.status), path: visible(each.path) })) : [],
-      conflicts: this.phase === 'stopped' ? (this.stopped?.conflicts ?? []).map((each) => ({ path: visible(each.path), resolved: this.resolved.has(each.path) })) : [],
+      files: this.phase === 'done' ? this.files.map((each) => ({ status: visible(each.status), path: visibleOnOneLine(each.path) })) : [],
+      conflicts: this.phase === 'stopped' ? (this.stopped?.conflicts ?? []).map((each) => ({ path: visibleOnOneLine(each.path), resolved: this.resolved.has(each.path) })) : [],
       alsoRuns: added && applyPlan && this.phase === 'done' ? {
         steps: applyPlan.steps.slice(added.from, added.from + added.count).map((step) => displayWords(this.executable(step), [...step.argv])),
         files: added.files.map(effect),
@@ -164,8 +167,11 @@ export class DryRun {
       sandbox: async (plan, index) => {
         this.runs[index] = { ...(this.runs[index] as RunStepView), state: 'running', detail: null, output: null };
         this.show();
-        const ran = await inner.sandbox(plan, index);
         const step = plan.steps[index] as PlanStep;
+        const ran = await inner.sandbox(plan, index).catch((error: unknown) => {
+          this.runs[index] = this.stepView(step, 'refused');
+          throw error;
+        });
         if (ran === 'skipped') this.runs[index] = this.stepView(step, 'skipped', localise(message('Skipped: it reaches the remote, which a dry run never does')));
         else if (ran === 'refused') this.runs[index] = this.stepView(step, 'refused', localise(message('Refused: it would act outside the copy')));
         else this.runs[index] = this.stepView(step, ran.exitCode === 0 ? 'done' : 'failed', localise(message('{0} s · exit {1}', (ran.durationMs / 1000).toFixed(1), ran.exitCode)), tail(ran.stderr));
@@ -199,7 +205,7 @@ export class DryRun {
     try {
       const gitDir = (await this.git.textOrNull(['rev-parse', '--absolute-git-dir'], { cwd: root }))?.trim();
       if (!gitDir) throw new Error(localise(message('{0} is not the top of a repository.', root)));
-      const source = { root, gitDir, trusted: vscode.workspace.isTrusted };
+      const source = { root, gitDir, trusted: this.git.trusts(root) };
       const size = await sizeOf(this.git, source);
       const id = this.plan.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'plan';
       let said = 0;
@@ -241,11 +247,11 @@ export class DryRun {
         this.note(localise(message('{0} can\'t be marked from here; stage it in the copy by hand.', path)));
         return;
       }
-      const text = await readFile(join(sandbox.tree, ...path.split('/')), 'utf8').catch(() => null);
+      const text = await diskText(sandbox.tree, path);
       // A marker line at the file's conflict-marker-size, or a block at a width written in the file,
       // which the attribute does not always name.
-      const size = text === null ? 7 : await markerSizeAt(this.git, sandbox.tree, path);
-      if (text !== null && (conflictBlocksIn(text) > 0 || new RegExp(`^(<{${size}}|>{${size}})( |$)`, 'm').test(text))) {
+      const size = await markerSizeAt(gitInCopy(this.git, sandbox), sandbox.tree, path);
+      if (conflictBlocksIn(text) > 0 || new RegExp(`^(<{${size}}|>{${size}})( |$)`, 'm').test(text)) {
         this.note(localise(message('{0} still has conflict markers: open it in the copy, keep what belongs, save, then Mark as Resolved.', path)));
         return;
       }
@@ -271,7 +277,7 @@ export class DryRun {
       const { sandbox, steps, stopped } = this;
       if (!sandbox || !steps || !stopped || this.phase !== 'stopped') return;
       // A conflict still open: say which, and stay (not "stopped" silently).
-      const open = await conflictsIn(this.git, sandbox.tree);
+      const open = await conflictsIn(this.git, sandbox);
       if (open.length > 0) {
         this.note(localise(message('{0} still has a conflict: resolve it, then Continue the Dry Run.', open[0]?.path ?? '')));
         return;
@@ -314,9 +320,9 @@ export class DryRun {
       return;
     } else {
       this.record = result.record;
+      this.files = await this.changedFiles();
       this.phase = 'done';
       this.tone = 'ok';
-      this.files = await this.changedFiles();
       const hooks = this.plan.touches.hooks;
       this.banner = [
         localise(message('All steps ran in the copy. Apply runs the same steps on your repository.')),
@@ -329,13 +335,10 @@ export class DryRun {
 
   /** What the dry run changed in the copy against your HEAD then. */
   private async changedFiles(): Promise<{ status: string; path: string }[]> {
-    const head = this.record?.fingerprint.head;
-    if (!this.sandbox || !head) return [];
-    const out = await this.git.textOrNull(['diff', '--no-renames', '--name-status', '-z', head, '--'], { cwd: this.sandbox.tree }) ?? '';
-    const parts = out.split('\0');
-    const files: { status: string; path: string }[] = [];
-    for (let index = 0; index + 1 < parts.length; index += 2) files.push({ status: parts[index] as string, path: parts[index + 1] as string });
-    return files.filter((each) => replayablePath(each.path));
+    const { sandbox, record } = this;
+    if (!sandbox || !record?.fingerprint.head) return [];
+    const staged = await readCopy(this.git, sandbox, ['diff', '--cached', '--no-renames', '--name-status', '-z', record.fingerprint.head, '--']);
+    return changedFilesOf(staged, record.outcome);
   }
 
   /**
@@ -373,6 +376,7 @@ export class DryRun {
         return { stay: null };
       case 'drifted':
         this.phase = 'drifted';
+        this.drifted = [record.fingerprint, result.now, record.applyPlan];
         this.tone = 'stop';
         this.banner = [
           localise(message('Your repository changed since the dry run, so Apply ran nothing:')), ...result.changes.map(localise),
@@ -394,7 +398,9 @@ export class DryRun {
       case 'failed':
         this.phase = 'applyFailed';
         this.tone = 'stop';
-        this.banner = [localise(message('Apply stopped at step {0} (exit {1}). Nothing was undone.', result.step + 1, result.result.exitCode))].map(visible);
+        this.banner = [localise(result.step === 0 && result.result.notStarted
+          ? message('Apply ran nothing: the files or the repository changed, or it was cancelled.')
+          : message('Apply stopped at step {0} (exit {1}). Nothing was undone.', result.step + 1, result.result.exitCode))].map(visible);
         this.debug = this.debugText([result.result.stderr.trim()]);
         this.show();
         return { stay: result.result };

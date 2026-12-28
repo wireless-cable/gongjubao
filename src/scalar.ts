@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { existsSync, realpathSync, rmSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { failed } from './core/git/delimited';
 import { GitExecutor, type RunResult } from './git/executor';
@@ -12,6 +12,7 @@ import { lastLine } from './core/git/delimited';
 import { gitProgress, safeWindow } from './notify/messages';
 import { read as setting } from './settings';
 import type { Repository, RepositoryManager } from './repository/manager';
+import { cloneTarget } from './repository/new-repository';
 import {
   SCALAR_MAINTENANCE_KEYS, SCALAR_RECONFIGURE_OVERWRITES, SCALAR_REPOSITORY_KEYS, SCALAR_SCHEDULING_TASKS, SCALAR_TASKS, cloneArgs, clonedWorkingTree, configuredRoots,
   names, reconfigureArgs, refusedCloneUrl, registerArgs, runArgs, scalarCandidates, unregisterArgs, type ScalarTask,
@@ -76,7 +77,7 @@ export class Scalar implements vscode.Disposable {
       // a bare name is looked up on PATH here; Windows would look in the repository folder first.
       const candidate = programOnPath(named, process.env.PATH ?? '', isExecutable);
       if (candidate === null || ((named.includes('/') || named.includes('\\')) && !existsSync(candidate))) continue;
-      const executor = new GitExecutor(candidate, undefined, () => vscode.workspace.isTrusted, this.reviewer);
+      const executor = new GitExecutor(candidate, undefined, (cwd, ownOrNew) => this.git().trusts(cwd, ownOrNew), this.reviewer, (...of) => this.git().leavesAlone(...of));
       const result = await executor.run(['version'], { cwd: tmpdir(), probe: true }).catch(() => undefined);
       if (result?.exitCode === 0) {
         this.followed = this.follow(executor);
@@ -274,7 +275,7 @@ export class Scalar implements vscode.Disposable {
       void safeWindow.showWarningMessage(vscode.l10n.t('Scalar is not installed beside git or on PATH.'));
       return;
     }
-    const url = (await vscode.window.showInputBox({ title: vscode.l10n.t('Clone with Scalar'), prompt: vscode.l10n.t('Repository URL') }))?.trim();
+    const url = (await safeWindow.showInputBox({ title: vscode.l10n.t('Clone with Scalar'), prompt: vscode.l10n.t('Repository URL') }))?.trim();
     if (!url) return;
     if (refusedCloneUrl(url)) {
       void safeWindow.showErrorMessage(vscode.l10n.t('A repository URL cannot start with "-": git would read it as an option.'));
@@ -282,8 +283,8 @@ export class Scalar implements vscode.Disposable {
     }
     const parent = (await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, openLabel: vscode.l10n.t('Clone into This Folder') }))?.[0];
     if (!parent) return;
-    const name = basename(url.replace(/[/\\]+$/, '')).replace(/\.git$/, '') || 'enlistment';
-    const enlistment = join(parent.fsPath, name);
+    const enlistment = await cloneTarget(parent.fsPath, url);
+    if (enlistment === undefined) return;
     const sparse = vscode.l10n.t('Sparse (top-level files)');
     const full = vscode.l10n.t('Full working tree');
     const shape = await vscode.window.showQuickPick([
@@ -329,7 +330,10 @@ export class Scalar implements vscode.Disposable {
     const remove = vscode.l10n.t('Remove Folder');
     const answer = await safeWindow.showInformationMessage(vscode.l10n.t('The failed clone left {0}. Remove it?', enlistment), remove, vscode.l10n.t('Keep'));
     if (answer !== remove) return;
-    if (existsSync(join(tree, '.git'))) await this.git().run(['fsmonitor--daemon', 'stop'], { cwd: tree, probe: true }).catch(() => undefined);
+    if (existsSync(join(tree, '.git'))) {
+      const done = this.git().ownFolder(tree);
+      await this.git().run(['fsmonitor--daemon', 'stop'], { cwd: tree, probe: true }).catch(() => undefined).finally(done);
+    }
     rmSync(enlistment, { recursive: true, force: true });
   }
 

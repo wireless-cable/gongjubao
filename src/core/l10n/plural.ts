@@ -8,17 +8,17 @@
  * forms and that they differ by a suffix.
  *
  * VS Code's `l10n.t` substitutes `{0}` and nothing else — it has no plural support — so
- * the choice form survives translation untouched and is expanded here afterwards. That
- * order matters: the *pattern* is what a translator sees and edits, so `l10n.t` has to be
- * given it whole. Expanding first would put an English word in the key.
+ * the choice form survives translation untouched. `renderMessage` expands it in the translated
+ * pattern, before the arguments go in: the *pattern* is what a translator sees and edits, so
+ * `l10n.t` is given it whole, and an argument that has the form of a choice stays as it is.
  *
  * Deliberately not a full ICU implementation. `choice` with `#` thresholds is the one form
  * the requirement names, and a message needing more than that is a message that should be
  * two messages.
  */
 
-/** `{0,choice,1#file|2#files}` — an argument index, then threshold-keyed alternatives. */
-const CHOICE = /\{(\d+),choice,([^}]*)\}/g;
+/** `{0,choice,1#file|2#files}` — an argument index, then threshold-keyed alternatives, which can hold a `{0}`. */
+const CHOICE = /\{(\d+),choice,((?:[^{}]|\{\d+\})*)\}/g;
 
 /**
  * Pick the alternative for `count`: the last threshold less than or equal to it.
@@ -44,13 +44,12 @@ function choose(alternatives: readonly string[], count: number): string {
 }
 
 /**
- * Expand every choice form in `message` against `args`.
+ * Expand every choice form in `pattern` against `args`: `{0,choice,…}` selects on the first one.
  *
- * `args` are the same values passed to `l10n.t`, so the indices line up: `{0,choice,…}`
- * selects on the first argument exactly as `{0}` substitutes it.
+ * `pattern` has its `{0}` still in it. Text with the arguments already put in is never given here.
  */
-export function expandChoices(message: string, args: readonly (string | number)[]): string {
-  return message.replace(CHOICE, (whole, index: string, body: string) => {
+export function expandChoices(pattern: string, args: readonly (string | number)[]): string {
+  return pattern.replace(CHOICE, (whole, index: string, body: string) => {
     const count = Number(args[Number(index)]);
     return Number.isFinite(count) ? choose(body.split('|'), count) : whole;
   });

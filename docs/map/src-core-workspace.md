@@ -58,13 +58,18 @@ Requirements: REQ-ARC-033, REQ-TW-020, REQ-TW-031
 
 The one path space every surface addresses files in (REQ-GIT-030).
 
-- `normalisePath(path: string): string` — Normalise a path for comparison: POSIX separators, no trailing slash, no `./`, and `.` and `..` segments collapsed.
+- `withSlashes(path: string, windows = WINDOWS): string` — `path` with `/` between its parts.
+- `withoutEndSlashes` — `path` without the slashes at its end.
+- `rootWithSlashes` — The same for an absolute path, which says by itself that it is one of Windows: it starts with a drive or a UNC root.
+- `isAbsoluteOn(path: string, platform: string): boolean` — Whether `path` is absolute on `platform`: a drive or UNC path on Windows, a leading `/` elsewhere.
+- `normalisePath(path: string, windows = WINDOWS): string` — Normalise a path for comparison: POSIX separators, no trailing slash, no `./`, and `.` and `..` segments collapsed.
 - `leavesBase(normalised: string): boolean` — Whether a normalised relative path climbs out of its base.
-- `comparablePath(path: string, caseSensitive: boolean): string` — Case-insensitive on the platforms whose filesystems are.
-- `contains(parent: string, child: string, caseSensitive = true): boolean` — Whether `child` is `parent` or lies beneath it.
-- `isWithin(parent: string, child: string): boolean` — Whether the absolute file-system path `child` is `parent` or lies beneath it, in either separator.
+- `comparablePath(path: string, caseSensitive: boolean, windows = WINDOWS): string` — Case-insensitive on the platforms whose filesystems are.
+- `contains(parent: string, child: string, caseSensitive = true, windows = WINDOWS): boolean` — Whether `child` is `parent` or lies beneath it.
+- `isWithin(parent: string, child: string): boolean` — Whether the absolute file-system path `child` is `parent` or lies beneath it.
 - `relativeTo(base: string, path: string, caseSensitive = true): string | null` — `relativeTo('app', 'app/src/main.ts')` → `src/main.ts`.
 - `depth(path: string): number` — Depth in segments, used to rank nesting: `app/vendor/sdk` is deeper than `app`.
+- `folderPrefixes(names: readonly string[], caseSensitive: boolean): string[]` — The first segment of the paths of each workspace folder, by the folders' names, when several are open.
 
 Requirements: REQ-GIT-030
 

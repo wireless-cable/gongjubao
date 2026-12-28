@@ -9,7 +9,10 @@ import { sectionOf, type BranchRef } from '../core/branches/popup';
 import { listBranchRefs } from '../git/operations';
 import { gitReason } from '../core/git/delimited';
 import type { Repository, RepositoryManager } from '../repository/manager';
-import { safeWindow } from '../notify/messages';
+import { safeWindow, shownMessage } from '../notify/messages';
+import type { Asking } from '../core/question';
+import { askEither, changedMeanwhile } from '../notify/question';
+import { revisionNow, runUnchanged, unchanged, type Same } from '../commit/files-now';
 import { keptRef } from '../core/repository/kept-refs';
 import { notOptions } from '../core/git/invocation';
 
@@ -57,7 +60,7 @@ export class BranchCreator {
    * exactly that caller: it already knows, and being asked again would be the extension
    * pretending not to have been told.
    */
-  async create(startPoint?: string, repository?: Repository | readonly Repository[]): Promise<void> {
+  async create(startPoint?: string, repository?: Repository | readonly Repository[], page?: Asking): Promise<void> {
     const given = repository === undefined ? undefined : Array.isArray(repository) ? repository : [repository];
     const roots = given && given.length > 0 ? given : given ? [] : await this.pickRoots();
     if (!roots || roots.length === 0) return;
@@ -78,13 +81,15 @@ export class BranchCreator {
     const request = await this.askOptions(name, startPoint);
     if (!request) return;
 
+    const done: string[] = [];
     for (const root of roots) {
-      const overwrite = request.overwrite ? await this.mayOverwrite(root, request) : { old: null };
+      const overwrite = request.overwrite ? await this.mayOverwrite(root, request, page) : { old: null, same: async () => true };
       if (overwrite === null) continue;
-      const result = await this.repositories.git.run(createArgs(request), {
-        cwd: root.root,
-        intent: 'mutate',
-      });
+      const result = overwrite === 'changed' ? null : await runUnchanged(this.repositories.git, createArgs(request), { cwd: root.root }, overwrite.same);
+      if (result === null || overwrite === 'changed') {
+        changedMeanwhile(vscode.l10n.t('Move Branch'), { repository: root.identity.label, done });
+        break;
+      }
       // Cancel on a root's review page stops the other roots too, and is not an error.
       if (result.cancelled) break;
       if (result.exitCode !== 0) {
@@ -93,6 +98,7 @@ export class BranchCreator {
         );
         continue;
       }
+      done.push(root.identity.label);
       if (request.track === false) {
         await this.repositories.git.run(unsetUpstreamArgs(request.name), { cwd: root.root, intent: 'mutate' });
       }
@@ -130,7 +136,7 @@ export class BranchCreator {
     picker.placeholder = prefixes.length > 0
       ? vscode.l10n.t('Type the branch name, or arrow down to a prefix to put in front of it')
       : vscode.l10n.t('Type the branch name');
-    picker.prompt = ask;
+    picker.prompt = shownMessage(ask);
     picker.items = [
       { label: '$(git-branch)', description: vscode.l10n.t('New branch with the name typed above'), alwaysShow: true },
       ...prefixes.map((prefix) => ({ label: '$(symbol-folder)', description: prefix, alwaysShow: true, prefix })),
@@ -146,8 +152,8 @@ export class BranchCreator {
         const write = nameBoxWrite(box, typed);
         if (write !== undefined) picker.value = write;
         const accepted = fixBranchName(value, true);
-        picker.prompt = value.trim() === '' ? ask : problem(accepted)
-          ?? (accepted === value ? ask : vscode.l10n.t('Will be created as {0}', accepted));
+        picker.prompt = shownMessage(value.trim() === '' ? ask : problem(accepted)
+          ?? (accepted === value ? ask : vscode.l10n.t('Will be created as {0}', accepted)));
       });
       picker.onDidAccept(() => {
         const typed = fixBranchName(picker.value, true).trim();
@@ -158,12 +164,12 @@ export class BranchCreator {
           // lost (E2E-BRN-012 waits for it). Upgrade path: none in this API, short of no prefix rows.
           box.pending = null; // the prefix's write replaces any rewrite on its way
           picker.value = prefix + (rest === undefined ? typed : typed.slice(rest.length));
-          picker.prompt = problem(picker.value) ?? ask;
+          picker.prompt = shownMessage(problem(picker.value) ?? ask);
           picker.activeItems = picker.items.slice(0, 1);
           return;
         }
         if (refused(typed)) {
-          picker.prompt = problem(typed) ?? ask;
+          picker.prompt = shownMessage(problem(typed) ?? ask);
           return;
         }
         resolve(typed);
@@ -180,32 +186,38 @@ export class BranchCreator {
   /**
    * Moving an existing branch asks first,
    * naming its tip and the commits only it holds, and keeps the tip under refs/gongjubao/branch/.
-   * No branch of that name here, or one already at the start point: nothing to ask.
+   * No branch of that name here, or one already at the start point: nothing to ask. Null is Cancel, or no copy of the tip.
    */
-  private async mayOverwrite(root: Repository, request: CreateRequest): Promise<{ old: string | null } | null> {
+  private async mayOverwrite(root: Repository, request: CreateRequest, page: Asking | undefined): Promise<{ old: string | null; same: Same } | 'changed' | null> {
     const git = this.repositories.git;
     const answer = async (...args: string[]) => (await git.textOrNull(args, { cwd: root.root }))?.trim() || null;
     const ref = `refs/heads/${request.name}`;
-    const old = await answer('rev-parse', '--verify', '-q', '--end-of-options', ref);
     const start = request.startPoint ?? 'HEAD';
-    if (old === null || old === await answer('rev-parse', '--verify', '-q', '--end-of-options', `${start}^{commit}`)) return { old: null };
+    const tips = () => Promise.all([ref, `${start}^{commit}`].map((each) => answer('rev-parse', '--verify', '-q', '--end-of-options', each)));
+    const target = await revisionNow(git, root.root, start);
+    const [old = null, onto = null] = await tips();
+    // The old tip is compared without what the page named: the copy that is kept, and Undo, have this one. A branch that is at the
+    // start point gets no copy, so for it the start point is compared in this way too.
+    const same: Same = async (seen) => await answer('rev-parse', '--verify', '-q', '--end-of-options', ref) === old && unchanged(target, await revisionNow(git, root.root, start), old !== null && old === onto ? undefined : seen);
+    if (old === null || old === onto) return { old: null, same };
     const short = await answer('rev-parse', '--short', old) ?? old.slice(0, 12);
     const subject = await answer('log', '-1', '--format=%s', old) ?? '';
     // `--exclude` is relative to refs/heads/ for --branches (measured: the full name excluded nothing),
     // and a branch name cannot hold a glob character, so it matches only itself.
-    const lost = ((await git.textOrNull(['log', '--format=%s', old, '--not', `--exclude=${request.name}`, '--branches', '--end-of-options', start], { cwd: root.root })) ?? '')
-      .split('\n').filter((line) => line !== '');
+    const lost = ((await git.textOrNull(['log', '--format=%s', '-z', old, '--not', `--exclude=${request.name}`, '--branches', '--end-of-options', start], { cwd: root.root })) ?? '')
+      .split('\0').filter((subject) => subject !== '');
     const MOVE = vscode.l10n.t('Move Branch');
-    const picked = await safeWindow.showWarningMessage(
-      vscode.l10n.t('Move the branch {0} to {1}?', request.name, start),
-      { modal: true, detail: localise(overwriteDetail(short, subject, lost)) },
-      MOVE,
-    );
+    const picked = await askEither(page, {
+      repository: { git, root: root.root },
+      message: vscode.l10n.t('Move the branch {0} to {1}?', request.name, start),
+      detail: localise(overwriteDetail(short, subject, lost)), buttons: [MOVE],
+    });
     if (picked !== MOVE) return null;
+    if (!(await same())) return 'changed';
     // The copy under refs/gongjubao/ is unattended, as conflicts' backups are (reviewfix 3): the move after it is reviewed.
     const kept = await git.run(['update-ref', '--end-of-options', keptRef('branch', Date.now(), old), old], { cwd: root.root, intent: 'mutate', review: EXEMPT.backupRefs });
     if (kept.exitCode !== 0 && !kept.cancelled) void safeWindow.showErrorMessage(vscode.l10n.t('Could not {0}: {1}.', vscode.l10n.t('keep the tip of {0}', request.name), gitReason(kept)));
-    return kept.exitCode === 0 ? { old } : null;
+    return kept.exitCode === 0 ? { old, same } : null;
   }
 
   /**

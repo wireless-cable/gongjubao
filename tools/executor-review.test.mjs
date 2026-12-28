@@ -46,6 +46,8 @@ function rig({ level = 'some', trusted = true, answer = (plan, executable) => ti
     review: async (plan, executable, signal, gate) => { asked.push({ plan, signal, gate }); return answer(plan, executable, signal, gate); },
   };
   const executor = new GitExecutor('/usr/bin/git', (_exe, argv, options) => {
+    // The read of the comment marker before a rebase: no such key.
+    if (argv.includes('--get-regexp')) return child(1, '');
     spawned.push({ argv, cwd: options.cwd, index: options.env.GIT_INDEX_FILE });
     const [code, stderr] = exits[spawned.length - 1] ?? [0, ''];
     return child(code, stderr);
@@ -389,6 +391,10 @@ describe('UT-RVW-012 — the dry run and Apply run on tickets the executor issue
       expect(stage, 'staging is not a rebase step').not.toBeNull();
       expect((await executor.run(['add', '--', 'f.txt'], { cwd: tree, intent: 'mutate', env: box, review: { ticket: stage, step: 0 } })).exitCode).toBe(0);
       expect(executor.continuationTicket(dry, [resume]), 'still refused after staging').toBeNull();
+      // What cannot be read can hold any line.
+      rmSync(todo);
+      mkdirSync(todo);
+      expect(executor.continuationTicket(dry, [resume]), 'no regular file').toBeNull();
       // A merge's conclusion is not a rebase: its todo is not read.
       expect(executor.continuationTicket(dry, [{ argv: ['commit', '--no-edit'], cwd: '/repo' }])).not.toBeNull();
       expect(asked).toHaveLength(1);

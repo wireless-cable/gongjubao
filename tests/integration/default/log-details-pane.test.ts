@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, waitFor, write } from '../support/harness';
+import { api, git, reset, waitFor, write, giveBackViews, showStub } from '../support/harness';
 
 /**
  * The Log's path filter and what the details pane does with a merge and with filtered paths
@@ -36,7 +36,7 @@ function stubView(): { view: unknown; posted: Posted[] } {
 async function openLog(): Promise<Posted[]> {
   const extension = await api();
   const { view, posted } = stubView();
-  extension.graph.resolveWebviewView(view);
+  showStub(extension.graph, view);
   await extension.graph.receive({ kind: 'ready' });
   await waitFor(() => posted.some((message) => message.kind === 'graph'), 'the first page of rows');
   return posted;
@@ -85,6 +85,7 @@ async function cleanUp(): Promise<void> {
  * @covers REQ-LOG-030
  */
 describe('IT-LOG-030 — Filter Log by Path shows only the commits that touch the path', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   beforeEach(async () => reset());
   afterEach(async () => cleanUp());
@@ -115,6 +116,7 @@ describe('IT-LOG-030 — Filter Log by Path shows only the commits that touch th
  * @covers REQ-LOG-062
  */
 describe('IT-LOG-062 — a merge commit offers its changes to each parent separately', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   beforeEach(async () => reset());
   afterEach(async () => cleanUp());
@@ -155,6 +157,7 @@ describe('IT-LOG-062 — a merge commit offers its changes to each parent separa
  * @covers REQ-LOG-063
  */
 describe('IT-LOG-063 — the details carry the Log\'s path filter for the pane to restrict to', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   beforeEach(async () => reset());
   afterEach(async () => cleanUp());

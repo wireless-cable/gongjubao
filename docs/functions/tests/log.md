@@ -5,9 +5,9 @@ Back to [the reference](../REFERENCE.md#log-and-commit-graph).
 <a id="ut-log-001"></a>
 ## UT-LOG-001 — lanes and edges follow the true parent set
 
-**Where:** `tools/log.test.mjs:31`, `tools/log-column.test.mjs:83` · **Covers:** REQ-LOG-001, REQ-LOG-002
+**Where:** `tools/log.test.mjs:32`, `tools/log-column.test.mjs:83` · **Covers:** REQ-LOG-001, REQ-LOG-002
 
-Pure-function checks on the graph layout: it takes `{hash, parents[]}` records and returns a lane per commit plus edge segments. A linear history is one straight lane; a merge gets one lane per parent that converges again at the merge base; an octopus merge (including five parents) draws every edge, one segment per parent; a criss-cross merge labels both crossing lines so the crossing is attributable. Edges that merely pass a row are drawn, a segment lands in the lane its target really occupies, freed lanes are reused instead of growing without bound, two commits sharing a parent do not open a duplicate lane, a segment runs off the bottom when its target is not on the page, and empty / single-root histories do not throw. A second block in `log-column.test.mjs` checks `isMergeCommit`: a two-parent commit is a merge; a one-parent commit (even with lines passing it) and a root commit are not. The rendered side of that is `E2E-LOG-001`.
+Pure-function checks on the graph layout: it takes `{hash, parents[]}` records and returns a lane per commit plus edge segments. A linear history is one straight lane; a merge gets one lane per parent that converges again at the merge base; an octopus merge (including five parents) draws every edge, one segment per parent; a criss-cross merge labels both crossing lines so the crossing is attributable. Edges that merely pass a row are drawn, a segment lands in the lane its target really occupies, freed lanes are reused instead of growing without bound, two commits sharing a parent do not open a duplicate lane, a segment runs off the bottom when its target is not on the page, and empty / single-root histories do not throw. A second block in `log-column.test.mjs` checks `isMergeCommit`: a two-parent commit is a merge; a one-parent commit (even with lines passing it) and a root commit are not. The rendered side of that is `E2E-LOG-001`. A commit with 2, 16, 66 or 500 parents has a segment for each parent. On a page of 1000 commits where one has 50 000 parents, at most 500 parents and lanes are drawn, the row has the number of the other parents, and the first parent of each commit keeps its segment. Red first: 50 million segments.
 
 Test blocks with this ID:
 
@@ -17,14 +17,14 @@ Test blocks with this ID:
 <a id="ut-log-002"></a>
 ## UT-LOG-002 — layout is a pure function, fast enough to run on every page
 
-**Where:** `tools/log.test.mjs:157` · **Covers:** REQ-LOG-002
+**Where:** `tools/log.test.mjs:183` · **Covers:** REQ-LOG-002
 
 Checks that the layout module imports without a VS Code host and returns plain data, and that 10 000 commits lay out completely, with lanes reused. How the cost grows with the commits is [IT-LOG-002](#it-log-002), under the `perf` label (the ratio read 13.09 against 12 here once, under load). The requirement's own 200 ms is the perf gate's (`graphLayout` in `npm run check:perf`): an absolute bound here read 556 ms at load 30, and that the layout is deterministic: the same input always gives the same lanes.
 
 <a id="ut-log-003"></a>
 ## UT-LOG-003 — ref chips survive High Contrast and colour blindness
 
-**Where:** `tools/log-view.test.mjs:165`, `tools/log-column.test.mjs:159` · **Covers:** REQ-LOG-003
+**Where:** `tools/log-view.test.mjs:166`, `tools/log-column.test.mjs:159` · **Covers:** REQ-LOG-003
 
 Checks the decoration parser behind ref chips, and that the HEAD chip is filled with `gitDecoration.modifiedResourceForeground` in `graph.css` and written in `--ij-head-chip-foreground`, black or white by `textOn`, at 4.5:1 or more on Dark+'s, Light+'s and High Contrast's fills. Full `%D` decoration is parsed into the four kinds (HEAD, local branch, remote branch, tag); a detached HEAD (bare `HEAD`, no arrow) is read; every kind carries a non-colour cue (glyph plus accessible label) so chips survive High Contrast and colour-vision deficiency; an undecorated commit gives nothing; an unmodelled ref namespace is named rather than dropped; a bare `refs/tags/` entry is a tag; unicode branch names and slashes in names survive; stray separators do not produce empty chips.
 
@@ -33,7 +33,7 @@ Checks the decoration parser behind ref chips, and that the HEAD chip is filled 
 <a id="ut-log-004"></a>
 ## UT-LOG-004 — the chip toggles
 
-**Where:** `tools/log-view.test.mjs:263` · **Covers:** REQ-LOG-004, REQ-LOG-006
+**Where:** `tools/log-view.test.mjs:264` · **Covers:** REQ-LOG-004, REQ-LOG-006
 
 Checks the chip toggles. Compact mode collapses to the first chip plus a count of the rest; with the toggle off all chips show and an overflow of zero is never rendered; turning tag names off hides tag chips and nothing else. Chips always sit after the subject (removed the references-on-the-left layout).
 
@@ -44,14 +44,14 @@ Checks the chip toggles. Compact mode collapses to the first chip plus a count o
 <a id="ut-log-008"></a>
 ## UT-LOG-008 — collapsing linear runs
 
-**Where:** `tools/log-view.test.mjs:558` · **Covers:** REQ-LOG-008
+**Where:** `tools/log-view.test.mjs:571` · **Covers:** REQ-LOG-008
 
 Checks `linearRuns`. A 50-commit linear run collapses to one segment labelled 50 (the requirement's acceptance); a commit carrying a ref is never swallowed; a run of two or fewer is left alone; collapsing never crosses a merge; an empty history is fine.
 
 <a id="ut-log-009"></a>
 ## UT-LOG-009 — what the graph asks git for
 
-**Where:** `tools/log-view.test.mjs:399`, `tools/log-view.test.mjs:491` · **Covers:** REQ-LOG-009
+**Where:** `tools/log-view.test.mjs:400`, `tools/log-view.test.mjs:506` · **Covers:** REQ-LOG-009
 
 Checks `graphArgs`, the `git log` argument builder. It asks for the order it means (`--date-order` or `--topo-order`) instead of git's default, adds `--first-parent` / `--no-merges` only when on, pages with `--skip` (which does not lose branches, unlike a parent-hash cursor), terminates options with `--end-of-options` before revisions and asks for full decoration, and keeps the record format and its field list in step. A second block: `streamGraphArgs` is the page's argument list without `--skip` and `--max-count`, and leaves a path spelled like the option after the terminator alone; `LogStream`, against a fake executor, reads one page ahead and then parks git until that page is taken; ends a page short only at the true end of history, and marks a page from a process that died early as incomplete; and serves only its own walk at its own position, ending by itself when left idle. With no `--end-of-options` in the arguments (`filterArgs` mocked to write nothing, which no real query does), the streamed walk still drops `--max-count=1` and keeps every other argument (rel1117; before, `indexOf` gave -1 and `slice(-1)` carried the last argument, `--max-count=1`, past the filter).
 
@@ -65,126 +65,126 @@ M3, in the default workspace with twelve commits on `main`, a side branch of 3 0
 <a id="ut-log-020"></a>
 ## UT-LOG-020 — the column set and its persistence
 
-**Where:** `tools/log-details.test.mjs:52` · **Covers:** REQ-LOG-020, REQ-LOG-021
+**Where:** `tools/log-details.test.mjs:54` · **Covers:** REQ-LOG-020, REQ-LOG-021
 
 Checks the column model. Subject, Author, Date and Hash are rendered; any column except Subject can be hidden; toggling twice returns to the start; a layout stored by an older build is reconciled (missing columns added, removed ones dropped); no stored layout at all still works. the header's right-click menu is VS Code's own, so the manifest's `webview/context` entries for `logColumns` are `COLUMN_MENU` in its groups and order, titled Show/Hide Author, Date and Hash Column and Reset Column Order and Widths, each hidden from the palette, Subject never offered; `columnContext` hands the `when` clauses which columns show, and `columnMenuMessage` turns an item into the `toggleColumn` or `setColumnLayout` the drawn menu posted, refusing a Show of a shown column (a Hide of a hidden one), another section's context, a command not in the table and a state that is not a boolean (red on 5da3a459: the table did not exist).
 
 <a id="ut-log-022"></a>
 ## UT-LOG-022 — author and committer differing is marked
 
-**Where:** `tools/log-details.test.mjs:141` · **Covers:** REQ-LOG-022
+**Where:** `tools/log-details.test.mjs:143` · **Covers:** REQ-LOG-022
 
 Checks the author-versus-committer marker. A commit whose committer is somebody else is marked; an ordinary commit is not; the comparison is by email, so a renamed identity is not treated as a different person.
 
 <a id="ut-log-023"></a>
 ## UT-LOG-023 — date presentation
 
-**Where:** `tools/log-details.test.mjs:166` · **Covers:** REQ-LOG-023
+**Where:** `tools/log-details.test.mjs:168` · **Covers:** REQ-LOG-023
 
 Checks date presentation. Absolute and relative formats exist; relative counts back in the largest unit that fits; the full ISO timestamp is always kept for the tooltip; an unparseable value is returned unchanged rather than turned into a plausible wrong date; a future-dated commit does not count backwards.
 
 <a id="ut-log-030"></a>
 ## UT-LOG-030 — five dimensions, combining conjunctively
 
-**Where:** `tools/log-filters.test.mjs:29` · **Covers:** REQ-LOG-030
+**Where:** `tools/log-filters.test.mjs:30` · **Covers:** REQ-LOG-030
 
 Checks the five filter dimensions. Each produces a chip in the specification's phrasing (`on`, `by`, `made between … and …` / `made since` / `made until`, `for`, `containing`), a branch by its short name (`refs/heads/feature/a` reads `feature/a`); the empty set shows no chips and counts as no filter; removing a chip removes exactly its dimension; `filterArgs` asks for every ref when none is selected, puts paths after `--`, and terminates options before refs. Dimensions combine with AND, as git does.
 
 <a id="ut-log-031"></a>
 ## UT-LOG-031 — Regex and Match Case, and a pattern that does not compile
 
-**Where:** `tools/log-filters.test.mjs:98` · **Covers:** REQ-LOG-031
+**Where:** `tools/log-filters.test.mjs:99` · **Covers:** REQ-LOG-031
 
-Checks the text filter flags. `-i` is added only when Match Case is off (case-sensitive is git's default); `--fixed-strings` only when Regex is off; an invalid pattern such as `[` is reported as an error message instead of being handed to git (which would fail with no output, indistinguishable from "nothing matched"); validation never throws.
+Checks the text filter flags. `-i` is added only when Match Case is off (case-sensitive is git's default); `--fixed-strings` only when Regex is off; an invalid pattern such as `[` is reported as an error message instead of being handed to git (which would fail with no output, indistinguishable from "nothing matched"); validation never throws. A regex is given to git in the Perl syntax or in the extended syntax, with `\d`, `\s` and `\w` spelled out in the second. A pattern that git reads in another way is refused, and an author beside a regex is text. A reference to a group (`\1`, `\k`) and a code from `\x80` are refused too: git reads them in another way. A probe that failed for another reason than the pattern is told apart by the message of git.
 
 <a id="ut-log-032"></a>
 ## UT-LOG-032 — the empty state, and a restored filter that says so
 
-**Where:** `tools/log-filters.test.mjs:132` · **Covers:** REQ-LOG-032, REQ-LOG-036
+**Where:** `tools/log-filters.test.mjs:172` · **Covers:** REQ-LOG-032, REQ-LOG-036
 
 Checks the empty state and the restore notice. The strings `No commits matching filters` and `Reset filters` are the verified reference ones; a restored filter set produces a visible notice naming the filters, and no notice when there is no filter.
 
 <a id="ut-log-033"></a>
 ## UT-LOG-033 — the branch visibility picker
 
-**Where:** `tools/log-filters.test.mjs:149` · **Covers:** REQ-LOG-033
+**Where:** `tools/log-filters.test.mjs:189` · **Covers:** REQ-LOG-033
 
 Checks the branch visibility picker model. It has the six sections (Favourites, HEAD, Local Branches, Remote Branches, Tags, Recent) with the specification's labels; a ref appears in every section it qualifies for; empty sections are dropped; search is a case-insensitive substring; several refs give the union of their history. The same block also holds the exclusion checks that `UT-LOG-034` is named for: exclusion uses the `^ref` sigil rather than `--not`, a ref cycles through included, excluded and unset, and an excluded ref shows in its chip.
 
 <a id="ut-log-035"></a>
 ## UT-LOG-035 — a second log tab with its own filters
 
-**Where:** `tools/log-filters.test.mjs:321` · **Covers:** REQ-LOG-035
+**Where:** `tools/log-filters.test.mjs:361` · **Covers:** REQ-LOG-035
 
 Source-level checks for the second log tab. `gongjubao.openAnotherLogTab` opens an editor-area webview panel rather than a second sidebar view, gives the new tab its own `GraphView` rather than reusing this one, and restricts the panel's local resources to the build output like the sidebar view does.
 
 <a id="ut-log-040"></a>
 ## UT-LOG-040 — the four highlighters
 
-**Where:** `tools/log-filters.test.mjs:203` · **Covers:** REQ-LOG-040
+**Where:** `tools/log-filters.test.mjs:243` · **Covers:** REQ-LOG-040
 
 Checks the highlighters. Exactly four are offered (My Commits, Merge Commits, Current Branch, Not Cherry-Picked Commits); `git cherry` output is read the right way round (`-` means already upstream); only highlighters that are switched on apply; with an unknown own email no commit is claimed as "mine"; an ordinary commit is not marked as a merge.
 
 <a id="ut-log-050"></a>
 ## UT-LOG-050 — details content, and the signature that must not lie
 
-**Where:** `tools/log-details.test.mjs:201` · **Covers:** REQ-LOG-050
+**Where:** `tools/log-details.test.mjs:203` · **Covers:** REQ-LOG-050
 
 Checks signature parsing for the details pane. An unsigned commit (`%G?` = `N`) shows nothing at all rather than a false negative; a good signature reports its signer; `could not be checked` (`E`) stays distinct from `BAD`; a code from a future git renders nothing.
 
 <a id="ut-log-051"></a>
 ## UT-LOG-051 — containment, computed on demand and collapsed past six
 
-**Where:** `tools/log-details.test.mjs:232` · **Covers:** REQ-LOG-051
+**Where:** `tools/log-details.test.mjs:249` · **Covers:** REQ-LOG-051
 
 Checks containment helpers. `containedRefsArgs` asks git for full refnames across every ref with the hash attached to the flag; a detached-HEAD line is dropped; the list collapses past six entries and reports how many it hid. The code comment in `view.ts` states that nothing calls these yet, so this tests helpers rather than a visible feature.
 
 <a id="ut-log-052"></a>
 ## UT-LOG-052 — a linkified message
 
-**Where:** `tools/log-details.test.mjs:260` · **Covers:** REQ-LOG-052
+**Where:** `tools/log-details.test.mjs:277` · **Covers:** REQ-LOG-052
 
-Checks `linkifyMessage`. Only the first 4096 characters are searched for issue keys (webharden): a key after 5000 characters is not linked. The pattern runs through `issueMatches` under a 50 ms limit (webfollow): `(x+)+$` on thirty `x`s and a `!` gives no links, calls `onTimeout` once, while the control, the same pattern on the plain path on 25 characters, runs past it; a bad pattern is `invalid`, not `timedOut`; without a matcher (the webview's case) there are no issue links. A non-string pattern (an array from a settings file, which would stringify to `(x+)+$`) gives no links and no timeout, and `(?=(x*))` on 4096 characters yields at most 256 matches. A commit hash in a message becomes a link; an issue id becomes a link through the configured pattern and URL template; the result is ranges, not markup; a user-typed bad pattern does not throw; words that merely look like hashes are ignored; a configured issue wins over an overlapping hash. The code comment in `view.ts` states the pane computes these links but does not render them yet. The cases that expect matches pass `issueMatches` a 10 s limit (`roomy`); the cases about the limit keep the shipped 50 ms. Under 160 busy loops the 256-cap case returned no matches (`timedOut`) in 3 of 10 runs before, 0 of 10 after.
+Checks `linkifyMessage`. Only the first 4096 characters are searched for issue keys (webharden): a key after 5000 characters is not linked. The pattern runs through `issueMatches` under a 50 ms limit (webfollow): `(x+)+$` on thirty `x`s and a `!` gives no links, calls `onTimeout` once, while the control, the same pattern on the plain path on 25 characters, runs past it; a bad pattern is `invalid`, not `timedOut`; without a matcher (the webview's case) there are no issue links. A non-string pattern (an array from a settings file, which would stringify to `(x+)+$`) gives no links and no timeout, and `(?=(x*))` on 4096 characters yields at most 256 matches. A commit hash in a message becomes a link; an issue id becomes a link through the configured pattern and URL template; the result is ranges, not markup; a user-typed bad pattern does not throw; words that merely look like hashes are ignored; a configured issue wins over an overlapping hash. The code comment in `view.ts` states the pane computes these links but does not render them yet. The cases that expect matches pass `issueMatches` a 10 s limit (`roomy`); the cases about the limit keep the shipped 50 ms. Under 160 busy loops the 256-cap case returned no matches (`timedOut`) in 3 of 10 runs before, 0 of 10 after. A message with 125 000 words that look like hashes gives all its links at once, because a hash is compared only with the issue links. `withinLimit` stops a regular expression that runs past its limit and gives null. Otherwise it gives the result, or throws the error of the function.
 
 <a id="ut-log-053"></a>
 ## UT-LOG-053 — what a selection of commits means
 
-**Where:** `tools/log-details.test.mjs:344` · **Covers:** REQ-LOG-053
+**Where:** `tools/log-details.test.mjs:379` · **Covers:** REQ-LOG-053
 
 Checks `selectionMode`. Exactly two commits give the compare mode (Compare Versions offered); three do not; one and none are handled; the same commit selected twice counts as one.
 
 <a id="ut-log-060"></a>
 ## UT-LOG-060 — the changed-files tree
 
-**Where:** `tools/log-details.test.mjs:371` · **Covers:** REQ-LOG-060, REQ-LOG-063
+**Where:** `tools/log-details.test.mjs:406` · **Covers:** REQ-LOG-060, REQ-LOG-063
 
-Checks the changed-files tree. `--name-status -z` is parsed including the three fields of a rename; an empty commit and a truncated stream do not throw; grouping by directory builds a tree; flat mode gives full paths, not a one-level tree; the list can be restricted to filtered paths, and no filter means no restriction.
+Checks the changed-files tree. `--name-status -z` is parsed including the three fields of a rename, and the one path of a merge that renames (`RM`); an empty commit and a truncated stream do not throw; grouping by directory builds a tree; flat mode gives full paths, not a one-level tree; the list can be restricted to filtered paths, and no filter means no restriction.
 
 <a id="ut-log-132"></a>
 ## UT-LOG-132 — a changed file's box: its letter, its colour and a rename's old name
 
-**Where:** `tools/log-details.test.mjs:788` · **Covers:** REQ-LOG-132
+**Where:** `tools/log-details.test.mjs:823` · **Covers:** REQ-LOG-132
 
 M, A, D and R are their own letter and the modified, added, deleted and renamed colour; `R100` is R, never git's score, with its old name. A copy (`C75`) is C in the added colour with its source; a type change (T) is modified. A rename parsed from git's own `--name-status -z` output keeps its old name.
 
 <a id="ut-log-061"></a>
 ## UT-LOG-061 — per-file actions, per-parent diffs, preview placement
 
-**Where:** `tools/log-details.test.mjs:420` · **Covers:** REQ-LOG-061, REQ-LOG-062, REQ-LOG-070
+**Where:** `tools/log-details.test.mjs:460` · **Covers:** REQ-LOG-061, REQ-LOG-062, REQ-LOG-070
 
 Checks the per-file action set. Every action the requirement names is offered; Compare with Local is disabled for a file not in the working tree; opening and annotating are disabled for a file the commit deleted; a merge is diffed against one parent at a time, unambiguously; only the three preview placements (bottom, right, off) are accepted. the menu is VS Code's own, so the manifest's `webview/context` entries for `logFile` are `FILE_MENU`, one per action in `FILE_ACTIONS`' order, under titles that are the rows' words; I43: one word per action with the History's row menu, so Show Diff for This Commit, Show File at Revision, Blame Revision and Save Patch for This File… are the History's commands (`showCommitDiffForFile`, `showFileAtRevision`, `historyBlameRevision`, `historySaveFilePatch`, each contributed to both sections), the History's revert reads Revert This File's Changes like `revertFile`, and the Log-only `logFileShowDiff` and `logFileBlame` are gone (red on 4d9dedba: 3 failing); an item is hidden (`!logFileDeleted`) exactly where `isFileActionEnabled` switched it off. `fileContext` and `fileMenuMessage` turn a clicked item into the `fileAction` or `openFileDiff` (with its parent) the drawn menu posted, and refuse another command, a hash that is not a full one, an empty path, a parent below 1 and another section; the page can no longer post a `fileAction` (`FROM_WEBVIEW_KINDS`), while `openFileDiff` stays; the page writes both contexts and draws no file menu (source check). Red on 5da3a459 (5 failing).
 
 <a id="ut-log-080"></a>
 ## UT-LOG-080 — going to a commit, and moving by parent and child
 
-**Where:** `tools/log-filters.test.mjs:262` · **Covers:** REQ-LOG-080
+**Where:** `tools/log-filters.test.mjs:302` · **Covers:** REQ-LOG-080
 
 Checks go-to and parent/child navigation. A commit on the page is found; a real commit that the filters exclude is reported as filtered (with the reset offer), not as unknown; a real commit not yet paged in is distinguished from one that does not exist; moving to a single parent or child works; a commit with two children yields a choice; nothing to move to at either end; children are derived from the loaded page because git records only parents.
 
 <a id="ut-log-082"></a>
 ## UT-LOG-082 — Ctrl+L focuses the text filter
 
-**Where:** `tools/log-filters.test.mjs:345` · **Covers:** REQ-LOG-082
+**Where:** `tools/log-filters.test.mjs:385` · **Covers:** REQ-LOG-082
 
 Source-level checks for keybindings. `Ctrl+L` is bound to the text filter, scoped to the log view; parent and child are on `Right` and `Left` like the reference implementation's keymap; the webview really has the control the command focuses.
 
@@ -279,48 +279,48 @@ Checks ref-chip menus. A remote chip offers remote-branch actions; a tag chip of
 <a id="ut-log-100"></a>
 ## UT-LOG-100 — when the log's rows are stale
 
-**Where:** `tools/state.test.mjs:519` · **Covers:** REQ-LOG-100
+**Where:** `tools/state.test.mjs:549` · **Covers:** REQ-LOG-100
 
 Checks `historyCouldHaveChanged`: the log only re-pages when its rows could have moved. It is stale before the first page; not stale when only the working tree changed (a save cannot move a commit); stale when HEAD moves (an external commit). This is what stops a reload from re-running `git log` from `skip=0` on every file save.
 
 <a id="ut-log-101"></a>
 ## UT-LOG-101 — the index record, as git actually emits it
 
-**Where:** `tools/log-index.test.mjs:24`, `tools/log-index.test.mjs:109`, `tools/log-index.test.mjs:345` · **Covers:** REQ-LOG-101
+**Where:** `tools/log-index.test.mjs:29`, `tools/log-index.test.mjs:113`, `tools/log-index.test.mjs:390` · **Covers:** REQ-LOG-101
 
-Checks the commit index record format as git really emits it. A commit and its paths parse; a merge (which lists no paths) parses; a multi-line body survives; a separator inside the message survives because the message is last; an empty stream gives nothing; the index query asks for every ref with options terminated; records round-trip through the on-disk form; a half-written final line is recovered from; progress is reported including for an empty repository; the index re-builds when a ref tip moved and not otherwise. A second block: the stream splitter yields the same records whatever the chunk boundaries (1 byte up to the whole stream) and holds back a record still arriving; the finished header is the same byte length as the unfinished one and both parse; and `resumePoint` cuts after the last whole record and counts them, a newline inside a file name included (it is escaped in the record's JSON line).
+Checks the commit index record format as git really emits it. A commit and its paths parse; a merge (which lists no paths) parses; a multi-line body survives; a separator inside the message survives; an empty stream gives nothing; the index query asks for every ref with options terminated; records round-trip through the on-disk form; a half-written final line is recovered from; progress is reported including for an empty repository; the index re-builds when a ref tip moved and not otherwise. A second block: the stream splitter yields the same records whatever the chunk boundaries (1 byte up to the whole stream) and holds back a record still arriving; the finished header is the same byte length as the unfinished one and both parse; and `resumePoint` cuts after the last whole record and counts them, a newline inside a file name included (it is escaped in the record's JSON line). A header without the current version, or one that is cut short, is refused. The splitter tells when a commit was not readable, so that the file is not taken as whole. A commit that is larger than the limit, in its message or in its paths, is not indexed. The index does not count as whole, and the limit is for one commit, not for all.
 
 A third block (c): the extending walk is `log … --ignore-missing --stdin` with the current tips and every indexed tip negated, and the dropped-tip check counts the gone tips minus the current ones, or is not asked when no tip went; red first (the functions did not exist).
 
 <a id="ut-log-102"></a>
 ## UT-LOG-102 — the index never changes an answer, only the speed
 
-**Where:** `tools/log-index.test.mjs:145`, `tools/log-index.test.mjs:357` · **Covers:** REQ-LOG-102
+**Where:** `tools/log-index.test.mjs:186`, `tools/log-index.test.mjs:402` · **Covers:** REQ-LOG-102
 
-Checks that the index never changes an answer, only the speed. Text matches in the body exactly as `--grep` does; Match Case and Regex behave as in git; an author matches by substring over name and email; a path prefix matches and a directory only at a boundary; dimensions AND together; filters the index cannot answer exactly (dates, branches) are refused so the git fallback runs; a pattern that does not compile matches nothing rather than throwing; no filter returns everything.
+Checks that the index never changes an answer, only the speed. Text matches in the body exactly as `--grep` does; Match Case and Regex behave as in git; an author matches by substring over name and email; a path prefix matches and a directory only at a boundary; dimensions AND together; filters the index cannot answer exactly (dates, branches) are refused so the git fallback runs; a pattern that does not compile matches nothing rather than throwing; no filter returns everything. A regex matches line by line, as in git: `^` and `$` are the ends of a line, and `^$` matches each commit.
 
 A second block (c): the tips compare as lists, so two refs at one commit after a reset (`[x, x]`) are a change from `[x, y]`; red first (the set comparison called it current, and a dropped commit stayed in the index).
 
 <a id="ut-log-103"></a>
 ## UT-LOG-103 — opting out for very large repositories
 
-**Where:** `tools/log-index.test.mjs:221` · **Covers:** REQ-LOG-103
+**Where:** `tools/log-index.test.mjs:266` · **Covers:** REQ-LOG-103
 
 Checks `indexingDisabledReason`: when a repository is over the commit threshold or indexing is switched off, the reason says which rule applied; when indexing should run it returns null. A second case: one commit over `log.indexing.maxCommits` turns indexing off, and the setting's description says so (*not indexed at all*) instead of *stop indexing after this many commits* (red on `main`).
 
 <a id="ut-log-105"></a>
 ## UT-LOG-105 — activating a changed file compares the commit with its parent
 
-**Where:** `tools/log-details.test.mjs:516` · **Covers:** REQ-LOG-105
+**Where:** `tools/log-details.test.mjs:556` · **Covers:** REQ-LOG-105
 
 Checks which revisions a changed-file click compares. The first parent is the left side; a root commit uses the empty tree so a file it adds has an empty left side rather than an empty diff; for a merge the chosen parent index selects the parent.
 
 <a id="ut-log-106"></a>
 ## UT-LOG-106 — selection scopes the surfaces, and clearing restores them
 
-**Where:** `tools/log-details.test.mjs:543` · **Covers:** REQ-LOG-106
+**Where:** `tools/log-details.test.mjs:583` · **Covers:** REQ-LOG-106
 
-Checks repository/worktree scope. It defaults to the combined view; narrowing to one repository and clearing restores the original exactly; a scoped repository that has gone falls back to the combined view; filtering happens before the tree is built so no empty directories are left. A Worktrees row scopes by its repository's workspace path, never its filesystem path (`worktreeScope`): a worktree that is not open scopes to the repository whose list it is on, the main worktree's row and the heading to that repository, an open worktree to its own, and nothing selected or a repository no longer open to the combined view.
+Checks repository/worktree scope. It defaults to the combined view; narrowing to one repository and clearing restores the original exactly; a scoped repository that has gone falls back to the combined view; filtering happens before the tree is built so no empty directories are left. A Worktrees row scopes by its repository's workspace path, never its filesystem path (`worktreeScope`): a worktree that is not open scopes to the repository whose list it is on, the main worktree's row and the heading to that repository, an open worktree to its own (also when git and VS Code spell its Windows path differently), and nothing selected or a repository no longer open to the combined view.
 
 <a id="it-log-106"></a>
 ## IT-LOG-106 — selecting a worktree keeps the Changes and the Log
@@ -332,9 +332,9 @@ A reported defect, *"selecting a worktree item clears all in the git window and 
 <a id="ut-log-107"></a>
 ## UT-LOG-107 — an author link is built only from an address that is one
 
-**Where:** `tools/containment.test.mjs:354`, `tools/log-details.test.mjs:657` · **Covers:** REQ-LOG-107
+**Where:** `tools/containment.test.mjs:596`, `tools/log-details.test.mjs:699` · **Covers:** REQ-LOG-107
 
-Checks the details pane composition. The author shows as a name linked to the address, not the whole identity; the hash shows short and copies the full one; signature state is carried by a phrase as well as by colour; Copy Signature copies the signer and key on one line (`Robert Meier <…> key ABCD…`, an empty part left out); every abbreviated value stays reachable (REQ-LOG-108); the subject wins the row and author/date drop while the pane is open; closing the pane restores layout; both routes out of a selection (click again, Escape) exist. A second block in `containment.test.mjs` checks that the author link (`mailto:`) is built only from a well-formed address and refuses anything with an encoded line break, extra recipients, whitespace, angle brackets or query strings, rather than encoding it.
+Checks the details pane composition. The author shows as a name linked to the address, not the whole identity; the hash shows short and copies the full one; signature state is carried by a phrase as well as by colour; Copy Signature copies the signer and key on one line (`Robert Meier <…> key ABCD…`, an empty part left out); every abbreviated value stays reachable (REQ-LOG-108); the subject wins the row and author/date drop while the pane is open; closing the pane restores layout; both routes out of a selection (click again, Escape) exist. A second block in `containment.test.mjs` checks that the author link (`mailto:`) is built only from a well-formed address and refuses anything with an encoded line break, extra recipients, whitespace, angle brackets or query strings, rather than encoding it. An address with `?`, `&`, `=`, `#` or `/` gives no link, because a mail program reads the text after a `?` as fields of the message.
 
 Test blocks with this ID:
 
@@ -363,7 +363,7 @@ Test blocks with this ID:
 <a id="ut-log-115"></a>
 ## UT-LOG-115 — a signature has more than two states
 
-**Where:** `tools/log-details.test.mjs:741`, `tools/signatures.test.mjs:24` · **Covers:** REQ-LOG-115
+**Where:** `tools/log-details.test.mjs:783`, `tools/signatures.test.mjs:24` · **Covers:** REQ-LOG-115
 
 Checks signature badges. A lock only for a signature that verified; a failed signature is never called unsigned; `could not be checked` is kept apart from both; an unsigned commit gets no mark at all; the signature code is carried in the row format before the subject, which stays last.
 
@@ -385,9 +385,9 @@ Test blocks with this ID:
 <a id="ut-log-118"></a>
 ## UT-LOG-118 — the authors a picker offers
 
-**Where:** `tools/log-filters.test.mjs:385`, `tools/log-filters.test.mjs:418`, `tools/log-filters.test.mjs:447` · **Covers:** REQ-LOG-118
+**Where:** `tools/log-filters.test.mjs:425`, `tools/log-filters.test.mjs:462`, `tools/log-filters.test.mjs:491` · **Covers:** REQ-LOG-118
 
-Checks the pickers' models across three blocks. The authors offered are one entry per person however many commits they have, one address is one person whatever name they spelled (first seen, i.e. most recent, name kept), sorted by name like a reader would (locale compare), falling back to the address when a commit has no name, ignoring blank lines and records with no separator. A date bound is kept exactly as typed (anything git accepts), an emptied box means no bound, and surrounding spaces are trimmed. Signature filtering: nothing selected shows everything; only a trusted good signature counts as verified; everything else, including a failed signature, is unverified; both shows both; it never reaches the git argument list (git has no predicate for it); it counts as a filter so the empty state can tell; it is removable as its own chip.
+Checks the pickers' models across three blocks. The authors offered are one entry per person however many commits they have, one address is one person whatever name they spelled (first seen, i.e. most recent, name kept), sorted by name like a reader would (locale compare), falling back to the address when a commit has no name, ignoring text that is no commit. A name that holds a separator stays whole, beside its own address. A date bound is kept exactly as typed (anything git accepts), an emptied box means no bound, and surrounding spaces are trimmed. Signature filtering: nothing selected shows everything; only a trusted good signature counts as verified; everything else, including a failed signature, is unverified; both shows both; it never reaches the git argument list (git has no predicate for it); it counts as a filter so the empty state can tell; it is removable as its own chip.
 
 Test blocks with this ID:
 
@@ -421,7 +421,7 @@ Checks that menu rows resolve to commands and are told which ref. A further case
 <a id="it-log-051"></a>
 ## IT-LOG-051 — the argument lists P3 built and never ran
 
-**Where:** `tests/integration/default/log-args.test.ts:111` · **Covers:** REQ-LOG-051
+**Where:** `tests/integration/default/log-args.test.ts:112` · **Covers:** REQ-LOG-051
 
 Runs the argument lists from the details pane against real git, because earlier tests only compared argument lists. It asks which branches and tags contain a commit (`for-each-ref --contains=<hash>`, a tag on the commit listed and absent for a later commit), checks the host answers the pane's `requestContained` with short names and refuses a non-hash, lists a commit's changed files including a rename, diffs a merge against each parent and refuses a parent that does not exist, reads `git cherry` the right way round, checks that each whitespace policy is a different comparison and not just a different rendering, and follows a rename between two revisions. The file's own `@covers` names REQ-LOG-051, REQ-LOG-061, REQ-LOG-062 and REQ-LOG-040, but the trace lists `IT-PERF-051` for REQ-LOG-051.
 
@@ -486,11 +486,13 @@ flowchart LR
 <a id="it-log-101"></a>
 ## IT-LOG-101 — indexing into a storage directory that does not exist
 
-**Where:** `tests/integration/default/index-storage.test.ts:26`, `tests/integration/default/index-storage.test.ts:105`, `tests/integration/default/index-storage.test.ts:138`, `tests/integration/large/budgets.test.ts:581` · **Covers:** REQ-LOG-101
+**Where:** `tests/integration/default/index-storage.test.ts:28`, `tests/integration/default/index-storage.test.ts:105`, `tests/integration/default/index-storage.test.ts:158`, `tests/integration/large/budgets.test.ts:582` · **Covers:** REQ-LOG-101
 
-Deletes the extension's index storage directory first (a test run against an existing one would pass against the defect), then builds the index and asserts that the directory was created and the index written. This is the remote-workspace failure `ENOENT … globalStorage` from v0.4.0. A second case starts a discard at the last step of a build, where the file is whole and its header is not yet remembered as complete, then deletes the directory: the next build writes the index again. A third case deletes only the index file: the index does not count as built, and the next build writes it. Since M4 two more blocks. Default label: a file written in the pre-M4 form (header without the trailing space) reads as complete, and a build leaves it byte for byte. Label `large`: the full build is timed against `git log` of the same walk run in the same test (its uncollected peak heap growth printed, not asserted), then built again for its heap: the peak of the live heap above what was live before, each sample taken after a forced collection every 250 ms (`withLiveHeap` in the harness), at most 15 MB (heap101: the uncollected peak swung 17–31 MB between runs of the same build, failing a gate once, and 42–59 MB once the meter's control ran first; live, five runs read 2.4–5.3 MB, and a build changed to keep its records read 92 MB and failed). A control case first checks the meter: 40 MB of doubles held across samples reads ≥ 35 MB, the same 40 MB made and dropped repeatedly reads < 10 MB; and a build is cancelled part-way by a second one, which waits for it, resumes with `--skip` (seen through the executor's record of the run), and leaves a file ending on a whole record with exactly one record per commit and none twice.
+Deletes the extension's index storage directory first (a test run against an existing one would pass against the defect), then builds the index and asserts that the directory was created and the index written. This is the remote-workspace failure `ENOENT … globalStorage` from v0.4.0. A second case starts a discard at the last step of a build, where the file is whole and its header is not yet remembered as complete, then deletes the directory: the next build writes the index again. A third case deletes only the index file: the index does not count as built, and the next build writes it. Two more blocks. Default label: a file without a version, which says that it is complete for the current tips and holds a false author, does not count as built and answers no filter; the build then writes each commit one time and nothing of the old file is left. A second case writes such a file after this window built its index, and then makes a commit: the build walks the whole history again and does not put the new commit in front of the old records. Label `large`: the full build is timed against `git log` of the same walk run in the same test (its uncollected peak heap growth printed, not asserted), then built again for its heap: the peak of the live heap above what was live before, each sample taken after a forced collection every 250 ms (`withLiveHeap` in the harness), at most 15 MB (heap101: the uncollected peak swung 17–31 MB between runs of the same build, failing a gate once, and 42–59 MB once the meter's control ran first; live, five runs read 2.4–5.3 MB, and a build changed to keep its records read 92 MB and failed). A control case first checks the meter: 40 MB of doubles held across samples reads ≥ 35 MB, the same 40 MB made and dropped repeatedly reads < 10 MB; and a build is cancelled part-way by a second one, which waits for it, resumes with `--skip` (seen through the executor's record of the run), and leaves a file ending on a whole record with exactly one record per commit and none twice. A last block, also for REQ-LOG-102: a commit has a line with `fix` 100 000 times, and the regex filter is `fix.*bug`. The index gives no answer for it, also the second time. With the filter `a*a*a*a*Z` and a line of 400 `a`, which is slow in the index and fast in git, the Log shows the one commit that git finds. Another regex still has its answer from the index. Red first: the match needed more than 10 seconds on the thread of the host. One more block: 16 patterns in both cases give the same commits from the index and from git, in each syntax that git has. Without an index the Log shows the commits of `a|b`, and the reason for a pattern that git cannot read. When the index has no answer for a next page, the list starts again from git. When git does not answer in time, the page and the header say that the pattern can be too slow. A new filter does not wait for the one before. A probe that fails because git did not run gives no reason, and the next page asks again. A filter that changes while a page reads the refs starts git one time.
 
 part 2 (c), every git run observed: after a commit, the build walks only `--ignore-missing` (the incremental walk), the new commit is first in the file and no progress shows; after `reset --hard HEAD~1` the build walks the whole history and the dropped commit is gone from the file; Resume Indexing on a discarded index shows *Log Indexing…* (the control). Red first: the commit was indexed by a full walk.
+
+A block for a commit that cannot be read: the test puts text in front of the first commit of each walk. Two builds for the same tips walk one time and write one line in the output channel, and the index does not count as built. When only a new commit cannot be read, the build walks the new commits one time and never the whole history. The old index answers no filter. When git is read again, the next build adds both new commits.
 
 ```mermaid
 flowchart LR
@@ -582,7 +584,7 @@ sequenceDiagram
 <a id="it-perf-116"></a>
 ## IT-PERF-116 — showing a view again draws it once
 
-**Where:** `tests/integration/default/log-reopen.test.ts:122` · **Covers:** REQ-LOG-120, REQ-ARC-033
+**Where:** `tests/integration/default/log-reopen.test.ts:123` · **Covers:** REQ-LOG-120, REQ-ARC-033
 
 A show of a view that is not retained (REQ-ARC-033) is a new page, and that page's `ready` is what draws it. Over a stub webview, hidden, shown and then sent `ready` in the order VS Code delivers them: the Log reloads once and posts two pages, the cached one (REQ-LOG-120) and git's; the old code also reloaded on the visibility event, so every show ran `git log` twice and posted three pages (failed before the fix: "one show reloaded the Log 2 times"). The Branches page, with a change made while it was hidden, posts its rows once; the old code drew on the visibility event too, so the rows went twice (2 MB each for the 5 000 branches of `large`; failed before: "one show posted the rows 2 times"). Each case checks that what was drawn has rows, so a show that drew nothing cannot pass.
 
@@ -638,9 +640,9 @@ A real window, the Log. In Default Dark+, Default Light+, Default High Contrast 
 <a id="e2e-log-004"></a>
 ## E2E-LOG-004 — the refs behind `+N`, in a popup
 
-**Where:** `tests/ui/log-refs-popup.test.js:92` · **Covers:** REQ-LOG-003, REQ-LOG-004, REQ-LOG-092
+**Where:** `tests/ui/log-refs-popup.test.js:94` · **Covers:** REQ-LOG-003, REQ-LOG-004, REQ-LOG-092
 
-A real window, the Log, a real pointer, commits with 2 refs, 12 refs and a very long branch name. The page's 500 ms timers are held by the test, which runs them itself. With the 150 ms timer held, the pointer on `+N` opens nothing until the timer runs, and the timer goes when the pointer leaves. The pointer on `+N` opens the popup: every ref in git's order, one on each line, none cut, the first in the colour of the row's chip, a name with `<b>` in it as text, inside the window, the cells where they were. On the last row in view it opens above its chip (a control asserts that there is no room below). With less height than its names need, it scrolls inside to the last one. It stays while the pointer is in it; a close waits after the pointer left, goes away when the pointer comes back, and closes it when it runs. Escape (the selected commit stays selected), a click outside, a scroll and a new branch on the commit close it at once. From the chip beside it, whose strip covers `+N`, the pointer still opens it. The right-click menu on a name has the entries of the chip's, and no close waits while that menu is open. A drag over a name and Ctrl+C give the name without its glyph, read back by a paste, and select no commit; a click selects the commit. Shots in Default Dark Modern and Light Modern: `refs-popup-<dark|light>-<2|12|long>.png`.
+A real window, the Log, a real pointer, commits with 2 refs, 12 refs and a very long branch name. The page's 500 ms timers are held by the test, which runs them itself. With the 150 ms timer held, the pointer on `+N` opens nothing until the timer runs, and the timer goes when the pointer leaves. The pointer on `+N` opens the popup: every ref in git's order, one on each line, none cut, the first in the colour of the row's chip, a name with `<b>` in it as text, inside the window, the cells where they were. On the last row in view it opens above its chip (a control asserts that there is no room below). With less height than its names need, it scrolls inside to the last one. It stays while the pointer is in it; a close waits after the pointer left, goes away when the pointer comes back, and closes it when it runs. Escape (the selected commit stays selected), a click outside, a scroll and a new branch on the commit close it at once. From the chip beside it, whose strip covers `+N`, the pointer still opens it. The right-click menu on a name has the entries of the chip's, and no close waits while that menu is open. A drag over a name and Ctrl+C give the name without its glyph, read back by a paste, and select no commit; a click selects the commit. Shots in Default Dark Modern and Light Modern: `refs-popup-<dark|light>-<2|12|long>.png`. A commit with three branches, two of which look the same because one has a U+200B in it, and one with a U+202E, shows each of these characters as its code, in the chips, the popup and the label of the row, while `data-name` keeps the name. A commit with 502 parents shows `2 parents not drawn` before its subject and in the label of the row.
 
 ```mermaid
 stateDiagram-v2
@@ -679,7 +681,7 @@ Checks `visibleWindow`. The same number of rows is built for 250 000 commits as 
 <a id="ut-perf-006"></a>
 ## UT-PERF-006 — a filtered page comes out of the index
 
-**Where:** `tools/log-index-page.test.mjs:19`, `tools/log-index.test.mjs:252` · **Covers:** REQ-PERF-006
+**Where:** `tools/log-index-page.test.mjs:19`, `tools/log-index.test.mjs:297` · **Covers:** REQ-PERF-006
 
 Two files. `log-index-page.test.mjs`: a filtered page is read out of the already-resolved hash list (`pageOfHashes`), git is asked for exactly those commits with `--no-walk=unsorted` and the hashes after the option terminator, `--no-merges` is kept, the index only answers when it can answer exactly, and its matches equal git's. `log-index.test.mjs`: the index body is searched as text before being parsed into objects; the candidate set is a superset before it is an answer; a regex parses everything because an anchor would lie; it combines with other dimensions exactly as a full parse does; an empty body and filter invent nothing; case-insensitive search makes no lower-cased copy of the body for an ASCII needle and still equals a full parse with `İ`, `ß`, `ǅ` and the Kelvin sign in the messages; a needle in more than 20 000 lines falls through to a full parse.
 
@@ -698,28 +700,28 @@ Checks `commitGraphDecision`. A graph is offered once the page takes longer than
 <a id="it-perf-001"></a>
 ## IT-PERF-001 — first paint on large
 
-**Where:** `tests/integration/large/budgets.test.ts:77` · **Covers:** REQ-LOG-100
+**Where:** `tests/integration/large/budgets.test.ts:78` · **Covers:** REQ-LOG-100
 
 On the large reference repository (with a commit-graph written first, because the budget is stated with one), focuses the log and asserts the first screen paints within 1 000 ms.
 
 <a id="it-perf-003"></a>
 ## IT-PERF-003 — extension-host heap with the log fully scrolled
 
-**Where:** `tests/integration/large/budgets.test.ts:127` · **Covers:** REQ-ARC-023, REQ-PERF-003
+**Where:** `tests/integration/large/budgets.test.ts:128` · **Covers:** REQ-ARC-023, REQ-PERF-003
 
 On the large repository, scrolls the log through all 250 000 commits and asserts the extension-host heap stays under 250 MB. The heap is read after a forced collection (the flag set at run time, `gc` taken from a fresh context) and the growth printed: 108.8 MB before M6 (two runs, 108.9 and 108.7), 31.6 and 32.6 MB after.
 
 <a id="it-perf-006"></a>
 ## IT-PERF-006 — filtering large
 
-**Where:** `tests/integration/large/budgets.test.ts:180` · **Covers:** REQ-PERF-006
+**Where:** `tests/integration/large/budgets.test.ts:181` · **Covers:** REQ-PERF-006
 
 On the large repository, applies a text filter and asserts first results arrive within 500 ms (the index path).
 
 <a id="it-perf-008"></a>
 ## IT-PERF-008 — the host stays responsive while the index builds
 
-**Where:** `tests/integration/large/budgets.test.ts:486`, `tests/integration/default/index-maintenance.test.ts:21` · **Covers:** REQ-PERF-008
+**Where:** `tests/integration/large/budgets.test.ts:487`, `tests/integration/default/index-maintenance.test.ts:21` · **Covers:** REQ-PERF-008
 
 Two suites. In the default host, counts `for-each-ref` invocations after a plain file save versus after a commit that moves HEAD: saving must not re-ask git whether every index is stale, a commit must. On the large repository, a full index build is run (after discarding the saved index) while an unrelated built-in command is probed; the worst round trip must be under 100 ms, with controls that the build took over 5 s and more than 100 probes ran.
 
@@ -731,7 +733,7 @@ Test blocks with this ID:
 <a id="it-perf-011"></a>
 ## IT-PERF-011 — the commit-graph offer
 
-**Where:** `tests/integration/large/budgets.test.ts:233` · **Covers:** REQ-PERF-011
+**Where:** `tests/integration/large/budgets.test.ts:234` · **Covers:** REQ-PERF-011
 
 On the large repository (any commit-graph removed before each case), checks the commit-graph offer: a graph written while the user has scrolled does not drop the rows they scrolled to (a graph changes speed, not rows); with the setting off nothing is written however slow the page; with the setting on one is written without asking. A second block, in `tests/integration/default/log-args.test.ts`: in a linked worktree made in a temporary folder, after `commit-graph write --split`, the old place (`objects/info/commit-graph` under the worktree's git directory) has nothing and the chain is under the common directory (the controls), and the log view's `hasCommitGraph` answers true; a961c294 looked only for the single file, under the git directory.
 
@@ -745,14 +747,14 @@ On the 250 000-commit reference repository, loads the whole history through the 
 <a id="ut-arc-010"></a>
 ## UT-ARC-010 — the graph is a webview, declared as one
 
-**Where:** `tools/log-view.test.mjs:614` · **Covers:** REQ-ARC-010
+**Where:** `tools/log-view.test.mjs:627` · **Covers:** REQ-ARC-010
 
 Source checks that the log is registered as a `webview` view, through `registerWebviewViewProvider`, never as a tree view.
 
 <a id="ut-arc-030"></a>
 ## UT-ARC-030 — a strict policy, and a nonce that is new every load
 
-**Where:** `tools/log-view.test.mjs:57`, `tools/containment.test.mjs:401` · **Covers:** REQ-ARC-030
+**Where:** `tools/log-view.test.mjs:58`, `tools/containment.test.mjs:645` · **Covers:** REQ-ARC-030
 
 Checks the webview's content security policy and script embedding. Every page's frame comes from one `webviewDocument` (audit D2): doctype, charset, the policy before the stylesheet, the title, HTML-escaped (`&<>"`), the viewport only when asked, and a scan of `src/` fails if any other file writes its own `<!doctype html>`. The policy starts from `default-src 'none'`; two loads get different nonces; inline script is never allowed; the policy carries the webview origin it is given; and (in `containment.test.mjs`) a repository-controlled payload cannot close the `<script>` element it is embedded in.
 
@@ -764,7 +766,7 @@ Test blocks with this ID:
 <a id="ut-arc-031"></a>
 ## UT-ARC-031 — the message union has a producer and a consumer for every kind
 
-**Where:** `tools/log-view.test.mjs:131`, `tools/history-protocol.test.mjs:20`, `tools/history-protocol.test.mjs:44`, `tools/log-view.test.mjs:902`, `tools/tree-pages.test.mjs:84` · **Covers:** REQ-ARC-031, REQ-TST-032
+**Where:** `tools/log-view.test.mjs:132`, `tools/history-protocol.test.mjs:20`, `tools/history-protocol.test.mjs:44`, `tools/log-view.test.mjs:915`, `tools/tree-pages.test.mjs:84` · **Covers:** REQ-ARC-031, REQ-TST-032
 
 The block at the end of `log-view.test.mjs` covers the two panels that key on `type` rather than `kind`: `isTypedMessage` accepts only an object with a string `type` (null, a string, a number, an array, an empty object, a numeric `type` and a `kind`-shaped message are all refused), and the rebase and merge editors' handlers take `raw: unknown` and check it first — a page VS Code restored from an older build used to throw inside them as an unhandled rejection.
 
@@ -779,21 +781,21 @@ Test blocks with this ID:
 <a id="ut-arc-032"></a>
 ## UT-ARC-032 — the theme rule rejects a literal colour
 
-**Where:** `tools/log-view.test.mjs:634` · **Covers:** REQ-ARC-032
+**Where:** `tools/log-view.test.mjs:647` · **Covers:** REQ-ARC-032
 
 Checks the theme rule: a stylesheet scan flags hex, functional and named literal colours, passes `--vscode-*` tokens and the two literals the requirement allows, does not flag a token whose name merely contains a colour word, and finds no literal colour in the shipped stylesheet.
 
 <a id="ut-arc-033"></a>
 ## UT-ARC-033 — surviving being hidden without retaining the DOM
 
-**Where:** `tools/log-view.test.mjs:663` · **Covers:** REQ-ARC-033
+**Where:** `tools/log-view.test.mjs:676` · **Covers:** REQ-ARC-033
 
 Checks that the log view does not set `retainContextWhenHidden` and persists scroll position and selection through `getState` / `setState` instead.
 
 <a id="ut-arc-034"></a>
 ## UT-ARC-034 — Lit for the chrome, canvas for the graph, neither in the other place
 
-**Where:** `tools/log-view.test.mjs:683` · **Covers:** REQ-ARC-034
+**Where:** `tools/log-view.test.mjs:696` · **Covers:** REQ-ARC-034
 
 Source checks on the webview: Lit is used for the chrome and a canvas for the graph, each in its own half; Lit stays off the per-frame scroll path however many calls deep; rows are built with plain DOM rather than a template.
 
@@ -807,14 +809,14 @@ Source checks on the webview: Lit is used for the chrome and a canvas for the gr
 <a id="it-log-062"></a>
 ## IT-LOG-062 — a merge commit offers its changes to each parent separately
 
-**Where:** `tests/integration/default/log-details-pane.test.ts:117` · **Covers:** REQ-LOG-062
+**Where:** `tests/integration/default/log-details-pane.test.ts:118` · **Covers:** REQ-LOG-062
 
 The same merge. Its details carry two sections, `[1, <first parent>, side.txt]` and `[2, <second parent>, dir/main.txt]`; opening `dir/main.txt` with `parent: 2` opens a diff whose left side is the second parent. The control: an ordinary commit carries no sections.
 
 <a id="it-log-063"></a>
 ## IT-LOG-063 — the details carry the Log's path filter for the pane to restrict to
 
-**Where:** `tests/integration/default/log-details-pane.test.ts:157` · **Covers:** REQ-LOG-063
+**Where:** `tests/integration/default/log-details-pane.test.ts:159` · **Covers:** REQ-LOG-063
 
 The merge's details carry `filteredPaths: []` unfiltered and `['dir']` after **Filter Log by Path** with `dir`. The restriction itself is `onlyAffected` in the webview (unit-tested in UT-LOG-060); the toggle is drawn there.
 
@@ -828,14 +830,14 @@ The merge's details carry `filteredPaths: []` unfiltered and `['dir']` after **F
 <a id="it-log-034"></a>
 ## IT-LOG-034 — excluding a ref from the branch filter hides its commits
 
-**Where:** `tests/integration/default/log-branch-picker.test.ts:151` · **Covers:** REQ-LOG-034
+**Where:** `tests/integration/default/log-branch-picker.test.ts:152` · **Covers:** REQ-LOG-034
 
 The same branches. Pressing `feature/x`'s button marks every row of it `excluded`; accepted with nothing ticked, the Log drops `feature/x`'s own commit and keeps `other`'s, and the chip shows `-feature/x`.
 
 <a id="it-log-008"></a>
 ## IT-LOG-008 — Collapse Linear Branches folds a run into the row above it
 
-**Where:** `tests/integration/default/log-columns.test.ts:156` · **Covers:** REQ-LOG-008
+**Where:** `tests/integration/default/log-columns.test.ts:159` · **Covers:** REQ-LOG-008
 
 Five commits on `main`, the second tagged `kept`. The control: expanded, every commit is a row. **Collapse Linear Branches** resolves to `true`; the two commits under the tip leave the rows, the tip carries `collapsed: 2`, and the tagged commit stays a row. The title bar then shows **Expand Linear Branches** in its place, which resolves to `false`; the run is back with no count and Collapse is shown again. The titles are read as a menu shows them: the manifest's items in the view's title menu whose `when` holds over the published context keys (`shownTitles`, DESIGN.md D12).
 
@@ -849,7 +851,7 @@ Five commits on `main`, the second tagged `kept`. The control: expanded, every c
 <a id="it-log-021"></a>
 ## IT-LOG-021 — a dragged column layout is normalised, stored per workspace, and restored
 
-**Where:** `tests/integration/default/log-columns.test.ts:124` · **Covers:** REQ-LOG-021
+**Where:** `tests/integration/default/log-columns.test.ts:126` · **Covers:** REQ-LOG-021
 
 `setColumnLayout` with order `hash, bogus, author` and widths `author 10, date 'wide', bogus 99, hash 120.4` posts `order: hash, author, subject, date` and `widths: author 40, hash 120` — the unknown column dropped, the missing ones appended, a width raised to 40 and rounded, a non-number dropped — and a newly resolved view gets the same. Reset Column Order and Widths from VS Code's header menu (`gongjubao.logResetColumns` with the header's context) puts the default order back, with no widths, after a layout was set (the control).
 
@@ -872,7 +874,7 @@ Four commits on a branch of their own. After **Collapse Linear Branches** from t
 
 **Where:** `tools/incoming.test.mjs:11` · **Covers:** REQ-LOG-122
 
-`for-each-ref` output with a branch behind its upstream, one with no upstream and one ahead of a local upstream parses to the two with upstreams, `behind` true only for the first; the rev-list asks for `<upstream> ^<branch>`, bounded at 1 000; names read `origin/main`; a filtered Log adds a filtered branch's upstream once; the row's accessible name ends `incoming from origin/main`.
+`for-each-ref` output with a branch behind its upstream, one with no upstream and one ahead of a local upstream parses to the two with upstreams, `behind` true only for the first; the rev-list asks for `<upstream> ^<branch>`, bounded at 1 000, after `--end-of-options`; an upstream that is not a ref (`--output=notes`, from a fetch refspec) is no upstream; names read `origin/main`; a filtered Log adds a filtered branch's upstream once; the row's accessible name ends `incoming from origin/main`.
 
 <a id="it-log-122"></a>
 ## IT-LOG-122 — commits the upstream has and the branch has not are drawn as incoming
@@ -1030,9 +1032,9 @@ Pure, `packEdges` and `unpackEdges` over `layout()`'s rows. A page of 1 000 main
 <a id="ut-perf-118"></a>
 ## UT-PERF-118 — the commit index file is read and rewritten a block at a time, and written a bounded batch at a time
 
-**Where:** `tools/index-file.test.mjs:34` · **Covers:** REQ-LOG-101, REQ-PERF-003
+**Where:** `tools/index-file.test.mjs:35` · **Covers:** REQ-LOG-101, REQ-PERF-003
 
-`readHeaderLine`, `replaceHeadWith`, `resumePointOf` and `batchWriter` over real files in a temporary folder. Replacing the header keeps every byte after it, multi-byte text included, through `<path>.next.<pid>.<random>` and a rename, with no such file left behind; a missing file answers `null` and `false`, a file that is only a header is replaced whole, as the old reader did, and a head abandoned part-written (a cancelled walk) leaves the file as it was and no temporary file. The release 0.11.16 review, N2: the file replaced by another writer between the header read and the copy (a longer header) is left as that writer made it and the rewrite answers `false`, as the rest is copied only from a handle whose own first line is still the header read; two rewrites in flight together use two files, the first lands whole and the second, finding a header it did not read, changes nothing. Red on 45c66793: the rewrite answered `true` and cut the other writer's first record. N4: a rewrite first removes the old fixed `<path>.next` and the `<path>.next.<pid>.…` of a process that is gone, and keeps a live process's and another index's; red on 45c66793 (both stale files stayed). A 96 MB index is read and rewritten in a worker whose heap is capped at 32 MB. The control: with the old whole-file rewrite in its place the worker ended with "Worker terminated due to reaching memory limit: JS heap out of memory" and the test failed. Measured on the real `CommitIndexer` with a 211 MB index (60 000 commits of 25 paths and a 1.5 kB message each): the first ref move after a restart peaked at 842 MB of heap before and 2 MB after, a later one 632 MB before and 2 MB after, and the rewritten file is byte for byte what the old code wrote.
+`readHeaderLine`, `replaceHeadWith`, `resumePointOf` and `batchWriter` over real files in a temporary folder. Replacing the header keeps every byte after it, multi-byte text included, through `<path>.next.<pid>.<random>` and a rename, with no such file left behind; a missing file answers `null` and `false`, a file that is only a header is replaced whole, as the old reader did, and a head abandoned part-written (a cancelled walk) leaves the file as it was and no temporary file. The release 0.11.16 review, N2: the file replaced by another writer between the header read and the copy (a longer header) is left as that writer made it and the rewrite answers `false`, as the rest is copied only from a handle whose own first line is still the header read; two rewrites in flight together use two files, the first lands whole and the second, finding a header it did not read, changes nothing. Red on 45c66793: the rewrite answered `true` and cut the other writer's first record. N4: a rewrite first removes the old fixed `<path>.next` and the `<path>.next.<pid>.…` of a process that is gone, and keeps a live process's and another index's; red on 45c66793 (both stale files stayed). A 96 MB index is read and rewritten in a worker whose heap is capped at 32 MB. The control: with the old whole-file rewrite in its place the worker ended with "Worker terminated due to reaching memory limit: JS heap out of memory" and the test failed. Measured on the real `CommitIndexer` with a 211 MB index (60 000 commits of 25 paths and a 1.5 kB message each): the first ref move after a restart peaked at 842 MB of heap before and 2 MB after, a later one 632 MB before and 2 MB after, and the rewritten file is byte for byte what the old code wrote. When a commit cannot be indexed, the writer says at once that the rest of the walk is of no use.
 
 The resume point of a cancelled build (the bytes up to the last whole record and how many records that is) is found a block at a time, a newline inside a path included; a missing file or one without a whole header line has none.
 
@@ -1069,7 +1071,7 @@ Pure, `CompactGraph` over `layout()`'s rows. `drawnColumn`: a row of 5 columns o
 <a id="it-log-139"></a>
 ## IT-LOG-139 — a bundle's Show N more… lists its commits in a Quick Pick and goes to the one chosen
 
-**Where:** `tests/integration/default/log-compact.test.ts:82` · **Covers:** REQ-LOG-139
+**Where:** `tests/integration/default/log-compact.test.ts:83` · **Covers:** REQ-LOG-139
 
 The extension host over a stub webview: `pickRevision` with `HEAD` (a revision expression, not a hash), the second loaded commit and the first opens a Quick Pick; accepting its first item selects the second commit (`selection`), so `HEAD` was not listed. The control: HEAD is not that second commit. Red on 8e0c97af: the message was refused and nothing was selected.
 
@@ -1083,14 +1085,14 @@ A real window, the scratch repository: a new commit on HEAD and 24 branches of o
 <a id="ut-log-140"></a>
 ## UT-LOG-140 — the Repository column can be hidden from the column menu
 
-**Where:** `tools/log-details.test.mjs:113` · **Covers:** REQ-LOG-140
+**Where:** `tools/log-details.test.mjs:115` · **Covers:** REQ-LOG-140
 
 `HIDEABLE_COLUMNS` is Repository, Author, Date and Hash, the manifest's enum of `log.hiddenColumns` the same; `toggleColumn` toggles `repository` like the others, drops what is not hideable and never hides Subject. `columnContext` names Repository (`logRepositories`, `logColumnRepository`) only with more than one repository; *Show* and *Hide Repository Column* are the header menu's first two items, a Show of a shown or a Hide of a hidden one refused, and neither with one repository. Red on 8e0c97af: no `HIDEABLE_COLUMNS`, and the menu began with Author.
 
 <a id="it-log-140"></a>
 ## IT-LOG-140 — the Repository column is hidden and shown as the other columns are
 
-**Where:** `tests/integration/default/log-columns.test.ts:96` · **Covers:** REQ-LOG-140
+**Where:** `tests/integration/default/log-columns.test.ts:97` · **Covers:** REQ-LOG-140
 
 The extension host over a stub webview: the page's `toggleColumn` for `repository` writes `["repository"]` and posts it; *Reset Column Order and Widths* (the command and the page's `setColumnLayout`) leaves it hidden; *Show Repository Column* and *Hide Repository Column* with the header's context toggle it. Red on 8e0c97af: `repository` was refused.
 
@@ -1111,7 +1113,7 @@ The control: nothing chosen, the header names nothing. The main worktree chosen 
 <a id="ut-log-136"></a>
 ## UT-LOG-136 — the agent host's checkpoint refs are no tips, unless asked for
 
-**Where:** `tools/log-filters.test.mjs:500` · **Covers:** REQ-LOG-136
+**Where:** `tools/log-filters.test.mjs:544` · **Covers:** REQ-LOG-136
 
 The unfiltered Log's arguments carry `--exclude=refs/agents/*` and `--exclude=refs/sessions/*/checkpoints/*` directly before `--all`, the only place git applies them, and before `--end-of-options`; with the setting on they do not. A branch filter gets no exclusion (it never walks them). `graphArgs` carries them; History's `historyArgs` for *All Branches* carries none. `isHiddenRef`, which the commit index's tips use, agrees with git's `--exclude` as measured: the agent and legacy checkpoint refs (a nested `refs/sessions/a/b/checkpoints/…` too) are hidden; `refs/stash`, `refs/sessions/x`, `refs/sessions/abc/other`, `refs/sessions/checkpoints` and a branch named `refs/agents/x` are not.
 
@@ -1133,7 +1135,7 @@ flowchart LR
 <a id="ut-log-141"></a>
 ## UT-LOG-141 — a stash is no tip of the Log
 
-**Where:** `tools/log-filters.test.mjs:553` · **Covers:** REQ-LOG-141
+**Where:** `tools/log-filters.test.mjs:597` · **Covers:** REQ-LOG-141
 
 `--exclude=refs/stash` is directly before `--all` whatever `log.showAgentCheckpoints` says, and the ref is not a tip that the Log or the commit index compares.
 
@@ -1172,7 +1174,7 @@ flowchart LR
 <a id="ut-log-138"></a>
 ## UT-LOG-138 — a filter set that lists every commit the one before listed
 
-**Where:** `tools/log-filters.test.mjs:567` · **Covers:** REQ-LOG-138
+**Where:** `tools/log-filters.test.mjs:611` · **Covers:** REQ-LOG-138
 
 Pure check of `onlyClears(before, after)`: every condition of `after` was already in `before`. A removal: one chip's dimension removed (author, branch with its exclusions), every filter reset, the text emptied with the regex flag still on, a picker left with nothing, either of two date bounds removed, one of two excluded refs taken out, a value added to the author, ref, path or signature union, no change. Not a removal: a filter added to none, the text shortened, an author removed and a date added at once, the regex flag turned on, an earlier since, an excluded ref added, a value taken out of the author, ref or path union, a ref picked where every ref was shown. Against the onlyClears of a65dfd05 (per dimension) the first case fails (measured).
 

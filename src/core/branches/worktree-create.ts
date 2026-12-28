@@ -1,5 +1,8 @@
 import { message, type Message } from '../l10n/message';
 import { atLeast, type GitVersion } from '../git/version';
+import { redactArgument } from '../git/redact';
+import { withoutEndSlashes } from '../workspace/paths';
+import { displayWords, pasteLine, type PasteLine } from '../review/quote';
 
 /**
  * The Create Worktree page's commands (REQ-BRN-061; REQ-BRN-064), built from the form so the
@@ -88,13 +91,31 @@ export function sparseUnavailable(version: GitVersion | null): Message | null {
     : message('Sparse checkout needs git 2.35 or later; git did not give its version.');
 }
 
+/** Writes the accepted address of a submodule. `submodule update --init` clones from it, and from no other. */
+export const submoduleAddressArgs = (name: string, address: string): string[] => ['config', '--', `submodule.${name}.url`, address];
+
 /**
- * What to run again after a plan stopped: the failed commands, and, when a step on the worktree itself
+ * `plan` as the page shows it, with the step that writes the address of each submodule in `addresses`: one whose address only
+ * the commit has. Without the steps of a submodule that is null there: git does not run for it.
+ */
+export function withAddresses(plan: readonly PlannedCommand[], addresses: ReadonlyMap<string, { readonly name: string; readonly address: string } | null>): PlannedCommand[] {
+  return plan.flatMap((command) => {
+    const own = command.args[0] === 'submodule' && command.nested !== undefined ? addresses.get(command.nested) : undefined;
+    if (own === undefined) return [command];
+    return own === null ? [] : [{
+      ...command, args: submoduleAddressArgs(own.name, own.address),
+      note: message('The address of {0}, after you accept it: it stays in the configuration that all worktrees of the repository share', command.nested!),
+    }, command];
+  });
+}
+
+/**
+ * What to run again after a plan stopped: the failed commands, but not one that a check of the page stopped (`notStarted`), and, when a step on the worktree itself
  * failed, every step after it, which did not run (`runPlan` stops there).
  */
-export function retryCommands(plan: readonly PlannedCommand[], outcomes: readonly { readonly ok: boolean; readonly nested?: string }[]): { cwd: string; args: readonly string[] }[] {
+export function retryCommands(plan: readonly PlannedCommand[], outcomes: readonly { readonly ok: boolean; readonly nested?: string; readonly notStarted?: true }[]): { cwd: string; args: readonly string[] }[] {
   const stoppedAt = outcomes.findIndex((outcome) => !outcome.ok && outcome.nested === undefined);
-  const failed = plan.filter((_, index) => outcomes[index]?.ok === false);
+  const failed = plan.filter((_, index) => outcomes[index]?.ok === false && !outcomes[index].notStarted);
   const rest = stoppedAt < 0 ? [] : plan.slice(stoppedAt + 1);
   return [...failed, ...rest].map(({ cwd, args }) => ({ cwd, args }));
 }
@@ -166,16 +187,24 @@ export function createPlan(form: CreateForm, sources: ReadonlyMap<string, Branch
   return plan;
 }
 
+/** The arguments of a step, with the folder that it runs in when that is not the root. */
+const argvOf = (command: PlannedCommand, root: string): string[] => [...(command.cwd === root ? [] : ['-C', command.cwd]), ...command.args];
+
 /** The words of `$ git …` as the page shows them, each quoted where the shell would split or expand it. */
-export function shownWords(command: PlannedCommand, root: string): string[] {
-  const quote = (arg: string) => /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
-  const at = command.cwd === root ? [] : ['-C', command.cwd];
-  return ['git', ...at, ...command.args].map(quote);
+export function shownWords(command: PlannedCommand, root: string, platform?: string): string[] {
+  return displayWords('git', argvOf(command, root), platform);
 }
 
 /** `$ git …` as one line. */
-export function shown(command: PlannedCommand, root: string): string {
-  return shownWords(command, root).join(' ');
+export function shown(command: PlannedCommand, root: string, platform?: string): string {
+  return shownWords(command, root, platform).join(' ');
+}
+
+/** `$ git …` for the clipboard; not with a hidden secret, because the command would write the `***` into the configuration. */
+export function pasted(command: PlannedCommand, root: string): PasteLine {
+  const argv = argvOf(command, root);
+  const secret = argv.find((word) => redactArgument(word) !== word);
+  return secret === undefined ? pasteLine([['git', ...argv]]) : { hidden: redactArgument(secret) };
 }
 
 /** The page's default path: beside the main checkout, `<root>-<branch>` with `/` as `-`. */
@@ -185,7 +214,7 @@ export function defaultPath(root: string, branch: string): string {
 
 /** Browse…'s path: the worktree inside the folder chosen, named as the default one is. */
 export function browsedPath(parent: string, root: string, branch: string): string {
-  const inside = `${parent.replace(/\/+$/, '')}/${root.split('/').at(-1)}`;
+  const inside = `${withoutEndSlashes(parent)}/${root.split('/').at(-1)}`;
   return branch === '' ? inside : defaultPath(inside, branch);
 }
 
@@ -285,9 +314,9 @@ export function coneFolders(checked: ReadonlySet<string>): string[] {
 }
 
 /** The page's code box: each command under its numbered comment, then the nested repositories left out. */
-export function pageCommands(plan: readonly PlannedCommand[], form: CreateForm): { comment: Message; words: string[] }[] {
+export function pageCommands(plan: readonly PlannedCommand[], form: CreateForm, platform?: string): { comment: Message; words: string[] }[] {
   const lines: { comment: Message; words: string[] }[] = plan.map((command, index) => ({
-    comment: message('{0}. {1}', index + 1, command.note), words: shownWords(command, form.root),
+    comment: message('{0}. {1}', index + 1, command.note), words: shownWords(command, form.root, platform),
   }));
   for (const each of form.nested.filter((nested) => !nested.keep)) {
     lines.push({ comment: message('{0} is unchecked: not created', each.path), words: [] });

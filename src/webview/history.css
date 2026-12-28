@@ -6,6 +6,7 @@
  */
 
 @import './base.css';
+@import './question.css';
 
 body {
   margin: 0;

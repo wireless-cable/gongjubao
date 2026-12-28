@@ -48,7 +48,7 @@ describe('UT-SHV-009 — the Stashes tab', () => {
 
   it('names the stash on its side of a comparison, a long message cut', () => {
     expect(stashTitle('Login form checks\nmore')).toBe('Stash “Login form checks”');
-    expect(stashTitle('a\u202eb\u0007c')).toBe('Stash “abc”');
+    expect(stashTitle('a\u202eb\u0007c')).toBe('Stash “a⟨U+202E⟩bc”');
     expect(stashTitle('x'.repeat(60))).toBe(`Stash “${'x'.repeat(39)}…”`);
   });
 

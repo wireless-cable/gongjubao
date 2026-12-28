@@ -231,7 +231,7 @@ Each label opens its own workspace, so each label has its own suite:
 | Label | Suite | What it covers |
 |---|---|---|
 | `default` | `tests/integration/default/` | the main suite, on stable VS Code, in one repository |
-| `insiders` | `tests/integration/default/` | the next VS Code |
+| `insiders` | `tests/integration/default/` | the next VS Code and the upcoming git (`tools/git-next.mjs`), a signal and not a gate |
 | `minimum` | `tests/integration/default/` | the VS Code of `engines.vscode` |
 | `untrusted` | `tests/integration/untrusted/` | see *The untrusted label* below |
 | `parentFolder` | `tests/integration/parent/` | one folder, with the repository one level down |

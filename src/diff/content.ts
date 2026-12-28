@@ -19,7 +19,8 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { overLimit, textProblem } from '../core/diff/two-way';
 import { sizeOnDisk } from './local-files';
-import { join } from 'node:path';
+import { READ_NO_FOLLOW, workingEntry } from '../git/working-tree';
+import { withoutPeriod } from '../core/git/delimited';
 import { read } from '../settings';
 import { safeWindow } from '../notify/messages';
 
@@ -39,7 +40,7 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
    * REQ-DIF-070: the side-by-side view, set at activation (it reads versions through this
    * provider, so it cannot be built before it). Unset, every comparison is VS Code's own.
    */
-  sideBySide: { show(comparison: { repositoryRoot: string; path: string; leftPath: string; left: Revision; right: Revision; stage?: boolean; list?: boolean }): Promise<boolean>; showDocuments(left: vscode.Uri, right: vscode.Uri, title: string, workingRoot?: string): Promise<boolean>; placement: vscode.ViewColumn | undefined; focusWhenReady: boolean } | undefined;
+  sideBySide: { show(comparison: { repositoryRoot: string; path: string; leftPath: string; left: Revision; right: Revision; stage?: boolean; list?: boolean }): Promise<boolean>; showDocuments(left: vscode.Uri, right: vscode.Uri, title: string, roots?: { readonly left: string; readonly right: string }): Promise<boolean>; placement: vscode.ViewColumn | undefined; focusWhenReady: boolean } | undefined;
 
   /**
    * REQ-DIF-090: the native diffs this extension opened itself — `diff.viewer: native`, a
@@ -51,7 +52,7 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
    * a URI `openFiles` made is served from here, so no URI elsewhere can make this read a file from disk.
    * ponytail: one entry per file compared, kept for the session; a few kB each.
    */
-  private readonly held = new Map<string, string>();
+  private static readonly held = new Map<string, string>();
 
   constructor(private readonly repositories: RepositoryManager) {}
 
@@ -60,11 +61,11 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
   }
 
   async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
-    const held = this.held.get(uri.toString());
+    const held = DiffProvider.held.get(uri.toString());
     if (held !== undefined) return held;
     const ref = decodeQuery(uri.path, uri.query);
     const spec = showSpec(ref.revision, ref.path);
-    if (spec === null) return '';
+    if (spec === null || !await this.repositories.serves(ref.repositoryRoot)) return '';
 
     let content = '';
     // `--no-textconv` because `.gitattributes` can name a textconv driver — a program the
@@ -92,15 +93,29 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
    */
   async sizeOf(ref: DocumentRef): Promise<number | null> {
     const spec = showSpec(ref.revision, ref.path);
-    if (spec === null) return null;
+    if (spec === null || !await this.repositories.serves(ref.repositoryRoot)) return null;
     const out = await this.repositories.git.textOrNull(['cat-file', '-s', END_OF_OPTIONS, spec], { cwd: ref.repositoryRoot, probe: true });
     const size = out === null ? Number.NaN : Number.parseInt(out.trim(), 10);
     return Number.isFinite(size) ? size : null;
   }
 
+  /**
+   * The document of a working tree path as git sees it: the file itself, a read-only document with a symbolic link's
+   * own text (VS Code opens the file it points at), or an empty one when a link takes its folder out of the repository.
+   * The text is in the URI too, so a link that changes gets another document.
+   */
+  static workingUri(root: string, path: string): vscode.Uri {
+    const at = workingEntry(root, path);
+    if (at !== null && 'file' in at) return vscode.Uri.file(at.file);
+    const text = at === null ? '' : at.link;
+    const uri = DiffProvider.uriFor({ repositoryRoot: root, path, revision: WORKING }).with({ fragment: `link ${text}` });
+    DiffProvider.held.set(uri.toString(), text);
+    return uri;
+  }
+
   /** The document that should sit on one side of a comparison. */
   side(repositoryRoot: string, path: string, revision: Revision): vscode.Uri {
-    if (revision.kind === 'working') return vscode.Uri.file(`${repositoryRoot}/${path}`);
+    if (revision.kind === 'working') return DiffProvider.workingUri(repositoryRoot, path);
     return DiffProvider.uriFor({ repositoryRoot, path, revision });
   }
 
@@ -175,37 +190,38 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
      * comparison and losing what they were reading is a worse answer than not opening one.
      */
     // VS Code's editor shows an error for a file that is not there: an empty document instead (REQ-SHV-010).
-    const local = input.right.kind === 'working' && !existsSync(right.fsPath) ? this.emptySide(input.repositoryRoot, input.path) : right;
+    const local = right.scheme === 'file' && !existsSync(right.fsPath) ? this.emptySide(input.repositoryRoot, input.path) : right;
     await this.openNative(left, local, title, { preview: input.preview ?? true, ...(input.viewColumn !== undefined ? { viewColumn: input.viewColumn } : {}) });
   }
 
   /**
-   * REQ-DIF-124: two files on disk, the left one read-only and the right one the editable working file, in the
-   * side-by-side view unless `diff.viewer` is `native` or the view declines (not text), then in VS Code's own.
+   * REQ-DIF-124: `path` on disk in two worktrees, the left one read-only and the right one the editable working file, in
+   * the side-by-side view unless `diff.viewer` is `native` or the view declines (not text), then in VS Code's own. A
+   * symbolic link is a read-only document with its target path on either side (`workingUri`).
    */
-  async openFiles(input: { left: string | null; leftRoot: string; root: string; path: string; right: boolean; title: string }): Promise<void> {
+  async openFiles(input: { left: boolean; leftRoot: string; root: string; path: string; right: boolean; title: string }): Promise<void> {
     // REQ-DIF-125: a side with no file (only in one worktree) is an empty read-only document, as a deleted file's is.
     const empty = (root: string) => this.emptySide(root, input.path);
-    const right = input.right ? vscode.Uri.file(join(input.root, input.path)) : empty(input.root);
+    const right = input.right ? DiffProvider.workingUri(input.root, input.path) : empty(input.root);
+    const file = input.left ? DiffProvider.workingUri(input.leftRoot, input.path) : empty(input.leftRoot);
     if (this.sideBySide && read<string>('diff.viewer') !== 'native'
-      && await this.sideBySide.showDocuments(input.left === null ? empty(input.leftRoot) : vscode.Uri.file(input.left), right, input.title, input.root)) return;
-    if (input.left === null) return this.openNative(empty(input.leftRoot), right, input.title, { preview: true });
+      && await this.sideBySide.showDocuments(file, right, input.title, { left: input.leftRoot, right: input.root })) return;
+    if (file.scheme !== 'file') return this.openNative(file, right, input.title, { preview: true });
     // VS Code's editor would let the user type into and save the other worktree's file: a read-only copy of its
     // text instead, read once (it does not follow later edits). A binary file, or one over `diffEditor.maxFileSize`,
     // is not read: VS Code is handed the file itself, as the native compare of a binary is.
-    const file = vscode.Uri.file(input.left);
     const limitMb = vscode.workspace.getConfiguration('diffEditor').get<number>('maxFileSize') ?? 50;
-    if (overLimit([await sizeOnDisk(input.left)], limitMb)) return this.openNative(file, right, input.title, { preview: true });
+    if (overLimit([await sizeOnDisk(file.fsPath, input.leftRoot)], limitMb)) return this.openNative(file, right, input.title, { preview: true });
     let text: string;
     try {
-      text = await readFile(input.left, 'utf8');
+      text = await readFile(file.fsPath, { encoding: 'utf8', flag: READ_NO_FOLLOW });
     } catch (error) {
-      void safeWindow.showErrorMessage(vscode.l10n.t('Could not read {0}: {1}.', input.left, reasonFor(error).replace(/[\s.]+$/, '')));
+      void safeWindow.showErrorMessage(vscode.l10n.t('Could not read {0}: {1}.', file.fsPath, withoutPeriod(reasonFor(error))));
       return;
     }
     if (textProblem([text]) !== null) return this.openNative(file, right, input.title, { preview: true });
     const left = DiffProvider.uriFor({ repositoryRoot: input.leftRoot, path: input.path, revision: WORKING });
-    this.held.set(left.toString(), text);
+    DiffProvider.held.set(left.toString(), text);
     this.changed.fire(left);
     await this.openNative(left, right, input.title, { preview: true });
   }
@@ -213,7 +229,7 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
   /** An empty read-only document for a side that has no file. */
   private emptySide(root: string, path: string): vscode.Uri {
     const uri = DiffProvider.uriFor({ repositoryRoot: root, path, revision: WORKING }).with({ fragment: 'empty' });
-    this.held.set(uri.toString(), '');
+    DiffProvider.held.set(uri.toString(), '');
     return uri;
   }
 
@@ -224,7 +240,7 @@ export class DiffProvider implements vscode.TextDocumentContentProvider, vscode.
       await vscode.commands.executeCommand('vscode.diff', left, right, title, options);
     } catch (error) {
       void safeWindow.showErrorMessage(
-        vscode.l10n.t('Could not open {0}: {1}.', title, reasonFor(error).replace(/[\s.]+$/, '')));
+        vscode.l10n.t('Could not open {0}: {1}.', title, withoutPeriod(reasonFor(error))));
     }
   }
 

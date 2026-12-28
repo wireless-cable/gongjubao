@@ -52,7 +52,7 @@ The merge view (REQ-CNF-040…044): the three-way merge — the current branch l
 
 Settings read: `diff.showBlame`, `merge.incomingSide`
 
-Requirements: REQ-ARC-031, REQ-ARC-041, REQ-BLM-031, REQ-BLM-034, REQ-CNF-032, REQ-CNF-033, REQ-CNF-040, REQ-CNF-042, REQ-CNF-043, REQ-CNF-044, REQ-CNF-047, REQ-CNF-050, REQ-CNF-053, REQ-CNF-054, REQ-DIF-055, REQ-DIF-104, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119
+Requirements: REQ-ARC-031, REQ-ARC-041, REQ-BLM-031, REQ-BLM-034, REQ-CNF-032, REQ-CNF-033, REQ-CNF-040, REQ-CNF-042, REQ-CNF-043, REQ-CNF-044, REQ-CNF-047, REQ-CNF-050, REQ-CNF-053, REQ-CNF-054, REQ-DIF-055, REQ-DIF-104, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119, REQ-NTF-021
 
 ## operations.ts
 
@@ -68,3 +68,12 @@ A failure git's own output explains further, with the Git console one click away
 - `class ConflictOperations { reloadForTest, refusedForModify, resolveConflicts, acceptYours, acceptTheirs, keepModified, keepDeleted, continueOperation, keptByAbort, aborting, paneTitlesFor }`
 
 Requirements: REQ-BLM-031, REQ-CNF-001, REQ-CNF-002, REQ-CNF-003, REQ-CNF-004, REQ-CNF-030, REQ-CNF-031, REQ-CNF-034, REQ-CNF-040, REQ-CNF-050, REQ-CNF-053, REQ-GIT-013, REQ-GIT-034, REQ-GIT-050, REQ-RWR-005
+
+## submodule-work.ts
+
+What goes when git removes the folder of a submodule: it asks nothing and keeps no copy of the files.
+
+- `interface SubmoduleWork` — What goes when git removes the folder of a submodule: it asks nothing and keeps no copy of the files.
+- `submoduleWork(git: Pick<GitExecutor, 'textOrNull'>, root: string, path: string): Promise<SubmoduleWork | { repository: string } | null>` — The work in the submodule at `path` of the repository at `root`, or null when it could not be read: unknown, never "nothing".
+- `hasWork`
+- `workLine`

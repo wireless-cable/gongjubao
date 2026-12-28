@@ -20,6 +20,7 @@ import {
 } from '../src/core/log/refs.ts';
 import { graphArgs, streamGraphArgs, hashPageArgs, linearRuns, GRAPH_FORMAT, GRAPH_FIELDS } from '../src/core/log/order.ts';
 import { LogStream } from '../src/log/stream.ts';
+import { gitRecord, oid } from './records.mjs';
 import { RefsHover, RefsOpening } from '../src/core/log/refs-hover.ts';
 import { isMenuCommand, isWritableSetting, isCommitHash, commitHashes, sameKind, isTextFilter } from '../src/core/log/menu.ts';
 import { COMMIT_MENU, TAG_ACTIONS } from '../src/core/log/commit-menu.ts';
@@ -430,23 +431,27 @@ describe('UT-LOG-009 — one walk, read a page at a time', () => {
     return git;
   };
   const tick = () => new Promise((resolve) => setImmediate(resolve));
+  /** The commits `names` as git prints them, and as the stream hands them out. */
+  const values = (name) => [oid(name), ...GRAPH_FIELDS.slice(1).map((field) => (field === 'subject' ? name : ''))];
+  const printed = (...names) => names.map((name) => gitRecord(values(name))).join('');
+  const commits = (...names) => names.map(values);
 
   it('reads one page ahead, then parks git until that page is taken', async () => {
     const git = fakeGit();
     const stream = new LogStream(git, '/repo', ['log'], 'k');
     const first = stream.take(2);
     // Three records at once: held until the waiting page has taken its two.
-    const held = git.options.onStdout('a\0b\0c\0');
-    expect(await first).toEqual({ records: ['a', 'b'], complete: true });
+    const held = git.options.onStdout(printed('a', 'b', 'c'));
+    expect(await first).toEqual({ records: commits('a', 'b'), complete: true });
     await held;
     // One page ahead: with two records held the next chunk parks the stream.
-    const parked = git.options.onStdout('d\0');
+    const parked = git.options.onStdout(printed('d'));
     expect(parked).toBeInstanceOf(Promise);
     let resumed = false;
     parked.then(() => { resumed = true; });
     await tick();
     expect(resumed).toBe(false);
-    expect(await stream.take(2)).toEqual({ records: ['c', 'd'], complete: true });
+    expect(await stream.take(2)).toEqual({ records: commits('c', 'd'), complete: true });
     await tick();
     expect(resumed).toBe(true);
     expect(stream.delivered).toBe(4);
@@ -457,17 +462,27 @@ describe('UT-LOG-009 — one walk, read a page at a time', () => {
     const clean = fakeGit();
     const ending = new LogStream(clean, '/repo', ['log'], 'k');
     const last = ending.take(5);
-    clean.options.onStdout('a\0b\0');
+    clean.options.onStdout(printed('a', 'b'));
     clean.settle({ exitCode: 0, cancelled: false });
-    expect(await last).toEqual({ records: ['a', 'b'], complete: true });
+    expect(await last).toEqual({ records: commits('a', 'b'), complete: true });
 
     const killed = fakeGit();
     const dying = new LogStream(killed, '/repo', ['log'], 'k');
     const page = dying.take(5);
-    killed.options.onStdout('a\0b\0');
+    killed.options.onStdout(printed('a', 'b'));
     killed.settle({ exitCode: 128, cancelled: false });
-    expect(await page).toEqual({ records: ['a', 'b'], complete: false });
+    expect(await page).toEqual({ records: commits('a', 'b'), complete: false });
     expect(dying.serves('k', 2)).toBe(false);
+  });
+
+  it('counts a commit it could not read, so the page is full and the next one starts at the right commit', async () => {
+    const git = fakeGit();
+    const stream = new LogStream(git, '/repo', ['log'], 'k');
+    const page = stream.take(3);
+    git.options.onStdout(printed('a') + gitRecord(['no id', ...values('b').slice(1)]) + printed('c', 'd'));
+    expect(await page).toEqual({ records: [values('a'), [], values('c')], complete: true });
+    expect(stream.delivered).toBe(3);
+    stream.dispose();
   });
 
   it('serves only its own walk at its own position, and dies when left idle', async () => {
@@ -478,7 +493,7 @@ describe('UT-LOG-009 — one walk, read a page at a time', () => {
     expect(stream.serves('other', 0)).toBe(false);
     expect(stream.serves('walk', 500)).toBe(false);
     const page = stream.take(1);
-    git.options.onStdout('a\0');
+    git.options.onStdout(printed('a'));
     await page;
     vi.advanceTimersByTime(25);
     vi.useRealTimers();
@@ -535,11 +550,9 @@ describe('UT-LOG-009 — what the graph asks git for', () => {
     // confidently, which is the failure this pairing exists to prevent. Asserted against
     // the field list rather than a literal count, so adding a field cannot pass by having
     // the number bumped alongside it.
-    expect(GRAPH_FORMAT.split('%x1f')).toHaveLength(GRAPH_FIELDS.length);
-    // And the subject stays last: it is the one field whose content is entirely the
-    // user's, so anything after it could be shifted along by a separator inside it.
-    expect(GRAPH_FIELDS.at(-1)).toBe('subject');
-    expect(GRAPH_FORMAT.endsWith('%s')).toBe(true);
+    expect(GRAPH_FORMAT.split('%x00').slice(1)).toHaveLength(GRAPH_FIELDS.length);
+    // And NUL is the only separator: any other byte can be in a name, a subject or a file name.
+    expect(GRAPH_FORMAT).toMatch(/^(?:%x00%[A-Za-z?]{1,2})+$/);
   });
 
   it('asks for signatures only when the page needs them, keeping the slot', () => {
@@ -547,7 +560,7 @@ describe('UT-LOG-009 — what the graph asks git for', () => {
     const format = (args) => args.find((arg) => arg.startsWith('--format=')).slice('--format='.length);
     for (const args of [graphArgs(base), hashPageArgs(base, ['aaa'])]) {
       expect(format(args)).not.toContain('%G?');
-      expect(format(args).split('%x1f')).toHaveLength(GRAPH_FIELDS.length);
+      expect(format(args).split('%x00').slice(1)).toHaveLength(GRAPH_FIELDS.length);
     }
     expect(format(graphArgs({ ...base, signatures: true }))).toBe(GRAPH_FORMAT);
     expect(format(hashPageArgs({ ...base, signatures: true }, ['aaa']))).toBe(GRAPH_FORMAT);

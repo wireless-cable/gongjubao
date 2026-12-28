@@ -27,6 +27,10 @@ import { everyChangeMarked } from '../git/incoming';
 import { read, protectedBranchPatterns, folderScope } from '../settings';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { gitProgress, safeWindow } from '../notify/messages';
+import type { Seen } from '../core/review/fingerprint';
+import { askEither, askedIn, changedMeanwhile, onOneLine, titled } from '../notify/question';
+import type { Asking } from '../core/question';
+import { branchNow, guard, refsNow, runUnchanged, unchanged, type Now } from '../commit/files-now';
 import type { ReviewOption } from '../git/executor';
 
 /**
@@ -60,8 +64,10 @@ export class ApplyOperations {
     private readonly console: GitConsole,
     /** The rebase editor's plan for `--interactive`; `RewriteOperations.planRebase`. */
     private readonly planRebase?: (
-      target: Repository, args: readonly string[], title: string,
-    ) => Promise<{ env: Record<string, string>; dispose: () => void; review?: ReviewOption } | undefined>,
+      target: Repository, args: readonly string[], title: string, page?: Asking,
+    ) => Promise<{ env: Record<string, string>; dispose: () => void; same: () => Promise<boolean>; review?: ReviewOption } | undefined>,
+    /** Whether the rebase editor has a plan open; it then comes to the front. */
+    private readonly editorOpen: () => boolean = () => false,
   ) {}
 
   /** REQ-EDT-054: the one that was named, or the one the user picks — never the first. */
@@ -105,6 +111,8 @@ export class ApplyOperations {
     review?: ReviewOption,
     /** REQ-SYN-043: marked files in the way are set aside, without a question, and take the incoming version. */
     taking = false,
+    /** What the command checks in its own job, and the signal that then stops it. */
+    check?: ReturnType<typeof guard>,
   ): Promise<'done' | 'stopped' | 'cancelled'> {
     const locksBefore = await lockFiles(repository.gitDir);
     const start = () => gitProgress(
@@ -115,7 +123,8 @@ export class ApplyOperations {
         return this.repositories.git.run(args, {
           cwd: repository.root,
           intent: 'mutate',
-          signal: abortOn(token),
+          ...check,
+          signal: check ? AbortSignal.any([abortOn(token), check.signal]) : abortOn(token),
           onStderr: progressLines((line) => progress.report({ message: line })),
           ...(env ? { env } : {}),
           ...(review ? { review } : {}),
@@ -187,7 +196,7 @@ export class ApplyOperations {
     if (targets.length === 0) return;
     const several = targets.length > 1;
 
-    const name = branch ?? (await vscode.window.showInputBox({
+    const name = branch ?? (await safeWindow.showInputBox({
       title: vscode.l10n.t('Merge'),
       prompt: vscode.l10n.t('Branch to merge into the current one'),
     }))?.trim();
@@ -218,7 +227,7 @@ export class ApplyOperations {
 
     let message: string | undefined;
     if (options.includes('message')) {
-      message = await vscode.window.showInputBox({ title: vscode.l10n.t('Merge {0}', name), prompt: vscode.l10n.t('Merge commit message') });
+      message = await safeWindow.showInputBox({ title: vscode.l10n.t('Merge {0}', name), prompt: vscode.l10n.t('Merge commit message') });
       if (message === undefined) return;
     }
 
@@ -250,14 +259,21 @@ export class ApplyOperations {
     return true;
   }
 
-  async rebase(upstream?: string, repository?: Repository | readonly Repository[]): Promise<void> {
+  async rebase(upstream?: string, repository?: Repository | readonly Repository[], page?: Asking): Promise<void> {
     const targets = await this.targets(repository);
     const first = targets[0];
     if (!first) return;
+    // Each repository before the questions, to compare in the job of its first command.
+    const git = this.repositories.git;
+    const before = new Map<string, Now | undefined>();
+    for (const target of targets) before.set(target.root, await branchNow(git, target.root));
+    let asked = false;
     for (const target of targets) if (await this.rebaseRefused(target)) return;
     const several = targets.length > 1;
+    // Asked once for all of them, so one that is read-only refuses the question.
+    const acted = { git, root: (targets.find((target) => !git.trusts(target.root)) ?? first).root };
 
-    const onto = upstream ?? (await vscode.window.showInputBox({
+    const onto = upstream ?? (await safeWindow.showInputBox({
       title: vscode.l10n.t('Rebase'),
       prompt: vscode.l10n.t('new base (branch or hash)'),
       // REQ-APL-040: origin's default branch first (`origin/main`), then the upstream.
@@ -269,12 +285,12 @@ export class ApplyOperations {
     // commits, and the reasoning is worth more than the refusal. Asked once, if any root is.
     const published = await Promise.all(targets.map((target) => publishedCheck(this.repositories.git, target)));
     if (published.some((each) => each.pushed && each.protectedBranch)) {
-      const picked = await safeWindow.showWarningMessage(
-        PUBLISHED_REBASE_WARNING,
-        { modal: true, detail: 'Rebasing Published Commit' },
-        PUBLISHED_REBASE_CHOICES.proceed,
-      );
+      const title = 'Rebasing Published Commit';
+      const question = { message: PUBLISHED_REBASE_WARNING, detail: title, page: { title, text: PUBLISHED_REBASE_WARNING }, buttons: [PUBLISHED_REBASE_CHOICES.proceed], repository: acted };
+      const roots = targets.filter((_, at) => published[at]!.pushed && published[at]!.protectedBranch).map((target) => target.root);
+      const picked = await askEither(page, askedIn(this.repositories.all, roots, question));
       if (picked !== PUBLISHED_REBASE_CHOICES.proceed) return;
+      asked = true;
     }
 
     const version = parseVersion(await this.repositories.git.text(['--version'], { cwd: first.root }));
@@ -293,7 +309,7 @@ export class ApplyOperations {
     // The two options that take a value ask for it; Esc on either rebases nothing (they did nothing at all before).
     let newBase: string | undefined;
     if (options.includes('onto')) {
-      newBase = (await vscode.window.showInputBox({
+      newBase = (await safeWindow.showInputBox({
         title: vscode.l10n.t('Rebase: New Base (--onto)'),
         prompt: vscode.l10n.t('The commits after {0} go onto this branch or hash', onto),
         value: rebaseDefault(await this.remoteHead(first.root), first.state.upstream),
@@ -309,6 +325,10 @@ export class ApplyOperations {
         placeHolder: vscode.l10n.t('Select the branch to check out and rebase onto {0}', onto),
       }))?.label;
       if (!branch) return;
+      for (const target of targets) {
+        const [is, there] = [before.get(target.root), await refsNow(git, target.root, [`refs/heads/${branch}`])];
+        before.set(target.root, is && there && { ...is, ...there });
+      }
     }
     // The rebase runs `--no-autostash`, so uncommitted changes are offered Stash and Continue, its
     // entry popped with `--index` once that repository's rebase is over (`putBackAside`): what was staged stays staged.
@@ -325,25 +345,49 @@ export class ApplyOperations {
     }
     const stashAndContinue = vscode.l10n.t('Stash and Continue');
     // REQ-SYN-043: where every change is to a marked file, there is nothing to ask.
-    const asks = await Promise.all(targets.filter((target) => dirty.has(target.root)).map(async (target) => !(await everyChangeMarked(this.repositories.git, target))));
-    if (asks.includes(true) && (await safeWindow.showWarningMessage(localise(treeIsDirty('Rebase')), { modal: true }, stashAndContinue)) !== stashAndContinue) return;
+    const asks: string[] = [];
+    for (const target of targets) if (dirty.has(target.root) && !(await everyChangeMarked(git, target))) asks.push(target.root);
+    if (asks.length > 0) {
+      const question = { message: localise(treeIsDirty('Rebase')), buttons: [stashAndContinue], repository: acted };
+      if ((await askEither(page, askedIn(this.repositories.all, asks, question))) !== stashAndContinue) return;
+      asked = true;
+    }
     const interactive = options.includes('interactive') && this.planRebase !== undefined;
 
     const args = rebaseArgs({
       upstream: onto, ...(newBase ? { onto: newBase } : {}), ...(branch ? { branch } : {}),
       options: interactive ? options : options.filter((id) => id !== 'interactive'),
     });
+    // The editor holds one plan: to find that out after the stash would set the files aside for nothing.
+    if (interactive && this.editorOpen()) return;
     for (const target of targets) this.rebased.delete(target.root);
     const succeeded: Rebased[] = [];
     for (const [index, target] of targets.entries()) {
       let aside: SetAside | undefined;
+      let planned = async () => true;
+      // A plan and a roll back use the commits from before the review page, so no change that it shows can go on with them.
+      const same = async (seen?: Seen) => {
+        const [now, there] = [await branchNow(git, target.root), branch ? await refsNow(git, target.root, [`refs/heads/${branch}`]) : {}];
+        const was = before.get(target.root);
+        const named = interactive || several ? undefined : seen;
+        // A commit that the page named also changes how many commits the upstream does not have, which the page does not count.
+        const count = named?.has('head') ? { missing: '' } : {};
+        return unchanged(was && { ...was, ...count }, now && there && { ...now, ...there, ...count }, named) && planned();
+      };
+      // The rebase editor stays open for as long as the user wants, so it counts as a question.
+      const check = asked || interactive ? guard(same) : undefined;
+      const stopped = () => changedMeanwhile('Rebase', several ? { repository: target.identity.label, done: succeeded.map((each) => each.label) } : undefined);
       try {
         if (dirty.has(target.root)) {
           if (await this.rebaseRefused(target)) {
             this.notStarted(target, targets.slice(index + 1));
             return;
           }
-          const { pushed, ref } = await stashAll(this.repositories.git, target, 'GongJuBao: set aside before Rebase');
+          const { pushed, ref } = await stashAll(git, target, 'GongJuBao: set aside before Rebase', undefined, undefined, check);
+          if (check?.signal.aborted) {
+            stopped();
+            return;
+          }
           if (ref) aside = { root: target.root, sha: ref, operation: 'Rebase', incoming: true };
           if (pushed.exitCode !== 0 || !ref) {
             // As Stash and Continue says it for a rewrite: no entry, a still dirty tree.
@@ -363,16 +407,21 @@ export class ApplyOperations {
         const before = await this.head(target.root);
         // One editor per repository, before its rebase starts. Closing it stops here like a
         // conflict would, so the repositories after it are named as not started.
-        const plan = interactive ? await this.planRebase?.(target, args, newBase ?? onto) : undefined;
+        const plan = interactive ? await this.planRebase?.(target, args, newBase ?? onto, page) : undefined;
         if (interactive && !plan) {
           this.notStarted(target, targets.slice(index + 1));
           return;
         }
+        if (plan) planned = plan.same;
         let outcome: 'done' | 'stopped' | 'cancelled';
         try {
-          outcome = await this.run(target, args, several ? `Rebasing ${target.identity.label} onto ${newBase ?? onto}` : `Rebasing onto ${newBase ?? onto}`, vscode.l10n.t('rebase onto {0}', newBase ?? onto), undefined, plan?.env, plan?.review);
+          outcome = await this.run(target, args, several ? `Rebasing ${target.identity.label} onto ${newBase ?? onto}` : `Rebasing onto ${newBase ?? onto}`, vscode.l10n.t('rebase onto {0}', newBase ?? onto), undefined, plan?.env, plan?.review, false, check);
         } finally {
           plan?.dispose();
+        }
+        if (check?.signal.aborted) {
+          stopped();
+          return;
         }
         if (outcome === 'done') {
           succeeded.push({ root: target.root, label: target.identity.label, before, after: await this.head(target.root) });
@@ -396,9 +445,9 @@ export class ApplyOperations {
    * rebase in progress is not the one that stopped (its ORIG_HEAD, which git sets when a
    * rebase starts, is not the HEAD recorded then) — and the caller aborts as usual. A
    * repository whose branch has moved since is left alone and named: rolling it back would
-   * throw away what moved it.
+   * throw away what moved it. `same`: whether what the caller asked about the abort is still so.
    */
-  async abortRebase(repository: Repository): Promise<boolean> {
+  async abortRebase(repository: Repository, page: Asking | undefined, same: () => Promise<boolean> | false): Promise<boolean> {
     const record = this.rebased.get(repository.root);
     if (!record) return false;
     const orig = (await this.repositories.git.text(['rev-parse', '--verify', '--quiet', 'ORIG_HEAD'], { cwd: repository.root })).trim();
@@ -409,16 +458,16 @@ export class ApplyOperations {
 
     const only = vscode.l10n.t(ABORT_ROLLBACK_CHOICES.only);
     const rollback = vscode.l10n.t(ABORT_ROLLBACK_CHOICES.rollback);
-    const picked = await safeWindow.showWarningMessage(
-      localise(abortRollbackQuestion(repository.identity.label, record.succeeded.map((each) => each.label))),
-      { modal: true },
-      only,
-      rollback,
-    );
+    const says = localise(abortRollbackQuestion(onOneLine(repository.identity.label), record.succeeded.map((each) => onOneLine(each.label))));
+    const picked = await askEither(page, { ...titled(vscode.l10n.t('Abort Rebase?'), says), message: says, buttons: [only, rollback], repository: { git: this.repositories.git, root: repository.root } });
     if (picked !== only && picked !== rollback) return true;
-    this.rebased.delete(repository.root);
 
-    const aborted = await this.repositories.git.run(['rebase', '--abort'], { cwd: repository.root, intent: 'mutate' });
+    const aborted = await runUnchanged(this.repositories.git, ['rebase', '--abort'], { cwd: repository.root }, async () => same());
+    if (aborted === null) {
+      changedMeanwhile('Abort Rebase');
+      return true;
+    }
+    this.rebased.delete(repository.root);
     if (aborted.exitCode !== 0) {
       void safeWindow.showErrorMessage(vscode.l10n.t('Could not abort the rebase in {0}: {1}.', repository.identity.label, gitReason(aborted)));
       await this.repositories.rescan();

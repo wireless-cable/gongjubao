@@ -6,6 +6,7 @@
  * IT-BRN-010…033 drive dialogs and a real repository, and belong to tiers 2 and 3.
  */
 
+import { oid } from './records.mjs';
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
@@ -15,12 +16,12 @@ import {
 import {
   checkoutArgs, localNameFor, divergedLocalMessage, detachedWarning,
   worktreeConflictMessage, worktreeHolding,
-  DIVERGED_CHOICES, DETACHED_CHOICES, WORKTREE_CHOICES,
+  DIVERGED_CHOICES, DETACHED_CHOICES,
 } from '../src/core/branches/checkout.ts';
 import {
-  mergedProbeArgs, lostCommitsArgs, restoreArgs, deleteRemoteArgs, trackedBranchOf,
+  mergedProbeArgs, lostCommitsArgs, restoreArgs, trackedBranchOf,
   deleteNotification, unmergedConfirmation,
-  reflogArgs, parseReflog, recoveryPoints, describeReflogEntry, REFLOG_FIELD,
+  reflogArgs, parseReflog, recoveryPoints, describeReflogEntry,
 } from '../src/core/branches/remove.ts';
 import { render } from './render.mjs';
 import { localChangePrompt, choiceFromButton } from '../src/core/sync/pull.ts';
@@ -245,7 +246,6 @@ describe('UT-BRN-020 — checking out', () => {
   it('names the worktree holding a branch, in the specification\'s words (REQ-BRN-024)', () => {
     expect(render(worktreeConflictMessage('feature/x', '/w/other')))
       .toBe("Branch 'feature/x' is already checked out in a worktree at: /w/other");
-    expect(Object.values(WORKTREE_CHOICES)).toContain('Checkout Anyway');
   });
 
   it('finds that worktree in git own listing', () => {
@@ -328,7 +328,6 @@ describe('UT-BRN-030 — deleting, and undoing it', () => {
   it('offers to delete the remote branch only when there was one', () => {
     const tracked = deleteNotification({ branch: 'x', sha: 'a1b2c3d', upstream: { remote: 'origin', branch: 'x' }, unmerged: false });
     expect(tracked.actions).toContain('Delete Tracked Branch');
-    expect(deleteRemoteArgs('origin', 'x')).toEqual(['push', '--delete', '--end-of-options', 'origin', 'refs/heads/x']);
     // Git's split of the upstream, not the first slash; nothing for a local upstream.
     expect(trackedBranchOf('origin/mirror\trefs/heads/feature/x')).toEqual({ remote: 'origin/mirror', branch: 'feature/x' });
     expect(trackedBranchOf('.\trefs/heads/main')).toBeNull();
@@ -343,7 +342,8 @@ describe('UT-BRN-030 — deleting, and undoing it', () => {
 
 /** @covers REQ-BRN-032 */
 describe('UT-BRN-032 — reflog recovery', () => {
-  const record = (selector, hash, message) => [selector, hash, message].join(REFLOG_FIELD);
+  /** One entry's values, as the output split at NUL has them. */
+  const record = (selector, hash, message) => [selector, hash, message];
 
   it('asks git for a format git actually supports', () => {
     // `%gI` does not exist — git 2.55 prints it literally, so a naive format ships the
@@ -362,7 +362,7 @@ describe('UT-BRN-032 — reflog recovery', () => {
       record('HEAD@{2026-09-02T16:36:28+02:00}', '667a06ed85d78f8af90dcda06bfa1c757ac075c8', 'reset: moving to HEAD~1'),
       record('HEAD@{2026-09-02T16:36:20+02:00}', 'b182791d1e816c4e75c61bec18e663343fa03750', 'commit: second'),
     ];
-    const entries = parseReflog(records);
+    const entries = parseReflog(records.flat());
     expect(entries[0].hash).toBe('667a06ed85d78f8af90dcda06bfa1c757ac075c8');
     expect(entries[0].message).toBe('reset: moving to HEAD~1');
     expect(entries[0].at?.toISOString()).toBe('2026-09-02T14:36:28.000Z');
@@ -372,28 +372,28 @@ describe('UT-BRN-032 — reflog recovery', () => {
     // The date form is unstable — as soon as another entry is written it means something
     // else. The ordinal is the row, because reflog output is ordered newest first.
     const entries = parseReflog([
-      record('HEAD@{2026-09-02T16:36:28+02:00}', 'aaa', 'reset: moving to HEAD~1'),
-      record('HEAD@{2026-09-02T16:36:20+02:00}', 'bbb', 'commit: second'),
-    ]);
+      record('HEAD@{2026-09-02T16:36:28+02:00}', oid('aaa'), 'reset: moving to HEAD~1'),
+      record('HEAD@{2026-09-02T16:36:20+02:00}', oid('bbb'), 'commit: second'),
+    ].flat());
     expect(entries.map((entry) => entry.selector)).toEqual(['HEAD@{0}', 'HEAD@{1}']);
   });
 
   it('survives a record with no parseable date', () => {
-    const entries = parseReflog([record('HEAD@{0}', 'aaa', 'commit: x')]);
+    const entries = parseReflog([...record('HEAD@{0}', oid('aaa'), 'commit: x')]);
     expect(entries[0].at).toBe(null);
-    expect(entries[0].hash).toBe('aaa');
+    expect(entries[0].hash).toBe(oid('aaa'));
   });
 
   it('lists what someone actually lost first', () => {
     // A reflog is mostly checkouts, which recover nothing. What people come here for is
     // the tip before a reset, a rebase or an amend.
     const entries = parseReflog([
-      record('HEAD@{0}', 'aaa', 'checkout: moving from main to feature/x'),
-      record('HEAD@{1}', 'bbb', 'reset: moving to HEAD~3'),
-      record('HEAD@{2}', 'ccc', 'commit (amend): fix'),
-    ]);
+      record('HEAD@{0}', oid('aaa'), 'checkout: moving from main to feature/x'),
+      record('HEAD@{1}', oid('bbb'), 'reset: moving to HEAD~3'),
+      record('HEAD@{2}', oid('ccc'), 'commit (amend): fix'),
+    ].flat());
     const ranked = recoveryPoints(entries);
-    expect(ranked.map((entry) => entry.hash)).toEqual(['bbb', 'ccc', 'aaa']);
+    expect(ranked.map((entry) => entry.hash)).toEqual([oid('bbb'), oid('ccc'), oid('aaa')]);
     // Nothing is dropped — the checkouts are still there, below.
     expect(ranked).toHaveLength(3);
   });
@@ -401,7 +401,7 @@ describe('UT-BRN-032 — reflog recovery', () => {
   it('describes an entry as a row someone can read', () => {
     const [entry] = parseReflog([
       record('HEAD@{2026-09-02T16:36:28+02:00}', '667a06ed85d78f8af90dcda06bfa1c757ac075c8', 'reset: moving to HEAD~1'),
-    ]);
+    ].flat());
     const row = describeReflogEntry(entry);
     expect(row).toContain('667a06e');
     expect(row).toContain('reset: moving to HEAD~1');
@@ -496,7 +496,7 @@ describe('UT-BRN-021 — the plain and forcing checkouts', () => {
  * truncated one is what a killed git leaves. Both were uncovered branches.
  */
 describe('UT-BRN-032 — the reflog parser on awkward input', () => {
-  const record = (...fields) => fields.join(REFLOG_FIELD);
+  const record = (...values) => values;
 
   it('reads nothing from nothing', () => {
     expect(parseReflog([])).toEqual([]);
@@ -505,38 +505,45 @@ describe('UT-BRN-032 — the reflog parser on awkward input', () => {
 
   it('ignores the empty trailing record, rather than offering it as a recovery point', () => {
     // A blank row in the recovery view is a click that restores nothing.
-    expect(parseReflog([record('HEAD@{0}', 'aaa', 'commit: x'), ''])).toHaveLength(1);
+    expect(parseReflog([...record('HEAD@{0}', oid('aaa'), 'commit: x'), ''])).toHaveLength(1);
   });
 
   it('drops a record that has no hash, which is a truncated one', () => {
     expect(parseReflog(['HEAD@{0}'])).toEqual([]);
   });
 
-  it('reads a record whose message is missing as an empty message', () => {
-    const [entry] = parseReflog([record('HEAD@{0}', 'aaa')]);
-    expect(entry.message).toBe('');
-    expect(entry.hash).toBe('aaa');
+  it('keeps a message whole, whatever is in it, and an empty one in its place', () => {
+    const forged = `text\x1fHEAD@{1}\x1f${oid('zzz')}\x1freset: forged`;
+    const entries = parseReflog([record('HEAD@{0}', oid('aaa'), forged), record('HEAD@{1}', oid('bbb'), ''), record('HEAD@{2}', 'no id', 'x')].flat());
+    expect(entries.map((entry) => [entry.hash, entry.message])).toEqual([[oid('aaa'), forged], [oid('bbb'), '']]);
+    // An entry that is left out keeps its number: git counts it.
+    const after = parseReflog([record('HEAD@{0}', 'no id', 'x'), record('HEAD@{1}', oid('bbb'), 'y')].flat());
+    expect(after.map((entry) => entry.selector)).toEqual(['HEAD@{1}']);
+  });
+
+  it('reads an entry whose message is missing as cut short', () => {
+    expect(parseReflog(record('HEAD@{0}', oid('aaa')))).toEqual([]);
   });
 
   it('reads an unparseable date as no date rather than as an invalid one', () => {
     // `new Date('not a date')` is an Invalid Date, and formatting one throws. The parser
     // has to answer null, not a Date nobody can render.
-    const [entry] = parseReflog([record('HEAD@{2026-13-45T99:99:99+02:00}', 'aaa', 'reset: x')]);
+    const [entry] = parseReflog([...record('HEAD@{2026-13-45T99:99:99+02:00}', oid('aaa'), 'reset: x')]);
     expect(entry.at).toBe(null);
     expect(() => describeReflogEntry(entry)).not.toThrow();
-    expect(describeReflogEntry(entry)).toBe('aaa  reset: x');
+    expect(describeReflogEntry(entry)).toBe(`${oid('aaa').slice(0, 7)}  reset: x`);
   });
 
   it('keeps every entry when sorting the interesting ones first', () => {
     // The ordering must not be a filter: a checkout is uninteresting, not unreachable.
     const entries = parseReflog([
-      record('HEAD@{0}', 'aaa', 'checkout: moving from main to x'),
-      record('HEAD@{1}', 'bbb', 'reset: moving to HEAD~1'),
-      record('HEAD@{2}', 'ccc', 'commit: ordinary'),
-    ]);
+      record('HEAD@{0}', oid('aaa'), 'checkout: moving from main to x'),
+      record('HEAD@{1}', oid('bbb'), 'reset: moving to HEAD~1'),
+      record('HEAD@{2}', oid('ccc'), 'commit: ordinary'),
+    ].flat());
     const points = recoveryPoints(entries);
     expect(points).toHaveLength(3);
-    expect(points[0].hash).toBe('bbb');
-    expect(points.map((entry) => entry.hash).sort()).toEqual(['aaa', 'bbb', 'ccc']);
+    expect(points[0].hash).toBe(oid('bbb'));
+    expect(points.map((entry) => entry.hash).sort()).toEqual([oid('aaa'), oid('bbb'), oid('ccc')]);
   });
 });

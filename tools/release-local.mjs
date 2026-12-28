@@ -15,8 +15,8 @@
  * Every run also writes the test report (REQ-TST-062, `tools/test-report.mjs`) to `dist/`: a release
  * attaches the page and puts its Markdown summary under the notes. Nothing generated is committed.
  *
- * The version is package.json's, and its channel is `check-channel.mjs`'s (an odd minor is a
- * pre-release, REQ-PKG-025). The release notes are that version's CHANGELOG section.
+ * The version is package.json's. Each release is a normal one, whatever its number (REQ-PKG-025). The release notes
+ * are that version's CHANGELOG section.
  */
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -365,7 +365,6 @@ async function main(argv) {
     console.error(`✗ CHANGELOG.md has no section for ${version}.`);
     process.exit(1);
   }
-  const prerelease = execFileSync('node', ['tools/check-channel.mjs'], { cwd: ROOT, encoding: 'utf8' }).includes('pre-release');
 
   const head = git('rev-parse', 'HEAD');
   const recordFile = join(ROOT, 'dist', `release-${head}.json`);
@@ -392,7 +391,7 @@ async function main(argv) {
   mkdirSync(join(ROOT, 'dist'), { recursive: true });
   const vsix = join('dist', `gongjubao-${version}.vsix`);
   const done = new Set();
-  if (await step('package once', 'npx', ['vsce', 'package', ...(prerelease ? ['--pre-release'] : []), '--out', vsix])) done.add('gongjubao built');
+  if (await step('package once', 'npx', ['vsce', 'package', '--out', vsix])) done.add('gongjubao built');
   if (await step('the packaged manifest and file list', 'node', ['tools/check-vsix.mjs', vsix])) done.add('gongjubao validated');
   // The update from the previous release runs in every release, never skipped; no
   // previous .vsix fails the step that fetches it.
@@ -425,7 +424,7 @@ async function main(argv) {
     console.log(`\nthe steps run passed at ${git('rev-parse', '--short', 'HEAD')}; ${left} left out (--only / --from): no record, nothing published.`);
     return;
   }
-  console.log(`\nlocal CI passed at ${git('rev-parse', '--short', 'HEAD')} — ${vsix} (${prerelease ? 'pre-release' : 'stable'}), sha256 ${sha256}`);
+  console.log(`\nlocal CI passed at ${git('rev-parse', '--short', 'HEAD')} — ${vsix}, sha256 ${sha256}`);
   const record = releaseRecord({ head, version, done, vsix, companionVsix, hashes: { [vsix]: sha256, [companionVsix]: sha256Of(companionVsix) }, warnings, steps });
   if (record) writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`);
 

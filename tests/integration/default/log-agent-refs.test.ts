@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, waitFor, write } from '../support/harness';
+import { api, git, giveBackViews, openLog, reset, waitFor, write } from '../support/harness';
 
 /**
  * Agent session refs are hidden by default.
@@ -26,8 +26,10 @@ describe('IT-LOG-136 — the agent host\'s checkpoint commits are not in the Log
   const refresh = async (): Promise<void> => (await api()).graph.refresh();
   let userRows = 0;
 
+  after(giveBackViews);
   before(async () => {
     await reset();
+    await openLog();
     write('agent.txt', 'one\n');
     git('add', '-A');
     git('commit', '-q', '--no-gpg-sign', '-m', 'a commit of the user');
@@ -88,11 +90,12 @@ describe('IT-LOG-136 — the agent host\'s checkpoint commits are not in the Log
     let tipReads = 0;
     graph.refreshAvailableActions = async function (this: Inside) { entered(); await held; return actions.call(this); };
     graph.load = function (this: Inside, skip, ...rest) { if (skip === 0) firstPages += 1; return load.call(this, skip, ...rest); };
-    graph.refTips = function (this: Inside, ...args) { tipReads += 1; return refTips.apply(this, args); };
     try {
-      git('update-ref', 'refs/sessions/y', 'HEAD');
       const running = refresh();
       await inside;
+      // Only from here: an event of the refs that `before` wrote can still compare until the refresh holds the Log's work.
+      graph.refTips = function (this: Inside, ...args) { tipReads += 1; return refTips.apply(this, args); };
+      git('update-ref', 'refs/sessions/y', 'HEAD');
       const compared = graph.refsSettled();
       assert.equal(tipReads, 0, 'the refs are not compared while a reload that will read them runs');
       release();

@@ -9,7 +9,8 @@
 
 import { message, type Message } from '../l10n/message';
 
-import { UNIT_SEPARATOR } from '../git/delimited';
+import { valueRows } from '../git/delimited';
+import { isFullOid } from '../git/object-id';
 
 /**
  * A branch as its ref, `HEAD` for `null` (detached): a bare name resolves to a tag of the same name first, and a
@@ -45,7 +46,7 @@ export function holdersOf(output: string, branch: string): string {
  * hashes, so a second read compares exactly.
  */
 export function lostCommitsArgs(sha: string): string[] {
-  return ['log', '--format=%H%x1f%s', '-z', '--stdin', '--end-of-options', sha];
+  return ['log', '--format=%H%x00%s', '-z', '--stdin', '--end-of-options', sha];
 }
 
 /** Every local branch with the branch it points to, when symbolic. */
@@ -170,14 +171,6 @@ export function restoreArgs(branch: string, sha: string): string[] {
 }
 
 /**
- * REQ-BRN-031: and the remote branch it tracked, when the user asks for that too. Fully
- * qualified: a bare `rel-1.0` deleted the remote's tag of that name.
- */
-export function deleteRemoteArgs(remote: string, branch: string): string[] {
-  return ['push', '--delete', '--end-of-options', remote, `refs/heads/${branch}`];
-}
-
-/**
  * The remote branch a local branch tracks, from `%(upstream:remotename)<TAB>%(upstream:remoteref)`:
  * git's own split, where `%(upstream:short)` split at the first `/` misreads a remote or a branch
  * with a slash. Null for none, for a local upstream (remote `.`), and for a ref that is not a branch.
@@ -235,20 +228,21 @@ export function deleteManyConfirmation(
     /** The symbolic branches pointing to it, left dangling. */
     aliases?: readonly string[];
   }[],
-): { message: Message; detail: Message[]; action: string } {
+): { message: Message; title: Message; text: Message | null; detail: Message[]; action: string } {
   const unmerged = branches.filter((each) => each.unmerged).length;
   const only = branches.length === 1 ? branches[0] : undefined;
+  const text = only
+    ? (only.unmerged ? unmergedConfirmation(only.branch, only.lost.length)
+      : only.symbolic ? message('Only the ref goes. {0} stays.', only.symbolic) : null)
+    : unmerged === 0 ? null
+      : message('{0} of them {0,choice,1#has|2#have} commits that no other branch has.'
+        + ' Deleting them makes those commits unreachable. The commits stay in the reflog for a while, and then they do not.', unmerged);
+  const title = !only ? message('Delete {0} branches?', branches.length)
+    : only.symbolic ? message('Delete {0}, a symbolic ref to {1}?', only.branch, only.symbolic) : message('Delete {0}?', only.branch);
   return {
-    // Delete Merged and Gone Branches asks this for one branch too.
-    message: only
-      ? (only.unmerged ? unmergedConfirmation(only.branch, only.lost.length)
-        : only.symbolic ? message('Delete {0}, a symbolic ref to {1}? Only the ref goes. {1} stays.', only.branch, only.symbolic)
-          : message('Delete {0}?', only.branch))
-      : unmerged === 0
-      ? message('Delete {0} branches?', branches.length)
-      : message('Delete {0} branches? {1} of them {1,choice,1#has|2#have} commits that no other branch has.'
-        + ' Deleting them makes those commits unreachable. The commits stay in the reflog for a while, and then they do not.',
-      branches.length, unmerged),
+    // Delete Merged and Gone Branches asks this for one branch too. The sentence about one unmerged branch names it.
+    message: text === null ? title : only?.unmerged ? text : message('{0} {1}', title, text),
+    title, text,
     // Each branch with the commit it is at, and an unmerged one with the commits
     // that become unreachable, ten of them named.
     detail: branches.flatMap((each) => [...(each.unmerged
@@ -272,12 +266,12 @@ export function deleteManyConfirmation(
 const LOST_NAMED = 10;
 
 /**
- * REQ-BRN-052: every local branch and the remotes' `HEAD` pointers, in one read. NUL between the
- * fields, which no ref name and no path can hold; a line per ref, which none can hold either.
+ * REQ-BRN-052: every local branch and the remotes' `HEAD` pointers, in one read, with NUL after each
+ * value: the path of a worktree can hold a newline.
  */
 export function cleanupListArgs(): string[] {
   return ['for-each-ref',
-    '--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)%00%(upstream:track)%00%(worktreepath)%00%(HEAD)',
+    '--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)%00%(upstream:track)%00%(worktreepath)%00%(HEAD)%00',
     'refs/heads/', 'refs/remotes/'];
 }
 
@@ -314,7 +308,7 @@ export interface CleanupContext {
 export function cleanupCandidates(listing: string, merged: string, context: CleanupContext = { detached: false }): CleanupCandidate[] {
   // Names a default branch commonly has, never ticked; no name is assumed to be the default (REQ-GIT-054).
   const isDefaultName = (branch: string) => /^(?:main|master)$/.test(branch) || branch === context.defaultName;
-  const rows = listing.split('\n').filter((line) => line !== '').map((line) => line.split('\0'));
+  const rows = valueRows(listing.split('\0'), 7, ([ref = '', sha = '']) => ref.startsWith('refs/') && isFullOid(sha));
   const defaults = new Set(rows.filter(([ref = '']) => ref.startsWith('refs/remotes/') && ref.endsWith('/HEAD')).map((row) => row[2] ?? ''));
   const mergedRefs = new Set(merged.split('\n').map((line) => line.trim()));
   const candidates: CleanupCandidate[] = [];
@@ -369,8 +363,6 @@ interface ReflogEntry {
   at: Date | null;
 }
 
-export const REFLOG_FIELD = UNIT_SEPARATOR;
-
 /**
  * `git reflog` for the recovery view.
  *
@@ -394,7 +386,7 @@ export function reflogArgs(limit = 200): string[] {
   return [
     'reflog',
     '--date=iso-strict',
-    '--format=%gd' + REFLOG_FIELD + '%H' + REFLOG_FIELD + '%gs',
+    '--format=%gd%x00%H%x00%gs',
     '-z',
     `-n${limit}`,
   ];
@@ -416,22 +408,16 @@ function dateFromSelector(selector: string): Date | null {
   return Number.isNaN(at.getTime()) ? null : at;
 }
 
-export function parseReflog(records: readonly string[], ref = 'HEAD'): ReflogEntry[] {
-  const entries: ReflogEntry[] = [];
-  for (const record of records) {
-    if (record === '') continue;
-    const [selector, hash, message] = record.split(REFLOG_FIELD);
-    if (selector === undefined || hash === undefined) continue;
-    entries.push({
-      // The ordinal the user recognises, from the position; the date form is unstable as
-      // soon as another entry is written.
-      selector: `${ref}@{${entries.length}}`,
-      hash: hash.trim(),
-      message: (message ?? '').trim(),
-      at: dateFromSelector(selector),
-    });
-  }
-  return entries;
+/** `reflogArgs`' entries, from its output split at NUL. */
+export function parseReflog(values: readonly string[], ref = 'HEAD'): ReflogEntry[] {
+  return valueRows(values, 3, () => true).map(([selector = '', hash = '', message = ''], index) => ({
+    // The ordinal the user recognises, from the position in git's list, also after an entry that is left out; the
+    // date form is unstable as soon as another entry is written.
+    selector: `${ref}@{${index}}`,
+    hash,
+    message: message.trim(),
+    at: dateFromSelector(selector),
+  })).filter(({ hash }) => isFullOid(hash));
 }
 
 /**

@@ -29,10 +29,18 @@ export const BASE_CONFIG: readonly string[] = [
   '-c', 'diff.mnemonicPrefix=false',
   '-c', 'diff.srcPrefix=a/',
   '-c', 'diff.dstPrefix=b/',
+  // With the setting on, git prints a signature check in front of each signed commit of `log`, `show`, `reflog` and
+  // `stash list`, which no parser expects. A format with `%G?` and an explicit `--show-signature` still check.
+  '-c', 'log.showSignature=false',
+  // Git writes this format in the todo of a rebase, one line for each commit, and does not look for a newline in it. With
+  // `%s%n%b`, a line `exec <command>` in the message of a commit ran as a step, also in a rebase that shows no todo and in
+  // `pull --rebase` (measured on 2.56). `%s` is one line for every message.
+  '-c', 'rebase.instructionFormat=%s',
 ];
 
-import { subcommandAt } from '../review/describe';
+import { optionWords, subcommandAt } from '../review/describe';
 import { readOnlyUse } from '../review/scope';
+import { isAbsoluteOn } from '../workspace/paths';
 
 /**
  * Configuration that makes a repository run a program of its choosing (REQ-ARC-041).
@@ -57,6 +65,9 @@ import { readOnlyUse } from '../review/scope';
  *   for. Measured on git 2.56: a repository `gpg.program` pointing
  *   at a script ran when this extension's untrusted argv read one signed commit with
  *   `--format=%G?`. Emptied, `%G?` answers `N` and nothing runs.
+ * - `core.alternateRefsCommand` runs on `--alternate-refs`, for a repository with alternates.
+ * - `diff.autoRefreshIndex` lets `git diff` write the index, also with `GIT_OPTIONAL_LOCKS=0`, and that
+ *   write starts the `post-index-change` hook. Off, a read writes nothing.
  *
  * This is not the whole of the defence. Attributes name `filter` and `diff` drivers, and
  * those are per-driver keys no fixed list can name — and they run on *reads*, not only on
@@ -77,10 +88,19 @@ export const UNTRUSTED_CONFIG: readonly string[] = [
   '-c', 'gpg.program=',
   '-c', 'gpg.ssh.program=',
   '-c', 'gpg.x509.program=',
+  '-c', 'core.alternateRefsCommand=',
+  '-c', 'diff.autoRefreshIndex=false',
 ];
 
 /**
- * The configuration keys through which attributes run a program.
+ * Lists the names of the keys that can hold a driver or a hook. Names only: a value is never needed, and one that is
+ * not UTF-8 must not matter. The pattern matches the section alone and `parseDriverKeys` reads the rest, because a
+ * driver's name is any bytes but a newline and a NUL, the empty name included.
+ */
+export const DRIVER_QUERY: readonly string[] = ['config', '-z', '--name-only', '--get-regexp', '^(filter|diff|merge|hook)\\.'];
+
+/**
+ * The configuration keys through which attributes run a program, and the configured hooks.
  *
  * `filter.<driver>.clean|smudge|process` run when content goes in or out of the index — on
  * `status` too, whenever a file's stat information is stale. `diff.<driver>.textconv` runs
@@ -89,15 +109,64 @@ export const UNTRUSTED_CONFIG: readonly string[] = [
  * tree's `.gitattributes`, `.git/info/attributes` or a repository-set `core.attributesFile`
  * — `--attr-source` reaches only the first, which is why the drivers are disarmed rather than
  * the attributes hidden.
+ *
+ * `diff.<driver>.cachetextconv` runs nothing, but it makes a `diff` or a `blame` write objects, a ref and its reflog.
+ *
+ * `hook.<name>.*` (git 2.54 and later) runs a program whatever `core.hooksPath` is.
  */
-export const DRIVER_QUERY: readonly string[] = [
-  'config', '-z', '--get-regexp',
-  '^(filter\\..+\\.(clean|smudge|process|required)|diff\\..+\\.(textconv|command)|merge\\..+\\.driver)$',
-];
+const DRIVER_KEY = /^(?:filter\..*\.(?:clean|smudge|process|required)|diff\..*\.(?:textconv|command|cachetextconv)|merge\..*\.driver)$/s;
+const HOOK_KEY = /^(hook\..*\.)[^.]+$/s;
 
-/** The keys in `git config -z --get-regexp` output: each record is `key\nvalue`. */
-export function parseDriverKeys(stdout: string): string[] {
-  return stdout.split('\0').map((record) => record.split('\n')[0] ?? '').filter((key) => key !== '');
+/** More than this many characters of keys is no real configuration, and could exceed what a process may be given. */
+const DRIVER_KEYS_MAX = 16 * 1024;
+
+/**
+ * The keys to override, from `DRIVER_QUERY`'s output, or null when one cannot be given back to git exactly: Node
+ * passes text, so a name that is not UTF-8 would reach git as another name and leave the real driver in place.
+ * Bytes, not text, for that reason. A hook is named by its `enabled` key, whichever of its keys was listed.
+ */
+export function parseDriverKeys(stdout: Uint8Array): string[] | null {
+  const readable = new TextDecoder('utf-8', { ignoreBOM: true });
+  const exact = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const keys = new Set<string>();
+  let size = 0;
+  for (let from = 0, to = 0; from < stdout.length; from = to + 1) {
+    to = stdout.indexOf(0, from);
+    if (to < 0) to = stdout.length;
+    const bytes = stdout.subarray(from, to);
+    const name = readable.decode(bytes);
+    const hook = HOOK_KEY.exec(name)?.[1];
+    if (hook === undefined && !DRIVER_KEY.test(name)) continue;
+    try {
+      exact.decode(bytes);
+    } catch {
+      return null;
+    }
+    const key = hook === undefined ? name : `${hook}enabled`;
+    if (keys.has(key)) continue;
+    keys.add(key);
+    size += key.length;
+    if (size > DRIVER_KEYS_MAX) return null;
+  }
+  return [...keys];
+}
+
+/**
+ * The value that disarms `key`.
+ *
+ * Empty for a filter means "no filter", and git then reads the file as it is. Empty for a
+ * textconv makes `blame` fail with "cannot run" (measured), so a textconv becomes `cat`, which
+ * git runs through its own shell and which reproduces the blob unchanged.
+ *
+ * `required` is listed so it can be turned *off*: with `required = true` git treats an
+ * emptied clean as a failed one and `status` dies with exit 128 (measured) — and
+ * `git lfs install` writes `filter.lfs.required = true` to the global config, so that is
+ * every untrusted LFS repository with stale stat information. An empty value would read
+ * as `true`, hence the word.
+ */
+function disarmed(key: string): string {
+  if (key.endsWith('.textconv')) return 'cat';
+  return /\.(?:required|cachetextconv|enabled)$/.test(key) ? 'false' : '';
 }
 
 /**
@@ -107,10 +176,6 @@ export function parseDriverKeys(stdout: string): string[] {
  * measured on git 2.56, `-c 'diff.a=b.textconv=cat'` left the repository's textconv running,
  * while `GIT_CONFIG_KEY_0='diff.a=b.textconv'` disarmed it. Both are command scope, so both
  * beat the repository's own configuration.
- *
- * Empty for a filter means "no filter", and git then reads the file as it is. Empty for a
- * textconv makes `blame` fail with "cannot run" (measured), so a textconv becomes `cat`, which
- * git runs through its own shell and which reproduces the blob unchanged.
  *
  * Numbered after any `GIT_CONFIG_COUNT` the user's environment already carries, so their own
  * entries survive.
@@ -125,15 +190,17 @@ export function driverOverrides(
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(first + keys.length) };
   keys.forEach((key, index) => {
     env[`GIT_CONFIG_KEY_${first + index}`] = key;
-    // `required` is listed so it can be turned *off*: with `required = true` git treats an
-    // emptied clean as a failed one and `status` dies with exit 128 (measured) — and
-    // `git lfs install` writes `filter.lfs.required = true` to the global config, so that is
-    // every untrusted LFS repository with stale stat information. An empty value would read
-    // as `true`, hence the word.
-    env[`GIT_CONFIG_VALUE_${first + index}`] = key.endsWith('.textconv') ? 'cat'
-      : key.endsWith('.required') ? 'false' : '';
+    env[`GIT_CONFIG_VALUE_${first + index}`] = disarmed(key);
   });
   return env;
+}
+
+/**
+ * The same as `-c` options, for git before 2.31, which ignores `GIT_CONFIG_COUNT` (measured on 2.25, 2.26 and
+ * 2.29: a named clean filter ran). Null when a name holds a `=`, which `-c` cannot say.
+ */
+export function driverArguments(keys: readonly string[]): string[] | null {
+  return keys.some((key) => key.includes('=')) ? null : keys.flatMap((key) => ['-c', `${key}=${disarmed(key)}`]);
 }
 
 /**
@@ -153,6 +220,9 @@ export function driverOverrides(
  * option is dropped, as git lets the later one win; `--ignore-submodules=all` is kept. Cost: an
  * untrusted superproject does not show "modified content" inside a submodule; a moved submodule
  * commit still shows.
+ *
+ * `format-patch` gets `--no-signature`: a repository's `format.signatureFile` names any file the user can read, and
+ * git puts its content at the end of the patch.
  */
 export function untrustedArgs(args: readonly string[]): readonly string[] {
   const at = subcommandAt(args);
@@ -178,6 +248,7 @@ export function untrustedArgs(args: readonly string[]): readonly string[] {
     ...(patches ? ['--no-ext-diff'] : []),
     ...(diffs ? ['--submodule=short'] : []),
     ...(ignoresAll ? [] : ['--ignore-submodules=dirty']),
+    ...(sub === 'format-patch' ? ['--no-signature'] : []),
     ...kept,
     ...args.slice(to),
   ];
@@ -188,8 +259,8 @@ const REFLOG_SUBCOMMANDS = new Set(['expire', 'delete', 'exists', 'list', 'drop'
 
 /** Why an untrusted read is refused when the repository's drivers could not be listed. */
 export const UNTRUSTED_DRIVERS_UNKNOWN =
-  'This workspace is not trusted, and GongJuBao could not list the programs this ' +
-  "repository's attributes would run, so it did not run git here.";
+  'This repository is not trusted, and GongJuBao could not list and switch off the programs this ' +
+  "repository's attributes and hooks would run, so it did not run git here.";
 
 /**
  * The environment of every run while untrusted: no transport at all. A network
@@ -204,6 +275,23 @@ export const UNTRUSTED_DRIVERS_UNKNOWN =
  * trusted partial clone needs the fetch to show a file at all.
  */
 export const UNTRUSTED_ENV: Readonly<Record<string, string>> = { GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' };
+
+/**
+ * `env` with only the absolute entries of its `PATH`, for a run while untrusted. Git runs in the repository and looks its
+ * helpers up again there (`sh` runs `cat` for a disarmed textconv), so a relative entry, or an empty one, would start a
+ * file of the repository. With no entry left the variable goes: an empty `PATH` is the current folder too.
+ */
+export function withAbsolutePath(env: Readonly<Record<string, string>>, platform: string): Record<string, string> {
+  const separator = platform === 'win32' ? ';' : ':';
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    // Windows writes it `Path`.
+    const isPath = platform === 'win32' ? key.toUpperCase() === 'PATH' : key === 'PATH';
+    const entries = isPath ? value.split(separator).filter((entry) => isAbsoluteOn(entry, platform)).join(separator) : value;
+    if (!isPath || entries !== '') kept[key] = entries;
+  }
+  return kept;
+}
 
 /**
  * Whether a command contacts a remote: refused while untrusted, whatever intent the
@@ -234,6 +322,15 @@ const UNTRUSTED_READ_FORMS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * `--output=<file>` in any spelling git takes, before the terminator. Every command of the diff family has it, `rev-list`
+ * too, and it empties the file: a value from the repository that lands where git reads options must not write.
+ */
+function writesOutput(argv: readonly string[]): boolean {
+  const end = argv.findIndex((arg) => arg === '--' || arg === '--end-of-options');
+  return argv.slice(0, end < 0 ? argv.length : end).some((arg) => /^--out?p?u?t?(?:-directory)?(?:=|$)/.test(arg));
+}
+
+/**
  * Whether a command may run while the workspace is untrusted: an allow-list, not the
  * caller's intent. `read` is the default intent, so a call site that forgot `intent: 'mutate'` ran its
  * command in Restricted Mode (ls-remote and remote prune --dry-run did). Anything not named here is refused: a new read the
@@ -246,10 +343,12 @@ export function untrustedAllows(args: readonly string[]): boolean {
   if (at < 0) return args.length === 1 && args[0] === '--version';
   const argv = args.slice(at);
   const sub = argv[0] as string;
+  if (writesOutput(argv)) return false;
   if (UNTRUSTED_READS.has(sub) || sub === 'remote') return true;
   switch (sub) {
     case 'stash': return argv[1] === 'list' || argv[1] === 'show';
-    case 'hash-object': return !argv.includes('-w');
+    // `-w`, also in a bundle (`-wt blob`).
+    case 'hash-object': return !argv.some((arg) => /^-[a-z]*w/.test(arg));
     case 'merge-file': return argv.includes('-p') || argv.includes('--stdout');
     case 'format-patch': return argv.includes('--stdout');
     default: return UNTRUSTED_READ_FORMS.has(sub) && readOnlyUse(sub, argv);
@@ -258,8 +357,13 @@ export function untrustedAllows(args: readonly string[]): boolean {
 
 /** Why a read is refused while the workspace is untrusted. */
 export const UNTRUSTED_READ_REFUSAL =
-  'This workspace is not trusted, so GongJuBao runs only git commands that read it. ' +
-  'This command can contact a remote or run a program the repository configures, so it did not run.';
+  'This repository is not trusted, so GongJuBao runs only git commands that read it. ' +
+  'This command can contact a remote, write a file or run a program the repository configures, so it did not run.';
+
+/** Why no git runs at all in a repository that is not trusted, on Windows. */
+export const UNTRUSTED_WINDOWS_REFUSAL =
+  'This repository is not trusted, so GongJuBao does not run git in it. On Windows, git can open paths on other computers ' +
+  'that the repository names. Trust the folder to use it.';
 
 export function baseArgs(trusted = true): string[] {
   return trusted ? [...BASE_CONFIG] : [...BASE_CONFIG, ...UNTRUSTED_CONFIG];
@@ -289,8 +393,53 @@ export function pathspecEnvFor(args: readonly string[]): Readonly<Record<string,
   return args[0] === 'stash' && args[1] === 'push' ? PATHSPEC_MAGIC_ENV : {};
 }
 
+const READ_ONLY_REFUSAL =
+  'The repository "{0}" is read-only in GongJuBao until you say that you trust it. ' +
+  'This action can change it, contact a remote or start a program that it configures, so it did not run';
+
+/**
+ * The repositories that git did not say the place of, by folder, each with git's words (`FolderTrust.belongs`). Nothing is
+ * changed there until it does, and the trust of the user is no cure for it.
+ */
+export const unanswered = new Map<string, string>();
+
+const UNANSWERED =
+  'git did not say where the repository "{0}" is ({1}), so GongJuBao does not change it. ' +
+  'GongJuBao asks git again by itself';
+
+/** What a message says about `folder`, one of `unanswered`. */
+export const unansweredText = (folder: string): string =>
+  UNANSWERED.replace(/\{[01]\}/g, (part) => (part === '{0}' ? folder : unanswered.get(folder) || 'no answer'));
+
+/** Why a command is refused in one repository that the user does not trust, while the workspace is trusted. */
+export const readOnlyRefusal = (folder: string): string =>
+  (unanswered.has(folder) ? unansweredText(folder) : READ_ONLY_REFUSAL.replace('{0}', () => folder));
+
+/** The folder that a message with `readOnlyRefusal` in it names; undefined for another message. */
+export const readOnlyFolder = (text: string): string | undefined =>
+  /The repository "([^\n]+)" is read-only in GongJuBao/.exec(text)?.[1];
+
+/** Whether git reads no repository's configuration for `args`: it makes a new one, or tells about itself. */
+export const readsNoRepository = (args: readonly string[]): boolean =>
+  ['init', 'clone', 'version', '--version', '--exec-path'].includes(args[0] ?? '');
+
+/**
+ * Whether git can carry out the todo of a rebase for `args`: a rebase, a pull that is not told to merge, and an update of a
+ * submodule, whose configuration can name a rebase. Not `--abort` and `--quit`, the ways out.
+ */
+export function mayRebase(args: readonly string[]): boolean {
+  const at = subcommandAt(args);
+  const rest = optionWords(args.slice(at + 1));
+  switch (args[at]) {
+    case 'rebase': return !rest.includes('--abort') && !rest.includes('--quit');
+    case 'pull': return !rest.includes('--no-rebase') || rest.some((arg) => arg.startsWith('--rebase'));
+    case 'submodule': return rest.includes('update') && !rest.includes('--checkout');
+    default: return false;
+  }
+}
+
 export const UNTRUSTED_REFUSAL =
-  'This workspace is not trusted, so GongJuBao will not run commands that change it. ' +
+  'This repository is not trusted, so GongJuBao will not run commands that change it. ' +
   'A repository configures the programs git runs when content is staged or checked out — ' +
   'clean and smudge filters, hooks — and those must not run until you trust the folder.';
 

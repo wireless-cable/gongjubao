@@ -23,6 +23,12 @@
  * - `core.worktree` (any scope, includes too): refused (`worktreeRefusal`), and the copy's own top
  *   level and git directory are checked before every step: one set made the real working tree the
  *   sandbox's work tree;
+ * - the `refStorage` extension, `GIT_REFERENCE_BACKEND` and `GIT_REF_STORAGE_FORMAT` with a path, and `.git/commondir`: refused,
+ *   the references would be written there;
+ * - the `objectStorage` extension and `GIT_OBJECT_STORAGE_FORMAT` with a path (git 2.98 and later): refused, the objects would be
+ *   written there;
+ * - `include.path` and `includeIf.<condition>.path` to a file of the working tree: refused, a step can put new programs in it.
+ *   A driver that another include adds after a step stops the dry run (`driversChangedRefusal`);
  * - `core.hooksPath`: an empty directory, by environment and on disk; `hooks/` is not copied;
  * - `trace2.normalTarget`, `perfTarget`, `eventTarget`: off (they write a log to any path);
  * - `core.editor`, `sequence.editor`: `:` in sandbox runs (a step's `GIT_EDITOR` still wins);
@@ -47,11 +53,12 @@
 import { message, type Message } from '../l10n/message';
 import { joinPath, normalise, type RepositoryKind } from '../repository/gitdir';
 import { driverOverrides } from '../git/invocation';
+import { atLeast, parseVersion } from '../git/version';
 import type { PlanStep, Ticket } from './plan';
 import { subcommandOf } from './describe';
-import { isWithin } from '../workspace/paths';
+import { isWithin, rootWithSlashes, withoutEndSlashes } from '../workspace/paths';
 
-const POSIX = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '');
+const POSIX = (path: string) => withoutEndSlashes(rootWithSlashes(path));
 
 /** Where a sandbox lives: `<dir>/tree` is the working tree, `<dir>/no-hooks` an empty hooks directory. */
 export interface SandboxLayout {
@@ -88,6 +95,8 @@ export interface SandboxSubject {
   readonly submodules: boolean;
   /** The repository has linked worktrees: entries in `.git/worktrees/`. */
   readonly linkedWorktrees: boolean;
+  /** `.git/commondir`: git keeps the references and the objects in the directory that it names. */
+  readonly commonDir: boolean;
   readonly trusted: boolean;
 }
 
@@ -105,6 +114,7 @@ export function sandboxRefusal(subject: SandboxSubject): Message | null {
   // A copied `worktrees/<id>` points at the real linked worktree, and `git worktree repair` in the
   // copy rewrote that worktree's `.git` file.
   if (subject.linkedWorktrees) return message('No dry run for a repository with linked worktrees yet: the copy would point at them.');
+  if (subject.commonDir) return message('No dry run for a repository with a .git/commondir file: git in the copy would write to another repository.');
   return null;
 }
 
@@ -121,6 +131,97 @@ export function nestedRepositoryRefusal(relative: string): Message {
 /** `core.worktree` is set somewhere the copy reads it: git would work on that tree, not the copy. */
 export function worktreeRefusal(): Message {
   return message('No dry run for a repository with core.worktree set: git in the copy would work on the real files.');
+}
+
+/** The reference store is at a path of its own: git in the copy would write the references there. */
+export function refStorageRefusal(value: string): Message {
+  return message('No dry run: the references of the repository are in {0}, and git in the copy would write there.', value);
+}
+
+/** The object store is at a path of its own: git in the copy would write the objects there. */
+export function objectStorageRefusal(value: string): Message {
+  return message('No dry run: the objects of the repository are in {0}, and git in the copy would write there.', value);
+}
+
+/** Read where git keeps the references, and the objects. The keys are only read, never written (REQ-GIT-052). */
+export const REF_STORAGE_QUERY: readonly string[] = ['config', '-z', '--get-regexp', '^extensions\\.refstorage$'];
+export const OBJECT_STORAGE_QUERY: readonly string[] = ['config', '-z', '--get-regexp', '^extensions\\.objectstorage$'];
+
+/**
+ * Whether git keeps the references (or the objects) in the git directory: a value of the extension or of its variable is
+ * the name of a format alone, also one of a later git. `<format>://<path>` names another place.
+ */
+function inGitDir(value: string): boolean {
+  return /^[\w-]*$/.test(value);
+}
+
+/**
+ * Why there is no dry run with these stores, or null, from the outputs of `REF_STORAGE_QUERY` and `OBJECT_STORAGE_QUERY`.
+ * A variable wins over the configuration, and git reads both names of the variable of the references.
+ */
+export function storageElsewhere(refStores: string, objectStores: string, env: Readonly<Record<string, string | undefined>>): Message | null {
+  const elsewhere = (stdout: string, variables: readonly string[]) =>
+    [...stdout.split('\0').map((record) => record.slice(record.indexOf('\n') + 1)), ...variables.map((name) => env[name] ?? '')]
+      .find((value) => !inGitDir(value));
+  const refs = elsewhere(refStores, ['GIT_REFERENCE_BACKEND', 'GIT_REF_STORAGE_FORMAT']);
+  if (refs !== undefined) return refStorageRefusal(refs);
+  const objects = elsewhere(objectStores, ['GIT_OBJECT_STORAGE_FORMAT']);
+  return objects === undefined ? null : objectStorageRefusal(objects);
+}
+
+/** Lists the files that the configuration includes, each with the file that names it, also when the condition is not met. */
+export const INCLUDE_QUERY: readonly string[] = ['config', '-z', '--show-origin', '--get-regexp', '^include(if\\..*)?\\.path$'];
+
+/**
+ * The first include of `INCLUDE_QUERY`'s output that names a file of the working tree at `tree`, or null. A step can
+ * change such a file, and git reads the configuration again in each process that the step starts.
+ */
+export function includedFromTree(stdout: string, tree: string): string | null {
+  const parts = stdout.split('\0');
+  for (let index = 0; index + 1 < parts.length; index += 2) {
+    const origin = /^file:([\s\S]*)$/.exec(parts[index] as string)?.[1];
+    const record = parts[index + 1] as string;
+    const value = record.slice(record.indexOf('\n') + 1);
+    // `~` and `%(prefix)` start an absolute path, which cannot name a copy that did not exist yet.
+    if (origin === undefined || /^(~|%\()/.test(value)) continue;
+    const file = normalise(joinPath(tree, origin, '..', value));
+    if (isWithin(normalise(POSIX(tree)), file) && !isWithin(normalise(joinPath(tree, '.git')), file)) return value;
+  }
+  return null;
+}
+
+/** The configuration includes a file of the working tree. */
+export function includedFromTreeRefusal(path: string): Message {
+  return message('No dry run: the configuration of the repository includes {0}, a file of the working tree. A step can change this file, and git in the copy would then run programs that are not switched off.', path);
+}
+
+/** The configuration of the copy has programs that the environment of the dry run does not switch off. */
+export function driversChangedRefusal(keys: readonly string[]): Message {
+  return message('The dry run stopped: the configuration of the copy now has programs that are not switched off: {0}.', keys);
+}
+
+/** The first git that reads configuration from the environment (`GIT_CONFIG_COUNT`), where the isolation is. */
+const ISOLATION_SINCE = { major: 2, minor: 31 } as const;
+
+/** Why this git makes no dry run, from the output of `git --version`; null when it can. */
+export function gitTooOldRefusal(version: string): Message | null {
+  if (atLeast(parseVersion(version), ISOLATION_SINCE)) return null;
+  return message('No dry run: it needs git 2.31 or later, and this git says: {0}.', version.trim() || '-');
+}
+
+/** A read of the configuration ended with an error, or did not end. */
+export function configUnreadRefusal(): Message {
+  return message('No dry run: git could not read the configuration of the repository, or did not finish in time.');
+}
+
+/** What the dry run left is not known, so there is nothing that Apply could compare with. */
+export function resultUnreadRefusal(): Message {
+  return message('The dry run stopped: git could not read its result in the copy. Apply is not offered.');
+}
+
+/** The programs of the copy's configuration are not known, or git cannot be told to switch one of them off. */
+export function driversRefusal(): Message {
+  return message('No dry run: the programs that the attributes and the hooks of the repository run could not be listed or switched off.');
 }
 
 /** The copy's git does not see the copy as its own repository. */
@@ -142,7 +243,8 @@ export function storageRefusal(path: string): Message {
  * its `alternates` (written by `alternatesFor`); `lfs/` (LFS objects; the filter is disarmed,
  * so the copy holds pointers); `hooks/` (the host makes it empty); `worktrees/` and `modules/`
  * (their files point at real directories; a repository with either is refused anyway); lock
- * files of a git that is running now; the fsmonitor daemon's socket.
+ * files of a git that is running now; the fsmonitor daemon's socket; `commondir`, which sends git to another directory
+ * (a repository with one is refused anyway).
  */
 export function copiedFromGitDir(relative: string): boolean {
   const path = POSIX(relative).replace(/^\.\//, '');
@@ -151,7 +253,7 @@ export function copiedFromGitDir(relative: string): boolean {
   if (path.startsWith('objects/info/')) return true;
   if (path.startsWith('objects/')) return false;
   const top = path.split('/')[0] as string;
-  if (['lfs', 'hooks', 'worktrees', 'modules'].includes(top)) return false;
+  if (['lfs', 'hooks', 'worktrees', 'modules', 'commondir'].includes(top)) return false;
   const name = path.split('/').pop() ?? '';
   if (name.endsWith('.lock')) return false;
   if (name.startsWith('fsmonitor--daemon')) return false;
@@ -369,7 +471,8 @@ export function reroot(cwd: string, reroots: readonly Reroot[]): string | null {
 }
 
 /** Git's location variables: a sandbox run never needs one, and one names the real repository. */
-const LOCATION_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR'];
+const LOCATION_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR',
+  'GIT_OBJECT_STORAGE_FORMAT', 'GIT_REF_STORAGE_FORMAT', 'GIT_REFERENCE_BACKEND'];
 
 /**
  * Why one step cannot run in the sandbox, or `null`.

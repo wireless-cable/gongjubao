@@ -19,6 +19,7 @@ out/message.css
 out/message.js
 out/onig.wasm
 out/rebase-helper.js
+out/rebase.js
 out/review.css
 out/review.js
 out/settings-page.css

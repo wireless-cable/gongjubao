@@ -13,7 +13,7 @@ Requirements: REQ-RWR-004, REQ-RWR-005, REQ-RWR-063
 
 ## operations.ts
 
-Undo Commit, Drop Commits and Reset (REQ-RWR-001…004, REQ-RWR-010…011).
+One run of an action: the page that asks its questions, and whether what they are about is still so.
 
 - `class RewriteOperations { undoCommit, dropCommits, modifyCommit, waitingModify, amendModify, settleModify, resetToHere, editCommitMessage, interactiveRebase, planRebase, squashCommits, fixupTo, squashInto, extractSelectedChanges, dropSelectedChanges }` — Undo Commit, Drop Commits and Reset (REQ-RWR-001…004, REQ-RWR-010…011).
 
@@ -23,6 +23,6 @@ Requirements: REQ-APL-010, REQ-CNF-035, REQ-EDT-054, REQ-RWR-001, REQ-RWR-002, R
 
 The interactive rebase editor (REQ-RWR-040…045).
 
-- `class RebaseEditor { edit }` — The interactive rebase editor (REQ-RWR-040…045).
+- `class RebaseEditor { edit, showOpen }` — The interactive rebase editor (REQ-RWR-040…045).
 
 Requirements: REQ-A11Y-002, REQ-ARC-031, REQ-RWR-040, REQ-RWR-042, REQ-RWR-043, REQ-RWR-044, REQ-RWR-045

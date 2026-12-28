@@ -27,7 +27,7 @@ Requirements: REQ-LOG-101, REQ-PERF-008
 
 The commit index on disk (REQ-LOG-101, REQ-LOG-102, REQ-LOG-103).
 
-- `class CommitIndexer { directory, disabledReason, load, build, resume, discard, matchingFor, size, isBuilt, dispose }`
+- `class CommitIndexer { directory, disabledReason, load, build, resume, discard, matchingFor, size, isBuilt, dispose }` — The commit index on disk (REQ-LOG-101, REQ-LOG-102, REQ-LOG-103).
 
 Settings read: `log.indexing.enabled`, `log.indexing.maxCommits`, `log.showAgentCheckpoints`
 
@@ -35,9 +35,11 @@ Requirements: REQ-LOG-101, REQ-LOG-102, REQ-LOG-103, REQ-LOG-136, REQ-PERF-003, 
 
 ## issue-match.ts
 
-The Log's issue pattern, matched under a hard time limit (webfollow, after webharden).
+The Log's issue pattern and its regex filter, matched under a hard time limit (webfollow, after webharden).
 
 - `ISSUE_TIME_LIMIT_MS` — How long the issue pattern may run on one message (webfollow).
+- `FILTER_TIME_LIMIT_MS` — How long the regex filter may run on the messages of the commit index.
+- `withinLimit(timeoutMs: number, run: () => T): T | null` — What `run` gives, or null when it was stopped after `timeoutMs`.
 - `issueMatches(pattern: string, text: string, timeoutMs = ISSUE_TIME_LIMIT_MS): { matches: Array<[number, string, string | null]>; timedOut: boolean; invalid: boolean }` — The issue pattern's matches in `text`, run under a hard time limit: `timedOut` when it was stopped (no links then), `invalid` when the pattern does not compile.
 
 ## menu-commands.ts
@@ -47,6 +49,9 @@ The Log's commit and ref-chip menus are VS Code's own (`webview/context`), so VS
 - `addLogMenuOwner(owner: LogMenuOwner): vscode.Disposable`
 - `setHistoryMenu(run: (id: string, context: Record<string, unknown>) => unknown): vscode.Disposable`
 - `registerMenuCommand(id: string, run: (...args: any[]) => unknown): vscode.Disposable` — `registerCommand`, for a command the Log's or the History's menu runs.
+- `registerPageCommand(id: string, run: (page: Asking | undefined, ...args: any[]) => unknown): vscode.Disposable` — As `registerMenuCommand`, for a command that asks: `page` is where it was started, so its questions go over that page (REQ-NTF-021).
+
+Requirements: REQ-NTF-021
 
 ## signature-trust.ts
 
@@ -77,4 +82,4 @@ The page's messages whose answer depends on the loaded rows (see `receive`).
 
 Settings read: `gongjubao`, `gongjubao.log`, `log.collapseLinearBranches`, `log.commitGraph`, `log.compactGraph`, `log.compactReferences`, `log.dateFormat`, `log.diffPreview.location`, `log.groupChangedFiles`, `log.hiddenColumns`, `log.hostVerification`, `log.initialPageSize`, `log.issuePattern`, `log.issueUrl`, `log.showAgentCheckpoints`, `log.showTagNames`, `log.signatureTint`, `protectedBranches`
 
-Requirements: REQ-A11Y-003, REQ-ARC-010, REQ-ARC-030, REQ-ARC-031, REQ-ARC-033, REQ-BLM-034, REQ-CMD-012, REQ-DIF-020, REQ-DIF-042, REQ-GIT-005, REQ-GIT-011, REQ-HIS-004, REQ-HIS-030, REQ-LOG-007, REQ-LOG-008, REQ-LOG-009, REQ-LOG-020, REQ-LOG-021, REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-033, REQ-LOG-034, REQ-LOG-035, REQ-LOG-036, REQ-LOG-040, REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053, REQ-LOG-061, REQ-LOG-062, REQ-LOG-080, REQ-LOG-081, REQ-LOG-082, REQ-LOG-091, REQ-LOG-100, REQ-LOG-104, REQ-LOG-105, REQ-LOG-106, REQ-LOG-107, REQ-LOG-110, REQ-LOG-113, REQ-LOG-115, REQ-LOG-116, REQ-LOG-117, REQ-LOG-118, REQ-LOG-119, REQ-LOG-120, REQ-LOG-121, REQ-LOG-122, REQ-LOG-131, REQ-LOG-134, REQ-LOG-136, REQ-LOG-137, REQ-LOG-138, REQ-LOG-139, REQ-NTF-013, REQ-PERF-001, REQ-PERF-003, REQ-PERF-006, REQ-PERF-011, REQ-PERF-012, REQ-RWR-060, REQ-SET-011, REQ-TST-054, REQ-TW-004, REQ-TW-005, REQ-TW-020, REQ-TW-021
+Requirements: REQ-A11Y-003, REQ-ARC-010, REQ-ARC-030, REQ-ARC-031, REQ-ARC-033, REQ-BLM-034, REQ-CMD-012, REQ-DIF-020, REQ-DIF-042, REQ-GIT-005, REQ-GIT-011, REQ-HIS-004, REQ-HIS-030, REQ-LOG-007, REQ-LOG-008, REQ-LOG-009, REQ-LOG-020, REQ-LOG-021, REQ-LOG-030, REQ-LOG-031, REQ-LOG-032, REQ-LOG-033, REQ-LOG-034, REQ-LOG-035, REQ-LOG-036, REQ-LOG-040, REQ-LOG-050, REQ-LOG-051, REQ-LOG-052, REQ-LOG-053, REQ-LOG-061, REQ-LOG-062, REQ-LOG-080, REQ-LOG-081, REQ-LOG-082, REQ-LOG-091, REQ-LOG-100, REQ-LOG-104, REQ-LOG-105, REQ-LOG-106, REQ-LOG-107, REQ-LOG-110, REQ-LOG-113, REQ-LOG-115, REQ-LOG-116, REQ-LOG-117, REQ-LOG-118, REQ-LOG-119, REQ-LOG-120, REQ-LOG-121, REQ-LOG-122, REQ-LOG-131, REQ-LOG-134, REQ-LOG-136, REQ-LOG-137, REQ-LOG-138, REQ-LOG-139, REQ-NTF-013, REQ-NTF-021, REQ-PERF-001, REQ-PERF-003, REQ-PERF-006, REQ-PERF-011, REQ-PERF-012, REQ-RWR-060, REQ-SET-011, REQ-TST-054, REQ-TW-004, REQ-TW-005, REQ-TW-020, REQ-TW-021

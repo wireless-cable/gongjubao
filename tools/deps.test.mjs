@@ -1,8 +1,9 @@
 /**
  * The dependency report sorts npm's and the workflows' data — UT-TST-064. Over fixtures; no npm, gh or network.
  */
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
-import { actionPins, classifyOutdated, companionPlan, lowestEngine, npmResult, peerRanges, report, staleInstall, summariseAudit } from './deps.mjs';
+import { actionPins, actionRelease, classifyOutdated, companionPlan, COOLDOWN_DAYS, lowestEngine, npmResult, peerRanges, report, staleInstall, summariseAudit } from './deps.mjs';
 
 const row = (current, wanted, latest) => ({ current, wanted, latest });
 
@@ -10,13 +11,13 @@ const row = (current, wanted, latest) => ({ current, wanted, latest });
 describe('UT-TST-064 — the dependency report: updates, majors, the holds, a stale node_modules, audit, action pins, the companion, the dev environment', () => {
   it('lists an in-range update and a major update apart, and both for one package', () => {
     const r = classifyOutdated({
-      eslint: row('10.13.0', '10.16.0', '10.16.0'),
+      esbuild: row('0.28.2', '0.28.4', '0.28.4'),
       typescript: row('6.0.3', '6.0.3', '7.0.2'),
       '@types/node': row('22.20.5', '22.20.7', '26.6.11'),
       'not-installed': { wanted: '1.0.0', latest: '1.0.0' },
     }, '^1.145.3');
     expect(r.updates).toEqual([
-      { name: 'eslint', current: '10.13.0', wanted: '10.16.0' },
+      { name: 'esbuild', current: '0.28.2', wanted: '0.28.4' },
       { name: '@types/node', current: '22.20.5', wanted: '22.20.7' },
     ]);
     expect(r.majors).toEqual([
@@ -24,6 +25,16 @@ describe('UT-TST-064 — the dependency report: updates, majors, the holds, a st
       { name: '@types/node', current: '22.20.5', latest: '26.6.11' },
     ]);
     expect(r.held).toEqual([]);
+  });
+
+  it('leaves out a release younger than 3 days: an action by its date, a package by the .npmrc of each folder with packages', () => {
+    const now = Date.parse('2026-12-27T12:00:00Z');
+    expect(actionRelease('v7.0.2 2026-12-24T12:00:00Z\n', now)).toEqual({ latest: 'v7.0.2' });
+    expect(actionRelease('v7.0.2 2026-12-24T12:00:01Z\n', now)).toEqual({ note: 'v7.0.2 is younger than 3 days' });
+    expect(actionRelease('v7.0.2 \n', now).latest).toBeUndefined();
+    for (const folder of ['..', 'dev-env']) {
+      expect(readFileSync(new URL(`${folder}/.npmrc`, import.meta.url), 'utf8')).toMatch(new RegExp(`^min-release-age=${COOLDOWN_DAYS}$`, 'm'));
+    }
   });
 
   it('holds @types/vscode above the minimum VS Code, never as an update; at or below it, a normal update', () => {
@@ -49,7 +60,7 @@ describe('UT-TST-064 — the dependency report: updates, majors, the holds, a st
   const hidden = (packages) => ({ packages });
   it('holds a version outside an installed package\'s peer range, and passes one inside it or of a pair that moves together', () => {
     const peers = peerRanges(hidden({
-      'node_modules/@typescript-eslint/parser': { version: '8.75.0', peerDependencies: { typescript: '>=4.8.4 <6.1.0' } },
+      'node_modules/some-parser': { version: '8.75.0', peerDependencies: { typescript: '>=4.8.4 <6.1.0' } },
       'node_modules/vitest': { version: '4.1.12', peerDependencies: { '@vitest/coverage-v8': '4.1.12' } },
       'node_modules/@vitest/coverage-v8': { version: '4.1.12', peerDependencies: { vitest: '4.1.12' } },
     }));
@@ -59,7 +70,7 @@ describe('UT-TST-064 — the dependency report: updates, majors, the holds, a st
       '@vitest/coverage-v8': row('4.1.12', '4.1.12', '5.1.2'),
     }, '^1.145.3', 'package.json', { peers });
     expect(r.held).toEqual([{ name: 'typescript', current: '6.0.3', latest: '7.0.2',
-      reason: '@typescript-eslint/parser 8.75.0 accepts typescript >=4.8.4 <6.1.0' }]);
+      reason: 'some-parser 8.75.0 accepts typescript >=4.8.4 <6.1.0' }]);
     expect(r.majors.map((m) => m.name)).toEqual(['vitest', '@vitest/coverage-v8']);
     const inside = classifyOutdated({ typescript: row('6.0.1', '6.0.3', '6.0.3') }, '^1.145.3', 'package.json', { peers });
     expect(inside).toEqual({ updates: [{ name: 'typescript', current: '6.0.1', wanted: '6.0.3' }], majors: [], held: [] });

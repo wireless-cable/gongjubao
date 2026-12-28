@@ -17,10 +17,11 @@ import { SIDE_BY_SIDE_TEXT_CONTEXT } from '../core/diff/chat';
 import { middleLine } from '../core/diff/scroll-sync';
 import { applyWrap, wrapping } from './word-wrap';
 import { editorGeometry, ownScroll, leads, lead, placeColumns, trackLeader } from './column-geometry';
-import { splitLines, bandBetween, nextChange } from '../core/diff/three-way-view';
+import { splitLines, sameLines, bandBetween, nextChange } from '../core/diff/three-way-view';
 import { TREE_PROGRESS_AFTER_MS } from '../core/notify/after-clock';
 import { applyBlock, arrowTitle, canApply, joinLines, type BlockAction, type TwoWayData } from '../core/diff/two-way';
-import { CodeMirrorColours, selectionTheme } from './cm-colours';
+import { visibleText } from '../core/l10n/shown';
+import { CodeMirrorColours, hiddenCharacters, selectionTheme } from './cm-colours';
 import { openEditorLinks } from './links';
 import { guardSelection } from './selection';
 import { iconButton, openMenu, setPressed } from './icons';
@@ -38,6 +39,8 @@ import { caretCommit } from '../core/blame/strip';
 import { stageBlocks, stagedIndex, boxState, unitsOf, savedChoices, spaceTag, type SpaceTag, type StageBlock } from '../core/diff/stage-boxes';
 import { keepSelectAllInFields } from './select-all';
 import { WriteBusy } from './write-busy';
+import { isAskingNow, questions } from './question';
+import { keepFocus } from './page-focus';
 import { WRITE_TEXT_ID, writeText } from '../core/diff/write-guard';
 
 // REQ-DIF-116: Ctrl+A outside a column selects the column last used, else the right one.
@@ -105,12 +108,35 @@ band.className = 'side-by-side-band';
 let blamePanes: readonly (BlameColumn | undefined)[] | null = null;
 
 let dirty = false;
+/** The working column's text at the last Ctrl+S. */
+let pressed: string | undefined;
+let reporting: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * The unsaved text to the host, which asks about it when the tab closes: the page is gone then. On the body for tier 3:
+ * whether a report is still to go, and whether the host will ask.
+ */
+function report(): void {
+  clearTimeout(reporting);
+  delete document.body.dataset.reporting;
+  const working = data.panes.findIndex((pane) => pane.role === 'working');
+  const text = dirty ? views[working]?.state.doc.toString() : undefined;
+  host.postMessage({ kind: 'dirty', dirty, text });
+  document.body.dataset.edited = String(text !== undefined && !sameLines(text, data.panes[working]!.text));
+}
+/** An edit that waits for its report goes to the host at once. */
+function flush(): void {
+  if (document.body.dataset.reporting === 'pending') report();
+}
+// A click on the tab's X takes the focus first, and a key that closes the tab has a modifier.
+window.addEventListener('blur', flush);
+document.addEventListener('keydown', (event) => { if (event.ctrlKey || event.metaKey) flush(); }, true);
 /** The undo history, emptied when another file comes into the page; and each column's name for a screen reader. */
 const past = new Compartment();
 const named = new Compartment();
 const nameOf = (index: 0 | 1): Extension =>
   // REQ-DIF-116: focusable now, so a screen reader hears that the text cannot be changed.
-  EditorView.contentAttributes.of({ 'aria-label': data.panes[index].title, 'aria-readonly': String(data.panes[index].role !== 'working') });
+  EditorView.contentAttributes.of({ 'aria-label': visibleText(data.panes[index].title), 'aria-readonly': String(data.panes[index].role !== 'working') });
 /** Set while the host's text is put in, which is not an edit of the user's. */
 let fromHost = false;
 
@@ -406,6 +432,8 @@ function leave(view: EditorView | undefined, direction: 1 | -1, stage: boolean):
   root.dataset.moving = 'true';
   opening.say(direction === 1 ? WRITE.opening : WRITE.openingBefore);
   movingTimer = setTimeout(() => opening.start('walk'), TREE_PROGRESS_AFTER_MS);
+  // The host asks about the text as it is now: a report during the question would make the answer void.
+  flush();
   host.postMessage({ kind: 'walk', direction, stage, pane: view && sideOf(view) === 'a' ? 0 : 1 });
 }
 function arrived(): void {
@@ -965,6 +993,7 @@ function editor(index: 0 | 1): EditorView {
     markShapes(setMarks),
     drawSelection(),
     selectionTheme,
+    hiddenCharacters,
     highlightActiveLine(),
     past.of(history()),
     // Nothing typed into a file that is about to go.
@@ -998,7 +1027,10 @@ function editor(index: 0 | 1): EditorView {
           if (moving) return true;
           // A second Ctrl+S while the first is written is dropped, and says why; a plain file write, so an
           // add or a commit elsewhere in the repository does not stop it (REQ-DIF-119).
-          if (busy.pressFile(WRITE.saving)) host.postMessage({ kind: 'save', text: view.state.doc.toString(), revision: data.revision });
+          if (busy.pressFile(WRITE.saving)) {
+            pressed = view.state.doc.toString();
+            host.postMessage({ kind: 'save', text: pressed, revision: data.revision });
+          }
           return true;
         },
       },
@@ -1012,7 +1044,11 @@ function editor(index: 0 | 1): EditorView {
       note = '';
       if (editable && !dirty) {
         dirty = true;
-        host.postMessage({ kind: 'dirty', dirty: true });
+        report();
+      } else if (editable) {
+        clearTimeout(reporting);
+        document.body.dataset.reporting = 'pending';
+        reporting = setTimeout(report, 200);
       }
       realign();
     }),
@@ -1023,8 +1059,8 @@ function editor(index: 0 | 1): EditorView {
   parent.className = editable ? 'side-by-side-column' : 'side-by-side-column side-by-side-ro';
   const heading = document.createElement('div');
   heading.className = 'tw-title';
-  heading.textContent = pane.title;
-  heading.title = pane.detail;
+  heading.textContent = visibleText(pane.title);
+  heading.title = pane.detail.split('\n').map(visibleText).join('\n');
   // The heading says *(read-only)* wherever the column is tinted (REQ-DIF-117: the tint is in addition to the title).
   if (!editable) heading.classList.add('side-by-side-readonly');
   headings[index] = heading;
@@ -1046,7 +1082,7 @@ function editor(index: 0 | 1): EditorView {
     });
     grid.append(middle);
   }
-  const view = new EditorView({ state: EditorState.create({ doc: pane.text, extensions }), parent });
+  const view = new EditorView({ state: EditorState.create({ doc: (editable ? data.kept : undefined) ?? pane.text, extensions }), parent });
   view.dom.addEventListener('mousemove', (event) => hover(view, event));
   openEditorLinks(view, (url) => host.postMessage({ kind: 'openLink', url }));
   trackLeader(view.scrollDOM);
@@ -1193,6 +1229,10 @@ for (const view of views) {
   view.dom.addEventListener('keydown', (event) => { repeated = event.repeat; }, true);
 }
 realign();
+if (data.kept !== undefined) {
+  dirty = true;
+  report();
+}
 views.forEach((view, index) => colours.attach(index, view));
 window.addEventListener('resize', drawLinks);
 
@@ -1265,8 +1305,8 @@ function showHeadings(): void {
   data.panes.forEach((pane, index) => {
     const heading = headings[index];
     if (!heading) return;
-    heading.textContent = pane.title;
-    heading.title = pane.detail;
+    heading.textContent = visibleText(pane.title);
+    heading.title = pane.detail.split('\n').map(visibleText).join('\n');
     if (index === 1) heading.append(pendingNote);
   });
 }
@@ -1302,6 +1342,7 @@ function showFile(next: TwoWayData, of: number, place: Place | undefined, skippe
     view.dispatch({ effects: past.reconfigure(history()) });
   });
   fromHost = false;
+  report();
   colours.restart(of);
   arrived();
   realign();
@@ -1316,13 +1357,15 @@ function showFile(next: TwoWayData, of: number, place: Place | undefined, skippe
     goTo(view, at, !data.tooLarge);
     if (data.tooLarge) lastFocused = view;
     // The focus did not move, so a screen reader is told which file this is.
-    announce([data.panes[1].title, status.textContent].filter(Boolean).join(', '), true);
+    announce([visibleText(data.panes[1].title), status.textContent].filter(Boolean).join(', '), true);
   }
   replay();
 }
 
 window.addEventListener('message', (event: MessageEvent<unknown>) => {
   const message = event.data as { kind?: string; data?: TwoWayData; action?: string; keys?: Record<string, string | undefined> };
+  // A command that a menu or a key starts while a question is open does nothing behind it.
+  if ((message.kind === 'key' || message.kind === 'handover') && isAskingNow()) return;
   if (message.kind === 'key') {
     if (message.action === 'showLineCommit') showLineCommit();
     else {
@@ -1356,6 +1399,13 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
       run();
     }
     replay();
+    return;
+  }
+  if (message.kind === 'saved') {
+    if ((event.data as { generation?: unknown }).generation !== generation) return;
+    // Text typed since the press is not in the file. Without any, the next `data` puts in the file as it was saved, formatted or not.
+    dirty = dirty && views[data.panes.findIndex((pane) => pane.role === 'working')]?.state.doc.toString() !== pressed;
+    report();
     return;
   }
   if (message.kind === 'anywayFailed') {
@@ -1418,10 +1468,8 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
     if (pane.role === 'working' && dirty) {
       // The working tree's column keeps what is being typed — until the host's text is the
       // same, which is what a save looks like from here.
-      const same = splitLines(view.state.doc.toString()).join('\n') === splitLines(pane.text).join('\n');
-      if (!same) return;
-      dirty = false;
-      host.postMessage({ kind: 'dirty', dirty: false });
+      if (sameLines(view.state.doc.toString(), pane.text)) dirty = false;
+      report();
       return;
     }
     fromHost = true;
@@ -1435,5 +1483,11 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
 // writes it too when the tab goes to the back or closes, which the page cannot report.
 window.addEventListener('blur', () => { if (pending.size) host.postMessage({ kind: 'stageNow' }); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && pending.size) host.postMessage({ kind: 'stageNow' }); });
+
+// A question that the host asks over this page (REQ-NTF-021).
+const nonce = root.dataset.questions;
+keepFocus();
+questions((answer) => vscode.postMessage({ ...answer, nonce }), { focus: () => (lastFocused ?? views[1] ?? views[0])?.focus() }, toolbar);
+vscode.postMessage({ type: 'questions-ready', nonce });
 
 host.postMessage({ kind: 'ready' });

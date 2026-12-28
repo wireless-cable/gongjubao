@@ -23,7 +23,8 @@ import { middleLine } from '../core/diff/scroll-sync';
 import { editorGeometry, ownScroll, leads, lead, placeLine, placeColumns, trackLeader } from './column-geometry';
 import { splitLines, bandBetween } from '../core/diff/three-way-view';
 import { lineClass, longChangedLine, mergeKind } from '../core/diff/kinds';
-import { CodeMirrorColours, selectionTheme } from './cm-colours';
+import { visibleText } from '../core/l10n/shown';
+import { CodeMirrorColours, hiddenCharacters, selectionTheme } from './cm-colours';
 import { openEditorLinks } from './links';
 import { guardSelection } from './selection';
 import { iconButton, openMenu, setPressed } from './icons';
@@ -36,6 +37,8 @@ import { marks, setMarks, sideMarks, wordMarks, viewportLines, touches, conflict
 import { markShapes } from './mark-shapes';
 import { keepSelectAllInFields } from './select-all';
 import { WriteBusy } from './write-busy';
+import { isAskingNow, questions } from './question';
+import { keepFocus } from './page-focus';
 import { announce } from './waiting';
 import { WRITE_TEXT_ID, writeText } from '../core/diff/write-guard';
 
@@ -67,7 +70,9 @@ const rightSide: Side = leftSide === 'ours' ? 'theirs' : 'ours';
 // --- The merge, from the three stages (merge-state.ts) ------------------------------------------
 
 // REQ-CNF-047: a file the view's Save wrote opens as it was saved, its open conflicts open again.
-const model = (data.resume === undefined ? null : resumeModel(data.stages, data.resume, undefined, data.markerSize)) ?? mergeModel(data.stages);
+const opened = (data.resume === undefined ? null : resumeModel(data.stages, data.resume, undefined, data.markerSize)) ?? mergeModel(data.stages);
+/** With the work of the view that was closed and not left. */
+const model = { ...opened, ...data.kept };
 const infos = model.infos;
 
 const boxDecorations = conflictBoxes(data.labels, leftSide, infos);
@@ -126,10 +131,10 @@ function column(title: string, readOnly: boolean, extra: Extension[], text: stri
   element.className = 'side-by-side-column';
   // REQ-A11Y-003: each column a labelled region; the toolbar's status is the live counter.
   element.setAttribute('role', 'region');
-  element.setAttribute('aria-label', title);
+  element.setAttribute('aria-label', visibleText(title));
   const heading = document.createElement('div');
   heading.className = 'tw-title';
-  heading.textContent = title;
+  heading.textContent = visibleText(title);
   if (readOnly) heading.classList.add('side-by-side-readonly');
   // REQ-DIF-117: the read-only columns tinted.
   if (readOnly) element.classList.add('side-by-side-ro');
@@ -138,10 +143,10 @@ function column(title: string, readOnly: boolean, extra: Extension[], text: stri
     state: EditorState.create({
       doc: text,
       extensions: [
-        blame.extension(pane), wrapping.of([]), lineNumbers(), markShapes(setMarks), drawSelection(), selectionTheme, highlightActiveLine(), findMarks, marks, colours.extension(pane),
+        blame.extension(pane), wrapping.of([]), lineNumbers(), markShapes(setMarks), drawSelection(), selectionTheme, hiddenCharacters, highlightActiveLine(), findMarks, marks, colours.extension(pane),
         // REQ-DIF-116: read-only, yet it takes the focus, so Ctrl+A and Ctrl+C work in it.
         EditorState.readOnly.of(readOnly),
-        EditorView.contentAttributes.of({ 'aria-label': title, 'aria-readonly': String(readOnly) }),
+        EditorView.contentAttributes.of({ 'aria-label': visibleText(title), 'aria-readonly': String(readOnly) }),
         EditorView.updateListener.of((update) => {
           if (update.viewportChanged) schedulePaint();
           else if (update.geometryChanged || update.heightChanged) drawLinks();
@@ -159,7 +164,7 @@ function column(title: string, readOnly: boolean, extra: Extension[], text: stri
 
 const sideText = (side: Side) => data.stages[side];
 const left = column(data.headings[leftSide], true, [], sideText(leftSide), 0);
-let edited = false;
+let edited = data.kept !== undefined;
 /** Edits so far; `saved` clears `edited` only if none came since that Save. */
 let changes = 0;
 let reporting: ReturnType<typeof setTimeout> | undefined;
@@ -409,15 +414,27 @@ function afterChange(delay = 0): void {
 }
 function report(): void {
   clearTimeout(reporting);
-  send({ type: 'edit', path: data.path, text: merged.state.sliceDoc(), edited });
+  send({ type: 'edit', path: data.path, text: merged.state.sliceDoc(), edited, boxes: merged.state.field(boxes), generation });
   document.body.dataset.edited = String(edited);
   delete document.body.dataset.reporting;
+}
+/** An edit that waits for its report goes to the host at once. */
+function flush(): void {
+  if (edited && document.body.dataset.reporting === 'pending') report();
+}
+// The page cannot report once it is closed: a click on the tab's X takes the focus first, and a key that closes the tab has a modifier.
+window.addEventListener('blur', flush);
+document.addEventListener('keydown', (event) => { if (event.ctrlKey || event.metaKey) flush(); }, true);
+/** The host asks before it closes the view, so it has every edit first. */
+function leave(type: 'cancel' | 'escape'): void {
+  flush();
+  send({ type, path: data.path });
 }
 /** A Save sends the last edit first, so the host's "edited" is up to date when it is cleared by the write. */
 function sendSave(message: { type: 'save' | 'save-stage'; text: string }): void {
   // A second press while one is written is dropped, and says why; the page is busy at once.
   if (!busy.press(WRITE.saving)) return;
-  if (document.body.dataset.reporting === 'pending') report();
+  flush();
   send({ ...message, path: data.path, remaining: remaining(merged.state), changes });
 }
 
@@ -469,7 +486,7 @@ toolbar.append(
 const file = document.createElement('div');
 file.className = 'mg-file';
 const name = document.createElement('span');
-name.textContent = data.path;
+name.textContent = visibleText(data.path);
 const more = tool('more', '', 'More Actions', () => openMenu(more, [
   [data.labels[leftSide].all, () => acceptAllFrom(leftSide)],
   [data.labels[rightSide].all, () => acceptAllFrom(rightSide)],
@@ -486,7 +503,7 @@ toggle.append(baseButton, mergedButton);
 // Both through `setPressed`, so only the pressed one shows the check.
 setPressed(baseButton, false, 'base');
 setPressed(mergedButton, true, 'merged');
-const cancel = tool('close', 'Cancel', 'Close without writing the file', () => send({ type: 'cancel', path: data.path }));
+const cancel = tool('close', 'Cancel', 'Close without writing the file', () => leave('cancel'));
 const saveStage = tool('save-stage', 'Save and Stage', 'Write the merged file and stage it (git add); refused while a CONFLICT is left',
   () => sendSave({ type: 'save-stage', text: merged.state.sliceDoc() }), 'mg-primary');
 /** REQ-CNF-043, REQ-CNF-047: Save writes the open conflicts as git's markers, so the view resumes from the file. */
@@ -535,7 +552,8 @@ document.addEventListener('keydown', (event) => {
 }, true);
 
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !document.querySelector('.side-by-side-menu')) send({ type: 'escape', path: data.path });
+  // Held down, it would open the question and close it again.
+  if (event.key === 'Escape' && !event.repeat && !document.querySelector('.side-by-side-menu')) leave('escape');
 });
 
 // REQ-CNF-043: Ctrl+S (Cmd+S) is the view's own Save, wherever the focus is in the page: Save and Stage
@@ -551,7 +569,7 @@ document.addEventListener('keydown', (event) => {
   if (second || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return;
   event.preventDefault();
   event.stopPropagation();
-  if (event.repeat) return;
+  if (event.repeat || isAskingNow()) return;
   if (remaining(merged.state) === 0) sendSave({ type: 'save-stage', text: merged.state.sliceDoc() });
   else saveAsIs();
 }, true);
@@ -561,6 +579,8 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
   const message = event.data as ToWebview;
   switch (message?.type) {
     case 'key':
+      // A command that a menu or a key starts while a question is open does nothing behind it.
+      if (isAskingNow()) return;
       if (message.action === 'previous') go(-1);
       else if (message.action === 'next') go(1);
       else if (message.action === 'takeLeft') take('left');
@@ -582,10 +602,14 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
     case 'wrap':
       applyWrap([left.view, merged, right.view, baseColumn.view], message.wrap, placeOthers);
       return;
+    case 'report':
+      flush();
+      send({ type: 'reported' });
+      return;
     case 'fileSaved':
       // Answered from the page's own state, in its own order of events: a take the user made before this
       // message is counted, so a save VS Code made on the focus change of that click never reloads over it.
-      if (document.body.dataset.reporting === 'pending') report();
+      flush();
       send({ type: 'fileSavedAnswer', path: data.path, edited });
       return;
     case 'busy':
@@ -619,7 +643,7 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
 });
 
 // The merged text before any colour request, so the host colours what the page shows.
-send({ type: 'edit', path: data.path, text: merged.state.sliceDoc(), edited: false });
+report();
 [left.view, merged, right.view, baseColumn.view].forEach((view, index) => colours.attach(index, view));
 // Base and the sides are read-only, so Base's pairs are made once; its map follows the resolutions in realign().
 const basePairs = [lineChunks(linesOf(baseColumn.view), linesOf(left.view)), lineChunks(linesOf(baseColumn.view), linesOf(right.view))];
@@ -628,6 +652,11 @@ window.addEventListener('resize', drawLinks);
 blame.apply(data.showBlame);
 if (data.showBlame) send({ type: 'blame' });
 afterChange();
+// A question that the host asks over this page (REQ-NTF-021).
+const nonce = root.dataset.questions;
+keepFocus();
+questions((message) => host.postMessage({ ...message, nonce }), merged, toolbar);
+host.postMessage({ type: 'questions-ready', nonce });
 // REQ-DIF-107: the host answers with the word wrap.
 send({ type: 'ready' });
 requestAnimationFrame(() => {

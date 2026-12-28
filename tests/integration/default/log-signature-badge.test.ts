@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { signatureBadge } from '../../../src/core/log/details';
-import { api, git, reset, signedCommits } from '../support/harness';
+import { api, git, reset, signedCommits, giveBackViews, showStub } from '../support/harness';
 
 /**
  * The Log's rows learn their signature after they are drawn (REQ-LOG-115).
@@ -16,6 +16,7 @@ import { api, git, reset, signedCommits } from '../support/harness';
  * control is the page: it carries no signature, so without the lookup there is no badge.
  */
 describe('IT-LOG-115 — the Log answers the signatures of the rows on screen', function () {
+  after(giveBackViews);
   this.timeout(180_000);
 
   let unsign = () => undefined as void;
@@ -59,7 +60,7 @@ describe('IT-LOG-115 — the Log answers the signatures of the rows on screen', 
   it('posts git\'s own answer for the rows asked about, once, and nothing on the page itself', async () => {
     const extension = await api();
     const stub = stubView();
-    extension.graph.resolveWebviewView(stub.view);
+    showStub(extension.graph, stub.view);
     await extension.graph.reload();
 
     const rows = stub.posted.filter((message) => message.kind === 'graph')

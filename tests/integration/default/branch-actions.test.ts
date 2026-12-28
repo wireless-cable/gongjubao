@@ -250,7 +250,7 @@ describe('IT-BRN-031 — nothing here is unrecoverable', function () {
     git('reset', '-q', '--hard', before);
 
     assert.equal(git('rev-parse', 'HEAD').trim(), before);
-    const reflog = git('reflog', '--date=iso-strict', '--format=%gd%x1f%H%x1f%gs', '-n', '20');
+    const reflog = git('reflog', '--date=iso-strict', '--format=%gd%x00%H%x00%gs', '-n', '20');
     assert.ok(reflog.includes(discarded), 'the discarded commit is still in the reflog');
     assert.match(reflog, /reset: moving to/);
 

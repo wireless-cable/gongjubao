@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { api, waitFor } from '../support/harness';
+import { api, trustFolder, waitFor } from '../support/harness';
 import { GitExecutor } from '../../../src/git/executor';
 
 /**
@@ -43,6 +43,7 @@ describe('IT-SYN-041 — a credential prompt never outlives the git that opened 
 
   before(async () => {
     dir = mkdtempSync(join(tmpdir(), 'gongjubao-askpass-'));
+    await trustFolder(dir);
     server = createServer((_request, response) => {
       response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="test"' });
       response.end();
@@ -78,7 +79,7 @@ describe('IT-SYN-041 — a credential prompt never outlives the git that opened 
 
   it('disposed (the extension deactivating) while the askpass is open: the askpass ends too', async () => {
     const path0 = ((await api()).repositories.git as unknown as GitExecutor).path;
-    const git = new GitExecutor(path0, undefined, () => true);
+    const git = new GitExecutor(path0, undefined, () => true, undefined, () => false);
     const { path, pidFile } = askpass();
     const running = git.run(['ls-remote', url], { cwd: dir, intent: 'read', env: { SSH_ASKPASS: path } });
     const pid = await pidOf(pidFile);

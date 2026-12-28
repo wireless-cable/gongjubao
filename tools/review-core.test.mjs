@@ -6,7 +6,7 @@
  * Tier 1, no git, no VS Code.
  */
 import { describe, it, expect } from 'vitest';
-import { displayCommandLine, displayArgument, displayWords } from '../src/core/review/quote.ts';
+import { copiedArgument, displayCommandLine, displayArgument, displayWords, NOT_COPIED, pasteLine } from '../src/core/review/quote.ts';
 import { isFromReviewPage, nextState, STDIN_SHOWN } from '../src/core/review/protocol.ts';
 import { planView } from '../src/core/review/view.ts';
 import { commandTokens, FILES_OPEN_UP_TO, fileRow, fileDiffSides } from '../src/core/review/page.ts';
@@ -15,7 +15,7 @@ import {
   oneStepPlan, putBackStep, ticketFor, verifySpawn, pathsOf, sha256, touchesOf, TOUCHES_SHOWN, claim, settle, newLedger, dryRunAllowed, stdinOf,
 } from '../src/core/review/plan.ts';
 import { describeCommand, subcommandOf, reachesNetwork, linkAddress, isSubcommand } from '../src/core/review/describe.ts';
-import { fingerprintOf, parseStatus, drift, changedFiles, changedRefs, contentPaths, OPERATION_PATHS_READ, CONTENT_READ } from '../src/core/review/fingerprint.ts';
+import { fingerprintOf, parseStatus, drift, changedFiles, changedRefs, contentPaths, OPERATION_PATHS_READ, CONTENT_READ, stdinPaths } from '../src/core/review/fingerprint.ts';
 import { isReviewed, reviewLevelOf, reviewModeChoices, reviewModeStatus } from '../src/core/review/scope.ts';
 import { readFileSync } from 'node:fs';
 import { hooksFor, ALL_HOOKS } from '../src/core/review/hooks.ts';
@@ -35,23 +35,67 @@ const viewOptions = { executableFor: git, batch: () => ({ message: '', args: [] 
 /** @covers REQ-RVW-001 */
 describe('UT-RVW-001 — a command line as the review page shows it', () => {
   it('leaves plain arguments alone and quotes the rest the way a POSIX shell reads them', () => {
-    expect(displayCommandLine('/usr/bin/git', ['push', '--progress', '--end-of-options', 'origin', 'HEAD:refs/heads/main']))
+    expect(displayCommandLine('/usr/bin/git', ['push', '--progress', '--end-of-options', 'origin', 'HEAD:refs/heads/main'], 'linux'))
       .toBe('git push --progress --end-of-options origin HEAD:refs/heads/main');
-    expect(displayArgument('my file.txt')).toBe("'my file.txt'");
-    expect(displayArgument("it's")).toBe("'it'\\''s'");
-    expect(displayArgument('')).toBe("''");
-    expect(displayArgument('$(rm -rf ~)')).toBe("'$(rm -rf ~)'");
-    expect(displayArgument(':(literal)src/a b.ts')).toBe("':(literal)src/a b.ts'");
+    expect(displayArgument('my file.txt', 'linux')).toBe("'my file.txt'");
+    expect(displayArgument("it's", 'linux')).toBe("'it'\\''s'");
+    expect(displayArgument('', 'linux')).toBe("''");
+    expect(displayArgument('$(rm -rf ~)', 'linux')).toBe("'$(rm -rf ~)'");
+    expect(displayArgument(':(literal)src/a b.ts', 'linux')).toBe("':(literal)src/a b.ts'");
   });
 
   it('shows control, format and separator characters as ANSI-C escapes, never raw', () => {
-    expect(displayArgument('a\nb')).toBe("$'a\\nb'");
-    expect(displayArgument("x\r\t'\\")).toBe("$'x\\r\\t\\'\\\\'");
-    expect(displayArgument('\u0007')).toBe("$'\\x07'");
-    expect(displayArgument('main\u202Eexe.txt')).toBe("$'main\\u202eexe.txt'");
-    expect(displayArgument('a\u2028b')).toBe("$'a\\u2028b'");
-    expect(displayArgument('\u{E0001}')).toBe("$'\\U000e0001'");
-    for (const shown of displayWords('git', ['commit', '-m', 'x\u200Fy\n'])) expect(shown).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+    expect(displayArgument('a\nb', 'linux')).toBe("$'a\\nb'");
+    expect(displayArgument("x\r\t'\\", 'linux')).toBe("$'x\\r\\t\\x27\\\\'");
+    expect(displayArgument('\u0007', 'linux')).toBe("$'\\x07'");
+    expect(displayArgument('main\u202Eexe.txt', 'linux')).toBe("$'main\\u202eexe.txt'");
+    expect(displayArgument('a\u2028b', 'linux')).toBe("$'a\\u2028b'");
+    expect(displayArgument('\u{E0001}', 'linux')).toBe("$'\\U000e0001'");
+    for (const shown of displayWords('git', ['commit', '-m', 'x\u200Fy\n'], 'linux')) expect(shown).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  });
+
+  it('keeps a folder or a message with the word password as it is, shown and for the clipboard', () => {
+    const words = ['git', '-C', '/home/me/password manager/repo', 'commit', '-m', 'Fix password reset'];
+    expect(displayWords(words[0], words.slice(1), 'linux')).toEqual(['git', '-C', "'/home/me/password manager/repo'", 'commit', '-m', "'Fix password reset'"]);
+    expect(pasteLine([words], 'win32')).toEqual({ line: 'git -C "/home/me/password manager/repo" commit -m "Fix password reset"' });
+  });
+
+  it('names an argument that has no safe form in a text that is copied whole', () => {
+    expect(copiedArgument('$(calc)', 'win32')).toBe(NOT_COPIED);
+    expect(copiedArgument('a b', 'win32')).toBe('"a b"');
+    expect(copiedArgument('$(calc)', 'linux')).toBe("'$(calc)'");
+    expect(displayArgument(NOT_COPIED, 'win32')).toBe(NOT_COPIED);
+  });
+
+  it('quotes for zsh and fish too: a leading `=` or `%`, and a backslash before a quote', () => {
+    expect(displayArgument('=ls', 'linux')).toBe("'=ls'");
+    expect(displayArgument('%self', 'linux')).toBe("'%self'");
+    // fish reads `\\'` inside single quotes as a quote, so the backslash stands outside them.
+    expect(displayArgument("a\\';id;'", 'linux')).toBe("'a'\\\\''\\'';id;'\\'''");
+  });
+
+  it('on Windows quotes with `"`, which PowerShell, cmd and Git Bash all read, and leaves only words that are plain in each', () => {
+    const shown = (word) => displayArgument(word, 'win32');
+    expect(['git.exe', '--end-of-options', '--', '--index', 'refs/heads/main', '--src-prefix=a/'].map(shown))
+      .toEqual(['git.exe', '--end-of-options', '--', '--index', 'refs/heads/main', '--src-prefix=a/']);
+    expect(["fix';calc;'", 'fix&calc&x', 'a|b', 'a,b', '@a', 'stash@{0}', 'C:/w/my repo', 'C:\\w', 'abc^2', '-c.x', 'a%20b%2', '(calc)', '#x'].map(shown))
+      .toEqual(["\"fix';calc;'\"", '"fix&calc&x"', '"a|b"', '"a,b"', '"@a"', '"stash@{0}"', '"C:/w/my repo"', '"C:\\w"', '"abc^2"', '"-c.x"', '"a%20b%2"', '"(calc)"', '"#x"']);
+  });
+
+  it('on Windows shows a word that has no safe form as the literal string of PowerShell', () => {
+    expect(displayArgument('$(calc)', 'win32')).toBe("'$(calc)'");
+    expect(displayArgument("a$';calc;'\u2019", 'win32')).toBe("'a$'';calc;''\u2019\u2019'");
+  });
+
+  it('on Windows gives no line for the clipboard when a shell there reads a part of a word as its own', () => {
+    const unsafe = ['$(calc)', '`calc', 'a"b', 'a\u201d;calc;\u201c', 'a\u201eb', '%CMDCMDLINE%', '100%', '!!', 'C:\\w\\', '\\\\server\\s', 'a\nb', 'a\u202eb', ''];
+    for (const word of unsafe) {
+      expect(pasteLine([['git', 'switch', word]], 'win32'), word).toEqual({ unsafe: word });
+      expect(pasteLine([['git', 'switch', word]], 'linux'), word).toHaveProperty('line');
+    }
+    // What names the word is redacted as the page is.
+    expect(pasteLine([['git', 'fetch', `https://me:${'x'.repeat(8)}@h/$a`]], 'win32')).toEqual({ unsafe: 'https://me:***@h/$a' });
+    expect(pasteLine([['git', 'diff', 'a b'], ['git', 'apply']], 'win32')).toEqual({ line: 'git diff "a b" | git apply' });
   });
 
   it('never shows a credential, in a URL, a header or the argument after a secret flag', () => {
@@ -133,7 +177,7 @@ describe('UT-RVW-002 — what the review page may send, and one decision per pla
     for (const secret of ['secret@', 'secret2', 'secret3']) expect(text).not.toContain(secret);
     // The remote and its URL with a separator.
     expect(view.remote).toMatch(/^origin · https:\/\/u:\*\*\*@host\/r\.git$/);
-    expect(view.steps[0].words).toEqual(['git', 'push', "'https://u:***@host/r.git'", 'HEAD:main']);
+    expect(view.steps[0].words).toEqual(['git', 'push', displayArgument('https://u:***@host/r.git'), displayArgument('HEAD:main')]);
     expect(view.steps[0].title).toBe('Push');
     expect(view.steps[0].network).toBe(true);
     expect(view).not.toHaveProperty('argv');
@@ -160,6 +204,9 @@ describe('UT-RVW-002 — what the review page may send, and one decision per pla
     for (const text of drawn) expect(text.replace(/[\n\t]/g, ''), JSON.stringify(text)).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
     expect(shown.text).toBe('pick 3f2a91c Parser⟨U+202E⟩⟨U+2066⟩⟨U+2067⟩⟨U+2068⟩⟨U+2069⟩⟨U+200B⟩⟨U+2028⟩⟨U+000D⟩⟨U+001B⟩\n\treword 8c1d07e txt.evil\n');
     expect(view.files[0]).toBe('a.txt⟨U+202E⟩⟨U+2066⟩⟨U+2067⟩⟨U+2068⟩⟨U+2069⟩⟨U+200B⟩⟨U+2028⟩⟨U+000D⟩⟨U+001B⟩');
+    // A path and a remote are names: a character that is drawn as nothing shows too, also in an emoji.
+    const named = planView({ ...plan, touches: { files: ['a\u3164', '\u{1f469}\u200d\u{1f4bb}\ufe0f'], more: 0, refs: [], hooks: [], outside: [], remote: { name: 'o\ufe0f' } } }, 'n', render, viewOptions);
+    expect([...named.files, named.remote]).toEqual(['a⟨U+3164⟩', '\u{1f469}⟨U+200D⟩\u{1f4bb}⟨U+FE0F⟩', 'o⟨U+FE0F⟩']);
     // The bytes and the sha256 are the input's own, not the drawn text's.
     expect(shown).toMatchObject({ bytes: Buffer.byteLength(todo), sha256: sha256(todo) });
   });
@@ -297,6 +344,9 @@ describe('UT-RVW-004 — the description table names git\'s command', () => {
     expect(new Set(titles).size).toBeGreaterThanOrEqual(8);
     expect(rewriteStepTitle(['checkout', '--end-of-options', 'topic']).message).toBe('Check the branch out again');
     expect(rewriteStepTitle(['rebase', '--abort']).message).toBe('Abort the rebase');
+    // A file or a branch can have the name of an option.
+    expect(rewriteStepTitle(['commit', '--only', '--', '--amend']).message).toBe('Commit');
+    expect(rewriteStepTitle(['rebase', '--end-of-options', '--abort']).message).not.toBe('Abort the rebase');
     expect(rewriteStepTitle(['rebase', '-i', '--end-of-options', 'x^']).message).toBe('Rebase as the plan says');
     // An amend of HEAD replays nothing and has no recovery, so "how" says nothing of one.
     expect(describeRewrite({ kind: 'reword', commit: 'cccccccc', branch: 'topic', replays: false }).how).toBeNull();
@@ -317,6 +367,8 @@ describe('UT-RVW-004 — the description table names git\'s command', () => {
     }
     expect(hooksFor(['stash', 'push', '--include-untracked', '-m', 'x'])).toEqual(expect.arrayContaining(['post-index-change', 'reference-transaction']));
     expect(hooksFor(['commit', '--cleanup=strip', '--file=-'])).toEqual(expect.arrayContaining(['pre-commit', 'commit-msg', 'prepare-commit-msg', 'post-commit', 'post-index-change']));
+    expect(hooksFor(['commit', '--only', '--', '--amend', '--no-verify'])).toContain('pre-commit');
+    expect(hooksFor(['commit', '--only', '--', '--amend'])).not.toContain('post-rewrite');
     // --no-verify skips pre-commit and commit-msg only (githooks(5)).
     const quiet = hooksFor(['commit', '--file=-', '--no-verify']);
     expect(quiet).not.toContain('pre-commit');
@@ -564,7 +616,9 @@ describe('UT-RVW-005 — whether the repository moved since the plan was shown',
   it('reads porcelain v1 -z, renames included, and hashes the content of what is not deleted', () => {
     expect(parseStatus(base.status)).toEqual({ 'a.txt': ' M', 'new file.txt': '??', 'new.ts': 'R ' });
     expect(parseStatus('')).toEqual({});
-    expect(contentPaths({ 'b.txt': ' M', 'a.txt': '??', 'gone.txt': ' D', 'staged-gone.txt': 'D ', 'both.txt': 'AD', 'x\ny': ' M' })).toEqual(['a.txt', 'b.txt']);
+    expect(contentPaths({ 'b.txt': ' M', 'a.txt': '??', 'gone.txt': ' D', 'staged-gone.txt': 'D ', 'both.txt': 'AD', 'x\ny': ' M' })).toEqual(['a.txt', 'b.txt', 'x\ny']);
+    // git reads a line that starts with a quote as a quoted name, and drops a return at its end.
+    expect(stdinPaths(['a b', '"a\\b', 'c\r', 'x\ny'])).toBe('"a b"\n"\\"a\\\\b"\n"c\\r"\n"x\\ny"\n');
     expect(CONTENT_READ).toEqual(['hash-object', '--no-filters', '--stdin-paths']);
     expect(OPERATION_PATHS_READ.slice(0, 3)).toEqual(['rev-parse', '--git-path', 'MERGE_HEAD']);
   });
@@ -742,6 +796,20 @@ describe('UT-RVW-006 — which commands are reviewed at each level, failing clos
     }
   });
 
+  it('reads no option after `--` or `--end-of-options`: a file or a tag can have the name of one', () => {
+    for (const argv of [['rm', '-f', '--', 'a', '--cached'], ['restore', '--source=HEAD', '--', '--staged'], ['apply', '--', '--cached']]) {
+      expect(at('some', argv), argv.join(' ')).toBe(true);
+    }
+    for (const argv of [['merge', '--end-of-options', '--abort'], ['rebase', '--end-of-options', '--quit'], ['cherry-pick', '--end-of-options', '--abort']]) {
+      for (const level of ['some', 'all']) expect(at(level, argv), `${level}: ${argv.join(' ')}`).toBe(true);
+    }
+    expect(at('all', ['tag', '--end-of-options', '--list'], 'read')).toBe(true);
+    // The controls: the option itself, before a path or a name of any kind.
+    expect(at('some', ['rm', '--cached', '--', '--worktree'])).toBe(false);
+    expect(at('some', ['restore', '--staged', '--', '--worktree'])).toBe(false);
+    expect(at('all', ['merge', '--abort'])).toBe(false);
+  });
+
   it('lets Prune Remote\'s preview, `remote prune --dry-run`, through as a read; the prune itself is reviewed (reviewfix 2)', () => {
     for (const argv of [['remote', 'prune', '--dry-run', '--end-of-options', 'origin'], ['remote', 'prune', '-n', 'origin']]) {
       expect(at('all', argv, 'read'), argv.join(' ')).toBe(false);
@@ -870,6 +938,10 @@ describe('UT-RVW-025 — the first templates: unstage, lines, push, Update Proje
     expect(forced).toContain('refs/heads/g on origin points at refs/heads/f, even where that drops commits it had');
     expect(forced).toContain('refs/heads/f then tracks refs/heads/g on origin.');
     expect(forced).toContain('The annotated tags on the pushed commits are pushed too.');
+    const sent = ['--end-of-options', 'origin', 'refs/heads/f:refs/heads/g'];
+    expect(result(['push', '--progress', `--force-with-lease=refs/heads/g:${'a'.repeat(40)}`, ...sent]))
+      .toBe('refs/heads/g on origin points at refs/heads/f, even where that drops commits it had, unless it is no longer at aaaaaaa (force with lease). Your branches and files do not change.');
+    expect(result(['push', '--progress', `--force-with-lease=refs/heads/other:${'a'.repeat(40)}`, ...sent]), 'a lease on another branch').toBe(null);
     expect(result(['push', '--delete', '--end-of-options', 'origin', 'refs/notes/x']), 'a ref that is neither branch nor tag').toBe(null);
   });
 
@@ -918,7 +990,7 @@ describe('UT-RVW-025 — a sentence per remaining command shape', () => {
     [['apply', '--3way', '-'], null],
     [['checkout', '--ours', '--end-of-options', '--', 'a.ts', 'b.ts'], 'a.ts, b.ts take the "ours" side of the conflict (the branch you are on in a merge; the branch rebased onto in a rebase), replacing the conflicted content. They are not staged yet.'],
     [['checkout', '--theirs', '--end-of-options', '--', 'a.ts'], 'a.ts takes the "theirs" side of the conflict (the branch merged in during a merge; your own commit being replayed in a rebase), replacing the conflicted content. It is not staged yet.'],
-    [['restore', '--source=0123456789abcdef0123456789abcdef01234567', '--worktree', '--', 'a.ts'], 'a.ts in the folder is replaced by its version in 0123456: your uncommitted changes in it are lost. The index and the branch do not change.'],
+    [['restore', '--source=0123456789abcdef0123456789abcdef01234567', '--worktree', '--overlay', '--', 'a.ts'], 'a.ts in the folder is replaced by its version in 0123456: your uncommitted changes in it are lost. The index and the branch do not change.'],
     [['restore', '--worktree', '--', 'a.ts'], null],
     [['branch', '--end-of-options', 'feat', 'main'], 'The branch feat is created at main; it is not checked out and no file changes. Git refuses if feat exists already.'],
     [['branch', '--force', '--track', '--end-of-options', 'feat', 'origin/feat'], 'feat is created at origin/feat, or moved there if it exists already (its old commits are then reachable only through the reflog). No file changes; git refuses if feat is checked out. feat tracks origin/feat as its upstream.'],
@@ -967,8 +1039,9 @@ describe('UT-RVW-025 — a sentence per remaining command shape', () => {
     [['revert', '-m', '1', '--end-of-options', 'abc1234'], 'abc1234 gets a new commit on the current branch that undoes its changes; the originals stay in the history. For a merge commit, the undo is measured against its parent number 1. Where the undo conflicts, the revert stops for you to resolve it.'],
     [['revert', '--end-of-options', 'abc1234', 'def5678'], 'abc1234, def5678 each get a new commit on the current branch that undoes its changes; the originals stay in the history. Where the undo conflicts, the revert stops for you to resolve it.'],
     [['revert', '--continue'], 'The revert in progress is finished: its commit is made from the files you resolved and staged, then any remaining commits are reverted.'],
-    [['push', '--delete', '--end-of-options', 'origin', 'refs/heads/old'], 'The branch old is deleted on origin. Your local branches and files do not change.'],
-    [['push', '--delete', '--end-of-options', 'origin', 'refs/tags/v1'], 'The tag v1 is deleted on origin. Your local tag and files do not change.'],
+    [['push', '--force-with-lease=refs/heads/old:0123456789abcdef0123456789abcdef01234567', '--delete', '--end-of-options', 'origin', 'refs/heads/old'], 'The branch old is deleted on origin, only if it is still at 0123456 there; otherwise git refuses and nothing changes. Your local branches and files do not change.'],
+    [['push', '--force-with-lease=refs/tags/v1:0123456789abcdef0123456789abcdef01234567', '--delete', '--end-of-options', 'origin', 'refs/tags/v1'], 'The tag v1 is deleted on origin, only if it is still at 0123456 there; otherwise git refuses and nothing changes. Your local tag and files do not change.'],
+    [['push', '--force-with-lease=refs/heads/old:', '--delete', '--end-of-options', 'origin', 'refs/heads/old'], 'Git does not delete old on origin: this repository does not know its commit there. Nothing changes.'],
     [['push', '--end-of-options', 'origin', 'refs/tags/v1'], 'The tag v1 is on origin now, pointing at the commit of your tag. If origin has a tag of that name pointing elsewhere, git refuses and nothing changes. Your local tags and files do not change.'],
     [['push', '--force-with-lease=refs/tags/v1:0123456789abcdef0123456789abcdef01234567', '--end-of-options', 'origin', 'refs/tags/v1'], 'The tag v1 on origin is moved to point at your tag\'s commit, only if it is still at 0123456 there; otherwise git refuses and nothing changes. Your local tags and files do not change.'],
     [['pull', '--ff-only'], 'The current branch moves forward to the new commits of its upstream branch if that is possible without a merge; otherwise git refuses and nothing changes. Nothing is pushed.'],
@@ -1017,7 +1090,7 @@ describe('UT-RVW-025 — a sentence per remaining command shape', () => {
     [['apply', '--cached', '-'], 'The lines in the patch below are staged: the index takes them, and the files themselves do not change.'],
     [['apply', '--index', '-'], 'The changes in the patch below are applied to the files in the folder and to the index.'],
     [['restore', '--staged', '--worktree', '--', 'a'], null],
-    [['restore', '--source=0123456789abcdef0123456789abcdef01234567', '--worktree', '--', 'a', 'b'], 'a, b in the folder are replaced by their version in 0123456: your uncommitted changes in them are lost. The index and the branch do not change.'],
+    [['restore', '--source=0123456789abcdef0123456789abcdef01234567', '--worktree', '--overlay', '--', 'a', 'b'], 'a, b in the folder are replaced by their version in 0123456: your uncommitted changes in them are lost. The index and the branch do not change.'],
     [['switch', '-c', 'feat', '--detach', '--end-of-options', 'main'], null],
     [['switch', '-c', 'feat', '--no-track', '--end-of-options', 'main'], 'The new branch feat starts at main and is checked out: the files in the folder change to match main. feat has no upstream branch. Local changes that do not clash are carried along; if one is in the way, git refuses and nothing changes.'],
     [['switch', '--track', '--end-of-options', 'origin/x'], null],

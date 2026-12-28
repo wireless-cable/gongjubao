@@ -32,8 +32,8 @@ const formatsOf = (dir: string) => gitIn(dir, 'rev-parse', '--show-object-format
  * IT-GIT-051 — Initialize Repository and Clone offer the object and ref formats (REQ-GIT-051).
  *
  * The repositories are checked with git from outside the extension. The preselected item is what
- * git itself would use here: `GIT_DEFAULT_HASH` in the sha256Reftable label, sha1 otherwise, and
- * never an enclosing repository's local `init.defaultObjectFormat`, which `git init` ignores
+ * git itself uses here, read from a repository that git makes with no option: sha256 in the sha256Reftable
+ * label and with the breaking changes of Git 3.0, sha1 otherwise, and never an enclosing repository's local `init.defaultObjectFormat`, which `git init` ignores
  * (measured on git 2.56); the enclosing repository is the control for that.
  *
  * @covers REQ-GIT-051
@@ -47,7 +47,8 @@ describe('IT-GIT-051 — Init and Clone offer the object format and the ref form
 
   it('initialises with the formats picked, and preselects git\'s own, not an enclosing repository\'s config', async () => {
     gitIn(directory, 'init', '-q');
-    gitIn(directory, 'config', 'init.defaultObjectFormat', process.env.GIT_DEFAULT_HASH === 'sha256' ? 'sha1' : 'sha256');
+    const [object, ref] = formatsOf(directory).split('\n');
+    gitIn(directory, 'config', 'init.defaultObjectFormat', object === 'sha256' ? 'sha1' : 'sha256');
     const target = join(directory, 'fresh');
     mkdirSync(target);
     const offered: Item[][] = [];
@@ -62,10 +63,87 @@ describe('IT-GIT-051 — Init and Clone offer the object format and the ref form
 
     assert.equal(formatsOf(target), 'sha256\nreftable');
     assert.deepEqual(offered.map((items) => items.map((item) => item.format).sort()), [['sha1', 'sha256'], ['files', 'reftable']]);
-    const own = process.env.GIT_DEFAULT_HASH || 'sha1';
-    assert.equal(offered[0]?.[0]?.format, own, 'the first, preselected object format is git\'s own');
+    assert.equal(offered[0]?.[0]?.format, object, 'the first, preselected object format is git\'s own');
     assert.ok(offered[0]?.[0]?.description, 'the preselected item says it is git\'s default');
-    assert.equal(offered[1]?.[0]?.format, process.env.GIT_DEFAULT_REF_FORMAT || 'files');
+    assert.equal(offered[1]?.[0]?.format, ref);
+  });
+
+  it('preselects the ref format that git init itself takes from each name of the variable', async () => {
+    const names = ['GIT_DEFAULT_REF_FORMAT', 'GIT_DEFAULT_REF_STORAGE_FORMAT'];
+    const saved = names.map((name) => process.env[name]);
+    const restore = () => names.forEach((name, at) => { if (saved[at] === undefined) delete process.env[name]; else process.env[name] = saved[at]; });
+    const taken: string[] = [];
+    // The format that git does not take with no variable, so that each variable that git reads changes the answer.
+    let other = '';
+    try {
+      for (const [at, set] of [[], [names[0]!], [names[1]!], names].entries()) {
+        for (const name of names) delete process.env[name];
+        for (const [index, name] of set.entries()) process.env[name] = index === 0 ? other : taken[0]!;
+        const made = join(directory, `made-${at}`);
+        gitIn(directory, 'init', '-q', made);
+        const own = formatsOf(made).split('\n')[1]!;
+        taken.push(own);
+        if (at === 0) other = own === 'files' ? 'reftable' : 'files';
+        const offered: Item[][] = [];
+        await withStubs({
+          showOpenDialog: async () => [vscode.Uri.file(directory)],
+          showQuickPick: async (items: Item[]) => { offered.push(items); return offered.length === 1 ? items[0] : undefined; },
+        }, () => vscode.commands.executeCommand('gongjubao.initRepository'));
+        assert.equal(offered[1]?.[0]?.format, own, `with ${set.join(' and ') || 'no variable'}`);
+        assert.ok(offered[1]?.[0]?.description, 'the preselected item says it is git\'s default');
+      }
+    } finally {
+      restore();
+    }
+    assert.deepEqual(taken[1], other, 'the control: git reads the variable');
+  });
+
+  /** The formats that the pickers mark as git's default, for a folder that gets no repository; '' for no mark. */
+  const marked = async (): Promise<string[]> => {
+    const marks: string[] = [];
+    await withStubs({
+      showOpenDialog: async () => [vscode.Uri.file(directory)],
+      showQuickPick: async (items: Item[]) => {
+        marks.push(items.find((item) => item.description)?.format ?? '');
+        return marks.length === 1 ? items[0] : undefined;
+      },
+    }, () => vscode.commands.executeCommand('gongjubao.initRepository'));
+    return marks;
+  };
+
+  it('preselects the object format of the global init.defaultObjectFormat', async () => {
+    const hash = process.env.GIT_DEFAULT_HASH;
+    delete process.env.GIT_DEFAULT_HASH;
+    try {
+      const [own] = await marked();
+      const other = own === 'sha1' ? 'sha256' : 'sha1';
+      gitIn(directory, 'config', '--global', 'init.defaultObjectFormat', other);
+      assert.equal((await marked())[0], other);
+    } finally {
+      if (hash !== undefined) process.env.GIT_DEFAULT_HASH = hash;
+      try { gitIn(directory, 'config', '--global', '--unset', 'init.defaultObjectFormat'); } catch { /* not set */ }
+    }
+  });
+
+  it('writes nothing in a store that a variable names by its path, and preselects nothing then', async () => {
+    const written: string[] = [];
+    for (const name of ['GIT_REFERENCE_BACKEND', 'GIT_REF_STORAGE_FORMAT', 'GIT_OBJECT_STORAGE_FORMAT']) {
+      const store = join(directory, name);
+      const control = join(directory, `${name}-control`);
+      for (const folder of [store, control]) mkdirSync(folder);
+      try {
+        process.env[name] = `files://${control}`;
+        try { execFileSync('git', ['init', '-q', join(directory, `${name}-made`)], { stdio: 'ignore' }); } catch { /* this git refuses it */ }
+        if (readdirSync(control).length > 0) written.push(name);
+        process.env[name] = `files://${store}`;
+        const marks = await marked();
+        assert.deepEqual(readdirSync(store), [], `${name}: the folder of the user`);
+        assert.deepEqual(marks, ['', ''], name);
+      } finally {
+        delete process.env[name];
+      }
+    }
+    console.log(`IT-GIT-051 git init writes at the path of: ${written.join(', ') || 'none'}`);
   });
 
   it('creates nothing when a picker is dismissed', async () => {
@@ -93,6 +171,24 @@ describe('IT-GIT-051 — Init and Clone offer the object format and the ref form
     }
     assert.match(error, /cannot start with "-"/);
     assert.deepEqual(seen.filter((args) => args.includes('ls-remote') || args.includes('clone')), []);
+  });
+
+  it('names the URL in the progress without its password', async () => {
+    // Port 1 of this computer refuses the connection.
+    const word = 'not-a-real-word';
+    const titles: string[] = [];
+    await withStubs({
+      showInputBox: async () => `http://me:${word}@127.0.0.1:1/r.git`,
+      showOpenDialog: async () => [vscode.Uri.file(directory)],
+      showQuickPick: async () => undefined,
+      showInformationMessage: async () => undefined,
+      withProgress: async (options: vscode.ProgressOptions, task: (progress: unknown, token: unknown) => unknown) => {
+        titles.push(options.title ?? '');
+        return task({ report: () => undefined }, new vscode.CancellationTokenSource().token);
+      },
+    }, () => vscode.commands.executeCommand('gongjubao.cloneRepository'));
+    assert.deepEqual(titles.filter((title) => title.includes('127.0.0.1')), ['Reading http://me:***@127.0.0.1:1/r.git']);
+    assert.equal(titles.some((title) => title.includes(word)), false);
   });
 
   it('reads the remote from a neutral directory, so a hostile enclosing repository runs nothing', async () => {
@@ -156,6 +252,56 @@ describe('IT-GIT-051 — Init and Clone offer the object format and the ref form
     assert.equal(titles.length, 1, 'only the ref format is asked');
     assert.match(shown, /sha256/);
     assert.equal(formatsOf(join(parent, 'remote')), 'sha256\nreftable');
+  });
+
+  it('asks for the folder when the address gives no new folder of a plain name', async () => {
+    const parent = join(directory, 'clones');
+    const remotes = join(directory, 'remotes');
+    for (const each of [parent, remotes, join(parent, 'taken')]) mkdirSync(each);
+    const seed = join(directory, 'seed');
+    execFileSync('git', ['init', '-q', seed]);
+    gitIn(seed, 'commit', '-q', '--allow-empty', '--no-gpg-sign', '-m', 'one');
+    const clone = async (url: string, typed: string | undefined) => {
+      const boxes: Array<vscode.InputBoxOptions | undefined> = [];
+      await withStubs({
+        showInputBox: async (options?: vscode.InputBoxOptions) => { boxes.push(options); return boxes.length === 1 ? url : typed; },
+        showOpenDialog: async () => [vscode.Uri.file(parent)],
+        showQuickPick: async (items: Item[]) => items[0],
+        showInformationMessage: async () => undefined,
+        showErrorMessage: async () => undefined,
+      }, () => vscode.commands.executeCommand('gongjubao.cloneRepository'));
+      return boxes[1];
+    };
+    for (const name of ['.git', '.vscode', 'taken', '.github']) execFileSync('git', ['clone', '-q', '--bare', seed, join(remotes, `${name}.git`)]);
+
+    for (const name of ['.git', '.vscode', 'taken']) {
+      const asked = await clone(join(remotes, `${name}.git`), undefined);
+      assert.ok(asked, `${name}: the folder is asked for`);
+      assert.deepEqual(readdirSync(parent), ['taken'], `${name}: nothing is cloned without an answer`);
+      assert.equal(asked.value, name === 'taken' ? 'taken' : '');
+      for (const refused of ['', '.git', '.VSCode', 'taken', '../up', 'a/b']) assert.ok(await asked.validateInput?.(refused), refused);
+      assert.equal(await asked.validateInput?.('fresh'), undefined);
+    }
+    // The command holds the rule too, whatever the box answered.
+    await clone(join(remotes, '.git.git'), '.git');
+    assert.deepEqual(readdirSync(parent), ['taken']);
+    await clone(join(remotes, '.git.git'), 'fresh');
+    assert.ok(existsSync(join(parent, 'fresh', '.git')));
+    // The folder is looked at again directly before the clone: this one is made during the questions.
+    execFileSync('git', ['clone', '-q', '--bare', seed, join(remotes, 'late.git')]);
+    let refused = '';
+    await withStubs({
+      showInputBox: async () => join(remotes, 'late.git'),
+      showOpenDialog: async () => [vscode.Uri.file(parent)],
+      showQuickPick: async (items: Item[]) => { mkdirSync(join(parent, 'late'), { recursive: true }); return items[0]; },
+      showInformationMessage: async () => undefined,
+      showErrorMessage: async (text: string) => { refused = text; return undefined; },
+    }, () => vscode.commands.executeCommand('gongjubao.cloneRepository'));
+    assert.deepEqual(readdirSync(join(parent, 'late')), []);
+    assert.match(refused, /^late is in .* already/);
+    // A name with a dot in front is offered, and used when the person takes it.
+    assert.equal((await clone(join(remotes, '.github.git'), '.github'))?.value, '.github');
+    assert.ok(existsSync(join(parent, '.github', '.git')));
   });
 
   it('reads a relative URL where git clone does: .. of a symlinked parent is its target\'s (the objformat review\'s nit)', async () => {

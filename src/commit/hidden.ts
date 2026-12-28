@@ -2,8 +2,10 @@ import * as vscode from 'vscode';
 import { localise } from '../l10n';
 import { safeWindow } from '../notify/messages';
 import { editList, ListWatch, listFileOf, readList } from '../git/repository-list';
+import { fitsOnLine, printable } from '../core/git/delimited';
 import { message } from '../core/l10n/message';
 import { HIDDEN_FILE, parseHidden, isHidden, withHidden, withoutHidden } from '../core/changes/hidden';
+import type { GitExecutor } from '../git/executor';
 import type { Repository, RepositoryManager } from '../repository/manager';
 
 /** REQ-CMT-082: the hidden list of a repository (`src/git/repository-list.ts` says where it is kept). */
@@ -21,9 +23,9 @@ export function hiddenChangesOf(repository: Repository): string[] {
 }
 
 /** False, with the reason shown, when the list is not written. */
-function edit(repository: Repository, action: string, change: (text: string) => string): boolean {
+function edit(git: GitExecutor, repository: Repository, action: string, change: (text: string) => string): boolean {
   return editList(repository, HIDDEN_FILE, action, change, (path) =>
-    vscode.l10n.t('The hidden list was not changed: {0} is a symbolic link or lies behind one, and the list would be written into the file it points at.', path));
+    vscode.l10n.t('The hidden list was not changed: {0} is a symbolic link or lies behind one, and the list would be written into the file it points at.', path), git);
 }
 
 /** Hide from Changes and the Hidden Changes pick. */
@@ -38,11 +40,14 @@ export class HiddenChanges {
 
   /** `paths` are repository paths, a folder's ending in `/`. */
   hide(repository: Repository, paths: readonly string[]): void {
-    if (edit(repository, 'Hide from Changes', (text) => paths.reduce(withHidden, text))) this.list.fire();
+    const unnamed = paths.filter((path) => !fitsOnLine(path));
+    if (unnamed.length > 0) void safeWindow.showWarningMessage(vscode.l10n.t('Not hidden: {0}. A name with a line break cannot be in the list.', unnamed.map(printable).join(', ')));
+    if (unnamed.length === paths.length) return;
+    if (edit(this.repositories.git, repository, 'Hide from Changes', (text) => paths.reduce(withHidden, text))) this.list.fire();
   }
 
   unhide(repository: Repository, path: string): void {
-    if (edit(repository, 'Unhide', (text) => withoutHidden(text, path))) this.list.fire();
+    if (edit(this.repositories.git, repository, 'Unhide', (text) => withoutHidden(text, path))) this.list.fire();
   }
 
   /** The quick pick: each path with how many changes it hides now, Unhide on each. */

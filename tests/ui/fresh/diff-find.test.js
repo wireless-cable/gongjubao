@@ -12,7 +12,7 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { mkdirSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 const { ActivityBar, By, Key, VSBrowser } = require('vscode-extension-tester');
 const { ready, runCommandByKeyboard, closeEditors, openInEditor, switchToWebviewWith, leaveWebview, openLogWebview } = require('../support/chrome');
@@ -249,6 +249,117 @@ describe('E2E-DIF-102 — Ctrl+F searches within the diff tabs', function () {
 
     it('opens a find box in the focused pane, counts and marks its matches there, and Esc gives the text back', async () => {
       await findFlow('#three-way .tw-pane', '.tw-line', 'three-pane view');
+    });
+  });
+
+  // The marks change the drawing only: the search, a copy and the saved file have the characters.
+  describe('a text with hidden characters', function () {
+    const FILE = 'diff-find-hidden.txt';
+    const BRANCH = 'diff-find-hidden\u200b-other';
+    const HIDDEN = 'needle\u200bword \u202e and \u2066more\u2069';
+    const PLAIN = 'שלום עולם مرحبا';
+    const body = (first) => `${first}\nsame\n${HIDDEN}\n${PLAIN}\n`;
+    const CODES = ['⟨U+200B⟩', '⟨U+202E⟩', '⟨U+2066⟩', '⟨U+2069⟩'];
+    const put = (first) => writeFileSync(join(SCRATCH, FILE), body(first));
+    /** Per column of the page: the codes drawn, their size, and the text of the line of Hebrew and Arabic. */
+    const drawn = (columns, line) => driver().executeScript(`
+      // The merge view's base column is there and not shown.
+      return [...document.querySelectorAll(arguments[0])].filter((column) => column.getClientRects().length > 0).map((column) => {
+        const marks = [...column.querySelectorAll('.hidden-character')];
+        const lines = [...column.querySelectorAll(arguments[1])];
+        return {
+          codes: marks.map((mark) => mark.dataset.code),
+          seen: marks.every((mark) => mark.getBoundingClientRect().width > 20
+            && getComputedStyle(mark, '::before').content === JSON.stringify(mark.dataset.code)),
+          plain: lines.some((each) => each.textContent === ${JSON.stringify(PLAIN)} && !each.querySelector('.hidden-character')),
+        };
+      });`, columns, line);
+    const search = async (columns, target) => {
+      await (await driver().findElements(By.css(`${columns} ${target}`))).at(-1).click();
+      await driver().actions().keyDown(ctrl).sendKeys('f').keyUp(ctrl).perform();
+      await driver().wait(async () => (await driver().executeScript(READ, columns)).at(-1).focused, 10_000, 'the find box');
+      await driver().actions().sendKeys('needle\u200bword').perform();
+      await driver().wait(async () => (await driver().executeScript(READ, columns)).at(-1).count === '1 result', 10_000, 'one match across the hidden character')
+        .catch(async (error) => assert.fail(`${error.message}: ${JSON.stringify(await driver().executeScript(READ, columns))}`));
+      await driver().actions().sendKeys(Key.ESCAPE).perform();
+    };
+    const marked = async (columns, line, count) => {
+      await driver().wait(async () => (await drawn(columns, line)).length === count && (await drawn(columns, line)).every((each) => each.plain), TIMEOUT, 'the text in every column')
+        .catch(async (error) => assert.fail(`${error.message}: ${JSON.stringify(await drawn(columns, line))}`));
+      const want = { codes: CODES, seen: true, plain: true };
+      assert.deepEqual(await drawn(columns, line), Array.from({ length: count }, () => want));
+    };
+
+    before(async () => {
+      put('one');
+      git('add', FILE);
+      commit('diff find: hidden characters');
+      await ready();
+      await closeEditors();
+    });
+    afterEach(async () => {
+      await leaveWebview();
+      await closeEditors();
+    });
+    after(async () => {
+      try { git('merge', '--abort'); } catch { /* none */ }
+      try { git('branch', '-q', '-D', BRANCH); } catch { /* none */ }
+      try { git('reset', '-q', '--', FILE); } catch { /* not staged */ }
+      rmSync(join(SCRATCH, FILE), { force: true });
+      try { git('rm', '-q', '--cached', '--', FILE); commit('diff find: hidden characters done'); } catch { /* nothing */ }
+    });
+
+    it('the two-column diff draws their codes, finds across one, and saves the text with them', async () => {
+      put('two');
+      await openInEditor(FILE, TIMEOUT);
+      await runCommandByKeyboard('GongJuBao: Show Diff');
+      await switchToWebviewWith('#side-by-side .cm-editor');
+      await marked('#side-by-side .side-by-side-column', '.cm-line', 2);
+      await search('#side-by-side .side-by-side-column', '.cm-content');
+      // Typed at the end of the line with them, then saved.
+      const lines = await driver().findElements(By.css('#side-by-side .cm-content[aria-readonly=false] .cm-line'));
+      await lines[2].click();
+      await driver().actions().sendKeys(Key.END, 'X').keyDown(ctrl).sendKeys('s').keyUp(ctrl).perform();
+      await driver().wait(() => readFileSync(join(SCRATCH, FILE), 'utf8') !== body('two'), 10_000, 'the save');
+      assert.equal(readFileSync(join(SCRATCH, FILE), 'utf8'), body('two').replace(HIDDEN, `${HIDDEN}X`));
+    });
+
+    it('the three-pane view draws their codes, finds across one, and a copy has them', async () => {
+      put('staged');
+      git('add', FILE);
+      put('local');
+      await fromChangesRow(FILE, 'Compare HEAD, Staged and Local Version', TIMEOUT);
+      await switchToWebviewWith('#three-way .tw-pane');
+      await marked('#three-way .tw-pane', '.tw-text', 3);
+      await search('#three-way .tw-pane', '.tw-line');
+      const copied = await driver().executeScript(`
+        getSelection().selectAllChildren(document.querySelectorAll('.tw-pane')[2].querySelectorAll('.tw-text')[2]);
+        const text = getSelection().toString();
+        getSelection().removeAllRanges();
+        return text;`);
+      assert.equal(copied, HIDDEN);
+    });
+
+    it('the merge view draws their codes in its three columns, and finds across one', async () => {
+      git('checkout', '-q', '--', FILE);
+      git('reset', '-q', '--', FILE);
+      git('checkout', '-q', '--', FILE);
+      git('checkout', '-q', '-b', BRANCH);
+      put('theirs');
+      commit('diff find: hidden characters, theirs');
+      git('checkout', '-q', '-');
+      put('ours');
+      commit('diff find: hidden characters, ours');
+      try { git('merge', BRANCH); } catch { /* the conflict is the point */ }
+      await openInEditor(FILE, TIMEOUT);
+      await runCommandByKeyboard('GongJuBao: Open in Merge View');
+      await switchToWebviewWith('#merge .cm-editor');
+      await marked('#merge .side-by-side-column', '.cm-line', 3);
+      // The name of the branch in a heading, and in the name of its column.
+      const named = await driver().executeScript(`return [...document.querySelectorAll('#merge .side-by-side-column')]
+        .map((column) => [column.getAttribute('aria-label'), column.querySelector('.tw-title').textContent]).flat();`);
+      assert.equal(named.filter((each) => each.includes('diff-find-hidden⟨U+200B⟩-other')).length, 2, JSON.stringify(named));
+      await search('#merge .side-by-side-column', '.cm-content');
     });
   });
 

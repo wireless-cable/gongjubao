@@ -92,6 +92,7 @@ flowchart TD
   Q -->|a dense custom layout: graph, aligned columns, link bands| W[Webview<br/>Log, History, side-by-side diff, three-pane, merge, rebase plan]
   Q -->|tell the result of an action| N[Notification via safeWindow / present]
   Q -->|confirm something destructive| M[Modal dialog via safeWindow, modal: true]
+  Q -->|confirm an action that REQ-NTF-021 lists, while its tab of the Changes view shows| O[Question over the view's page]
   Q -->|long-running git| G[withProgress: view-local or Notification]
 ```
 
@@ -103,6 +104,7 @@ flowchart TD
 | Quick pick / input box | choosing or typing one thing before an action | showing results |
 | Notification | the outcome of an action, an error with a next step | progress of a long operation (use `withProgress`) |
 | Modal | destructive or irreversible confirmations only (57 today) | information |
+| Question over a view's page (`src/webview/question.ts`) | the confirmations of the actions that REQ-NTF-021 lists, when they start in the Changes view and the tab with their rows shows (section *Message shapes*) | every other confirmation, which stays a modal |
 
 ## 3. Vocabulary
 
@@ -614,6 +616,37 @@ left as it is.
 | done, worth saying | past tense, what and where | `Saved {0}. It is still conflicted until it is staged.` |
 | nothing to do | `There is nothing to <verb>: <why>.` | `There is nothing to put in a patch.` |
 | confirmation (modal) | a question naming the object and the consequence; the destructive button names the action, not *OK* | `Delete branch {0}? Its 3 commits are on no other branch.` |
+| confirmation (over a view's page) | the question names the object, the text below states the count and the consequence; the buttons are *Cancel* and the action | `Roll back {0}?` with `Your changes to 4 files will be discarded. This cannot be undone.` |
+
+**The question over a view's page** (REQ-NTF-021):
+
+- The overlay covers the page below its bar of tabs, in `sideBar.background` at 94 %. The tabs stay in sight and are inert. In a
+  page lower than 200 px the overlay covers them too. The content is in the
+  centre, 16 px apart (8 px in a page up to 320 px high). It is the title, the choices, the text, the list of files, the
+  check box and the buttons.
+- A `warning` sign, at most 232 px, is behind the content in `editorWarning.foreground` at 14 %, 22 % in high contrast. It is
+  decorative and hidden from screen readers.
+- The title is 1.3 times the font size (1 time in a page up to 320 px high), at weight 600, and at most three lines high. A path
+  over 80 characters is cut in the middle, so the file name stays. The buttons are 28 px high with 16 px at the sides. They are larger
+  than the buttons of section *Buttons*, because they are the only buttons of the page then.
+- *Cancel* is the first button in every question. The primary button comes after it, and then the other buttons that act. All but the
+  primary one are secondary buttons. When the primary one loses nothing, it has the focus. A message has only *OK*, drawn as the primary button.
+- A question without a loss has a `question` sign, and a message an `info` sign, both in `editorInfo.foreground`.
+- *Cancel* is a secondary button and has the focus. The ring is 1 px of `focusBorder`, 2 px outside the
+  control. It is on `:focus`, not `:focus-visible`, because the ring must also show after a click.
+  Around a list or a text that scrolls, the ring is 1 px inside, because the edge would cut it.
+- In the first 500 ms, no control takes a press of the mouse, touch or a pen, so a double-click presses nothing. For the mouse
+  this ends sooner, when it is 8 px from its first position. The button of the action takes no key in the 500 ms, also when the
+  mouse moved. It has `aria-disabled` and 60 % opacity until the time or the movement ends the wait. The other controls look
+  the same as always, because they react to keys at once.
+- A selected choice and a ticked check box use `focusBorder`. The button background is black in high contrast, and a
+  selected choice then looks empty.
+- A list that scrolls has a border, is at most 40 % of the page high and is a Tab stop. When less than two lines fit, the
+  list goes away. The title and the buttons always keep their height. The text between them scrolls.
+- A text that names a thing on disk that Rollback replaces says what it is: *overwrite a.txt on disk with the committed
+  version*, or *replace the folder a and everything in it*. When the folder holds a git repository there is no question, only
+  a warning message that names the folder.
+- Nothing moves, so there is no rule for reduced motion.
 
 Every failure offers *Show Git Console* when git ran (`present()`); `failureNotification` is the shape to
 copy (ARCHITECTURE.md §5.1).
@@ -1659,7 +1692,7 @@ Decided **A**, the recommendation:
 | R5 | Keyboard and first focus | the page's title takes focus when it opens (a screen reader reads the summary, Enter cannot continue by accident); Escape cancels, Ctrl+Enter continues. **Tab order, the one exception to *Keyboard and accessibility*:** the toolbar is drawn on top but comes after the page in the document, so Tab goes from the title through the page's links and steps to the toolbar last, and neither Tab nor Shift+Tab from the focused title reaches Continue in one step; a stray Shift+Tab and Enter cannot approve a plan (built in 4d0d7532). The title takes focus again only for a new plan or a new phase of the dry run |
 | R6 | Hooks in a dry run | never run there, but named on the page: the review page lists the hooks a step would run, and the dry run's result says which were not run |
 | R7 | Who can switch it | the user's own settings only (`machine` scope), so a repository's `.vscode/settings.json` cannot turn it off |
-| R8 | Existing confirmation dialogs | kept for now, with the review page as the last gate; folded into the page later |
+| R8 | Existing confirmation dialogs | kept for now, with the review page as the last gate; folded into the page later. Rollback's is a question over the Changes page when it starts there (section *Message shapes*) |
 
 **Busy and loading**, the five questions of section
 *Busy and loading, one clock*, all five the recommendation except **B3**:

@@ -15,7 +15,7 @@ import type { GitExecutor } from '../git/executor';
  * (`core.hooksPath` included, as `rev-parse --git-path hooks` resolves it) that git may execute.
  */
 export async function planHooks(git: GitExecutor, root: string, steps: readonly Pick<PlanStep, 'argv'>[]): Promise<string[]> {
-  if (!git.reviewing()) return [];
+  if (!git.reviewing(root)) return [];
   const names = [...new Set(steps.flatMap((step) => hooksFor(step.argv)))];
   const folder = (await git.textOrNull(['rev-parse', '--git-path', 'hooks'], { cwd: root }))?.trim();
   if (!folder) return [];
@@ -26,6 +26,6 @@ export async function planHooks(git: GitExecutor, root: string, steps: readonly 
 
 /** A remote's URL for the page (redacted there); empty when no page is shown or it cannot be read. */
 export async function remoteUrl(git: GitExecutor, root: string, remote: string): Promise<string> {
-  if (!git.reviewing()) return '';
+  if (!git.reviewing(root)) return '';
   return (await git.textOrNull(['remote', 'get-url', '--end-of-options', remote], { cwd: root }))?.trim() ?? '';
 }

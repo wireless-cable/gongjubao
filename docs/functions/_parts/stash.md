@@ -49,7 +49,7 @@ flowchart TD
 Apply and Pop then ask "Working tree only" or "Reinstate index" (`--index`). Note the pair: `--keep-index` belongs to stash creation and is about what stays behind; `--index` belongs to apply/pop and is about what comes back.
 
 **Safety**
-- Drop is a modal in the words the action is labelled with (the reference implementation says Remove): "Drop Stash <commit>?" (by its commit: the position it was picked at is somebody else's once anything else stashes), the detail `"<subject>". Its changes are kept nowhere else.`, button **Drop Stash**; the same question as Drop Stash on a message that kept an entry. Clear is a modal in the same shape: "Clear All Stashes?", the detail "<count> stashes. This cannot be undone." ("1 stash" for one), button **Clear All Stashes**; declined, nothing is cleared. A failed drop says "Could not drop the stash <commit>: …".
+- Drop and Clear ask over the Stashes tab while it shows, else in a modal, with the same words (REQ-NTF-021). Drop has the words the action is labelled with (the reference implementation says Remove): "Drop Stash <commit>?" (by its commit: the position it was picked at is somebody else's once anything else stashes), the detail `"<subject>". Its changes are kept nowhere else.`, button **Drop Stash**; the same question as Drop Stash on a message that kept an entry. Clear is a modal in the same shape: "Clear All Stashes?", the detail "<count> stashes. This cannot be undone." ("1 stash" for one), button **Clear All Stashes**; declined, nothing is cleared. A failed drop says "Could not drop the stash <commit>: …".
 - Drop, Pop and Branch act on the picked stash's position as it is when they run, found again by its commit, so a stash made after the list was shown is never dropped or popped in its place; if the picked stash is gone, nothing is done and that is said. Clear does nothing, and says so, if the list changed after the count was shown.
 - If an apply or pop conflicts, git leaves the stash in the list; the extension checks it is still there and shows a warning that the stash was kept. If git refuses the apply or pop, no conflict is claimed: the warning is "Could not apply the stash <commit>: <git's reason>. The stash was kept.", and for local changes in the way git's reason names the files. If only untracked files of the stash are in the way, the warning is the one Smart Pull gives ("Restored your changes, except the untracked files …"), with **Show Stash** and **Drop Stash**. If the stash is gone, the warning is the generic "Could not apply ...".
 
@@ -106,7 +106,7 @@ Each stash shows its message, its branch and its age, the newest first. With mor
 
 **Create Patch…** and **Create Patch to Clipboard** (palette, and the Git operations popup) patch the working tree's changes.
 
-**Save Patch…** is the commit's action in the Log's commit menu and in a file's History menu. *Normal* writes `git format-patch -1 --stdout --binary <hash>`, so `git am <file>` on a checkout of the parent recreates the commit with its author and message. *Reverse* writes `git diff -R` of the commit, for `git apply`. A commit's change is against its first parent, or the empty tree for a root commit (Create Patch from a commit too); before 2026-11-02 a root gave "There is nothing to put in a patch.". From a file's History the patch holds that file's change only (`-- <path>`). Before 2026-10-12 the History's Create Patch read the Changes view's selection instead. The save dialog proposes `<short hash>-<subject slug>.patch` in the repository root. The success message repeats the apply command with a **Copy Command** action.
+**Save Patch…** is the commit's action in the Log's commit menu and in a file's History menu. *Normal* writes `git format-patch -1 --stdout --binary <hash>`, so `git am <file>` on a checkout of the parent recreates the commit with its author and message. *Reverse* writes `git diff -R` of the commit, for `git apply`. A commit's change is against its first parent, or the empty tree for a root commit (Create Patch from a commit too); before 2026-11-02 a root gave "There is nothing to put in a patch.". From a file's History the patch holds that file's change only (`-- <path>`). Before 2026-10-12 the History's Create Patch read the Changes view's selection instead. The save dialog proposes `<short hash>-<subject slug>.patch` in the repository root. The success message repeats the apply command, quoted for a shell, with a **Copy Command** action.
 
 **Copy Diff** (`gongjubao.copyCommitPatch`, REQ-SHV-023) sits beside it and puts on the clipboard the text *Normal* would save (`git format-patch -1 --stdout --binary <hash>`, with the same scope), without asking anything; the status bar says "Copied the diff of <short hash> (<n> lines); paste it into git am or git apply", however large it is (the second half is what the menu item's tooltip said before the menus became VS Code's own, which have no tooltips). In a file's History both come twice (C): **Copy Diff for This File** and **Save Patch for This File…** cover that file's change (`-- <path>`), **Copy Diff for Whole Commit** and **Save Patch for Whole Commit…** every file of the commit. The Log, which has no single file, offers plain **Copy Diff** and **Save Patch…**, on one selected commit, for the whole commit.
 
@@ -128,28 +128,30 @@ flowchart TD
   F -->|"no"| H["Save dialog, write file"]
 ```
 
+A patch has the bytes of the files: also a file that is not UTF-8 comes back as it was. The clipboard holds text only, so such a patch is not copied, and a message says to save it as a file. No diff program or `textconv` of the configuration changes a patch.
+
 ### Apply patch
 
 **Apply Patch…** (file picker, `.patch` / `.diff`) and **Apply Patch from Clipboard**.
 
-1. Not a patch (no affected files found): warning "That does not look like a patch." and nothing is written.
-2. Preview: a quick pick "Apply to N files" / "Cancel" with the first five file names as placeholder. Nothing is written until you accept.
-3. Base-path correction: strip levels `-p1` upward are each tried with `git apply --check`; the first that fits is used. This is automatic, not a per-file editor.
+1. git reads no patch in the text: warning "That does not look like a patch." and nothing is written.
+2. Base-path correction: strip levels `-p1` upward are each tried with `git apply --check`; the first that fits is used. This is automatic, not a per-file editor.
+3. Preview: a quick pick with "Apply to N files", "Cancel" and one row for each file. git names the files (`git apply --numstat -z` and `--summary`), from the same text and at the same level as the apply. The row says if the file is new, deleted, renamed, copied, a symbolic link, a submodule, or gets another mode. The placeholder names the level when it is not `-p1`. A patch made with `--no-prefix` for a file at the root is read at `-p0`, and the placeholder says so. A row of a file applies nothing: the list comes again. Nothing is written until you accept.
 4. If a level fits, the patch is applied and "Applied N files." is shown.
-5. If none fits, each file is checked on its own. Nothing fitting: warning naming the failed files. Some fitting: a modal "Failed to apply patch to file(s): …" with the detail "Abort and Rollback applying patch or Skip this file?" and one button, **Skip** (apply the rest with `--include`). Cancel or Escape is the abort, and writes nothing.
+5. If none fits, each file is checked on its own. Nothing fitting: warning naming the failed files. Some fitting: a modal "Failed to apply patch to file(s): …" with the detail "Abort and Rollback applying patch or Skip this file?" and one button, **Skip** (apply the rest with `--include`, each name taken as itself and not as a pattern). Cancel or Escape is the abort, and writes nothing.
 6. After a skip, an info message "Applied N files; skipped M." carries the detail "Other changes from the patch have been applied successfully, would you like to rollback them?" and a **Rollback** button, which reverses exactly the applied files with `git apply -R`. Ignoring the message keeps them.
 
 Because `git apply` is atomic, reaching the partial-apply dialog means nothing has been written yet, which is why the modal asks to abort or skip and offers no rollback; the rollback question comes only after the rest has been applied.
 
 ```mermaid
 flowchart TD
-  A["Apply Patch or from Clipboard"] --> B{"Files found in patch?"}
+  A["Apply Patch or from Clipboard"] --> B{"Does git read a patch?"}
   B -->|"no"| C["Warning: does not look like a patch"]
-  B -->|"yes"| D["Preview: Apply to N files or Cancel"]
+  B -->|"yes"| E["Try strip levels with git apply --check"]
+  E --> D["Preview: each file that git will write"]
   D -->|"Cancel"| Z["Nothing written"]
-  D -->|"Apply"| E["Try strip levels with git apply --check"]
-  E -->|"a level fits"| F["git apply, Applied N files"]
-  E -->|"none fits"| G["Check each file alone"]
+  D -->|"Apply, a level fits"| F["git apply, Applied N files"]
+  D -->|"Apply, none fits"| G["Check each file alone"]
   G -->|"none can apply"| H["Warning naming failures"]
   G -->|"some can"| I["Modal: abort or skip"]
   I -->|"Cancel"| Z

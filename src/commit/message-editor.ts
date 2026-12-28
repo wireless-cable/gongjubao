@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { withoutEndLines } from '../core/git/delimited';
 import { debounce, type Debounced } from '../core/repository/debounce';
 import {
   stripComments, toggledSignOff, withoutSignOffs, hasSignOff,
@@ -237,16 +238,16 @@ export class CommitMessageEditor implements vscode.Disposable {
     const template = result.exitCode === 0 ? parseScopedValue(out) : null;
     if (!template) return '';
 
-    // The repository's own template may only name a file inside it — as a path, and
+    // The repository's own template, and a relative one, may only name a file inside it — as a path, and
     // then on disk, where a symlink in the tree could still point out. See `templateSource`.
-    const source = templateSource(template.scope, template.value, repository.root);
+    const source = templateSource(template.scope, template.value);
     const file = source.kind === 'user'
       ? source.path
       : source.kind === 'repository' ? containedOnDisk(repository.root, source.relative) : null;
     if (file === null) {
       void safeWindow.showWarningMessage(
-        `This repository's \`commit.template\` points outside the working tree (${template.value}), ` +
-          'so it has been ignored. A template a repository sets may only read files inside it.',
+        `The \`commit.template\` setting points outside the working tree (${template.value}), so it has been ignored. ` +
+          'A relative path, or one that the repository sets, may only name a file inside the working tree.',
       );
       return '';
     }
@@ -270,7 +271,7 @@ export class CommitMessageEditor implements vscode.Disposable {
     if (!repository) return;
     // The file goes under the git directory, which an untrusted
     // repository's `.git` file can point anywhere, and the commit it is for is refused there anyway.
-    if (refuseWhenUntrusted('Editing the commit message')) return;
+    if (refuseWhenUntrusted('Editing the commit message', undefined, { git: this.repositories.git, root: repository.root })) return;
 
     // An unknown marker (unparsable `git --version`) strips nothing here, as `auto` does: the commit's
     // own `--cleanup=strip` then removes what the installed git counts as a comment.
@@ -413,7 +414,7 @@ export class CommitMessageEditor implements vscode.Disposable {
   /** REQ-RWR-005: the modified commit's message, with Amend ticked and locked; the draft kept for `stopModifying`. */
   async startModifying(commitMessage: string): Promise<void> {
     const draft = this.amend.enabled ? disableAmend(this.amend).message : this.text;
-    this.amend = enableAmend(draft, this.unsigned(commitMessage.replace(/\n+$/, '')));
+    this.amend = enableAmend(draft, this.unsigned(withoutEndLines(commitMessage)));
     this.modifying = true;
     await this.replace(this.amend.headMessage);
     this.changed();
@@ -450,7 +451,7 @@ export class CommitMessageEditor implements vscode.Disposable {
     }
 
     const head = await this.repositories.git.text(['log', '-1', '--format=%B'], { cwd: repository.root });
-    this.amend = enableAmend(this.text, this.unsigned(head.replace(/\n+$/, '')));
+    this.amend = enableAmend(this.text, this.unsigned(withoutEndLines(head)));
     await this.replace(this.amend.headMessage);
     this.changed();
 

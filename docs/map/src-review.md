@@ -9,12 +9,13 @@ Review mode: the dry run and Apply after it (design §4.3–4.4).
 - `interface Steps` — Review mode: the dry run and Apply after it (design §4.3–4.4).
 - `plainSteps(git: GitExecutor, sandbox: Sandbox): Steps` — Steps run straight through the executor (no review gate): review mode off, and tier 2.
 - `ticketedSteps(git: GitExecutor, sandbox: Sandbox, ticket: Ticket, signal?: AbortSignal): Steps | null` — Steps on the ticket the review page issued for the plan (the review gate): on the real repository as approved, and in the sandbox on the same ticket re-rooted (`GitExecutor.dryRunTicket`), so the dry run asks for no second page and the cons
+- `regularFiles(root: string, paths: readonly string[]): Promise<string[]>` — Only regular files are hashed: `hash-object` would block on a FIFO and follow a symbolic link.
 - `takeFingerprint(git: GitExecutor, root: string): Promise<Fingerprint>` — The fingerprint, read from a working tree.
-- `takeOutcome(git: GitExecutor, root: string): Promise<Outcome>` — What a run left in a working tree (Apply's comparison); a failed read marks it unreadable, which compares as different.
+- `takeOutcome(git: GitExecutor, root: string): Promise<Outcome>` — What a run left in a working tree (Apply's comparison), read with `gitInCopy` in a copy; a failed read marks it unreadable, which compares as different.
 - `interface StoppedDryRun` — A dry run that stopped on a conflict, waiting for the person to resolve it in the sandbox.
 - `interface DryRunRecord` — What a finished dry run hands Apply.
 - `type DryRunResult`
-- `dryRun(git: GitExecutor, sandbox: Sandbox, steps: Steps, plan: Plan): Promise<DryRunResult>` — Begin a dry run: the real repository's fingerprint, then the plan in the sandbox.
+- `dryRun(git: GitExecutor, sandbox: Sandbox, steps: Steps, plan: Plan): Promise<DryRunResult>` — Begin a dry run: the real repository's fingerprint and both working trees as they are, then the plan in the sandbox.
 - `resumeDryRun(git: GitExecutor, sandbox: Sandbox, steps: Steps, stopped: StoppedDryRun, continueWith: readonly PlanStep[]): Promise<DryRunResult>` — The person resolved the stopped dry run's conflicts in the sandbox: record each path's resolution from the sandbox's index, run `continueWith` there (e.g.
 - `type ApplyResult` — `last` (and a failure's `result`) is the last git run Apply made: what the feature that asked for the plan gets back as its command's result.
 - `applyAfterDryRun(git: GitExecutor, steps: Steps, record: DryRunRecord): Promise<ApplyResult>` — Apply: the drift check, the plan re-run on the real repository, the dry run's resolution replayed where the real run stops on the same conflict, and the outcome compared.
@@ -71,12 +72,15 @@ The dry-run sandbox on disk (design §4), built by the plan of `src/core/review/
 - `interface SandboxSource`
 - `sandboxDir(storage: string, planId: string): string` — Where every sandbox lives: `<global storage>/sandbox/<plan id>`.
 - `refusalFor(source: SandboxSource): Message | null` — Why there is no dry run here, or `null` (the plan's refusals, from what is on disk).
+- `refused(reason: Message): Error & { reason: Message }` — A refusal as an error: its text in English for the log, the message itself in `reason` for the page.
 - `sizeOf(git: GitExecutor, source: SandboxSource, budgetMs = 2_000): Promise<SizeTally>` — The working tree's size, before copying (design §4.1): the files `WORKING_FILES_QUERY` lists, stat'ed until `budgetMs` runs out.
 - `createSandbox(git: GitExecutor, source: SandboxSource, storage: string, planId: string, signal?: AbortSignal, progress?: (copied: number, of: number) => void): Promise<Sandbox>` — Build the sandbox.
+- `gitInCopy(git: GitExecutor, sandbox: Sandbox): GitExecutor` — Git for the copy: `git`, where each `run` (so also `text`, `textOrNull` and `records`) first checks that the copy is contained, and then has the sandbox's environment over its own.
 - `type SandboxRun` — A step's outcome in the sandbox: run, skipped because it is a network step, or refused.
 - `type SandboxStepRun`
 - `runInSandbox(git: GitExecutor, sandbox: Sandbox, step: SandboxStepRun, review?: ReviewOption, signal?: AbortSignal): Promise<SandboxRun>` — Run one plan step in the sandbox: its directory re-rooted, the sandbox environment over its own.
-- `conflictsIn(git: GitExecutor, cwd: string): Promise<ConflictPreimage[]>` — The conflicts a step left in the sandbox: read once the step stopped.
+- `readCopy(git: GitExecutor, sandbox: Sandbox, args: readonly string[]): Promise<string>` — A read of the copy whose failure is no answer: it rejects.
+- `conflictsIn(git: GitExecutor, sandbox: Sandbox): Promise<ConflictPreimage[]>` — The conflicts a step left in the sandbox: read once the step stopped.
 - `removeSandbox(sandbox: Sandbox): Promise<void>` — Remove a sandbox; never through a link: a sandbox path that is one is left alone.
 - `sweepSandboxes(storage: string, maxAgeMs = 24 * 60 * 60 * 1000, now = Date.now()): Promise<number>` — Remove every sandbox older than `maxAgeMs` (design §4.2: a sandbox opened in a window is kept, then swept at a later activation).
 

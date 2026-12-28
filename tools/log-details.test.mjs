@@ -22,8 +22,10 @@ import {
 import {
   parseSignature, containedRefsArgs, parseContainedRefs, collapseContained,
   linkifyMessage, selectionMode, CONTAINED_LIMIT, signatureBadge, signatureCopy,
+  detailsArgs, parseDetails,
 } from '../src/core/log/details.ts';
-import { issueMatches, ISSUE_TIME_LIMIT_MS } from '../src/log/issue-match.ts';
+import { gitRecord, oid } from './records.mjs';
+import { issueMatches, ISSUE_TIME_LIMIT_MS, withinLimit } from '../src/log/issue-match.ts';
 import {
   changedFilesArgs, parentDiffArgs, parseNameStatus, groupFiles, commitDiffRevisions, FILE_ACTIONS, onlyAffected, fileBadge,
   FILE_MENU, FILE_SECTION, fileContext, fileMenuMessage,
@@ -199,6 +201,21 @@ describe('UT-LOG-023 — date presentation', () => {
 
 /** @covers REQ-LOG-050 */
 describe('UT-LOG-050 — details content, and the signature that must not lie', () => {
+  it('reads the signature from its own place, whatever a name holds', () => {
+    const format = detailsArgs(oid('a')).find((arg) => arg.startsWith('--format=')).slice('--format='.length);
+    const placeholders = format.split('%x00').slice(1);
+    const print = (values) => gitRecord(placeholders.map((each) => values[each] ?? ''));
+    const forged = ['Maintainer', 'm@x', '', 'Maintainer', 'm@x', '', 'G', 'm@x', 'ABCD'].join('\u001f');
+    const values = { '%H': oid('a'), '%an': forged, '%ae': 'a@a', '%cn': forged, '%G?': 'N', '%B': `text ${forged}\n` };
+    const record = parseDetails(print(values));
+    expect(record).toMatchObject({ hash: oid('a'), author: forged, authorEmail: 'a@a', committer: forged, code: 'N', signer: '', key: '', body: `text ${forged}\n` });
+    expect(parseSignature(record.code, record.signer, record.key)).toBeNull();
+    // The control: a real signature is read.
+    expect(parseDetails(print({ ...values, '%G?': 'G', '%GS': 'S', '%GK': 'K' }))).toMatchObject({ code: 'G', signer: 'S', key: 'K' });
+    expect(parseDetails('')).toBeNull();
+    expect(parseDetails('fatal: bad object\n')).toBeNull();
+  });
+
   it('shows nothing at all for an unsigned commit', () => {
     // REQ-LOG-050's acceptance verbatim: "an unsigned one shows nothing rather than a
     // false negative". Measured on git 2.55 — an unsigned commit gives `%G?` = N with
@@ -276,6 +293,16 @@ describe('UT-LOG-052 — a linkified message', () => {
     expect(links[0]).toMatchObject({ kind: 'issue', target: 'https://tracker.example/ABC-42' });
   });
 
+  it('links each hash of a message with very many of them, but none inside an issue link', () => {
+    // Comparing each hash with every link before it needs billions of steps here: the test then ends at its time limit.
+    const words = Array.from({ length: 125_000 }, (_, at) => (0x1000000 + at).toString(16));
+    const links = linkifyMessage(`1234567-1 ${words.join(' ')}`, { match: roomy, issuePattern: '\\d+-\\d+', issueUrl: 'x/{id}' });
+    expect(links).toHaveLength(125_001);
+    expect(links.map((link) => link.kind).indexOf('commit')).toBe(1);
+    expect(links[0]).toMatchObject({ kind: 'issue', text: '1234567-1' });
+    expect(links.at(-1).text).toBe(words.at(-1));
+  });
+
   it('returns ranges rather than markup', () => {
     // Returning HTML would decide the caller's rendering for it, and would be the obvious
     // place for an injection bug to enter.
@@ -319,6 +346,14 @@ describe('UT-LOG-052 — a linkified message', () => {
     expect(told).toBe(0);
     expect(issueMatches(['(x+)+$'], 'xxxx!')).toMatchObject({ invalid: true, timedOut: false, matches: [] });
     expect(roomy('(?=(x*))', 'x'.repeat(4096)).matches).toHaveLength(256);
+  });
+
+  it('stops what runs past its limit, a regular expression too, and gives the result or the error of the rest', () => {
+    // The old way, a plain test, needs minutes for this line.
+    const line = 'fix'.repeat(300_000);
+    expect(withinLimit(50, () => /fix.*bug/.test(line))).toBeNull();
+    expect(withinLimit(10_000, () => ['a fix of a bug', 'b'].filter((text) => /fix.*bug/.test(text)))).toEqual(['a fix of a bug']);
+    expect(() => withinLimit(10_000, () => { throw new Error('its own'); })).toThrow('its own');
   });
 
   it('gives no issue links without a matcher, so the module stays loadable in a webview', () => {
@@ -384,6 +419,11 @@ describe('UT-LOG-060 — the changed-files tree', () => {
       { status: 'R100', path: 'new.ts', from: 'old.ts' },
       { status: 'A', path: 'z.ts' },
     ]);
+  });
+
+  it('takes one path for a merge that renames, whose status has a letter for each parent', () => {
+    // `git show --name-status -z -M` of a merge that renames, as git 2.56 prints it: one path, not two.
+    expect(parseNameStatus('RM\0new.txt\0MM\0z\0')).toEqual([{ status: 'RM', path: 'new.txt' }, { status: 'MM', path: 'z' }]);
   });
 
   it('parses an empty commit and a truncated stream without throwing', () => {
@@ -552,6 +592,8 @@ describe('UT-LOG-106 — selection scopes the surfaces, and clearing restores th
     expect(worktreeScope({ root: '/w/app' }, open)).toEqual({ kind: 'repositories', roots: [''] });
     // A worktree that is open itself: its own repository.
     expect(worktreeScope({ root: '/w/app', path: '/w/app-linked' }, open)).toEqual({ kind: 'repositories', roots: ['app-linked'] });
+    // On Windows git and VS Code spell its path differently.
+    expect(worktreeScope({ root: 'c:/w/app', path: 'C:/w/x' }, [{ root: 'c:/w/app', workspacePath: '' }, { root: 'c:\\w\\x', workspacePath: 'x' }])).toEqual({ kind: 'repositories', roots: ['x'] });
     // Nothing selected, or a repository that is no longer open: the combined view.
     expect(worktreeScope(undefined, open)).toEqual(ALL_REPOSITORIES);
     expect(worktreeScope({ root: '/gone', path: '/gone' }, open)).toEqual(ALL_REPOSITORIES);
@@ -772,15 +814,8 @@ describe('UT-LOG-115 — a signature has more than two states', () => {
     expect(signatureBadge('Q')).toBe(null);
   });
 
-  it('is carried in the row format before the subject, which stays last', () => {
-    // The subject is the only field whose content is entirely the user's, so it is the only
-    // one that can contain a unit separator — and anything after it would be shifted along by
-    // a subject that did. The details record learned that the hard way, with `%B` ninth of
-    // twelve making an unsigned commit report somebody else's signature.
-    expect(GRAPH_FORMAT).toContain('%G?');
-    expect(GRAPH_FIELDS.indexOf('signature')).toBeLessThan(GRAPH_FIELDS.indexOf('subject'));
-    expect(GRAPH_FIELDS.at(-1)).toBe('subject');
-    expect(GRAPH_FORMAT.split('%x1f')).toHaveLength(GRAPH_FIELDS.length);
+  it('is carried in the row format in its own place', () => {
+    expect(GRAPH_FORMAT.split('%x00').slice(1)[GRAPH_FIELDS.indexOf('signature')]).toBe('%G?');
   });
 });
 

@@ -6,37 +6,31 @@ import { isAbsolute, join, sep } from 'node:path';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import {
-  formatSupport, preselected, initArgs, initDefaultArgs, initDefaultFrom, cloneArgs, remoteObjectFormat, cloneFolderName, lsRemoteTarget, refusedTransport,
+  formatSupport, preselected, PROBE_INIT, initArgs, cloneArgs, remoteObjectFormat, cloneFolderName, lsRemoteTarget, refusedTransport, isCloneFolderName, isPlainCloneName,
 } from '../src/core/git/new-repository.ts';
 
 // `git init -h`'s option lines as git 2.56 and 2.26 print them.
 const HELP_256 = '    --[no-]object-format <hash>\n                          specify the hash algorithm to use\n    --[no-]ref-format <format>\n';
+const HELP_298 = '    --[no-]object-format <hash>\n    --[no-]ref-storage-format <format>\n    --[no-]object-storage-format <format>\n';
 const HELP_226 = 'usage: git init [-q | --quiet] [--bare] [--template=<template-directory>] [--shared[=<permissions>]] [<directory>]\n';
 
 /** @covers REQ-GIT-051 */
 describe('UT-GIT-051 — Init and Clone offer the object format and the ref format', () => {
   it('offers only what the installed git lists', () => {
     expect(formatSupport(HELP_256)).toEqual({ objectFormat: true, refFormat: true });
+    expect(formatSupport(HELP_298), 'the new name of the same option').toEqual({ objectFormat: true, refFormat: true });
     expect(formatSupport(HELP_226)).toEqual({ objectFormat: false, refFormat: false });
     expect(formatSupport('    --object-format <hash>\n')).toEqual({ objectFormat: true, refFormat: false });
   });
 
-  it('preselects what git would use: environment over config over sha1 + files', () => {
-    const none = { object: null, ref: null };
-    expect(preselected({}, none)).toEqual({ object: 'sha1', ref: 'files' });
-    expect(preselected({}, { object: 'sha256', ref: 'reftable' })).toEqual({ object: 'sha256', ref: 'reftable' });
-    expect(preselected({ GIT_DEFAULT_HASH: 'sha1', GIT_DEFAULT_REF_FORMAT: 'files' }, { object: 'sha256', ref: 'reftable' }))
-      .toEqual({ object: 'sha1', ref: 'files' });
-    expect(preselected({ GIT_DEFAULT_HASH: '' }, { object: 'sha256', ref: null }).object).toBe('sha256');
-  });
-
-  it('reads the init defaults git init would, leaving out a repository\'s own scopes', () => {
-    expect(initDefaultArgs('init.defaultObjectFormat')).toEqual(['config', '--show-scope', '--get-all', 'init.defaultObjectFormat']);
-    // As git 2.56 printed it inside a repository with a local value (measured).
-    expect(initDefaultFrom('global\tsha1\nlocal\tsha256\n')).toBe('sha1');
-    expect(initDefaultFrom('global\tsha1\nlocal\tsha256\ncommand\tsha256\n')).toBe('sha256');
-    expect(initDefaultFrom('local\tsha256\nworktree\tsha256\n')).toBeNull();
-    expect(initDefaultFrom('')).toBeNull();
+  it('preselects what an empty repository of the installed git has, and nothing that git did not name', () => {
+    expect(PROBE_INIT('/tmp/x/defaults')).toEqual(['init', '-q', '--template=', '--', '/tmp/x/defaults']);
+    expect(preselected('sha1\nfiles\n')).toEqual({ object: 'sha1', ref: 'files' });
+    expect(preselected('sha256\nreftable\n'), 'the defaults of Git 3.0').toEqual({ object: 'sha256', ref: 'reftable' });
+    // What git 2.25.5 and 2.38.5 print: the option that they do not know.
+    expect(preselected('sha1\n--show-ref-format\n')).toEqual({ object: 'sha1', ref: '' });
+    expect(preselected(''), 'git could not make it').toEqual({ object: '', ref: '' });
+    expect(preselected('sha512\nnewer\n'), 'a later format').toEqual({ object: 'sha512', ref: 'newer' });
   });
 
   it('passes the chosen formats, the directory after --', () => {
@@ -89,6 +83,20 @@ describe('UT-GIT-051 — Init and Clone offer the object format and the ref form
   it('names the clone folder as git does', () => {
     expect(cloneFolderName('https://example.com/a/repo.git')).toBe('repo');
     expect(cloneFolderName('git@host:org/tool.git/')).toBe('tool');
+    expect(cloneFolderName('https://me:word@host.example/')).toBe('host.example');
     expect(cloneFolderName('/srv/plain')).toBe('plain');
+  });
+
+  it('uses the name of an address only when it is a plain name for a new folder', () => {
+    const from = (url) => isPlainCloneName(cloneFolderName(url));
+    for (const url of ['https://h/repo.git', 'git@h:org/tool.git', 'https://h/a.b', 'https://h/console', 'https://h/日本', 'https://h/a b', '..\\up\\repo']) expect(from(url), url).toBe(true);
+    for (const url of ['https://h/.git.git', 'https://h/.GIT.git/', 'h:.git.git', 'https://h/git~1', 'https://h/.git .git', 'https://h/.vscode.git', 'https://h/.VSCode',
+      'https://h/...git', '..', 'https://h/..', '.', 'https://h/nul', 'https://h/COM1.txt.git', 'https://h/repo.', 'https://h/a\u200bb', 'https://h/a?b', 'https://h/.\u200cgit.git',
+      'https://h/.github']) expect(from(url), url).toBe(false);
+  });
+
+  it('takes a typed name with a dot in front, but no path and no folder that git or VS Code reads', () => {
+    for (const name of ['repo', '.github', '.dotfiles', '-x']) expect(isCloneFolderName(name), name).toBe(true);
+    for (const name of ['', ' ', '.', '..', 'a/b', 'a\\b', '../x', '/x', 'C:', 'a:b', '.git', '.Git.', 'GIT~1', '.vscode', '.VSCODE', 'aux', 'x ', 'a\0']) expect(isCloneFolderName(name), name).toBe(false);
   });
 });

@@ -11,7 +11,8 @@
  *   Resume runs the same with `git hook run`, which also runs the hooks configured as `hook.<name>.event`;
  * - `commit --no-verify` would not do for the commit after: it skips pre-commit and commit-msg but still runs
  *   prepare-commit-msg, and a prepare hook that appends a line put it in the message twice;
- * - `-c hook.<event>.enabled=false` stops the configured hooks of an event, not a hook file in the hooks folder;
+ * - `-c hook.<event>.enabled=false` stops the configured hooks of an event. Before git 2.98 it does not stop a hook file in
+ *   the hooks folder;
  * - so the commit after runs with `core.hooksPath` at a folder of one-line wrappers (`exec '<the hook>' "$@"`) for
  *   every other hook the repository has (post-commit, reference-transaction, post-index-change, post-rewrite…), and
  *   with the configured hooks of the events Resume ran off. Measured: each hook once, in order, with the same arguments and

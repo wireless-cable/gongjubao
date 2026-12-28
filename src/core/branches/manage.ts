@@ -10,10 +10,10 @@ import { keptRef } from '../repository/kept-refs';
 import { message, type Message } from '../l10n/message';
 import { codeSpan } from '../markdown';
 
-import { UNIT_SEPARATOR } from '../git/delimited';
+import { valueRows } from '../git/delimited';
 import { notOptions } from '../git/invocation';
 import { redact } from '../git/redact';
-import { isWithin, normalisePath } from '../workspace/paths';
+import { isWithin, normalisePath, rootWithSlashes, withoutEndSlashes } from '../workspace/paths';
 import { atLeast, type GitVersion } from '../git/version';
 
 // --- Tags (REQ-BRN-040, REQ-BRN-041) ---------------------------------------------------
@@ -49,14 +49,20 @@ export function deleteTagArgs(name: string): string[] {
   return ['tag', '--delete', '--end-of-options', name];
 }
 
-/** REQ-BRN-041: deleting on a remote is a separate act with its own confirmation. */
-export function deleteRemoteTagArgs(remote: string, name: string): string[] {
-  return ['push', '--delete', '--end-of-options', remote, `refs/tags/${name}`];
+/** REQ-BRN-041: deleting on a remote is a separate act with its own confirmation. Only while the tag is `expected` there, the local one. */
+export function deleteRemoteTagArgs(remote: string, name: string, expected: string): string[] {
+  return ['push', `--force-with-lease=refs/tags/${name}:${expected}`, '--delete', '--end-of-options', remote, `refs/tags/${name}`];
 }
 
 export function pushTagArgs(remote: string, name: string): string[] {
   return ['push', '--end-of-options', remote, `refs/tags/${name}`];
 }
+
+/** What a delete on the remote says when git refused it because the ref is not at the expected commit there. */
+export const remoteBranchMoved = (target: RemoteBranch): Message =>
+  message('{0} was not deleted: it is not at the commit that this repository knows. Somebody else can have pushed to it after your last fetch. Fetch first, then delete it again.', `${target.remote}/${target.branch}`);
+export const remoteTagMoved = (remote: string, name: string): Message =>
+  message('{0} was not deleted on {1}: the tag there is not the same as your tag. Fetch the tag first, then delete it again.', name, remote);
 
 /** Replace the remote's tag, only while it is still `expected` there (never a plain `--force`). */
 export function replaceTagArgs(remote: string, name: string, expected: string): string[] {
@@ -98,10 +104,13 @@ export function remoteBranchOf(name: string, remotes: readonly string[]): Remote
  * more chance to fail after the destructive half had already succeeded.
  *
  * `refs/heads/<branch>` rather than the bare name: fully qualified, so nothing on either
- * side has to guess whether a ref named like a tag is one.
+ * side has to guess whether a ref named like a tag is one: a bare `rel-1.0` deleted the remote's tag of that name.
+ *
+ * `expected`: the commit that the question was about. Git deletes the branch only while it is there, so what somebody else pushed
+ * meanwhile stays. With '', for a commit that is not known, git deletes no branch that is there.
  */
-export function deleteRemoteBranchArgs(target: RemoteBranch): string[] {
-  return ['push', '--delete', '--end-of-options', target.remote, `refs/heads/${target.branch}`];
+export function deleteRemoteBranchArgs(target: RemoteBranch, expected: string): string[] {
+  return ['push', `--force-with-lease=refs/heads/${target.branch}:${expected}`, '--delete', '--end-of-options', target.remote, `refs/heads/${target.branch}`];
 }
 
 /**
@@ -171,22 +180,23 @@ export function remoteDefaultRefusal(target: RemoteBranch): Message {
  * reading `[origin/topic: gone]`, so the sentence says so rather than the user discovering
  * it later.
  */
-export function remoteDeletePrompt(target: RemoteBranch, orphaned: readonly string[]): Message {
-  const head = message('Delete {0} on {1}? Everyone who has fetched it keeps their copy,'
-    + ' and everyone who has not will never see it. There is no restore for this one.',
-    target.branch, target.remote);
-  if (orphaned.length === 0) return head;
-  return message('{0}\n\n{1} {1,choice,1#branch|2#branches} here will be left tracking a'
-    + ' branch that is gone: {2}', head, orphaned.length, [...orphaned]);
+export function remoteDeletePrompt(target: RemoteBranch, orphaned: readonly string[]): { title: Message; text: Message } {
+  const title = message('Delete {0} on {1}?', target.branch, target.remote);
+  const text = message('Everyone who has fetched it keeps their copy,'
+    + ' and everyone who has not will never see it. There is no restore for this one.');
+  if (orphaned.length === 0) return { title, text };
+  return { title, text: message('{0}\n\n{1} {1,choice,1#branch|2#branches} here will be left tracking a'
+    + ' branch that is gone: {2}', text, orphaned.length, [...orphaned]) };
 }
 
 /** REQ-BRN-033's confirmation for several remote branches, each with the local branches it leaves behind. */
 export function remoteDeleteManyPrompt(
   targets: readonly { target: RemoteBranch; orphaned: readonly string[] }[],
-): { message: Message; detail: Message[] } {
+): { title: Message; text: Message; detail: Message[] } {
   return {
-    message: message('Delete {0} branches on their remotes? Everyone who has fetched them keeps their copy,'
-      + ' and everyone who has not will never see them. There is no restore for these.', targets.length),
+    title: message('Delete {0} branches on their remotes?', targets.length),
+    text: message('Everyone who has fetched them keeps their copy,'
+      + ' and everyone who has not will never see them. There is no restore for these.'),
     detail: targets.map(({ target, orphaned }) => (orphaned.length === 0
       ? message('{0}/{1}', target.remote, target.branch)
       : message('{0}/{1} — leaves {2} tracking a branch that is gone', target.remote, target.branch, [...orphaned]))),
@@ -202,14 +212,12 @@ export function orphanedBy(
   return locals.filter((local) => local.upstream === upstream).map((local) => local.name);
 }
 
-export const TAG_FIELD = UNIT_SEPARATOR;
-
 export function tagListArgs(): string[] {
   return [
     'for-each-ref',
     // `%00` rather than `-z`: `git for-each-ref` has no `-z` and rejects it with exit 129.
     // See `core/branches/popup.ts` for the measurement.
-    `--format=%(refname:short)${TAG_FIELD}%(objecttype)${TAG_FIELD}%(contents:subject)%00`,
+    '--format=%(refname:short)%00%(objecttype)%00%(contents:subject)%00',
     'refs/tags',
   ];
 }
@@ -222,7 +230,7 @@ interface TagRef {
 }
 
 /**
- * Read the tag listing.
+ * Read the tag listing, `tagListArgs`' output split at NUL.
  *
  * `%(contents:subject)` on a **lightweight** tag returns the *commit's* subject, because a
  * lightweight tag has no contents of its own and git falls through to the object it points
@@ -230,16 +238,9 @@ interface TagRef {
  * that as if it were the tag's message would be a confident lie, so it is dropped unless
  * the object is a tag.
  */
-export function parseTags(records: readonly string[]): TagRef[] {
-  const tags: TagRef[] = [];
-  for (const record of records) {
-    if (record === '') continue;
-    const [name, type, subject] = record.split(TAG_FIELD);
-    if (name === undefined) continue;
-    const annotated = type === 'tag';
-    tags.push({ name, annotated, message: annotated ? (subject ?? '').trim() : '' });
-  }
-  return tags;
+export function parseTags(values: readonly string[]): TagRef[] {
+  return valueRows(values, 3, ([name, type = '']) => name !== '' && /^(?:tag|commit|tree|blob)$/.test(type))
+    .map(([name = '', type, subject = '']) => ({ name, annotated: type === 'tag', message: type === 'tag' ? subject.trim() : '' }));
 }
 
 // --- Remotes (REQ-BRN-050, REQ-BRN-051) ------------------------------------------------
@@ -397,10 +398,9 @@ export function parseWorktrees(porcelain: string): Worktree[] {
   return worktrees;
 }
 
-export function removeWorktreeArgs(path: string, force = false): string[] {
-  return force
-    ? ['worktree', 'remove', '--force', '--end-of-options', path]
-    : ['worktree', 'remove', '--end-of-options', path];
+export function removeWorktreeArgs(path: string, force = false, locked = false): string[] {
+  // Git takes a locked one only with two.
+  return ['worktree', 'remove', ...(locked ? ['--force', '--force'] : force ? ['--force'] : []), '--end-of-options', path];
 }
 
 /**
@@ -449,7 +449,7 @@ export type NestedRepository = {
   readonly unpushed: number;
   /** Stashes, which a forced delete takes with a submodule or a repository of its own. */
   readonly stashes?: number;
-  /** git could not read its commits or stashes, so what it would lose is unknown. */
+  /** git could not read its changes, commits or stashes, so what it would lose is unknown. */
   readonly unreadable?: boolean;
   /** Where its `.git` file points: the repository it was read through (the third check of fe4c13d4, G). */
   readonly gitdir?: string;
@@ -459,6 +459,10 @@ export type NestedRepository = {
   readonly unreachable?: string;
   /** The ref that keeps `unreachable` in the worktree's own repository. */
   readonly kept?: string;
+  /** A worktree's ignored files, by their path in it: git deletes them with it and says nothing. */
+  readonly ignored?: readonly string[];
+  /** Its HEAD, its status and the files that are in no commit: another value when one of them changed. */
+  readonly state?: string;
 };
 
 /** Commits on no remote, counted on every ref but the stash (which `stashes` counts), HEAD included. */
@@ -476,6 +480,9 @@ export function nestedCandidates(status: string): string[] {
 }
 
 export function nestedLine(repository: NestedRepository): Message {
+  if (repository.kind === 'worktree' && repository.unreadable) {
+    return message('{0} is a worktree that could not be read, so what it would lose is unknown.', repository.path);
+  }
   if (repository.kind === 'worktree') {
     return message('{0} is a worktree of the repository at {1} with {2,choice,0#no changes|1#1 change|2#{2} changes}.',
       repository.path, repository.owner ?? '?', repository.changes);
@@ -518,7 +525,7 @@ export function nestedKeptLine(path: string, sha: string, kept: string): Message
 export function nestedRefusal(nested: readonly NestedRepository[]): NestedRepository[] {
   const lossy = (repository: NestedRepository) => repository.unreadable === true || repository.changes > 0 || repository.unpushed > 0 || (repository.stashes ?? 0) > 0;
   const forced = nested.some((repository) => repository.kind === 'submodule');
-  return nested.filter((repository) => repository.kind === 'worktree' ? repository.changes > 0
+  return nested.filter((repository) => repository.kind === 'worktree' ? repository.unreadable === true || repository.changes > 0
     : repository.kind === 'submodule' || forced ? lossy(repository) : false);
 }
 
@@ -543,7 +550,7 @@ export function pruneWorktreesArgs(dryRun = false): string[] {
  * directory that no longer exists — a state with no good way back.
  */
 export function worktreeRemovalProblem(worktree: Worktree, currentRoot: string): Message | null {
-  const normalise = (path: string): string => path.replace(/\/+$/, '');
+  const normalise = (path: string): string => withoutEndSlashes(path);
   if (normalise(worktree.path) === normalise(currentRoot)) {
     return message('This is the worktree this window has open. Close it, or open another'
       + ' folder, and then delete it.');
@@ -631,7 +638,7 @@ export function worktreeTops(repositories: readonly { readonly root: string; rea
   return tops.map((top) => ({
     root: top.root,
     nested: repositories.filter((repository) => inside(repository.root, top.root)).map((repository) => ({
-      path: normalisePath(repository.root).slice(normalisePath(top.root).length + 1),
+      path: normalisePath(rootWithSlashes(repository.root)).slice(normalisePath(rootWithSlashes(top.root)).length + 1),
       kind: repository.kind === 'submodule' ? 'submodule' as const : 'plain' as const,
     })),
   }));
@@ -667,8 +674,8 @@ export function worktreeTooltip(worktree: Worktree, nested: readonly NestedEntry
   const submodules = nested.filter((each) => each.kind === 'submodule').map((each) => each.path);
   const lines = [message('{0}', codeSpan(worktree.path)), worktree.branch !== null ? message('on {0}', codeSpan(worktree.branch)) : message('detached')];
   const carried = [
-    ...(plain.length > 0 ? [message('{0} (nested {1,choice,1#repository|2#repositories})', plain, plain.length)] : []),
-    ...(submodules.length > 0 ? [message('{0} ({1,choice,1#submodule|2#submodules})', submodules, submodules.length)] : []),
+    ...(plain.length > 0 ? [message('{0} (nested {1,choice,1#repository|2#repositories})', plain.map(codeSpan), plain.length)] : []),
+    ...(submodules.length > 0 ? [message('{0} ({1,choice,1#submodule|2#submodules})', submodules.map(codeSpan), submodules.length)] : []),
   ];
   carried.forEach((text, index) => lines.push(index === 0 ? message('with {0}', text) : message('and {0}', text)));
   return lines;

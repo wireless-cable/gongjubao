@@ -347,9 +347,12 @@ describe('E2E-DIF-103 — staging by checkbox', function () {
     await driver().actions().sendKeys(Key.END, 'X').perform();
     // The block now differs from the index; check it to stage what is seen. Clicked in the page:
     // the boxes are drawn again on every redraw, so a found element can go stale before the click.
-    const click = () => evaluate(`document.querySelector('#side-by-side .side-by-side-box-block').click();`);
-    await click();
-    if (!(await evaluate(`return document.querySelector('#side-by-side .side-by-side-box-block').checked;`))) await click();
+    // The click and the read of its effect are one script: a redraw between them would look like a click without effect.
+    const click = () => evaluate(`document.querySelector('#side-by-side .side-by-side-box-block').click();
+      return document.querySelector('#side-by-side .side-by-side-box-block').checked;`);
+    // Before the page has compared the edit, the box is that of the staged block: two clicks on it change nothing.
+    await driver().wait(async () => (await boxes()).find((b) => b.kind === 'block')?.checked === false, TIMEOUT, 'the box to show the edit');
+    if (!(await click())) await click();
     await driver().wait(async () => (await note()) === 'Save to stage your edits', TIMEOUT, `the note: ${await note()}`);
     const held = await toolbar();
     assert.deepEqual([held.badge.title, held.badge.lines, held.wrapped], ['Save to stage your edits', 1, []], `the held badge at ${held.width} px`);

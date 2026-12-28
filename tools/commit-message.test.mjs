@@ -15,6 +15,7 @@ import {
 } from '../src/core/commit/amend.ts';
 import { render } from './render.mjs';
 import { signingStatus, SIGNING_KEYS } from '../src/core/commit/signing.ts';
+import { oid } from './records.mjs';
 import { historyArgs, parseHistory, dedupe, rememberTyped, stepTyped, TYPED_LIMIT } from '../src/core/commit/history.ts';
 import { TEMPLATE_QUERY, parseScopedValue, templateSource, templateQueryFailure, TEMPLATE_UNSUPPORTED } from '../src/core/commit/template.ts';
 
@@ -35,23 +36,25 @@ describe('UT-CMT-041 — commit.template', () => {
     // Measured on git 2.56: the local origin is printed relative to the working tree, so the
     // old check against the absolute git directory never matched and a repository's
     // `commit.template` was honoured as the user's.
-    expect(TEMPLATE_QUERY).toEqual(['config', '--show-scope', '--show-origin', '--get', 'commit.template']);
+    expect(TEMPLATE_QUERY).toEqual(['config', '--type=path', '--show-scope', '--show-origin', '--get', 'commit.template']);
     expect(parseScopedValue('local\tfile:.git/config\t../x\n')).toEqual({ scope: 'local', value: '../x' });
     expect(parseScopedValue('global\tfile:/home/me/.gitconfig\t~/.gitmessage\n')).toEqual({ scope: 'global', value: '~/.gitmessage' });
     expect(parseScopedValue('')).toBeNull();
     expect(parseScopedValue('local\tfile:.git/config\t\n')).toBeNull();
 
-    const root = '/work/repo';
-    expect(templateSource('global', '.gitmessage', root)).toEqual({ kind: 'user', path: '/work/repo/.gitmessage' });
-    expect(templateSource('system', '/etc/gitmessage', root)).toEqual({ kind: 'user', path: '/etc/gitmessage' });
-    expect(templateSource('local', '.gitmessage', root)).toEqual({ kind: 'repository', relative: '.gitmessage' });
-    expect(templateSource('local', './docs/template.txt', root)).toEqual({ kind: 'repository', relative: 'docs/template.txt' });
+    expect(templateSource('global', '/home/me/.gitmessage')).toEqual({ kind: 'user', path: '/home/me/.gitmessage' });
+    expect(templateSource('system', 'C:/Users/me/.gitmessage')).toEqual({ kind: 'user', path: 'C:/Users/me/.gitmessage' });
+    // Relative: the file is the repository's, whoever set the path, so the adapter checks its links.
+    expect(templateSource('global', '.gitmessage')).toEqual({ kind: 'repository', relative: '.gitmessage' });
+    expect(templateSource('global', '../outside.txt')).toEqual({ kind: 'refused' });
+    expect(templateSource('local', '.gitmessage')).toEqual({ kind: 'repository', relative: '.gitmessage' });
+    expect(templateSource('local', './docs/template.txt')).toEqual({ kind: 'repository', relative: 'docs/template.txt' });
     for (const [scope, value] of [
       ['local', '../outside.txt'], ['local', '/home/me/.aws/credentials'], ['local', 'docs/../../x'],
       ['local', '.git/config'], ['worktree', '../x'], ['command', '/etc/passwd'], ['included', '../x'],
       ['local', 'C:\\Users\\me\\secret'],
     ]) {
-      expect(templateSource(scope, value, root), `${scope} ${value}`).toEqual({ kind: 'refused' });
+      expect(templateSource(scope, value), `${scope} ${value}`).toEqual({ kind: 'refused' });
     }
   });
 
@@ -256,6 +259,15 @@ describe('UT-CMT-046 — amending a published commit warns', () => {
     expect(isProtected('release/2026/hotfix', patterns)).toBe(false);
     expect(isProtected('feature/main', patterns)).toBe(false);
     expect(isProtected(null, patterns)).toBe(false);
+    expect(isProtected('a+b', ['a+b', 'aab'])).toBe(true);
+    expect(isProtected('x/release', ['*/rel*se', '*'])).toBe(true);
+    expect(isProtected('x/release', ['*', '?/release', 'x/*/release'])).toBe(false);
+  });
+
+  it('reads a branch name one time for a pattern with many stars', () => {
+    const pattern = `${'*a'.repeat(15)}*b`;
+    expect(isProtected('a'.repeat(200), [pattern])).toBe(false);
+    expect(isProtected(`${'a'.repeat(200)}b`, [pattern])).toBe(true);
   });
 
   it('asks git whether HEAD is an ancestor of the upstream', () => {
@@ -302,29 +314,37 @@ describe('UT-CMT-047 — signing status', () => {
 /** @covers REQ-CMT-040 */
 describe('UT-CMT-040 — message history', () => {
   it('asks git for hash, subject and full body', () => {
-    expect(historyArgs(5)).toEqual(['log', '--max-count=5', '--format=%H%x00%s%x00%B%x00']);
+    expect(historyArgs(5)).toEqual(['log', '--max-count=5', '-z', '--format=%H%x00%s%x00%B']);
   });
 
   it('parses records into past messages, keeping the body', () => {
-    const parsed = parseHistory(['abc', 'Subject one', 'Subject one\n\nBody one\n', 'def', 'Subject two', 'Subject two\n']);
+    const parsed = parseHistory([oid('abc'), 'Subject one', 'Subject one\n\nBody one\n', oid('def'), 'Subject two', 'Subject two\n']);
     expect(parsed).toEqual([
-      { hash: 'abc', subject: 'Subject one', body: 'Subject one\n\nBody one' },
-      { hash: 'def', subject: 'Subject two', body: 'Subject two' },
+      { hash: oid('abc'), subject: 'Subject one', body: 'Subject one\n\nBody one' },
+      { hash: oid('def'), subject: 'Subject two', body: 'Subject two' },
     ]);
   });
 
   it('keeps a body containing blank lines intact', () => {
-    const [message] = parseHistory(['abc', 'S', 'S\n\nline one\n\nline two\n']);
+    const [message] = parseHistory([oid('abc'), 'S', 'S\n\nline one\n\nline two\n']);
     expect(message.body).toBe('S\n\nline one\n\nline two');
   });
 
   it('drops repeated messages, keeping the most recent', () => {
-    const messages = parseHistory(['a', 'S', 'S\n', 'b', 'S', 'S\n', 'c', 'T', 'T\n']);
-    expect(dedupe(messages).map((m) => m.hash)).toEqual(['a', 'c']);
+    const messages = parseHistory([oid('a'), 'S', 'S\n', oid('b'), 'S', 'S\n', oid('c'), 'T', 'T\n']);
+    expect(dedupe(messages).map((m) => m.hash)).toEqual([oid('a'), oid('c')]);
   });
 
   it('ignores an empty trailing record', () => {
-    expect(parseHistory(['abc', 'S', 'S\n', ''])).toHaveLength(1);
+    expect(parseHistory([oid('abc'), 'S', 'S\n', ''])).toHaveLength(1);
+    // A message can have a very long run of empty lines: it is read one time.
+    const body = `S${'\n'.repeat(200_000)}x`;
+    expect(parseHistory([oid('abc'), 'S', `${body}\n\n`])[0].body === body).toBe(true);
+  });
+
+  it('leaves out what is no commit and what was cut short, and keeps the message of each other commit its own', () => {
+    expect(parseHistory([oid('a'), 'S', 'S\n', 'no id', 'x', 'x', oid('c'), 'T\x1f', 'T\x1f\n', oid('d'), 'cut']))
+      .toEqual([{ hash: oid('a'), subject: 'S', body: 'S' }, { hash: oid('c'), subject: 'T\x1f', body: 'T\x1f' }]);
   });
 
   it('keeps the messages typed in the box, newest first, each once', () => {
@@ -366,7 +386,13 @@ describe('UT-CMT-044 — the effective identity, not just the config', () => {
     expect(parseIdent("Bo O'Neill-Smith <bo@example.com> 1700000000 +0100").name).toBe("Bo O'Neill-Smith");
   });
 
+  it('reads a name with a very long run of spaces one time', () => {
+    const name = `a${' '.repeat(200_000)}b`;
+    expect(parseIdent(`${name} <a@example.com> 1700000000 +0000`)).toEqual({ name, email: 'a@example.com' });
+  });
+
   it('returns null for output it cannot read', () => {
+    expect(parseIdent('a <b')).toBeNull();
     expect(parseIdent('')).toBeNull();
     expect(parseIdent('nonsense')).toBeNull();
     // An identity with neither a name nor an email would sign off as nobody: none.

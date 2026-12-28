@@ -14,11 +14,38 @@ Requirements: REQ-CMT-054
 
 Running a commit (REQ-CMT-050…058) and rolling changes back (REQ-CMT-060, 061).
 
-- `class CommitRunner { useReviewedPush, commit, rollback }` — Running a commit (REQ-CMT-050…058) and rolling changes back (REQ-CMT-060, 061).
+- `class CommitRunner { useReviewedPush, commit, rollback, rollbackConfirmed }` — Running a commit (REQ-CMT-050…058) and rolling changes back (REQ-CMT-060, 061).
 
 Settings read: `protectedBranches`, `runGitHooks`, `warnAboutBadFileNames`, `warnAboutCrlf`, `warnAboutLargeFilesMb`
 
 Requirements: REQ-CMT-050, REQ-CMT-051, REQ-CMT-054, REQ-CMT-055, REQ-CMT-056, REQ-CMT-057, REQ-CMT-058, REQ-CMT-060, REQ-CMT-061, REQ-CMT-070, REQ-CMT-071, REQ-CMT-072, REQ-CMT-073, REQ-CMT-074, REQ-CMT-075, REQ-CMT-082, REQ-CMT-095, REQ-GIT-034, REQ-SYN-037
+
+## files-now.ts
+
+What this file needs of the repositories.
+
+- `rootsOf`
+- `onDisk(path: string): OnDisk` — A file on disk: its time and size; `folder`; null when there is none.
+- `isFile` — A file or a link.
+- `inTheWay(root: string, path: string, own: boolean, submodule: boolean): { up: number; folder: boolean; is: string; repository?: string } | undefined` — What git removes to write the file `path` of the repository at `root`: something at the path, or a file or link in the place of one of its folders, `up` levels above it.
+- `contentsOf(folder: string, submodule = false): { is: string; files: number; repository?: string }` — All in a folder, with ignored files, and the first git repository found in it: `''` for the folder itself, else `/` and the path in it.
+- `filesNow(entries: readonly ChangeEntry[], manager: Repositories): Promise<Map<ChangeEntry, { entry: FileEntry | undefined; is: string }> | undefined>` — These files as they are now: git's status of each, and `is`, which is another value when the file changed: git's whole record, with the modes and blob IDs of HEAD and the index, and the time and size on disk.
+- `type Now` — The state that a question is about, by name: `head` (the commit), `index` and `operation` (hashes), a reference by its full name (its commit).
+- `type Same` — Whether a state is still the same.
+- `repositoryNow(git: Reads, root: string): Promise<Now | undefined>` — What a question over a page is about in one repository, to compare after its answer: another value when HEAD, its branch, the index or the operation in progress changed.
+- `headNow(git: Reads, root: string): Promise<Now | undefined>` — As `repositoryNow`, without the index: for a question that is about no change of a file.
+- `refsNow(git: Reads, root: string, refs: readonly string[]): Promise<Now | undefined>` — The refs that a question is about, to compare after its answer: the commit of each, its upstream, and the ref that a symbolic one points to.
+- `revisionNow(git: Reads, root: string, revision: string): Promise<Now>` — What `revision` is now, '' for nothing: a reference under its full name, a detached HEAD as `head`, else a name that `Seen` never has.
+- `remotesNow(git: Reads, root: string, refs: readonly string[]): Promise<Now | undefined>` — As `refsNow`, with the URLs of the remotes: for a question about what is on a remote.
+- `guard(same: Same): { signal: AbortSignal; onStart: (seen?: Seen) => Promise<void> }` — Options of a git run that stop it when `same` does not hold: `signal` is aborted then, and git did not start.
+- `runUnchanged(git: Pick<GitExecutor, 'run'>, args: readonly string[], options: Omit<Parameters<GitExecutor['run']>[1], 'signal' | 'onStart'>, same: Same): Promise<RunResult | null>` — Runs `args` when `same` holds, as `guard` does, else nothing: null then.
+- `diskNow` — The time and size on disk of the repository's `paths`, to compare after an answer.
+- `pathsNow(git: Reads, root: string, paths: readonly string[]): Promise<Now | undefined>` — As `headNow`, with the files at `paths` on disk: for an action that writes them.
+- `contentsNow(root: string, paths: readonly string[], skip: readonly string[] = [], most = CONTENTS_MAX): Promise<[path: string, is: OnDisk | '?'][]>` — As `diskNow`, with all that is in the folders among `paths`: `.git` and the folders `skip` are left out, and a folder that cannot be read is a `?`.
+- `changedPaths(status: string): string[]` — The changed files of a `git status --porcelain -z`, without the ignored ones; a rename's or copy's old path is the record after it.
+- `treeNow(git: Reads, root: string, commit?: string): Promise<Now | undefined>` — As `repositoryNow`, with each changed file on disk: for an action that discards the changes of the working tree.
+- `branchNow(git: Reads, root: string): Promise<Now | undefined>` — What an action on the commits of the branch is about: as `headNow`, with the upstream and how many commits of the branch it does not have.
+- `unchanged(before: Now | undefined, now: Now | undefined, seen?: Seen): boolean` — `seen`: see `Same`.
 
 ## generate.ts
 
@@ -60,3 +87,12 @@ What the page may send (REQ-ARC-031: checked against this set, never interpolate
 - `class MessageView { visible, readModels, resolveWebviewView, receive, generate, dispose }` — REQ-CMT-084: the message view, between Changes and History.
 
 Requirements: REQ-ARC-031, REQ-CMT-048, REQ-CMT-084, REQ-RWR-005, REQ-SYN-033, REQ-TW-020
+
+## rollback-rows.ts
+
+Rollback on rows of the Changes view (REQ-CMT-060, REQ-CMT-092): what each choice does to them, the question over the view while it shows and in VS Code's popup otherwise, and before git runs, whether the files are still those of the questi
+
+- `rollbackRows(rows: readonly TreeNode[], manager: RepositoryManager, page: Asking, runner: CommitRunner): Promise<void>` — Rollback on rows of the Changes view (REQ-CMT-060, REQ-CMT-092): what each choice does to them, the question over the view while it shows and in VS Code's popup otherwise, and before git runs, whether the files are still those of the questi
+- `rollbackFile(file: { repository: Repository; path: string; status: ChangeStatus } | undefined, runner: CommitRunner): Promise<void>` — Rollback of one file from the Explorer or an editor, which has no row: both sides of it, in the popup.
+
+Requirements: REQ-CMT-023, REQ-CMT-060, REQ-CMT-092, REQ-CNF-034

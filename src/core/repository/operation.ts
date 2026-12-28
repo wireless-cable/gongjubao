@@ -8,6 +8,8 @@
  * than offering none, because the user learns the wrong model of what state they are in.
  */
 
+import { withoutEndSlashes } from '../workspace/paths';
+
 export type OperationKind = 'none' | 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect';
 
 type OperationAction =
@@ -91,13 +93,32 @@ const DESCRIPTORS: Record<OperationKind, OperationDescriptor> = {
  * git still has it in progress.
  */
 export function sequencerKind(todo: string): OperationKind {
-  const first = todo.split('\n').map((line) => line.trim()).find((line) => line !== '' && !line.startsWith('#'));
-  return first?.startsWith('revert') ? 'revert' : 'cherry-pick';
+  return firstCommand(todo)?.startsWith('revert') ? 'revert' : 'cherry-pick';
+}
+
+const firstCommand = (todo: string): string | undefined =>
+  todo.split('\n').map((line) => line.trim()).find((line) => line !== '' && !line.startsWith('#'));
+
+/**
+ * The commit that `--continue` of a cherry-pick or revert of several commits would leave out, or null. Asked only while
+ * there is no `CHERRY_PICK_HEAD` or `REVERT_HEAD`: git then takes the first command of its todo as done. It is not done
+ * when git stopped before it applied that commit (another program held the index lock, an untracked file was in the
+ * way). `sequencer/abort-safety` holds the commit git itself made last, so HEAD is still there then; a resolution the
+ * user committed has moved HEAD on. Measured on git 2.56, with both ref formats.
+ *
+ * A `git cherry-pick <commit>` typed in this state writes `abort-safety` too, so the commit is named also after it was
+ * applied by hand. `--skip` is right in both cases while nothing is staged: it goes on with the next commit and leaves
+ * HEAD's commits alone. It runs `reset --merge`, which also deletes a staged new file from the disk.
+ */
+export function leftOutByContinue(todo: string, abortSafety: string, head: string): { id: string; subject: string } | null {
+  if (head === '' || abortSafety.trim() !== head) return null;
+  const first = /^(?:pick|revert) ([0-9a-f]+) ?(.*)$/.exec(firstCommand(todo) ?? '');
+  return first ? { id: first[1] as string, subject: first[2] as string } : null;
 }
 
 /** Which operation the marker files present in the git directory indicate. */
 export function detectOperation(presentPaths: readonly string[]): OperationKind {
-  const present = new Set(presentPaths.map((path) => path.replace(/\/+$/, '')));
+  const present = new Set(presentPaths.map((path) => withoutEndSlashes(path)));
   if (present.has(AM_MARKER)) present.delete('rebase-apply');
   for (const marker of OPERATION_MARKERS) {
     if (marker.paths.some((path) => present.has(path))) return marker.kind;

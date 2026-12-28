@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, waitFor, write } from '../support/harness';
+import { api, git, reset, waitFor, write, giveBackViews, showStub } from '../support/harness';
 
 /**
  * The highlighters' repository-wide answers are read once per reload, not once per page.
@@ -17,6 +17,7 @@ import { api, git, reset, waitFor, write } from '../support/harness';
  * answer on every page, so a set computed once and then lost would fail too.
  */
 describe('IT-PERF-113 — the Log reads the Current Branch highlighter once per reload', function () {
+  after(giveBackViews);
   this.timeout(120_000);
 
   const configuration = () => vscode.workspace.getConfiguration('gongjubao.log');
@@ -117,7 +118,7 @@ describe('IT-PERF-113 — the Log reads the Current Branch highlighter once per 
   it('runs rev-list once for three pages, highlights every page, and again when the tip moves', async () => {
     const extension = await api();
     const stub = stubView();
-    extension.graph.resolveWebviewView(stub.view);
+    showStub(extension.graph, stub.view);
 
     const revLists: string[][] = [];
     const watching = extension.repositories.git.observe((record) => {

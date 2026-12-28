@@ -53,16 +53,16 @@ const GIT_DATA = new Map([
   // than silently exempting whatever now sits there. That is the trade: a brittle key that
   // fails loudly beats a pattern match that quietly covers a line nobody meant to exempt.
   ['src/core/apply/pick.ts:80', 'the `(cherry picked from commit …)` trailer git itself writes'],
-  ['src/core/branches/checkout.ts:116',
+  ['src/core/branches/checkout.ts:111',
     'the line `git worktree list --porcelain` prints, matched literally, not read by anyone'],
   ['src/core/cache/bounded.ts:26',
     'an Error thrown at a programming mistake — a cache constructed with a bound that is not'
-    + ' a positive integer. Same class as console/entry.ts:50, and it names the offending'
+    + ' a positive integer. Same class as console/entry.ts:51, and it names the offending'
     + ' value because the whole point of the throw is that the developer sees which one'],
   ['src/core/commit/generate.ts:39',
     'the request sent to the chat model that writes the commit message (REQ-CMT-048), never shown to'
     + ' a user: the model reads it, and the instruction lines around it are English for the model too'],
-  ['src/core/console/entry.ts:50',
+  ['src/core/console/entry.ts:51',
     'an Error thrown at a programming mistake — a caller passing a capacity below the'
     + ' minimum. Nobody but a developer reads it, and a translated assertion is harder to'
     + ' search for, not easier to act on'],
@@ -81,15 +81,15 @@ const GIT_DATA = new Map([
     'the inline `<script nonce>` element a page carries its bundle in (REQ-ARC-035). Markup'],
   ['src/core/rewrite/reset.ts:65',
     'an Error thrown at a programming mistake — a mode id that is not one of the four.'
-    + ' Same class as console/entry.ts:50: nobody but a developer reads it'],
-  ['src/core/git/invocation.ts:476',
+    + ' Same class as console/entry.ts:51: nobody but a developer reads it'],
+  ['src/core/git/invocation.ts:625',
     'an Error thrown at a security boundary (`notOptions`): an operand that begins with "-" never reaches git'
     + ' as an option. No caller passes one on purpose, so the text is for whoever reads the stack trace'],
   ['src/core/rewrite/todo.ts:200',
     'an Error thrown at a programming mistake, and a *security* boundary besides — the todo'
     + ' is a file git executes, and this is what stops an unrecognised id being written into'
     + ' it verbatim. The text is for whoever reads the stack trace'],
-  ['src/core/git/delimited.ts:78',
+  ['src/core/git/delimited.ts:85',
     "git's own diagnostic, and the fallback when stderr is empty. It is substituted *into*"
     + ' localised sentences as a value — "Could not list branches: {0}" — so translating it'
     + ' would translate the evidence rather than the report'],

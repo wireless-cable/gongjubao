@@ -3,10 +3,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync as present, mkdtempSync, rmSync as removeTree } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath, resolve as resolvePath } from 'node:path';
-import { api, reset, write, git, root, waitFor } from '../support/harness';
+import { api, reset, write, git, root, waitFor, giveBackViews, showStub } from '../support/harness';
 import { graphArgs } from '../../../src/core/log/order';
 import { NO_FILTERS } from '../../../src/core/log/filters';
-import { streamIndexArgs, parseIndexStream } from '../../../src/core/log/commit-index';
+import { streamIndexArgs, IndexStreamSplitter } from '../../../src/core/log/commit-index';
 import { containedRefsArgs, parseContainedRefs } from '../../../src/core/log/details';
 import { changedFilesArgs, parentDiffArgs, parseNameStatus } from '../../../src/core/log/files';
 import { cherryArgs, parseCherry } from '../../../src/core/log/navigate';
@@ -79,9 +79,10 @@ describe('IT-LOG-100 — the argument lists are ones git will actually accept', 
   it('runs the indexing query, and the parser agrees with git about it', () => {
     // The build hands git the ref tips on stdin; every ref's history is the same set.
     const tips = git('for-each-ref', '--format=%(objectname)');
-    const parsed = parseIndexStream(execFileSync('git', streamIndexArgs(), {
+    const splitter = new IndexStreamSplitter();
+    const parsed = [...splitter.push(execFileSync('git', streamIndexArgs(), {
       cwd: root(), input: tips, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' },
-    }));
+    })), ...splitter.end()];
     const hashes = git('log', '--format=%H', '--all')
       .split('\n').map((line) => line.trim()).filter(Boolean);
     assert.deepEqual(parsed.map((entry) => entry.hash), hashes, 'same commits, same order');
@@ -109,6 +110,7 @@ describe('IT-LOG-100 — the argument lists are ones git will actually accept', 
  * These are P3's share of that list.
  */
 describe('IT-LOG-051 — the argument lists P3 built and never ran', function () {
+  after(giveBackViews);
   this.timeout(60_000);
 
   let head = '';
@@ -155,7 +157,7 @@ describe('IT-LOG-051 — the argument lists P3 built and never ran', function ()
     // REQ-LOG-051 end to end: `requestContained` reaches git and comes back as `contained`.
     const posted: Array<Record<string, unknown>> = [];
     const extension = await api();
-    extension.graph.resolveWebviewView({
+    showStub(extension.graph, {
       visible: true,
       webview: {
         options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: unknown) => uri,

@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { rowContext } from '../../../src/core/tree-page';
-import { api, reset, write, rowsFor, waitFor, statusOf, git, root, withGatedGit, type PageMessage } from '../support/harness';
+import { api, hideChanges, reset, write, rowsFor, waitFor, statusOf, git, root, withGatedGit, type PageMessage } from '../support/harness';
 
 /**
  * IT-CMT-090 — the Changes view as a webview page keeps what the tree did.
@@ -106,6 +106,7 @@ describe('IT-CMT-090 — the Changes page', function () {
       await waitFor(() => rowsFor(changes, 'page-a.txt').some((row) => row.id !== a.id) && rowsFor(changes, 'page-c.txt').some((row) => row.id !== c.id), 'both rows moved');
       assert.deepEqual(changesPage.rowsOf(rowContext(a.id, a.viewItem), undefined, true).map((row) => row.path), ['page-a.txt'], 'by path');
       // Rollback on the Staged row resets the index only; on the moved row it would discard page-c.txt's change.
+      await hideChanges();
       await vscode.commands.executeCommand('gongjubao.rollback', rowContext(c.id, c.viewItem));
       assert.equal(questions, 0, 'Rollback asked nothing');
       assert.equal(statusOf('page-c.txt'), ' M', 'the change in the working tree is kept');

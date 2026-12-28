@@ -8,6 +8,7 @@ import {
   autoResolution, incomingSideOf, sideAt, sideActions, mergeTitle, MERGE_PANES,
   EXIT_WITHOUT_APPLYING, CANCEL_FILE_MERGE,
 } from '../src/core/conflicts/merge-session.ts';
+import { isBoxes } from '../src/core/conflicts/merge-page.ts';
 import { mergeModel, conflictExtensions, decide, remaining, conflictsLeft, nextConflict, boxes } from '../src/webview/merge-state.ts';
 
 // Copied from a measured merge on git 2.55, default `merge.conflictStyle`.
@@ -106,6 +107,33 @@ const undone = (state) => {
 // Three conflicts, one line each, between unchanged lines.
 const THREE = ['a\nx1\nb\nx2\nc\nx3\nd\n', 'a\nO1\nb\nO2\nc\nO3\nd\n', 'a\nT1\nb\nT2\nc\nT3\nd\n'];
 
+/** @covers REQ-CNF-043 */
+describe('UT-CNF-043 — the view opened again holds the work that was not saved', () => {
+  it('goes on from the text and the boxes that the page reported', () => {
+    const { model, state: opened } = merged(...THREE);
+    let state = step(opened, decide(opened, model.infos, 0, 'ours', 'take'));
+    state = step(state, decide(state, model.infos, 0, 'theirs', 'deny'));
+    // One side only of the second conflict, and a typed line.
+    state = step(state, decide(state, model.infos, 1, 'theirs', 'take'));
+    state = step(state, { changes: { from: state.doc.length, insert: 'typed\n' } });
+    // As two messages carry them.
+    const kept = JSON.parse(JSON.stringify({ text: state.sliceDoc(), boxes: state.field(boxes) }));
+    expect(isBoxes(kept.boxes)).toBe(true);
+    let again = EditorState.create({ doc: kept.text, extensions: [history(), conflictExtensions({ ...model, ...kept })] });
+    expect([again.sliceDoc(), again.field(boxes), remaining(again)]).toEqual([state.sliceDoc(), state.field(boxes), 2]);
+    for (const [n, side] of [[1, 'ours'], [2, 'ours'], [2, 'theirs']]) again = step(again, decide(again, model.infos, n, side, 'take'));
+    expect([again.sliceDoc(), remaining(again)]).toEqual(['a\nO1\nb\nT2\nO2\nc\nO3\nT3\nd\ntyped\n', 0]);
+  });
+
+  it('takes boxes from a page only when they are boxes', () => {
+    const [box] = merged(...THREE).model.boxes;
+    expect(isBoxes([box]) && isBoxes([])).toBe(true);
+    for (const other of [undefined, null, {}, 'x', [null], [1], [{ ...box, from: -1 }], [{ ...box, to: '3' }], [{ ...box, n: 0.5 }], [{ ...box, order: 'ours' }], [{ ...box, resolved: 1 }]]) {
+      expect(isBoxes(other), JSON.stringify(other)).toBe(false);
+    }
+  });
+});
+
 /** @covers REQ-CNF-011 */
 describe('UT-CNF-011 — the count, and what it counts (a conflict counts until both sides are decided)', () => {
   it('counts open conflicts only, not one-sided changes, and says when none is left', () => {
@@ -190,6 +218,7 @@ describe('UT-CNF-017 — the exit guard keeps the verified wording', () => {
     expect(EXIT_WITHOUT_APPLYING).toBe('Are you sure you want to exit without applying changes?');
     expect(CANCEL_FILE_MERGE).toBe('Cancel File Merge');
     expect(mergeTitle('src/app.ts')).toBe('Merge src/app.ts');
+    expect(mergeTitle('src/a\u202epp.ts')).toBe('Merge src/a⟨U+202E⟩pp.ts');
   });
 });
 

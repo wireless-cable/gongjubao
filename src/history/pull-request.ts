@@ -68,7 +68,7 @@ export class PullRequests {
     const offline = await this.fromGit(root, remote, sha);
     if (offline !== null) return openUrl(pullRequestUrl(location, offline));
 
-    const found = await this.fromHost(location, sha);
+    const found = await this.fromHost(root, location, sha);
     if (found === 'failed') return;
     if (found.length === 1) return openUrl(pullRequestUrl(location, found[0]!.number));
     if (found.length > 1) {
@@ -127,7 +127,7 @@ export class PullRequests {
     if (tip !== '') {
       const offline = await this.fromGit(root, remote, tip);
       if (offline !== null) return openUrl(pullRequestUrl(remote.location, offline));
-      const found = await this.fromHost(remote.location, tip);
+      const found = await this.fromHost(root, remote.location, tip);
       if (found === 'failed') return;
       const first = found[0];
       if (first) return openUrl(pullRequestUrl(remote.location, first.number));
@@ -141,6 +141,7 @@ export class PullRequests {
   private async fromGit(root: string, remote: Remote, sha: string): Promise<number | null> {
     const git = this.repositories.git;
     const own = parseCommit(await git.text(messageArgs(sha), { cwd: root }));
+    if (own === null) return null;
     // A merge commit's own form needs no walk.
     if (own.parents.length >= 2) {
       const merged = pullRequestNumber(remote.location, own.message, true);
@@ -148,14 +149,15 @@ export class PullRequests {
     }
     const tip = await resolveRef(git, root, defaultBranchRef(remote.name));
     const merge = tip === '' ? null : mergeThatBrought(sha, tip, await git.text(ancestryArgs(sha, tip), { cwd: root }));
-    const bringing = merge === null ? null : parseCommit(await git.text(messageArgs(merge), { cwd: root })).message;
-    return offlineNumber(remote.location, own, bringing);
+    if (merge === null) return offlineNumber(remote.location, own, null);
+    const bringing = parseCommit(await git.text(messageArgs(merge), { cwd: root }));
+    return bringing === null ? null : offlineNumber(remote.location, own, bringing.message);
   }
 
-  /** The host API's answer: `[]` with no token, for a host it does not ask, or in an untrusted workspace. */
-  private async fromHost(location: PullRequestLocation, sha: string): Promise<FoundPullRequest[] | 'failed'> {
+  /** The host API's answer: `[]` with no token, for a host it does not ask, or in an untrusted repository. */
+  private async fromHost(root: string, location: PullRequestLocation, sha: string): Promise<FoundPullRequest[] | 'failed'> {
     const origin = tokenOrigin(location);
-    if (origin === null || !vscode.workspace.isTrusted) return [];
+    if (origin === null || !this.repositories.git.trusts(root)) return [];
     const secret = await this.secrets.get(tokenKey(origin));
     const request = secret ? apiRequest(location, sha, secret) : null;
     if (!request) return [];
@@ -197,7 +199,7 @@ export class PullRequests {
   async setToken(root: string | undefined): Promise<void> {
     const origin = await this.origin(root);
     if (!origin) return;
-    const entered = await vscode.window.showInputBox({
+    const entered = await safeWindow.showInputBox({
       title: vscode.l10n.t('Pull Request Token for {0}', origin),
       prompt: vscode.l10n.t('An access token that can read the repository. It is kept in VS Code\'s secret storage and sent only to {0}.', origin),
       password: true,

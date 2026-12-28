@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, quiesce, waitFor } from '../support/harness';
+import { api, quiesce, waitFor, withBranchName } from '../support/harness';
 
 /**
  * Branch operations on every root at once (REQ-BRN-070) and the rollback offered when a
@@ -37,7 +37,7 @@ const midRebase = (root: string): boolean => {
 /** Run `body` with the dialogs answered: a quick pick by `pick`, a warning by `warn`. */
 async function answering<T>(
   pick: (items: readonly Record<string, unknown>[], options?: { canPickMany?: boolean }) => unknown,
-  warn: (text: string, buttons: string[]) => string | undefined,
+  warn: (text: string, buttons: string[], detail: string) => string | undefined,
   body: () => Promise<T>,
 ): Promise<T> {
   const saved = {
@@ -47,7 +47,7 @@ async function answering<T>(
   window.showQuickPick = async (items: readonly Record<string, unknown>[], options?: { canPickMany?: boolean }) =>
     pick(await items, options);
   window.showWarningMessage = async (text: string, ...rest: unknown[]) =>
-    warn(text, rest.filter((each): each is string => typeof each === 'string'));
+    warn(text, rest.filter((each): each is string => typeof each === 'string'), (rest[0] as { detail?: string } | undefined)?.detail ?? '');
   window.showInformationMessage = async () => undefined;
   window.showErrorMessage = async () => undefined;
   try {
@@ -61,7 +61,7 @@ async function answering<T>(
 }
 
 /** The branches popup, with `ref` picked and then the `action` row (as branch-pull.test does). */
-async function popup(ref: string, action: string, warn: (text: string, buttons: string[]) => string | undefined): Promise<void> {
+async function popup(ref: string, action: string, warn: (text: string, buttons: string[], detail: string) => string | undefined): Promise<void> {
   type Item = { ref?: { name: string }; id?: string; candidate?: unknown };
   await answering(
     // The repository picker (first candidate), then the action row, then no options.
@@ -158,6 +158,59 @@ describe('IT-BRN-070 — branch operations act on every root with branchOperatio
       } finally {
         all.forEach((root, index) => git(root, 'reset', '-q', '--hard', start[index] as string));
       }
+    });
+  });
+
+  describe('when a question of the second root is about a state that changed', () => {
+    let all: string[] = [];
+    let start: string[] = [];
+    const file = (root: string) => join(root, git(root, 'ls-files').split('\n').filter(Boolean)[0] as string);
+    beforeEach(async () => {
+      all = await roots();
+      start = all.map(headOf);
+      await settings().update('branchOperationsOnAllRoots', true, vscode.ConfigurationTarget.Global);
+    });
+    afterEach(async () => {
+      for (const [index, root] of all.entries()) git(root, 'reset', '-q', '--hard', start[index] as string);
+      await cleanUp(all, ['dev']);
+    });
+
+    it('Checkout goes on to no other root, and the message names the one that was done', async () => {
+      const second = all[1] as string;
+      for (const root of all) git(root, 'branch', 'dev');
+      git(second, 'checkout', '-q', 'dev');
+      writeFileSync(file(second), 'theirs\n');
+      git(second, 'commit', '-q', '--no-gpg-sign', '-am', 'on dev');
+      git(second, 'checkout', '-q', 'main');
+      writeFileSync(file(second), 'mine\n');
+      const said: string[] = [];
+      await popup('dev', 'checkout', (text, buttons) => {
+        said.push(text);
+        if (!buttons.includes('Smart Checkout')) return undefined;
+        writeFileSync(file(second), 'my edit\n');
+        return 'Smart Checkout';
+      });
+      assert.deepEqual(all.map(branchOf), ['dev', 'main', 'main']);
+      assert.equal(readFileSync(file(second), 'utf8'), 'my edit\n');
+      assert.match(said.at(-1) as string, new RegExp(`Checkout stopped at the repository ${basename(second)}.*already done in ${basename(all[0] as string)}`));
+    });
+
+    it('New Branch over a branch goes on to no other root, and names the one that was done', async () => {
+      const commit = (root: string, subject: string) => git(root, 'commit-tree', '--no-gpg-sign', '-p', 'main', '-m', subject, 'main^{tree}').trim();
+      for (const root of all) git(root, 'branch', 'dev', commit(root, 'only here'));
+      const tips = () => all.map((root) => git(root, 'rev-parse', 'dev').trim());
+      let asked = 0;
+      const said: string[] = [];
+      await answering((items, options) => (options?.canPickMany ? items.filter((item) => String(item.label).startsWith('Overwrite')) : 'All'), (text, buttons) => {
+        said.push(text);
+        if (!buttons.includes('Move Branch')) return undefined;
+        asked += 1;
+        if (asked === 2) git(all[1] as string, 'branch', '-f', 'dev', commit(all[1] as string, 'later'));
+        return 'Move Branch';
+      }, () => withBranchName('dev', async () => vscode.commands.executeCommand('gongjubao.createBranch', 'main')));
+      assert.equal(asked, 2, said.join('\n'));
+      assert.deepEqual(tips().map((tip, index) => tip === start[index]), [true, false, false]);
+      assert.match(said.at(-1) as string, new RegExp(`Move Branch stopped at the repository ${basename(all[1] as string)}.*already done in ${basename(all[0] as string)}`));
     });
   });
 
@@ -274,7 +327,14 @@ describe('IT-APL-012 — aborting a part-done multi-repository rebase offers to 
     const mine = (): boolean[] => all.map((root) => existsSync(join(root, 'mine.txt')));
     const last = all[2] as string;
     try {
-      await popup('base', 'rebaseCurrentOnto', (_text, buttons) => buttons.find((button) => button === 'Stash and Continue'));
+      const names = (await api()).repositories.all.map((each) => (each as unknown as { identity: { label: string } }).identity.label);
+      const details: string[] = [];
+      const answered = (answer: string | undefined) => (_text: string, buttons: string[], detail: string) => { if (buttons.includes('Stash and Continue')) details.push(detail); return answer; };
+      await settings().update('branchOperationsOnAllRoots', undefined, vscode.ConfigurationTarget.Global);
+      await popup('base', 'rebaseCurrentOnto', answered(undefined));
+      await settings().update('branchOperationsOnAllRoots', true, vscode.ConfigurationTarget.Global);
+      await popup('base', 'rebaseCurrentOnto', answered('Stash and Continue'));
+      assert.deepEqual(details, [`This is in the repository ${names[0]}.`, `This is in the repositories ${names.join(', ')}.`], 'the question names what it is about');
       await waitFor(() => midRebase(last), 'the third root to stop mid-rebase');
       await waitFor(() => mine()[1] === true, 'the second root to have its changes back');
       assert.deepEqual(mine(), [true, true, false], 'the control: the third waits');
@@ -345,6 +405,8 @@ describe('IT-RVW-021 — Smart Checkout on every root with review pages runs thr
   let start: string[] = [];
   type Page = { posted: { kind: string; view?: { notes?: string[]; nonce: string } }[]; html: string; send: (raw: unknown) => Promise<void> };
   const pages: Page[] = [];
+  /** Runs as a page closes after its last Continue, before the first command. */
+  let closing: ((page: number) => void) | undefined;
   let saved: unknown;
   let real: unknown;
   const lines = (first: string, last: string) => `${first}\n2\n3\n4\n5\n6\n7\n${last}\n`;
@@ -372,6 +434,7 @@ describe('IT-RVW-021 — Smart Checkout on every root with review pages runs thr
     const panel = executor.reviewer;
     executor.reviewer = { level: () => 'some', review: (...args: unknown[]) => panel.review(...args) } as typeof executor.reviewer;
     pages.length = 0;
+    closing = undefined;
     saved = window.createWebviewPanel;
     window.createWebviewPanel = () => {
       let receive: (raw: unknown) => unknown = () => undefined;
@@ -382,7 +445,8 @@ describe('IT-RVW-021 — Smart Checkout on every root with review pages runs thr
         onDidReceiveMessage: (listener: (raw: unknown) => unknown) => { receive = listener; return { dispose: () => undefined }; },
       };
       pages.push(page);
-      return { webview, onDidDispose: () => ({ dispose: () => undefined }), dispose: () => undefined };
+      const index = pages.length - 1;
+      return { webview, onDidDispose: () => ({ dispose: () => undefined }), dispose: () => closing?.(index) };
     };
   });
   afterEach(async () => {
@@ -491,8 +555,63 @@ describe('IT-RVW-021 — Smart Checkout on every root with review pages runs thr
       for (const root of all) {
         git(root, 'checkout', '-q', '--force', 'main');
         git(root, 'update-ref', '-d', 'refs/remotes/origin/feat');
-        git(root, 'branch', '-D', 'feat');
+        // Not there when the checkout did not run: the failure of the case is then the one to report.
+        if (git(root, 'branch', '--list', 'feat').trim() !== '') git(root, 'branch', '-D', 'feat');
       }
     }
+  });
+
+  const CHANGED = 'The repository changed while this page was open. Check the steps again, then Continue.';
+  const smart = (before: (page: number) => void, asked = () => undefined as void) =>
+    continuing(() => popup('dev', 'checkout', (_text, buttons) => {
+      const button = buttons.find((each) => each === 'Smart Checkout');
+      if (button) asked();
+      return button;
+    }), before);
+  const moveMain = () => { git(all[0] as string, '-c', 'user.name=Tests', '-c', 'user.email=t@t.invalid', 'commit', '-q', '--no-gpg-sign', '--allow-empty', '-m', 'meanwhile'); };
+
+  it('goes on after a commit and a staged file that the page named', async () => {
+    const root = all[0] as string;
+    const notes = await smart((page) => {
+      if (page !== 1) return;
+      moveMain();
+      git(root, 'add', '--', 'drift.txt');
+    });
+    assert.equal(notes.length, 1, JSON.stringify(notes));
+    assert.equal(notes[0]?.[0], CHANGED);
+    assert.match(notes[0]?.join('\n') ?? '', /HEAD moved from .*refs\/heads\/main \(moved\).*The staged changes are different/s);
+    assert.deepEqual(all.map(branchOf), ['dev', 'dev', 'dev']);
+  });
+
+  it('stops, with nothing run, after a change between the question and the page', async () => {
+    let first = true;
+    const notes = await smart(() => undefined, () => {
+      if (first) moveMain();
+      first = false;
+    });
+    assert.deepEqual(notes, [], 'the page did not see it');
+    assert.deepEqual(all.map(branchOf), ['main', 'main', 'main']);
+    assert.equal(git(all[0] as string, 'stash', 'list'), '');
+  });
+
+  it('stops, with nothing run, after a change that comes after the last Continue, also when the page named one before', async () => {
+    let again = '';
+    closing = (page) => {
+      if (page !== 1) return;
+      moveMain();
+      again = headOf(all[0] as string);
+    };
+    const notes = await smart((page) => { if (page === 1) moveMain(); });
+    assert.equal(notes.length, 1, 'the first one was named');
+    assert.notEqual(again, '', 'the control: the second one was made');
+    assert.deepEqual(all.map(branchOf), ['main', 'main', 'main']);
+    assert.equal(git(all[0] as string, 'stash', 'list'), '');
+  });
+
+  it('stops, with nothing run, after a file was written again with the same text, which the page does not detect', async () => {
+    const notes = await smart((page) => { if (page === 1) writeFileSync(join(all[0] as string, 'drift.txt'), lines('1', 'eight')); });
+    assert.deepEqual(notes, [], 'the page did not see it');
+    assert.deepEqual(all.map(branchOf), ['main', 'main', 'main']);
+    assert.equal(git(all[0] as string, 'stash', 'list'), '');
   });
 });

@@ -15,9 +15,9 @@ import { api, reset, waitFor, write, git, root } from '../support/harness';
  * measured once and one that stays measured.
  */
 
-const away = (cwd: string, ...args: string[]): string =>
-  execFileSync('git', args, {
-    cwd,
+/** git in the bare remote, named: Git 3.0 finds no bare repository by itself (`safe.bareRepository`). */
+const away = (gitDir: string, ...args: string[]): string =>
+  execFileSync('git', ['--git-dir', gitDir, ...args], {
     encoding: 'utf8',
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
   });

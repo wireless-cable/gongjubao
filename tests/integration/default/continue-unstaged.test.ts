@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { existsSync, utimesSync } from 'node:fs';
+import { existsSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { api, reset, write, git, root, statusOf } from '../support/harness';
@@ -52,8 +52,8 @@ describe('IT-CNF-050 — a refused Continue says why and names the files', funct
   });
 
   /** A rebase of two commits stopped on the first, a.txt and b.txt conflicted, both then resolved and staged. */
-  async function resolvedRebaseStop(): Promise<string> {
-    for (const file of ['a.txt', 'b.txt', 'c.txt', 'd.txt']) write(file, 'base\n');
+  async function resolvedRebaseStop(base: Record<string, string> = {}): Promise<string> {
+    for (const file of ['a.txt', 'b.txt', 'c.txt', 'd.txt']) write(file, base[file] ?? 'base\n');
     git('add', '-A');
     git('commit', '-q', '--no-gpg-sign', '-m', 'base');
     git('checkout', '-q', '-B', 'up');
@@ -139,17 +139,41 @@ describe('IT-CNF-050 — a refused Continue says why and names the files', funct
     }
   }
 
-  it('names a file git sees changed only through core.autocrlf', async () => {
-    // Committed with LF, then core.autocrlf=true and the file rewritten with CRLF: `git diff
-    // --name-only` listed nothing, git refused all the same, and the user read "git exited 1".
+  it('does as git does for a file whose only change is its line endings under core.autocrlf', async () => {
+    // Committed with LF, then core.autocrlf=true and the file rewritten with CRLF. Before git 2.98 the file counts as
+    // changed and git refuses, while `git diff --name-only` lists nothing. Git 2.98 converts it first and continues.
     const stop = await resolvedRebaseStop();
     await withConfig('core.autocrlf', 'true', async () => {
       write('d.txt', 'base\r\n');
+      const changed = git('--no-optional-locks', 'status', '--porcelain', '--', 'd.txt').slice(0, 2);
       await continueRebase();
+      const text = said.join('\n');
+      if (changed === '') {
+        assert.notEqual(git('rev-parse', 'HEAD').trim(), stop, `git sees no change, and nothing was applied: ${JSON.stringify(said)}`);
+        assert.doesNotMatch(text, /was not started/, 'a refusal git would not have made');
+      } else {
+        assert.equal(changed, ' M');
+        assert.equal(git('rev-parse', 'HEAD').trim(), stop, 'nothing was applied');
+        assert.match(text, /was not started: .*d\.txt has changes that are not/, `the file was not named: ${JSON.stringify(said)}`);
+      }
     });
-    assert.equal(git('rev-parse', 'HEAD').trim(), stop, 'nothing was applied');
-    const text = said.join('\n');
-    assert.match(text, /was not started: .*d\.txt has changes that are not/, `the file was not named: ${JSON.stringify(said)}`);
+  });
+
+  it('names a file git sees changed only through an attribute', async () => {
+    // Committed with CRLF; `text` makes git compare it with LF, so the file counts as changed with no edit.
+    const stop = await resolvedRebaseStop({ 'd.txt': 'base\r\n' });
+    const attributes = join(root(), '.git', 'info', 'attributes');
+    writeFileSync(attributes, 'd.txt text\n');
+    try {
+      const later = new Date(Date.now() + 5_000);
+      utimesSync(join(root(), 'd.txt'), later, later);
+      assert.equal(statusOf('d.txt'), ' M', 'the control: git sees a change');
+      await continueRebase();
+      assert.equal(git('rev-parse', 'HEAD').trim(), stop, 'nothing was applied');
+      assert.match(said.join('\n'), /was not started: .*d\.txt has changes that are not/, `the file was not named: ${JSON.stringify(said)}`);
+    } finally {
+      rmSync(attributes, { force: true });
+    }
   });
 
   it('does not refuse for a file only touched while diff.autoRefreshIndex is off (the review\'s N1)', async () => {

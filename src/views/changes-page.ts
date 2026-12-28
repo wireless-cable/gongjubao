@@ -10,6 +10,7 @@ import { safeWindow } from '../notify/messages';
 import { read } from '../settings';
 import { incomingSideOf } from '../core/conflicts/merge-session';
 import { sideNames } from '../core/conflicts/header';
+import type { PageQuestions } from '../notify/question';
 import { TreePage, type TreePageOptions, type TreeSource } from './tree-page';
 import type { StashesView, StashNode } from './stashes';
 import { rootTracking } from '../core/changes/roots';
@@ -87,8 +88,9 @@ export class ChangesPage extends ThemedPage<TreeNode> {
     stashes?: StashesView,
   ) {
     super(extensionUri, changes, { viewId: ChangesPage.viewId, page: 'changes', script: 'changes', title: vscode.l10n.t('Changes'), mode: 'select', texts: pageTexts() }, icons, new IconsSent());
-    this.stashes = stashes && new StashesPage(extensionUri, stashes, icons, this.iconsSent, changes);
+    this.stashes = stashes && new StashesPage(extensionUri, stashes, icons, this.iconsSent, changes, this.questions);
     this.stashes?.setShowing(false);
+    if (this.stashes) this.stashes.instead = () => this.instead();
     this.subscriptions.push(this.tabChanged, changes.onDidChangeTreeData(() => this.postTabs()), ...(this.stashes ? [this.stashes] : []),
       ...(stashes ? [stashes.onDidChangeTreeData(() => this.postTabs())] : []));
   }
@@ -166,7 +168,7 @@ export class ChangesPage extends ThemedPage<TreeNode> {
     this.fresh();
     const node = this.nodeOf(message.id, true);
     if (!node || this.changes.markOf(node) === null) return;
-    await this.changes.onDidChangeCheckbox([[node, message.checked ? vscode.TreeItemCheckboxState.Checked : vscode.TreeItemCheckboxState.Unchecked]]);
+    await this.changes.onDidChangeCheckbox([[node, message.checked ? vscode.TreeItemCheckboxState.Checked : vscode.TreeItemCheckboxState.Unchecked]], this);
   }
 
   /**
@@ -304,15 +306,18 @@ export class ChangesPage extends ThemedPage<TreeNode> {
 
   protected override empty(): EmptyText {
     const { scanning, hasRepository } = this.scanState();
-    const empty = emptyState(scanning, hasRepository, this.changes.hiddenByFilter, this.changes.filtersPaths);
+    const unread = this.changes.shownRepositories.find((repository) => repository.stalled);
+    const empty = emptyState(scanning, hasRepository, this.changes.hiddenByFilter, this.changes.filtersPaths,
+      unread && { label: unread.identity.label, why: unread.stalled! });
     return { text: localise(empty.text), links: empty.links.map((link) => ({ label: localise(link.label), command: link.command })) };
   }
 }
 
 /** The Stashes tab of the Changes view (REQ-SHV-009), on the view of `ChangesPage`, which hands it the page's messages. */
 export class StashesPage extends ThemedPage<StashNode> {
-  constructor(extensionUri: vscode.Uri, private readonly stashes: StashesView, icons: FileIcons | undefined, iconsSent: IconsSent, private readonly changes: Pick<ChangesView, 'narrowed' | 'onDidChangeTreeData'>) {
+  constructor(extensionUri: vscode.Uri, private readonly stashes: StashesView, icons: FileIcons | undefined, iconsSent: IconsSent, private readonly changes: Pick<ChangesView, 'narrowed' | 'onDidChangeTreeData'>, questions: PageQuestions) {
     super(extensionUri, stashes, { viewId: ChangesPage.viewId, page: 'changes', script: 'changes', title: vscode.l10n.t('Stashes'), mode: 'select' }, icons, iconsSent);
+    this.questions = questions;
     let filtered = changes.narrowed;
     this.subscriptions.push(this.onDidExpandElement(({ element }) => stashes.readAgain(element)), changes.onDidChangeTreeData(() => {
       // The empty page names Stash All as the title bar does.

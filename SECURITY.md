@@ -34,20 +34,59 @@ In scope:
 
 ### Untrusted folders
 
-When VS Code opens a folder in Restricted Mode (an untrusted workspace), the extension works in a limited way:
+GongJuBao treats a repository as untrusted in these cases:
 
-- Read-only views work: the log, the history, the diff and blame.
-- Every command that changes the repository is off. It is refused with a message.
+- VS Code opens the folder in Restricted Mode (an untrusted workspace).
+- The folder of the repository is outside the folders of the workspace, also above them.
+- The `.git` of the folder leads to a git directory in another place, and nothing there says that it was made for this
+  folder. This does not apply when that place is in a folder that you trust.
+- One of these is a link to another place: `HEAD`, `index`, `config`, `packed-refs`, `refs`, `refs/heads`,
+  `reftable`, `objects` or `logs`.
+
+In the last three cases, you can trust the repository in GongJuBao. The question names each other place that the
+repository uses. A yes is for the folder and everything in it. When the `.git` or a link leads to other places,
+the yes holds only for exactly the places that the question named. GongJuBao remembers the answer. A linked worktree has
+the trust of the repository that holds its git directory. While git does not say where a repository is, and there is
+no earlier answer, GongJuBao does not change it. It shows the message of git.
+
+In an untrusted repository, the extension works in a limited way:
+
+- Read-only views work: the log, the history, the diff and blame. On Windows they do not work, see below.
+- Every command that changes the repository is off. It is refused with a message. An action that changes a setting of
+  an untrusted workspace is refused too.
 - Each git command that the extension runs switches off the programs that the repository configuration can
   name: `core.fsmonitor`, `core.hooksPath` (so no hook runs), `diff.external`, `core.sshCommand`,
-  `core.askpass`, `credential.helper`, `uploadpack.packObjectsHook` and the `gpg` programs.
-- The programs that file attributes name (filter, diff and text-conversion drivers) are switched off for
-  the drivers that the repository configuration lists. If the extension cannot list them, it refuses the read.
-- Hooks are never run in an untrusted workspace, also when the setting `runGitHooks` is on.
-- The extension starts no external diff or merge tool (the ones in `externalTools`, or the side-by-side view). The comparison opens in VS Code.
+  `core.askpass`, `credential.helper`, `uploadpack.packObjectsHook`, `core.alternateRefsCommand` and the `gpg` programs.
+- The programs that file attributes name (filter, diff, merge and text-conversion drivers) and the hooks in the
+  configuration (`hook.<name>.command`) are switched off. The extension lists them before each read. If it cannot
+  list them, or cannot switch off one of them, it refuses the read. A message says so. Examples are a driver with a
+  name that is not UTF-8, a configuration with more than 16 KiB of such names, and a configuration that includes the
+  input of git.
+- The extension uses no read that writes a file. One exception is a fault in git before 2.34: it stops with an abort
+  on a commit with an SSH signature. Where the system keeps core files, that leaves one in the folder.
+- The extension writes only its own files outside the repository (such as the index of the log, the list of
+  repositories and temporary files) and a file that you choose in a save dialog (Create Patch, Save Patch).
+- Hooks are never run, also when the setting `runGitHooks` is on.
+- The extension starts no external diff or merge tool (the ones in `externalTools`, or the side-by-side view). The
+  comparison opens in VS Code.
+
+**Windows.** Git can open paths on other computers that a repository names. Thus git does not run in a repository that
+you do not trust, and nothing of it is shown. The extension does not open such a path before you trust the folder. A
+message says so and offers to trust the folder.
+
+**Dry run.** A dry run of the review mode runs in a trusted folder. It switches off the same programs, also for the
+commands that read its result. It does not start when GongJuBao cannot do this, and it stops when a step switches on a program
+that is not in the list.
+
+**Submodules.** When you create or change a worktree, a submodule can have an address that only the commit names. The
+page shows this address and asks before git clones it.
+
+**Changes while a window is open.** GongJuBao looks again at once when the `.git` file or link of a folder is
+overwritten. It sees a change inside a `.git` directory, for example to its `commondir` file, at the next search for
+repositories.
 
 If you find a way to make the extension run a program from an untrusted folder, report it as a vulnerability.
-The code is in `src/core/git/invocation.ts`.
+The code is in `src/core/git/invocation.ts` and `src/repository/folder-trust.ts`.
 
 After you trust a folder, the extension uses the configuration of that folder, as Git does. This is not a
 vulnerability.

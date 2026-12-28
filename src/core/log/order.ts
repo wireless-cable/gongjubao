@@ -3,36 +3,43 @@
  * collapsible runs once it has the answer (REQ-LOG-008).
  */
 
+import { RecordSplitter } from '../git/delimited';
 import type { GraphOrder } from './protocol';
-import { filterArgs, NO_FILTERS, type LogFilters } from './filters';
+import { filterArgs, NO_FILTERS, type GrepSyntax, type LogFilters } from './filters';
 import type { CommitNode } from './layout';
 
 /**
- * The record format the graph reads.
- *
- * Unit separator between fields, NUL between commits, because a commit subject may
- * contain anything at all including newlines — REQ-GIT-021's rule, applied here.
+ * The record format the graph reads, in `RecordSplitter`'s form: NUL before each value, which no value can
+ * hold, so a name or a subject with any other byte in it cannot move the refs or the signature.
  * `%D` needs `--decorate=full` to be parseable; see `refs.ts` for why.
  */
 export const GRAPH_FORMAT =
-  '%H%x1f%P%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%aI%x1f%cI%x1f%D%x1f%G?%x1f%s';
+  '%x00%H%x00%P%x00%an%x00%ae%x00%cn%x00%ce%x00%aI%x00%cI%x00%D%x00%G?%x00%s';
 
-/**
- * The fields of `GRAPH_FORMAT`, in order, for a parser that cannot drift from it.
- *
- * `subject` is **last**, and stays last. It is the only field whose content is entirely
- * the user's, so it is the only one that can contain a unit separator — and anything
- * after it would be shifted along by a subject that did. The details record learned this
- * the hard way: with `%B` ninth of twelve, a message containing a separator pushed the
- * signature fields along and made an unsigned commit report somebody else's state.
- */
+/** The values of `GRAPH_FORMAT`, in order, for a parser that cannot drift from it. */
 export const GRAPH_FIELDS = [
   'hash', 'parents', 'author', 'authorEmail', 'committer', 'committerEmail',
-  // REQ-LOG-115: `%G?`, added **before** `subject` for the reason the comment above gives —
-  // the subject is the only field whose content is the user's, so anything after it is
-  // shifted along by a subject that happens to contain a unit separator.
   'authorDate', 'commitDate', 'refs', 'signature', 'subject',
 ] as const;
+
+/**
+ * One commit as the graph's `git log` printed it: a value for each of `GRAPH_FIELDS`. Empty for a commit that could
+ * not be read: `--skip` and "is there more" count what git printed, so a page must hold its place.
+ */
+export type GraphRecord = readonly string[];
+
+/** The graph's commits as they arrive, each as soon as its last value is whole. */
+export class GraphSplitter {
+  private readonly records = new RecordSplitter(GRAPH_FIELDS.length, false);
+
+  push(chunk: string): GraphRecord[] {
+    return this.records.push(chunk).map((record) => record.head);
+  }
+
+  end(): GraphRecord[] {
+    return this.records.end().map((record) => record.head);
+  }
+}
 
 export interface GraphQuery {
   readonly order: GraphOrder;
@@ -55,6 +62,8 @@ export interface GraphQuery {
   readonly signatures?: boolean;
   /** REQ-LOG-136: walk the agent checkpoint refs too (`log.showAgentCheckpoints`). Absent hides them. */
   readonly showAgentCheckpoints?: boolean;
+  /** How git reads the regex of the text filter. */
+  readonly syntax?: GrepSyntax;
 }
 
 /** `GRAPH_FORMAT`, with the signature slot emptied unless the query asks for it. */
@@ -101,7 +110,7 @@ export function graphArgs(query: GraphQuery): string[] {
   // The refs, the grep, the author and date bounds and the pathspec all come from one
   // place (REQ-LOG-030), so there is a single answer to "what is this view showing" and
   // the option terminator sits in exactly one spot.
-  args.push(...filterArgs(query.filters ?? NO_FILTERS, query.showAgentCheckpoints));
+  args.push(...filterArgs(query.filters ?? NO_FILTERS, query.showAgentCheckpoints, query.syntax));
   return args;
 }
 

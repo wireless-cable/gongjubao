@@ -4,7 +4,7 @@
  * closed: a command not in the table may run any hook.
  */
 
-import { subcommandOf } from './describe';
+import { optionWords, subcommandOf } from './describe';
 
 /** Every hook githooks(5) names that a command of ours can set off. */
 export const ALL_HOOKS = [
@@ -53,7 +53,7 @@ export function hooksFor(argv: readonly string[]): readonly string[] {
   const sub = subcommandOf(argv);
   const listed = (sub !== null && TABLE[sub]) || ALL_HOOKS;
   // Measured: `commit --amend` runs post-rewrite.
-  const hooks = sub === 'commit' && argv.includes('--amend') ? [...listed, 'post-rewrite'] : listed;
-  const skipped = argv.includes('--no-verify') ? new Set(['pre-commit', 'commit-msg', 'pre-merge-commit', 'pre-push']) : new Set<string>();
+  const hooks = sub === 'commit' && optionWords(argv).includes('--amend') ? [...listed, 'post-rewrite'] : listed;
+  const skipped = optionWords(argv).includes('--no-verify') ? new Set(['pre-commit', 'commit-msg', 'pre-merge-commit', 'pre-push']) : new Set<string>();
   return [...new Set(hooks)].filter((hook) => !skipped.has(hook));
 }

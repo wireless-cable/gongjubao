@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, git, root, waitFor } from '../support/harness';
+import { api, git, root, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-LOG-106 — on `large`: selecting a worktree, first and second time, blanks nothing and reloads nothing.
@@ -17,6 +17,7 @@ import { api, git, root, waitFor } from '../support/harness';
  * bounded: the assertion is that nothing blanks and nothing reloads, which is a fact about the code.
  */
 describe('IT-LOG-106 — selecting a worktree on large, first and second time', function () {
+  after(giveBackViews);
   this.timeout(300_000);
   let away = '';
   // Hidden at the end, so the Log is not left drawing into a stub (see the default label's case).
@@ -55,7 +56,7 @@ describe('IT-LOG-106 — selecting a worktree on large, first and second time', 
       show: () => undefined,
     };
     resolved = view;
-    extension.graph.resolveWebviewView(view);
+    showStub(extension.graph, view);
     await extension.graph.receive({ kind: 'ready' });
     await waitFor(() => posted.some((each) => each.kind === 'graph' && (each.rows ?? 0) > 0), 'the first page', 120_000);
     await extension.worktrees.refresh();

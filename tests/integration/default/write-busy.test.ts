@@ -271,6 +271,9 @@ describe('IT-DIF-118 — a write in the diff view is shown, and a second press w
       try {
         // The user's edit and save in a text editor: VS Code saves only a document with changes.
         const document = await vscode.workspace.openTextDocument(file('m.txt'));
+        // Read again: VS Code can still hold the file of the test before, and refuses to save over a newer one.
+        await vscode.window.showTextDocument(document, { preview: false, viewColumn: vscode.ViewColumn.Beside });
+        await vscode.commands.executeCommand('workbench.action.files.revert');
         const edit = new vscode.WorkspaceEdit();
         edit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), 'one\nIN VS CODE\nthree\n');
         assert.ok(await vscode.workspace.applyEdit(edit), 'the control: the edit applied');

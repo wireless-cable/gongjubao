@@ -6,6 +6,12 @@
     "git": true
   },
   {
+    "action": "Trust the Folder of an Unread Repository…",
+    "command": "gongjubao.trustWithheld",
+    "access": "Command Palette and the button of an empty view (on Windows, while every repository is not trusted)",
+    "git": false
+  },
+  {
     "action": "Remove Repository from Workspace",
     "command": "gongjubao.removeRepository",
     "access": "Command Palette (when a repository exists) · right-click a repository in the Repositories view",

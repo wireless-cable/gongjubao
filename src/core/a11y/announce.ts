@@ -8,6 +8,7 @@
  */
 
 import { message, type Message } from '../l10n/message';
+import { visibleOnOneLine } from '../review/quote';
 
 interface RowNaming {
   readonly subject: string;
@@ -23,6 +24,8 @@ interface RowNaming {
   readonly incoming?: string;
   /** REQ-BLM-034: "ignored by blame", translated the same way. */
   readonly ignored?: string;
+  /** "49 500 parents not drawn", translated the same way. */
+  readonly undrawn?: string;
   /** REQ-TW-005: the repository's name, with more than one repository in the workspace. */
   readonly repository?: string;
 }
@@ -35,7 +38,8 @@ interface RowNaming {
  * into it to learn who wrote it.
  *
  * Refs come last and are named by kind. `main` alone does not say whether it is a branch, a
- * tag or a remote, and REQ-A11Y-004 forbids leaving that to the chip's colour.
+ * tag or a remote, and REQ-A11Y-004 forbids leaving that to the chip's colour. An invisible character of a name is
+ * said as its code, as the chip shows it.
  */
 export function rowLabel(row: RowNaming): string {
   // Each part is decided empty *before* its prefix is attached. Filtering afterwards keeps
@@ -48,9 +52,10 @@ export function rowLabel(row: RowNaming): string {
     row.date,
     row.hash.trim() === '' ? '' : `commit ${row.hash}`,
     row.repository ? `in ${row.repository}` : '',
-    ...row.refs.map((ref) => `${ref.kind} ${ref.name}`),
-    row.incoming ?? '',
+    ...row.refs.map((ref) => `${ref.kind} ${visibleOnOneLine(ref.name)}`),
+    visibleOnOneLine(row.incoming ?? ''),
     row.ignored ?? '',
+    row.undrawn ?? '',
   ];
   return parts.filter((part) => part.trim() !== '').join(', ');
 }

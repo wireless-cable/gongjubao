@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, fileRows, git, reset, root, waitFor, type ChangeRow } from '../support/harness';
+import { api, fileRows, git, reset, root, skipBecause, waitFor, type ChangeRow } from '../support/harness';
 
 /**
  * IT-CMT-082 — hide a file or folder from the Changes tree.
@@ -83,6 +83,24 @@ describe('IT-CMT-082 — hidden changes', function () {
     assert.equal(readFileSync(list(), 'utf8'), 'build/\n');
     assert.deepEqual(status(), before, 'the list showed up in git status');
     assert.equal((await api()).contextKeys()['gongjubao.hasHiddenChanges'], true);
+  });
+
+  it('refuses a name with a line break, which would hide another folder, and names it', async function () {
+    if (process.platform === 'win32') skipBecause(this, 'Windows has no line break in a file name');
+    commitFiles('src/main.js');
+    write('src/main.js', 'changed\n');
+    // Its folder is `build.log`, a line break, `src`: as a list, the entries `build.log` and `src/`.
+    write('build.log\nsrc/x', 'noise\n');
+    const warn = window.showWarningMessage;
+    window.showWarningMessage = async (text: string) => { said.push(text); return undefined; };
+    try {
+      await vscode.commands.executeCommand('gongjubao.hideFromChanges', await directory('build.log\nsrc'));
+    } finally {
+      window.showWarningMessage = warn;
+    }
+    assert.deepEqual(said, ['Not hidden: build.log\\nsrc/. A name with a line break cannot be in the list.']);
+    assert.equal(existsSync(list()), false, 'the list was written');
+    assert.ok((await shown()).some((path) => path.endsWith('src/main.js')), 'src/main.js is hidden');
   });
 
   it('Hidden Changes lists it with its count, and Unhide brings it back', async () => {

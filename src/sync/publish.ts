@@ -11,6 +11,9 @@ import { localise } from '../l10n';
 import { refuseWhenUntrusted, resolveRepository } from '../git/operations';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { safeWindow } from '../notify/messages';
+import { askEither, askedIn, changedMeanwhile, titled } from '../notify/question';
+import type { Asking } from '../core/question';
+import { guard, remotesNow, unchanged, type Same } from '../commit/files-now';
 import { message } from '../core/l10n/message';
 import { describePublish } from '../core/review/describe';
 import { touchesOf, type PlanStep, type Ticket } from '../core/review/plan';
@@ -44,7 +47,7 @@ export class Publisher {
     return offerableRemoteBranches(parseBranchRefs(listed.records));
   }
 
-  async addCommits(commits: readonly string[], repository?: Repository): Promise<void> {
+  async addCommits(commits: readonly string[], repository?: Repository, page?: Asking): Promise<void> {
     const target = await resolveRepository(this.repositories, repository);
     if (!target || commits.length === 0) return;
 
@@ -69,19 +72,24 @@ export class Publisher {
     // REQ-SYN-039: said before the push, because "add commits" reads as "move my commits"
     // and the originals stay where they are.
     const ADD = 'Add Commits';
-    const confirmed = await safeWindow.showWarningMessage(
-      localise(copiesWarning(commits.length, picked)), { modal: true }, ADD);
+    const now = () => remotesNow(this.repositories.git, target.root, [`refs/remotes/${picked}`]);
+    const asked = await now();
+    const says = localise(copiesWarning(commits.length, picked));
+    const confirmed = await askEither(page, askedIn(this.repositories.all, target.root,
+      { ...titled(vscode.l10n.t('Add commits to {0}?', picked), says), message: says, buttons: [ADD], repository: { git: this.repositories.git, root: target.root } }));
     if (confirmed !== ADD) return;
 
     // REQ-ARC-041: this creates a directory and runs git in it; the executor's trust gate
     // covers the git half and not the `mkdir`, so the refusal is here.
-    if (refuseWhenUntrusted('Adding commits to a remote branch')) return;
-    await this.run(target, { remote, branch, startPoint: picked, commits });
+    if (refuseWhenUntrusted('Adding commits to a remote branch', undefined, { git: this.repositories.git, root: target.root })) return;
+    await this.run(target, { remote, branch, startPoint: picked, commits }, async (seen) => unchanged(asked, await now(), seen));
   }
 
   private async run(
     repository: Repository,
     request: { remote: string; branch: string; startPoint: string; commits: readonly string[] },
+    /** Whether the remote branch is where it was when the user was asked. */
+    same: Same,
   ): Promise<void> {
     const root = vscode.Uri.joinPath(this.storage, 'publish').fsPath;
     const worktree = worktreePath(root);
@@ -128,6 +136,7 @@ export class Publisher {
     mkdirSync(root, { recursive: true });
     let created = false;
     let failed = false;
+    const check = guard(same);
 
     try {
       for (const [index, step] of plan.entries()) {
@@ -135,7 +144,12 @@ export class Publisher {
           cwd: step.inWorktree ? worktree : repository.root,
           intent: 'mutate',
           review: { ticket, step: index },
+          ...(index === 0 ? check : {}),
         });
+        if (check.signal.aborted) {
+          changedMeanwhile(vscode.l10n.t('Add Commits to Remote Branch'));
+          return;
+        }
         if (step.kind === 'add-worktree') created = result.exitCode === 0;
         if (result.exitCode === 0) continue;
         failed = true;

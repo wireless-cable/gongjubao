@@ -77,7 +77,7 @@ export class HostVerification {
     const session = await this.session();
     const decided = asksTheHost({
       setting: this.setting,
-      trusted: vscode.workspace.isTrusted,
+      trusted: this.repositories.git.trusts(repository.root),
       host: remote ? detectHost(remote.hostname) : null,
       hasSession: session !== undefined,
     });

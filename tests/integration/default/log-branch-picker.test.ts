@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, waitFor, write } from '../support/harness';
+import { api, git, reset, waitFor, write, giveBackViews, showStub } from '../support/harness';
 
 /**
  * The Log's branch filter: sections (REQ-LOG-033) and excluding a ref (REQ-LOG-034).
@@ -59,7 +59,7 @@ async function pick(drive: (picker: {
 async function openLog(): Promise<Posted[]> {
   const extension = await api();
   const posted: Posted[] = [];
-  extension.graph.resolveWebviewView({
+  showStub(extension.graph, {
     visible: true,
     webview: {
       options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: unknown) => uri,
@@ -125,6 +125,7 @@ async function cleanUp(): Promise<void> {
  * @covers REQ-LOG-033
  */
 describe('IT-LOG-033 — the branch filter is sectioned, and two refs show their union', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   beforeEach(async () => reset());
   afterEach(async () => cleanUp());
@@ -149,6 +150,7 @@ describe('IT-LOG-033 — the branch filter is sectioned, and two refs show their
  * @covers REQ-LOG-034
  */
 describe('IT-LOG-034 — excluding a ref from the branch filter hides its commits', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   beforeEach(async () => reset());
   afterEach(async () => cleanUp());

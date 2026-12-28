@@ -160,7 +160,7 @@ describe('IT-SHV-001 — stash and patch argument lists, executed', function () 
     git('checkout', '--', 'd.txt');
 
     const works: number[] = [];
-    for (const strip of stripCandidates(deep)) {
+    for (const strip of stripCandidates(affectedFiles(deep))) {
       try {
         gitIn(deep, ...applyArgs(strip, { check: true }));
         works.push(strip);

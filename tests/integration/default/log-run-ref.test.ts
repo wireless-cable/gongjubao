@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, waitFor, write } from '../support/harness';
+import { api, git, reset, waitFor, write, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-SYN-014 — the Log does not show the snapshot a Pull All Repositories run holds.
@@ -14,6 +14,7 @@ import { api, git, reset, waitFor, write } from '../support/harness';
  * `gongjubao.log.showAgentCheckpoints` on, the snapshot stays hidden: it is no agent checkpoint.
  */
 describe('IT-SYN-014 — the Log does not show the snapshot a Pull All Repositories run holds', function () {
+  after(giveBackViews);
   this.timeout(60_000);
 
   const RUN_REF = 'refs/gongjubao/run/1700000000000-1';
@@ -79,7 +80,7 @@ describe('IT-SYN-014 — the Log does not show the snapshot a Pull All Repositor
       if (showAgentCheckpoints) await configuration().update('showAgentCheckpoints', true, vscode.ConfigurationTarget.Global);
       const extension = await api();
       const stub = stubView();
-      extension.graph.resolveWebviewView(stub.view);
+      showStub(extension.graph, stub.view);
       await extension.graph.reload();
       const expected = log('--exclude=refs/gongjubao/run/*', '--all');
       assert.ok(!expected.includes(snapshot), 'the oracle leaves the snapshot out');

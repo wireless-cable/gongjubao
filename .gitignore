@@ -10,6 +10,7 @@ traceability.md
 tests/workspaces/scratch/
 tests/workspaces/scratch-sha256/
 tests/workspaces/default-*/
+tests/workspaces/insiders/
 tests/workspaces/insiders-*/
 tests/workspaces/minimum-*/
 tests/workspaces/sha256Reftable-*/

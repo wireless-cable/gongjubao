@@ -16,6 +16,8 @@
  *   unless `--full-clone`.
  */
 
+import { withoutEndSlashes } from '../workspace/paths';
+
 /**
  * The repository keys `scalar register --no-maintenance` set on git 2.56, measured.
  *
@@ -120,7 +122,7 @@ export function configuredRoots(output: string): string[] {
 export function names(roots: readonly string[], root: string, windows: boolean): boolean {
   const norm = (path: string) => {
     const slashed = windows ? path.replace(/\\/g, '/').toLowerCase() : path;
-    return slashed.replace(/\/+$/, '');
+    return withoutEndSlashes(slashed);
   };
   return roots.some((each) => norm(each) === norm(root));
 }

@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { gitReason } from '../core/git/delimited';
+import { gitReason, withoutPeriod } from '../core/git/delimited';
 import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -9,27 +9,29 @@ import { isTypedMessage } from '../core/log/protocol';
 import { stageArgs, strayMarkerLines, looksBinary, markerShape, redoArgs, WIDEST_MARKER } from '../core/conflicts/markers';
 import { markerSizeAt } from './marker-size';
 import { resumeModel } from '../core/conflicts/merge3';
-import { mergeTitle, MERGE_PANES, incomingSideOf, sideAt, sideActions, EXIT_WITHOUT_APPLYING, CANCEL_FILE_MERGE, MARKERS_LEFT_PROMPT, SAVE_KEEP_CONFLICTED, CONTINUE_MERGING, strayMarkerDetail } from '../core/conflicts/merge-session';
+import { mergeTitle, MERGE_PANES, incomingSideOf, sideAt, sideActions, EXIT_WITHOUT_APPLYING, CANCEL_FILE_MERGE, MARKERS_LEFT, MARKERS_LEFT_PROMPT, SAVE_KEEP_CONFLICTED, CONTINUE_MERGING, strayMarkerDetail } from '../core/conflicts/merge-session';
 import { localise } from '../l10n';
 import { blameTextElement } from '../blame/toggle-text';
 import { findHistoryElement, receiveFindHistory } from '../diff/find-history';
 import { receiveOpenLink } from '../diff/open-link';
 import { message } from '../core/l10n/message';
 import { containedPath } from '../core/git/containment';
-import { containedOnDisk } from '../git/working-tree';
+import { containedOnDisk, isLink, writeNoFollow } from '../git/working-tree';
+import { conversionOf } from '../git/conversion';
 import { read } from '../settings';
 import { refuseWhenUntrusted } from '../git/operations';
 import type { Repository, RepositoryManager } from '../repository/manager';
 import { siblingDocuments, type TokenService } from '../theme/tokens';
 import { DiffProvider } from '../diff/content';
-import { saveAsVsCode } from '../diff/local-files';
+import { saidMoved, saveAsVsCode } from '../diff/local-files';
 import { longLineText } from '../diff/side-by-side';
 import type { WordWrap, WrapTab } from '../diff/word-wrap';
 import type { EditorKeys } from '../diff/editor-keys';
 import type { CommentTokens } from '../core/commands/keys';
 import type { Wrap } from '../core/diff/word-wrap';
-import type { MergePageData, ToWebview, FromWebview } from '../core/conflicts/merge-page';
+import { isBoxes, type MergePageData, type ToWebview, type FromWebview } from '../core/conflicts/merge-page';
 import { safeWindow } from '../notify/messages';
+import { askEither, changedMeanwhile, onOneLine, PanelQuestions, titled, type EitherQuestion } from '../notify/question';
 import { showCommitFromPage } from '../blame/revision-blame';
 import { onDidChangeBlameOptions } from '../blame/ignore-revs';
 import { newestOnly } from '../core/blame/strip';
@@ -62,11 +64,18 @@ export class MergeEditor implements WrapTab {
   /** The merged text as the page last reported it, and whether the user changed anything since the open or the last Save. */
   private merged = '';
   private edited = false;
+  /** The conflict boxes of `merged`, undefined when the page did not send them. */
+  private boxes: NonNullable<MergePageData['kept']>['boxes'] | undefined;
+  /** The questions over the page (REQ-NTF-021). */
+  questions: PanelQuestions | undefined;
+  /** The page's script runs, so it answers `report`. */
+  private running = false;
+  private onReported: (() => void) | undefined;
   /**
    * The open-time check: the unmerged index entries and the working file's hash as they were at open; a Save that
    * finds either changed (another program resolved or edited the file) is refused.
    */
-  private opened: { unmerged: string; file: string | null } | undefined;
+  private opened: { readonly unmerged: string; file: string | null } | undefined;
 
   /** REQ-CNF-033: the conflicted files the view may open, in the tree's order. Set by the extension. */
   nextToMerge: (repository: Repository) => readonly ChangeEntry[] = () => [];
@@ -150,23 +159,29 @@ export class MergeEditor implements WrapTab {
   /**
    * Opens the view on `path`: `refused` with the reason said, `declined` when the user kept their
    * own edits (the file is opened in the editor). `reuse`: the walk's next file comes in the open
-   * tab (REQ-CNF-033).
+   * tab (REQ-CNF-033). `fromFile`: the open file again, as it is on the disk.
+   *
+   * The open view stays as it is until another file can take its place, and until the user leaves its unsaved work. The
+   * file that it already holds with unsaved work is only brought to the front.
    */
   async open(path: string, repository: Repository, reuse = false, fromFile = false): Promise<'opened' | 'refused' | 'declined'> {
     const contained = containedPath(path);
     if (contained === null) return 'refused';
-    this.path = contained;
-    this.repository = repository;
-    this.edited = false;
-    this.opened = undefined;
+    // The user chose to read the file again and to lose the work of the view (`savedAnswer`).
+    const discards = fromFile && this.edited;
+    if (!fromFile && this.holds(repository, contained)) {
+      await this.reported();
+      if (this.edited && this.holds(repository, contained)) {
+        this.panel?.reveal();
+        return 'opened';
+      }
+    }
 
     const opened = await this.openable(repository, contained, fromFile);
     if (typeof opened === 'string') return opened;
     const { stages } = opened;
-    this.opened = { unmerged: opened.unmerged, file: opened.file };
-    // The merged text comes with the page's first `edit`, posted before it asks for any colours.
-    this.merged = '';
     const titles = await this.paneTitles(repository);
+    if (!discards && !(await this.leave())) return 'declined';
     this.incoming = titles.incoming;
     const incoming = incomingSideOf(read<string>('merge.incomingSide'));
     // The side's name first, then what the operation calls it and its ref and commit
@@ -193,20 +208,44 @@ export class MergeEditor implements WrapTab {
       longLine: longLineText(),
       ...(opened.resume === undefined ? {} : { resume: opened.resume }),
     };
-    this.lastData = data;
+    this.show(repository, data, { unmerged: opened.unmerged, file: opened.file }, reuse);
+    return 'opened';
+  }
 
+  /** Whether the open view merges `path` of `repository`. */
+  private holds(repository: Repository, path: string): boolean {
+    return this.panel !== undefined && this.path === path && this.repository?.root === repository.root;
+  }
+
+  /** `data` on the tab, in place of what it holds. No wait in here: the state and the page are of one file always. */
+  private show(repository: Repository, data: MergePageData, opened: { unmerged: string; file: string | null }, reuse: boolean): void {
+    const { path: contained, stages, kept } = data;
+    // The user left the work of the view before, so its closing asks nothing.
+    this.edited = false;
     let panel = reuse ? this.panel : undefined;
     if (panel) {
       panel.title = mergeTitle(contained);
+      this.questions?.gone();
     } else {
       this.panel?.dispose();
       const created = vscode.window.createWebviewPanel('gongjubao.mergeEditor', mergeTitle(contained), vscode.ViewColumn.Active,
         { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'out')] });
       panel = created;
       this.panel = created;
-      created.webview.onDidReceiveMessage((event) => void this.handle(event));
+      const questions = this.questions = new PanelQuestions(created, createNonce());
+      created.webview.onDidReceiveMessage((event) => { if (!questions.takes(event)) void this.handle(event); });
       created.onDidDispose(() => void this.closed(created));
     }
+    this.path = contained;
+    this.repository = repository;
+    this.opened = opened;
+    this.lastData = data;
+    // The merged text comes with the page's first `edit`, posted before it asks for any colours.
+    this.merged = kept?.text ?? '';
+    this.boxes = kept?.boxes;
+    this.edited = kept !== undefined;
+    this.running = false;
+    this.onReported?.();
 
     const root = repository.root;
     const stage = (rev: string) => DiffProvider.uriFor({ repositoryRoot: root, path: contained, revision: { kind: 'commit', rev } });
@@ -218,13 +257,42 @@ export class MergeEditor implements WrapTab {
     const nonce = createNonce();
     const file = (name: string) => pageFile(this.context.extensionUri, name);
     panel.webview.html = webviewDocument({ cspSource: panel.webview.cspSource, nonce, title: mergeTitle(contained), style: file('merge.css') },
-      `<div id="merge" data-generation="${this.generation}"></div>
+      `<div id="merge" data-generation="${this.generation}" data-questions="${this.questions?.nonce ?? ''}"></div>
 <script type="application/json" id="merge-data">${scriptPayload(data)}</script>
 ${blameTextElement()}
 ${writeTextElement()}
 ${findHistoryElement()}
 ${inlineScript(nonce, file('merge.js'))}`);
-    return 'opened';
+  }
+
+  /** The page reports an edit up to 200 ms after it: this waits until the host has every edit made so far. */
+  private async reported(): Promise<void> {
+    if (!this.panel || !this.running) return;
+    await new Promise<void>((resolve) => {
+      // A page that does not answer in this time: the last report is what the host knows.
+      const late = setTimeout(resolve, 1000);
+      this.onReported = () => { clearTimeout(late); resolve(); };
+      this.post({ type: 'report' });
+    });
+  }
+
+  /** Whether the user leaves the work of the open view: asked only when something was changed (REQ-CNF-043). */
+  private async leave(): Promise<boolean> {
+    const { panel } = this;
+    if (!panel) return true;
+    await this.reported();
+    if (!this.edited) return true;
+    const version = this.mergedVersion;
+    const asked = this.exitQuestion();
+    if (await askEither(this.questions, asked) !== asked.buttons[0] || this.panel !== panel) return false;
+    if (this.mergedVersion === version) return true;
+    changedMeanwhile(asked.buttons[0]!);
+    return false;
+  }
+
+  /** Only what the view holds is lost, so an untrusted workspace asks too. */
+  private exitQuestion(): EitherQuestion {
+    return { message: vscode.l10n.t(EXIT_WITHOUT_APPLYING), detail: vscode.l10n.t(CANCEL_FILE_MERGE), buttons: [vscode.l10n.t('Exit')], local: true, repository: null };
   }
 
   /**
@@ -274,6 +342,12 @@ ${inlineScript(nonce, file('merge.js'))}`);
       void safeWindow.showWarningMessage(vscode.l10n.t('{0} is not text, so the merge view cannot merge it. Take one side with Accept Yours or Accept Theirs in the conflicts list.', path));
       return 'refused';
     }
+    // The three versions are as git stores them, and Save writes the merge to the disk, where `git add` converts it again.
+    const conversion = await conversionOf(this.repositories.git, repository.root, path);
+    if (conversion === null || conversion.filter || conversion.encoding) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('{0} goes through a filter or an encoding between git and the disk (.gitattributes), so the merge view cannot merge it. Take one side with Accept Yours or Accept Theirs in the conflicts list, or use Open in External Merge Tool.', path));
+      return 'refused';
+    }
     const stages = { ours, base: base ?? '', theirs };
     const style = (await this.text(repository, ['config', '--get', 'merge.conflictStyle']))?.trim();
     const diff3 = style === 'diff3' || style === 'zdiff3';
@@ -297,12 +371,18 @@ ${inlineScript(nonce, file('merge.js'))}`);
       if (resumeModel(stages, disk, undefined, markerSize)) return { unmerged, stages, diff3, markerSize, file, resume: disk };
       const view = vscode.l10n.t('Use the Merge View');
       const other = vscode.l10n.t('Open the File');
-      const picked = await safeWindow.showWarningMessage(
-        vscode.l10n.t('{0} was edited after git wrote the conflict.', path),
-        { modal: true, detail: vscode.l10n.t('The merge view starts again from the three versions git keeps, and saving from it replaces those edits. Open the File keeps them and opens it in the editor.') },
-        view, other);
+      // Over the page only when it holds this file: over another one it would read as that one's.
+      const picked = await askEither(this.holds(repository, path) ? this.questions : undefined, {
+        message: vscode.l10n.t('{0} was edited after git wrote the conflict.', onOneLine(path)),
+        detail: vscode.l10n.t('The merge view starts again from the three versions git keeps, and saving from it replaces those edits. Open the File keeps them and opens it in the editor.'),
+        buttons: [view, other], local: true, repository: null,
+      });
       if (picked === other) await vscode.window.showTextDocument(vscode.Uri.file(join(repository.root, path)));
       if (picked !== view) return 'declined';
+      if (await this.unmergedEntries(repository, path) !== unmerged || this.hashOfFile(repository, path) !== file) {
+        changedMeanwhile(view);
+        return 'declined';
+      }
     }
     return { unmerged, stages, diff3, markerSize, file };
   }
@@ -414,10 +494,11 @@ ${inlineScript(nonce, file('merge.js'))}`);
     // REQ-BLM-031: a click on an annotation; only an object id runs anything.
     if (raw.type === 'showCommit') return showCommitFromPage((raw as { commit?: unknown }).commit);
     if (!this.repository) return;
-    const event = raw as { type: string; path?: unknown; text?: unknown; edited?: unknown; remaining?: unknown; changes?: unknown };
+    const event = raw as { type: string; path?: unknown; text?: unknown; boxes?: unknown; generation?: unknown; edited?: unknown; remaining?: unknown; changes?: unknown };
     // Typed by the protocol; every field is still checked, and an unknown kind falls through.
     switch (event.type as FromWebview['type']) {
       case 'ready':
+        this.running = true;
         // The page starts idle; it follows the host from here (a Save running, another command's lock).
         this.guard.lock(this.repositories.git.busyAt(this.repository.root));
         this.postBusy(this.guard.state);
@@ -428,11 +509,15 @@ ${inlineScript(nonce, file('merge.js'))}`);
         await this.answerTokens(raw as Record<string, unknown>);
         return;
       case 'edit':
-        // A late edit from the page of the walk's previous file is not this file's text.
-        if (typeof event.text !== 'string' || event.path !== this.path) return;
+        // A late edit from the page before, of the walk's previous file or of this one before a reload, is not this page's text.
+        if (typeof event.text !== 'string' || event.path !== this.path || event.generation !== this.generation) return;
         this.merged = event.text;
+        this.boxes = isBoxes(event.boxes) ? event.boxes : undefined;
         this.edited = event.edited === true;
         this.mergedVersion++;
+        return;
+      case 'reported':
+        this.onReported?.();
         return;
       case 'save':
       case 'save-stage': {
@@ -466,6 +551,9 @@ ${inlineScript(nonce, file('merge.js'))}`);
       case 'cancel':
       case 'escape':
         if (event.path !== this.path) return;
+        // Asked while the page is there; the closing then asks nothing.
+        if (!(await this.leave())) return;
+        this.edited = false;
         this.panel?.dispose();
         return;
       default:
@@ -505,109 +593,129 @@ ${inlineScript(nonce, file('merge.js'))}`);
    * the file unmerged and the tab open.
    */
   private async write(text: string, stage: boolean, remaining: number, changes: number): Promise<void> {
-    const repository = this.repository;
-    if (!repository) return;
+    // The user can close the view or open another file in it during each wait below: all of this is about the file and
+    // the view at the press. The page sent its last edit before the Save; one after it is not saved by this write.
+    const { repository, path, opened, questions, generation, mergedVersion: version, lastData } = this;
+    if (!repository || !opened) return;
+    const here = () => this.panel !== undefined && this.generation === generation;
+    const stages = lastData?.stages ?? { base: '', ours: '', theirs: '' };
+    const saidSaved = () => void safeWindow.showInformationMessage(vscode.l10n.t('Saved {0}. It is still conflicted until it is staged.', path));
     if (stage && remaining > 0) {
       void safeWindow.showWarningMessage(localise(message(
         '{0,choice,1#1 conflict left|2#{0} conflicts left}: resolve every CONFLICT before Save and Stage.', remaining)));
       return;
     }
+    // REQ-ARC-041: a write outside git asks about trust itself, and before its question.
+    const at = { git: this.repositories.git, root: repository.root };
+    if (refuseWhenUntrusted('Saving a merge', undefined, at)) return;
     // Markers in the text (typed, or carried in from a side) are not staged without asking.
     // A half-edited block: any line that starts like a marker of any size and none of the stages has, not only a whole
     // block, so a half-edited block's `=======` and `>>>>>>>` lines are never staged; the line is named.
-    const stray = stage ? strayMarkerLines(text, this.lastData?.stages ?? { base: '', ours: '', theirs: '' }, this.lastData?.markerSize) : [];
+    const stray = stage ? strayMarkerLines(text, stages, lastData?.markerSize) : [];
     if (stray.length > 0) {
       const keep = vscode.l10n.t(SAVE_KEEP_CONFLICTED);
       // A marker-sized line the stages do not have can be the user's own (a `=======` in a fenced code block).
       const anyway = vscode.l10n.t('Stage Anyway');
-      const picked = await safeWindow.showWarningMessage(vscode.l10n.t(MARKERS_LEFT_PROMPT), {
-        modal: true,
-        // ponytail: the first five lines named and the rest counted; the user finds them in the merged column.
-        detail: localise(strayMarkerDetail(stray, this.path)),
-      }, keep, anyway, vscode.l10n.t(CONTINUE_MERGING));
-      if (picked !== keep && picked !== anyway) return;
+      // ponytail: the first five lines named and the rest counted; the user finds them in the merged column.
+      const lines = localise(strayMarkerDetail(stray, onOneLine(path)));
+      const [title, text] = [vscode.l10n.t(MARKERS_LEFT), vscode.l10n.t(MARKERS_LEFT_PROMPT)];
+      const picked = await askEither(questions, {
+        message: titled(title, text).message, detail: lines, page: { title, text: `${text}\n\n${lines}` },
+        buttons: [keep, anyway], cancel: vscode.l10n.t(CONTINUE_MERGING), repository: at,
+      });
+      if ((picked !== keep && picked !== anyway) || !here()) return;
       stage = picked === anyway;
     }
-    // REQ-ARC-041: a write outside git asks about trust itself.
-    if (refuseWhenUntrusted('Saving a merge')) return;
-    const file = containedOnDisk(repository.root, this.path);
+    const file = containedOnDisk(repository.root, path);
     // A conflicted symlink: writing would go through the link into the file it points at, and
-    // `git add` would then stage the untouched link.
-    if (file === null) {
-      void safeWindow.showWarningMessage(vscode.l10n.t('Saving the merge was not started: {0} leaves the repository. Nothing was changed.', this.path));
+    // `git add` would then stage the untouched link. Asked first: a link that leads nowhere has no place on disk either.
+    if (isLink(join(repository.root, path))) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('Saving the merge was not started: {0} is a symbolic link, and the text would be written into the file it points at. Nothing was changed.', path));
       return;
     }
-    if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      void safeWindow.showWarningMessage(vscode.l10n.t('Saving the merge was not started: {0} is a symbolic link, and the text would be written into the file it points at. Nothing was changed.', this.path));
+    if (file === null) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('Saving the merge was not started: {0} leaves the repository. Nothing was changed.', path));
       return;
     }
     // Still unmerged, with the same index entries, and the working file as it was at open.
     // Another program's resolution or edit in between is not overwritten.
-    // The page sent its last edit before the Save; one after it is not saved by this write.
-    const version = this.mergedVersion;
-    const unmerged = await this.unmergedEntries(repository, this.path);
-    if (!this.opened || !unmerged || unmerged !== this.opened.unmerged || this.hashOfFile(repository, this.path) !== this.opened.file) {
-      void safeWindow.showWarningMessage(vscode.l10n.t('Saving the merge was not started: {0} was resolved or changed since the merge view opened. Nothing was changed. Open the merge view again to merge it as it is now.', this.path));
+    const unmerged = await this.unmergedEntries(repository, path);
+    if (!unmerged || unmerged !== opened.unmerged || this.hashOfFile(repository, path) !== opened.file) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('Saving the merge was not started: {0} was resolved or changed since the merge view opened. Nothing was changed, and your text stays in the merge view. To merge the file as it is now, copy your text, close the merge view, and open it again.', path));
       return;
     }
     // The conflicted file as it was, markers and all.
     if (this.log && !(await keepCopy(this.repositories.git, repository.root, file, 'Before a save from the merge view', this.log))) {
-      void safeWindow.showErrorMessage(vscode.l10n.t('Could not keep a copy of {0}; nothing was done.', this.path));
+      void safeWindow.showErrorMessage(vscode.l10n.t('Could not keep a copy of {0}; nothing was done.', path));
+      return;
+    }
+    if (!here()) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('Saving the merge was not started: the merge view of {0} was closed. Nothing was changed.', path));
       return;
     }
     // REQ-CNF-054: with no conflict left, VS Code's Save, so formatOnSave and the other save participants
     // run as for any save of the file. A text that still holds markers is written as it is: a formatter must not change
     // them, and most cannot read them.
-    const asVsCode = remaining === 0 && strayMarkerLines(text, this.lastData?.stages ?? { base: '', ours: '', theirs: '' }, this.lastData?.markerSize).length === 0;
+    const asVsCode = remaining === 0 && strayMarkerLines(text, stages, lastData?.markerSize).length === 0;
+    const allowed = () => containedOnDisk(repository.root, path) !== null && !isLink(file);
     try {
-      if (!asVsCode) writeFileSync(file, text, 'utf8');
+      if (!asVsCode) {
+        // Asked again: git ran since the checks above.
+        if (!allowed()) return saidMoved(path);
+        writeNoFollow(file, text);
+      }
       // The page never shows the editor's unsaved text: that is replaced only when the user says so.
-      else if (await saveAsVsCode(file, text) !== 'saved') return;
+      else if (await saveAsVsCode(file, text, undefined, allowed, {
+        page: questions, same: async () => await this.unmergedEntries(repository, path) === unmerged, at,
+      }) !== 'saved') return;
     } catch (error) {
       // EISDIR, EACCES: shown, not an unhandled rejection inside the message handler.
-      void safeWindow.showErrorMessage(vscode.l10n.t('Could not save {0}: {1}.', this.path, (error as Error).message.replace(/[\s.]+$/, '')));
+      void safeWindow.showErrorMessage(vscode.l10n.t('Could not save {0}: {1}.', path, withoutPeriod((error as Error).message)));
       return;
     }
     // The file is the view's state now. A second Save is not refused by the open-time check,
     // and closing asks only about an edit after this one.
-    this.opened = { ...this.opened, file: this.hashOfFile(repository, this.path) };
-    if (this.mergedVersion === version) this.edited = false;
+    // Changed in place: a view that was closed meanwhile and that Cancel opens again holds the same object.
+    opened.file = this.hashOfFile(repository, path);
+    if (here() && this.mergedVersion === version) this.edited = false;
     // The page shows the file as saved, formatted or not.
     // Compared as the page holds text: `\n` line ends (VS Code keeps the file's CRLF), no byte order mark.
     const plain = (each: string) => each.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
     const saved = asVsCode ? plain(readFileSync(file, 'utf8')) : plain(text);
-    this.post(saved === plain(text) ? { type: 'saved', changes } : { type: 'saved', changes, text: saved });
+    if (here()) this.post(saved === plain(text) ? { type: 'saved', changes } : { type: 'saved', changes, text: saved });
     if (stage) {
+      // Work done since the press is not in the file, and a staged file takes no other Save from the view: not staged then.
+      await this.reported();
+      if (!here() || this.edited) return saidSaved();
       this.guard.say(writeWord('staging'));
-      const result = await this.repositories.git.run(['add', '--', this.path], { cwd: repository.root, intent: 'mutate' });
+      const result = await this.repositories.git.run(['add', '--', path], { cwd: repository.root, intent: 'mutate' });
       // Cancel on its review page staged nothing and is not an error: the file is saved, as with Save.
-      if (result.cancelled) {
-        void safeWindow.showInformationMessage(vscode.l10n.t('Saved {0}. It is still conflicted until it is staged.', this.path));
-        return;
-      }
+      if (result.cancelled) return saidSaved();
       if (result.exitCode !== 0) {
-        void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: {1}.', this.path, gitReason(result)));
+        void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: {1}.', path, gitReason(result)));
         return;
       }
     } else {
-      void safeWindow.showInformationMessage(vscode.l10n.t('Saved {0}. It is still conflicted until it is staged.', this.path));
+      saidSaved();
     }
     this.guard.say(writeWord('refreshing'));
     await this.repositories.rescan();
     // As the rescan left it: a rescan makes new `Repository` objects, and the one held is stale.
     const now = this.repositories.atRoot(repository.root) ?? repository;
+    if (here()) this.repository = now;
     // Save keeps the tab open, as Save does in every VS Code editor.
-    if (!stage) {
-      this.repository = now;
-      return;
-    }
+    if (!stage) return;
+    // Another view, or one with work done while git staged the file: it stays as it is.
+    await this.reported();
+    if (!here() || this.edited) return;
     // REQ-CNF-033: Save and Stage opens the next file in this tab, passing over one the view
     // refuses; the last file ends it. Only refused files left: the conflicts list, which offers
     // their own actions. However the view was opened (from a file's
     // own row it closed after Save and Stage, the walk was only the Resolve Conflicts row's).
-    const rest = this.nextToMerge(now).map(repositoryPathOf).filter((path) => path !== this.path);
+    const rest = this.nextToMerge(now).map(repositoryPathOf).filter((each) => each !== path);
     const walked = rest.length > 0 ? await this.walk(rest, now, true) : 'none';
-    if (walked === 'opened') return;
+    // Also when the user kept what was typed while the next file was read.
+    if (walked === 'opened' || !here() || this.edited) return;
     this.panel?.dispose();
     if (walked === 'none' && rest.length > 0) await this.nothingToMerge(now);
     // REQ-CNF-050: the last conflict staged, the operation continues without a click; what
@@ -713,9 +821,8 @@ ${inlineScript(nonce, file('merge.js'))}`);
     await this.guard.hold(writeWord('refreshing'), async () => {
       this.writing = true;
       try {
-        this.edited = false;
-        // Declined (Open the File) or refused: the page left would hold a merge the host no longer has.
-        if (await this.open(path, repository, true, true) !== 'opened') this.panel?.dispose();
+        // Declined (Open the File) or refused: the view of a file that is another one now is closed, unless it holds work.
+        if (await this.open(path, repository, true, true) !== 'opened' && !this.edited) this.panel?.dispose();
       } finally {
         this.writing = false;
       }
@@ -729,34 +836,50 @@ ${inlineScript(nonce, file('merge.js'))}`);
   async handOver(): Promise<vscode.Uri | undefined> {
     const panel = this.panel;
     if (!panel?.active || !this.repository) return undefined;
-    if (this.edited) {
-      const discardAndSwitch = vscode.l10n.t('Discard and Switch');
-      const picked = await safeWindow.showWarningMessage(
-        vscode.l10n.t('The merge of {0} has resolution work that is not saved. Discard it and switch to VS Code\'s merge editor?', this.path),
-        { modal: true }, discardAndSwitch);
-      if (picked !== discardAndSwitch) return undefined;
-    }
     const file = vscode.Uri.file(join(this.repository.root, this.path));
+    await this.reported();
+    if (this.panel !== panel) return undefined;
+    if (this.edited) {
+      const version = this.mergedVersion;
+      const discardAndSwitch = vscode.l10n.t('Discard and Switch');
+      const picked = await askEither(this.questions, {
+        ...titled(vscode.l10n.t('The merge of {0} has resolution work that is not saved.', onOneLine(this.path)), vscode.l10n.t('Discard it and switch to VS Code\'s merge editor?')),
+        buttons: [discardAndSwitch], local: true, repository: null,
+      });
+      if (picked !== discardAndSwitch || this.panel !== panel) return undefined;
+      if (this.mergedVersion !== version) {
+        changedMeanwhile(discardAndSwitch);
+        return undefined;
+      }
+    }
     // Discarded already: closing does not ask again (REQ-CNF-043).
     this.edited = false;
     panel.dispose();
     return file;
   }
 
-  /** REQ-CNF-043: Cancel leaves the file as it was, asking first only when something was changed. */
+  /**
+   * REQ-CNF-043: closing the tab leaves the file as it was, asking first only when something was changed. VS Code closes the
+   * tab before it says so, so this asks in the popup, and Cancel opens the view again with its text and its decisions.
+   */
   private async closed(panel: vscode.WebviewPanel): Promise<void> {
-    if (this.panel === panel) {
-      this.panel = undefined;
-      // Nothing of the closed view is kept: its text, its column documents, its page data.
-      this.merged = '';
-      this.uris = [];
-      this.lastData = undefined;
-    }
-    if (!this.edited || !this.repository) return;
-    const exit = vscode.l10n.t('Exit');
-    const picked = await safeWindow.showWarningMessage(
-      vscode.l10n.t(EXIT_WITHOUT_APPLYING), { modal: true, detail: vscode.l10n.t(CANCEL_FILE_MERGE) }, exit);
-    if (picked !== exit) await this.open(this.path, this.repository);
+    if (this.panel !== panel) return;
+    const { repository, path, opened, merged: text, boxes, lastData: data, edited } = this;
+    this.panel = undefined;
+    this.questions = undefined;
+    // Nothing of the closed view is kept: its text, its column documents, its page data.
+    this.merged = '';
+    this.boxes = undefined;
+    this.edited = false;
+    this.uris = [];
+    this.lastData = undefined;
+    this.onReported?.();
+    if (!edited || !repository) return;
+    const asked = this.exitQuestion();
+    if (await askEither(undefined, asked) === asked.buttons[0]) return;
+    const now = this.repositories.atRoot(repository.root) ?? repository;
+    if (data && opened && boxes) this.show(now, { ...data, kept: { text, boxes } }, opened, false);
+    else await this.open(path, now);
   }
 
   private async text(repository: Repository, args: string[]): Promise<string | null> {

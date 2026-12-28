@@ -23,7 +23,8 @@ const git = (...args) =>
   execFileSync('git', args, {
     cwd: REPO,
     encoding: 'utf8',
-    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+    // No optional lock: a `git status` in a wait holds index.lock while it reads, and the extension's git can meet it.
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_OPTIONAL_LOCKS: '0' },
   });
 const files = (text) => {
   for (const name of ['one.txt', 'two.txt']) writeFileSync(join(REPO, name), text);
@@ -45,11 +46,12 @@ describe('E2E-CNF-032 — Resolve Conflicts, the first row of the Changes tree',
   /** The file the merge view's page holds, read from its data. */
   const mergedPath = () => driver().executeScript(
     "const data = document.getElementById('merge-data'); return data ? JSON.parse(data.textContent).path : null;");
-  const click = async (title) => assert.ok(await driver().executeScript(`
+  // A write control has its own tooltip only while it is on: off until the write before it, its rescan too, ended (REQ-DIF-118).
+  const click = (title) => driver().wait(() => driver().executeScript(`
     const button = [...document.querySelectorAll('button')].find((b) => b.title.startsWith(arguments[0]));
     if (!button) return false;
     button.click();
-    return true;`, title), `no button titled "${title}…"`);
+    return true;`, title), 15_000, `no button titled "${title}…"`);
   /** Take every conflict from the right, then Save and Stage, in the page. */
   const resolveAndStage = async () => {
     await click('More Actions');

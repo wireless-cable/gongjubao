@@ -1,8 +1,10 @@
 import * as assert from 'node:assert/strict';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, reset, git, root, write, waitFor } from '../support/harness';
+import { skipBecause, api, reset, git, root, write, waitFor } from '../support/harness';
+import { PUSH_TAG_MODE_LABELS } from '../../../src/core/sync/push';
 
 /**
  * "it hanged for minutes at pushing … canceled in gongjubao and did git push force with
@@ -18,45 +20,173 @@ describe('IT-SYN-030 — a push git made is reported as made, Cancel or not', fu
   this.timeout(60_000);
   const remote = () => `${root()}-remote.git`;
   const hook = () => join(root(), '.git', 'hooks', 'pre-push');
+  const remoteHook = (name: string) => join(remote(), 'hooks', name);
   // The remote's main back where the test found it, as the tracking ref: a later push would be a rejection.
   let main = '';
   beforeEach(async () => { await reset(); main = git('--git-dir', remote(), 'rev-parse', 'main').trim(); });
   afterEach(() => {
-    rmSync(hook(), { force: true });
+    for (const file of [hook(), remoteHook('post-receive'), remoteHook('pre-receive')]) rmSync(file, { force: true });
     git('--git-dir', remote(), 'update-ref', 'refs/heads/main', main);
     git('update-ref', 'refs/remotes/origin/main', main);
   });
 
-  it('says Pushed when Cancel comes after git pushed, and does not wait for the hook\'s background job', async () => {
-    // The job is killed with the run's process group at the latest; 20 s is far past this test's wait.
-    writeFileSync(hook(), '#!/bin/sh\nsleep 20 &\nexit 0\n', { mode: 0o755 });
-    git('commit', '-q', '--allow-empty', '--no-gpg-sign', '-m', 'pushed under a held hook');
+  /** Push of one new commit, `rows` picked in its review one after another, its notification cancelled once `when` holds; what was said, and how long it took. */
+  const pushAndCancel = async (when: (head: string) => boolean, what: string, rows = ['$(cloud-upload) Push']) => {
+    git('commit', '-q', '--allow-empty', '--no-gpg-sign', '-m', 'pushed, then cancelled');
     const head = git('rev-parse', 'HEAD').trim();
     await (await api()).repositories.rescan();
 
     const window = vscode.window as unknown as Record<string, unknown>;
-    const saved = { pick: window.showQuickPick, info: window.showInformationMessage, error: window.showErrorMessage, progress: window.withProgress };
+    const saved = { pick: window.showQuickPick, info: window.showInformationMessage, warn: window.showWarningMessage, error: window.showErrorMessage, progress: window.withProgress };
     const said: string[] = [];
-    window.showQuickPick = async (items: readonly vscode.QuickPickItem[]) => items.find((item) => item.label.includes('Push'));
-    window.showInformationMessage = async (text: string) => { said.push(text); return undefined; };
-    window.showErrorMessage = async (text: string) => { said.push(text); return undefined; };
+    const picks = [...rows];
+    const record = async (text: string) => { said.push(text); return undefined; };
+    window.showQuickPick = async (items: readonly vscode.QuickPickItem[]) => items.find((item) => item.label === picks[0] && picks.shift());
+    Object.assign(window, { showInformationMessage: record, showWarningMessage: record, showErrorMessage: record });
     window.withProgress = async (options: vscode.ProgressOptions, task: Task) => {
       const source = new vscode.CancellationTokenSource();
-      if (options.title?.startsWith('Pushing')) {
-        // Cancel once git has pushed: the remote moved, and git's own work is done.
-        void waitFor(() => git('--git-dir', remote(), 'rev-parse', 'main').trim() === head, 'the push').then(() => source.cancel());
-      }
+      if (options.title?.startsWith('Pushing')) void waitFor(() => when(head), what).then(() => source.cancel());
       return task({ report: () => undefined }, source.token);
     };
     const started = Date.now();
     try {
       await vscode.commands.executeCommand('gongjubao.push');
     } finally {
-      Object.assign(window, { showQuickPick: saved.pick, showInformationMessage: saved.info, showErrorMessage: saved.error, withProgress: saved.progress });
+      Object.assign(window, { showQuickPick: saved.pick, showInformationMessage: saved.info, showWarningMessage: saved.warn, showErrorMessage: saved.error, withProgress: saved.progress });
     }
-    assert.equal(git('--git-dir', remote(), 'rev-parse', 'main').trim(), head, 'the control: the push reached the remote');
-    assert.ok(said.some((text) => /^Pushed main to origin\./.test(text)), `not reported as pushed: ${JSON.stringify(said)}`);
-    assert.ok(Date.now() - started < 10_000, `waited for the hook's job: ${Date.now() - started} ms`);
+    return { head, said, took: Date.now() - started };
+  };
+  const remoteMain = () => git('--git-dir', remote(), 'rev-parse', 'main').trim();
+
+  it('says Pushed when Cancel comes after git pushed, and does not wait for the hook\'s background job', async () => {
+    // The job is killed with the run's process group at the latest; 20 s is far past this test's wait.
+    writeFileSync(hook(), '#!/bin/sh\nsleep 20 &\nexit 0\n', { mode: 0o755 });
+    const executor = (await api()).repositories.git as unknown as { diagnostics(): { running: { argv: string[]; exitedMsAgo: number | null }[] } };
+    // Cancel once git itself has ended and only the hook's job holds its output.
+    const { head, said, took } = await pushAndCancel(
+      () => executor.diagnostics().running.some((run) => run.argv.includes('push') && run.exitedMsAgo !== null), 'git\'s own end, its output still held');
+    assert.equal(remoteMain(), head, 'the control: the push reached the remote');
+    // Not the words of a Cancel that stopped git: the remote was not asked.
+    assert.deepEqual(said, ['Pushed main to origin.']);
+    assert.ok(took < 10_000, `waited for the hook's job: ${took} ms`);
+  });
+
+  it('says Pushed when Cancel stops git after the remote moved, while the remote\'s own hook still runs', async () => {
+    writeFileSync(remoteHook('post-receive'), '#!/bin/sh\nsleep 20\n', { mode: 0o755 });
+    const { head, said, took } = await pushAndCancel((pushed) => remoteMain() === pushed, 'the push');
+    assert.equal(remoteMain(), head, 'the control: the push reached the remote');
+    assert.deepEqual(said, ['Pushed main to origin. Cancel came too late to stop it. Fetch to see the push here.']);
+    assert.ok(took < 10_000, `waited for the remote's hook: ${took} ms`);
+  });
+
+  it('says Pushed when the local branch moved on while the push ran', async () => {
+    writeFileSync(remoteHook('post-receive'), '#!/bin/sh\nsleep 20\n', { mode: 0o755 });
+    const { head, said } = await pushAndCancel((pushed) => {
+      if (remoteMain() !== pushed) return false;
+      git('commit', '-q', '--allow-empty', '--no-gpg-sign', '-m', 'made while the push ran');
+      return true;
+    }, 'the push');
+    assert.notEqual(git('rev-parse', 'main').trim(), head, 'the control: the branch moved on');
+    assert.deepEqual(said, ['Pushed main to origin. Cancel came too late to stop it. Fetch to see the push here.']);
+  });
+
+  it('says the remote may have the commits when Cancel comes after git sent them and before the remote moved', async () => {
+    const reached = join(remote(), 'pre-receive-reached');
+    writeFileSync(remoteHook('pre-receive'), `#!/bin/sh\n: > '${reached}'\nsleep 20\n`, { mode: 0o755 });
+    try {
+      const { said, took } = await pushAndCancel(() => existsSync(reached), 'the remote\'s hook');
+      assert.equal(remoteMain(), main, 'the control: the remote did not move');
+      assert.deepEqual(said, ['The push was cancelled, but origin may already have the commits. Fetch to find out.']);
+      assert.ok(took < 10_000, `waited for the remote's hook: ${took} ms`);
+    } finally {
+      rmSync(reached, { force: true });
+    }
+  });
+
+  it('asks the push URL, not a fetch URL that is another server and has the commit already', async () => {
+    const reached = join(remote(), 'pre-receive-reached');
+    const other = `${root()}-fetched.git`;
+    const url = git('config', 'remote.origin.url').trim();
+    writeFileSync(remoteHook('pre-receive'), `#!/bin/sh\n: > '${reached}'\nsleep 20\n`, { mode: 0o755 });
+    git('init', '-q', '--bare', other);
+    git('config', 'remote.origin.pushurl', remote());
+    git('config', 'remote.origin.url', other);
+    try {
+      const { head, said } = await pushAndCancel((pushed) => {
+        if (!existsSync(reached)) return false;
+        git('push', '-q', '--no-verify', other, `${pushed}:refs/heads/main`);
+        return true;
+      }, 'the remote\'s hook');
+      assert.equal(git('ls-remote', 'origin', 'refs/heads/main').split('\t')[0], head, 'the control: the fetch URL has the commit');
+      assert.equal(remoteMain(), main, 'the control: the push URL does not');
+      assert.deepEqual(said, ['The push was cancelled, but origin may already have the commits.']);
+    } finally {
+      git('config', '--unset', 'remote.origin.pushurl');
+      git('config', 'remote.origin.url', url);
+      for (const path of [reached, other]) rmSync(path, { recursive: true, force: true });
+    }
+  });
+
+  it('says the remote may have them when tags were asked for too, as only the branch was looked up', async () => {
+    writeFileSync(remoteHook('post-receive'), '#!/bin/sh\nsleep 20\n', { mode: 0o755 });
+    const { said } = await pushAndCancel((pushed) => remoteMain() === pushed, 'the push',
+      ['$(tag) Push tags…', PUSH_TAG_MODE_LABELS.currentBranch, '$(cloud-upload) Push']);
+    assert.deepEqual(said, ['The push was cancelled, but origin may already have the commits. Fetch to find out.']);
+  });
+
+  /** The remote pushed to over `ssh`: a program that writes down how it was called, then runs git here. `reply` runs before `ls-remote`'s. */
+  const overSsh = async (reply: string, body: (calls: () => string[]) => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'gongjubao-ssh-'));
+    const log = join(dir, 'log');
+    // Named `ssh`, so that git takes it for OpenSSH and does not probe it.
+    writeFileSync(join(dir, 'ssh'), `#!/bin/sh
+for last; do :; done
+echo "askpass=\${GIT_ASKPASS-unset} $*" >> '${log}'
+case "$last" in *upload-pack*) ${reply} ;; esac
+exec sh -c "$last"
+`, { mode: 0o755 });
+    git('config', 'core.sshCommand', `'${join(dir, 'ssh')}' -o Mark=own`);
+    git('config', 'remote.origin.pushurl', `ssh://remote.invalid${remote()}`);
+    writeFileSync(remoteHook('post-receive'), '#!/bin/sh\nsleep 20\n', { mode: 0o755 });
+    try {
+      await body(() => readFileSync(log, 'utf8').trim().split('\n'));
+    } finally {
+      git('config', '--unset', 'core.sshCommand');
+      git('config', '--unset', 'remote.origin.pushurl');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('asks an ssh remote with the user\'s own ssh command, and so that nothing can prompt', () => overSsh(':', async (calls) => {
+    const { said } = await pushAndCancel((pushed) => remoteMain() === pushed, 'the push');
+    const asked = calls().filter((line) => line.includes('upload-pack'));
+    assert.equal(asked.length, 1, `the control: the remote was asked: ${JSON.stringify(calls())}`);
+    assert.match(asked[0] as string, /^askpass= -o Mark=own -o BatchMode=yes /);
+    assert.ok(calls().some((line) => line.includes('receive-pack') && !line.includes('BatchMode')), 'the push itself is as the user set it');
+    assert.deepEqual(said, ['Pushed main to origin. Cancel came too late to stop it.']);
+  }));
+
+  it('answers within its 5 s when a process outside git\'s group holds the output of the question', function () {
+    // `setsid` takes the process out of the group that a Cancel or a timeout ends.
+    if (process.platform !== 'linux') skipBecause(this, 'setsid is a Linux program');
+    return overSsh('setsid sleep 30 & sleep 30', async (calls) => {
+      const { said, took } = await pushAndCancel((pushed) => remoteMain() === pushed, 'the push');
+      assert.ok(calls().some((line) => line.includes('upload-pack')), 'the control: the remote was asked');
+      assert.ok(took < 15_000, `waited for the process: ${took} ms`);
+      assert.deepEqual(said, ['The push was cancelled, but origin may already have the commits.']);
+    });
+  });
+
+  it('says nothing when Cancel comes before git sent anything, though a hook printed a line that starts with Total', async () => {
+    const reached = join(root(), '.git', 'pre-push-reached');
+    writeFileSync(hook(), `#!/bin/sh\necho 'Total 5 tests' >&2\n: > '${reached}'\nsleep 20\n`, { mode: 0o755 });
+    try {
+      const { said } = await pushAndCancel(() => existsSync(reached), 'the hook');
+      assert.equal(remoteMain(), main, 'nothing was pushed');
+      assert.deepEqual(said, []);
+    } finally {
+      rmSync(reached, { force: true });
+    }
   });
 });
 
@@ -64,20 +194,23 @@ describe('IT-CMT-075 — Commit and Push shows its push, and Cancel stops it', f
   this.timeout(60_000);
   const remote = () => `${root()}-remote.git`;
   const hook = () => join(root(), '.git', 'hooks', 'pre-push');
-  beforeEach(async () => reset());
+  const postReceive = () => join(remote(), 'hooks', 'post-receive');
+  // The remote's main back where the test found it, as the tracking ref: a later push would be a rejection.
+  let main = '';
+  beforeEach(async () => { await reset(); main = git('--git-dir', remote(), 'rev-parse', 'main').trim(); });
   afterEach(async () => {
-    rmSync(hook(), { force: true });
+    for (const file of [hook(), postReceive()]) rmSync(file, { force: true });
+    git('--git-dir', remote(), 'update-ref', 'refs/heads/main', main);
+    git('update-ref', 'refs/remotes/origin/main', main);
     await vscode.commands.executeCommand('gongjubao.openCommitMessage');
     const message = vscode.window.activeTextEditor;
     if (message) await message.edit((builder) => builder.replace(new vscode.Range(0, 0, message.document.lineCount, 0), ''));
     await vscode.workspace.getConfiguration('gongjubao').update('commitAndPush.pushDialog', undefined, vscode.ConfigurationTarget.Global);
   });
 
-  it('reports the hook\'s line in a cancellable Pushing notification, and Cancel keeps the commit and sends nothing', async () => {
-    // The hook says something, then hangs as an ssh or credential prompt with nowhere to show would.
-    writeFileSync(hook(), '#!/bin/sh\necho "pre-push: checking the branch" >&2\nsleep 30\nexit 0\n', { mode: 0o755 });
+  /** Commit and Push of one file; `watch` gets the push's Cancel and answers each line its notification shows. */
+  const commitAndPush = async (watch: (cancel: () => void) => (line: string) => void) => {
     await vscode.workspace.getConfiguration('gongjubao').update('commitAndPush.pushDialog', 'never', vscode.ConfigurationTarget.Global);
-    const before = git('--git-dir', remote(), 'rev-parse', 'main').trim();
     write('held.txt', 'held\n');
     git('add', '--', 'held.txt');
     const { repositories } = await api();
@@ -97,13 +230,12 @@ describe('IT-CMT-075 — Commit and Push shows its push, and Cancel stops it', f
     window.withProgress = async (options: vscode.ProgressOptions, task: Task) => {
       const source = new vscode.CancellationTokenSource();
       if (options.title) titles.push(options.title);
-      const pushing = options.title?.startsWith('Pushing') === true;
+      const line = options.title?.startsWith('Pushing') ? watch(() => source.cancel()) : () => undefined;
       return task({
         report: (value) => {
           if (value.message === undefined) return;
           reported.push(value.message);
-          // Cancel once the hook has spoken: git is inside the push, waiting on it.
-          if (pushing && value.message.includes('checking the branch')) source.cancel();
+          line(value.message);
         },
       }, source.token);
     };
@@ -113,12 +245,30 @@ describe('IT-CMT-075 — Commit and Push shows its push, and Cancel stops it', f
     } finally {
       Object.assign(window, { showInformationMessage: saved.info, showWarningMessage: saved.warn, showErrorMessage: saved.error, withProgress: saved.progress });
     }
+    return { said, titles, reported, took: Date.now() - started };
+  };
+
+  it('reports the hook\'s line in a cancellable Pushing notification, and Cancel keeps the commit and sends nothing', async () => {
+    // The hook says something, then hangs as an ssh or credential prompt with nowhere to show would.
+    writeFileSync(hook(), '#!/bin/sh\necho "pre-push: checking the branch" >&2\nsleep 30\nexit 0\n', { mode: 0o755 });
+    // Cancel once the hook has spoken: git is inside the push, waiting on it.
+    const { said, titles, reported, took } = await commitAndPush((cancel) => (line) => { if (line.includes('checking the branch')) cancel(); });
     assert.equal(git('log', '-1', '--format=%s').trim(), 'held commit', 'the commit is kept');
-    assert.equal(git('--git-dir', remote(), 'rev-parse', 'main').trim(), before, 'nothing was pushed');
+    assert.equal(git('--git-dir', remote(), 'rev-parse', 'main').trim(), main, 'nothing was pushed');
     assert.ok(titles.some((title) => title === 'Pushing main to origin'), `no Pushing notification: ${JSON.stringify(titles)}`);
     assert.ok(reported.some((text) => text.includes('pre-push: checking the branch')), `the hook's line was not shown: ${JSON.stringify(reported)}`);
     assert.ok(said.some((text) => /could not push: the push was cancelled/.test(text)), `the cancel was not reported: ${JSON.stringify(said)}`);
-    assert.ok(Date.now() - started < 20_000, `Cancel did not stop the push: ${Date.now() - started} ms`);
+    assert.ok(took < 20_000, `Cancel did not stop the push: ${took} ms`);
+  });
+
+  it('reports the push as made when Cancel stops git after the remote moved', async () => {
+    writeFileSync(postReceive(), '#!/bin/sh\nsleep 20\n', { mode: 0o755 });
+    const remoteMain = () => git('--git-dir', remote(), 'rev-parse', 'main').trim();
+    const { said, took } = await commitAndPush((cancel) => { void waitFor(() => remoteMain() !== main, 'the push').then(cancel); return () => undefined; });
+    assert.equal(remoteMain(), git('rev-parse', 'HEAD').trim(), 'the control: the push reached the remote');
+    assert.ok(said.some((text) => text.startsWith('Committed')), `the commit was not reported: ${JSON.stringify(said)}`);
+    assert.ok(said.some((text) => /1 file — pushed$/m.test(text)), `not reported as pushed: ${JSON.stringify(said)}`);
+    assert.ok(took < 10_000, `waited for the remote's hook: ${took} ms`);
   });
 });
 

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, waitFor, EXTENSION_ID } from '../support/harness';
+import { api, waitFor, EXTENSION_ID, hideBranches } from '../support/harness';
 
 /**
  * IT-BRN-060 — the Worktrees view lists git worktrees, nested repositories folded into theirs.
@@ -24,6 +24,7 @@ type Item = { label?: string | { label: string }; description?: string; tooltip?
 
 describe('IT-BRN-060 — the Worktrees view lists git worktrees, nested repositories folded into theirs', function () {
   this.timeout(60_000);
+  before(hideBranches);
   const git = (cwd: string, ...args: string[]): string =>
     execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } });
   let away = '';
@@ -84,7 +85,7 @@ describe('IT-BRN-060 — the Worktrees view lists git worktrees, nested reposito
     const branch = git(app, 'branch', '--show-current').trim();
     assert.deepEqual([main!.label, main!.description], ['app', `${branch} · this window`]);
     assert.deepEqual([linked!.label, linked!.description], ['wtpath1', 'it-060-app']);
-    assert.match(main!.tooltip ?? '', new RegExp(`\`${app}\`[\\s\\S]*with vendor/sdk \\(nested repository\\)`));
+    assert.match(main!.tooltip ?? '', new RegExp(`\`${app}\`[\\s\\S]*with \`vendor/sdk\` \\(nested repository\\)`));
     // wtpath1 was made by hand without the nested repository: it carries none.
     assert.doesNotMatch(linked!.tooltip ?? '', /nested/);
     assert.match(linked!.tooltip ?? '', new RegExp(`\`${wtpath1()}\``));

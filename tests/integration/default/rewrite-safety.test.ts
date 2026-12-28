@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, reset, write, git, root, waitFor } from '../support/harness';
+import { api, reset, write, git, root, waitFor, hideChanges } from '../support/harness';
 
 /**
  * Rewriting commands that lost uncommitted work or history without the fix. Each case drives the command through its dialogs, stubbed, and reads the result back
@@ -231,6 +231,7 @@ describe('IT-RWR-062 — Stash and Continue names its stash and puts the work ba
   const asideEntries = (): string[] => git('stash', 'list', '--format=%gs').split('\n').filter((line) => line.includes('GongJuBao: set aside before'));
   beforeEach(async () => {
     await reset();
+    await hideChanges();
     start = git('rev-parse', 'HEAD').trim();
     git('checkout', '-q', '-b', 'work');
     // On, as a user's global config may have it: Drop and Interactive Rebase stash

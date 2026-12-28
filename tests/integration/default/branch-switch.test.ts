@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, reset, write, git, root, subcommandOf } from '../support/harness';
+import { api, reset, write, git, root, subcommandOf, hideBranches } from '../support/harness';
 
 /**
  * REQ-BRN-021: a branch is changed with `git switch`, and
@@ -76,6 +76,7 @@ function cleanUp(): void {
 /** @covers REQ-BRN-021 */
 describe('IT-BRN-028 — Smart Checkout shows its commands, switches with git switch and keeps the changes', function () {
   this.timeout(30_000);
+  before(hideBranches);
   beforeEach(async () => { await reset(); stashesBefore = git('stash', 'list'); inTheWay(); });
   afterEach(cleanUp);
 
@@ -104,6 +105,7 @@ describe('IT-BRN-028 — Smart Checkout shows its commands, switches with git sw
 /** @covers REQ-BRN-021 */
 describe('IT-BRN-029 — Force Checkout is a second step that names the loss, then switches', function () {
   this.timeout(30_000);
+  before(hideBranches);
   beforeEach(async () => { await reset(); stashesBefore = git('stash', 'list'); inTheWay(); });
   afterEach(cleanUp);
 
@@ -130,6 +132,7 @@ describe('IT-BRN-029 — Force Checkout is a second step that names the loss, th
 /** @covers REQ-BRN-021 */
 describe('IT-BRN-024 — Don\'t Checkout leaves everything alone', function () {
   this.timeout(30_000);
+  before(hideBranches);
   beforeEach(async () => { await reset(); stashesBefore = git('stash', 'list'); inTheWay(); });
   afterEach(cleanUp);
 
@@ -175,6 +178,7 @@ function ignoredBackup(): string {
 /** @covers REQ-BRN-021 */
 describe('IT-BRN-021 — a checkout never overwrites an ignored file the target tracks', function () {
   this.timeout(30_000);
+  before(hideBranches);
   beforeEach(async () => { await reset(); stashesBefore = git('stash', 'list'); ignoredTracked(); });
   afterEach(() => { rmSync(join(root(), 'x.log'), { force: true }); git('reset', '-q', '--hard'); cleanUp(); });
 
@@ -234,6 +238,7 @@ async function checkoutTyped(typed: string): Promise<{ errors: string[]; spawned
 /** @covers REQ-BRN-021 */
 describe('IT-BRN-021 — Checkout Tag or Revision refuses a name that is only a path, and keeps its changes', function () {
   this.timeout(30_000);
+  before(hideBranches);
   beforeEach(async () => {
     await reset();
     write('f.txt', lines('1', '8'));
@@ -267,6 +272,7 @@ describe('IT-BRN-021 — Checkout Tag or Revision refuses a name that is only a 
 /** @covers REQ-BRN-021 */
 describe('IT-BRN-021 — a checkout takes no resolution out of an operation the user has open', function () {
   this.timeout(30_000);
+  before(hideBranches);
   const gitPath = (name: string) => join(root(), '.git', name);
 
   /** The tag `v1` and the branches `other` and `side` each change f.txt's first line; so does `main`. */

@@ -10,7 +10,7 @@ The line an ignore action writes, and where it writes it (REQ-EDT-030).
 - `IGNORE_TARGETS: Record<IgnoreTargetId, IgnoreTarget>`
 - `ignoreFileBase(targetId: IgnoreTargetId, root: string, gitDir: string): string` — The folder a target's file lives in: the work tree for `.gitignore`, the git directory for `info/exclude`.
 - `escapeSegment(segment: string): string` — Escape one path segment so git matches it literally.
-- `ignorePattern(path: string, options: PatternOptions = {}): string` — The pattern for one path, relative to the working tree root.
+- `ignorePattern(path: string, options: PatternOptions = {}): string | null` — The pattern for one path, relative to the working tree root.
 - `appendPattern(text: string, pattern: string): AppendResult` — Append a pattern to an ignore file, idempotently.
 - `trackedRefusal(paths: readonly string[]): Message` — REQ-EDT-031: why the action is refused on a file git already tracks.
 - `gitignoreChoices(path: string, exists: (file: string) => boolean): GitignoreChoice[]` — REQ-EDT-060: the .gitignore files that could take repository-relative `path`: each existing one from its folder up to the root (nearest first), then a new one at the root and in its folder where none exists.

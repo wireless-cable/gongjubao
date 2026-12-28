@@ -60,7 +60,7 @@ export function readStringArray(file, name) {
   return values;
 }
 
-/** Command ids passed to `registerCommand` / `registerTextEditorCommand`, `registerRowCommand` and `registerMenuCommand`. */
+/** Command ids passed to `registerCommand` / `registerTextEditorCommand`, `registerRowCommand`, `registerMenuCommand` and `registerPageCommand`. */
 export function registeredCommandIds(files) {
   const ids = [];
   for (const file of files) {
@@ -68,7 +68,7 @@ export function registeredCommandIds(files) {
     const visit = (node) => {
       if (ts.isCallExpression(node)) {
         const callee = node.expression.getText(source);
-        if (/(^|\.)register(TextEditor|Row|Menu)?Command$/.test(callee)) {
+        if (/(^|\.)register(TextEditor|Row|Menu|Page)?Command$/.test(callee)) {
           const [first] = node.arguments;
           if (first && ts.isStringLiteralLike(first)) ids.push(first.text);
         }

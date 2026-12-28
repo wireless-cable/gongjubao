@@ -25,6 +25,7 @@ Requirements: REQ-DIF-114, REQ-DIF-125
 How many files are statted or hashed at once.
 
 - `class WorktreeHashes { get, set, keep, size }` — One comparison's content hashes, by absolute path (REQ-DIF-125).
+- `comparedEntry(root: string, path: string): Promise<{ link: Buffer } | { size: number } | undefined>` — What is compared at `path` of the worktree at `root`: a symbolic link's own target path (its bytes), or a regular file's size.
 - `worktreeDiff(git: Git, ours: string, theirs: string, folder: string | undefined, hashes: WorktreeHashes, limit = WORKTREE_FILE_LIMIT): Promise<ChangedFile[]>` — REQ-DIF-125: what differs between `folder` (or the repository) in the worktree at `theirs` and in this one at `ours`, from both disks.
 
 Requirements: REQ-DIF-125

@@ -2,19 +2,25 @@ import * as vscode from 'vscode';
 import { blameTextElement } from '../blame/toggle-text';
 import { findHistoryElement, receiveFindHistory } from './find-history';
 import { receiveOpenLink } from './open-link';
-import { gitReason } from '../core/git/delimited';
+import { gitReason, withoutPeriod } from '../core/git/delimited';
 import { MessageLog } from '../diagnostics';
-import { existsSync } from 'node:fs';
-import { documents, liveDocument, localText, reloaded, saveAsVsCode, sizeOnDisk } from './local-files';
-import { join, relative } from 'node:path';
-import { containedOnDisk } from '../git/working-tree';
+import { existsSync, lstatSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { diskText, documents, liveDocument, localText, reloaded, saveAsVsCode, sizeOnDisk } from './local-files';
+import { dirname, join, relative } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { containedOnDisk, isFileOrLink, isLink, landing, workingEntry } from '../git/working-tree';
+import { conversionOf } from '../git/conversion';
 import { createNonce, webviewDocument, scriptPayload, inlineScript } from '../core/log/csp';
 import { diffTitle, diffTooltip, HEAD, INDEX, WORKING, type Revision } from '../core/diff/revision';
 import { twoWayData, joinLines, textProblem, paneHeading, overLimit, type PaneRole, type StageData, type StageMode, type TwoWayData } from '../core/diff/two-way';
-import { splitLines } from '../core/diff/three-way-view';
+import { sameLines, splitLines } from '../core/diff/three-way-view';
 import { boxState, stageBlocks } from '../core/diff/stage-boxes';
+import { FROM_DISK, IN_INDEX, INDEX_INFO, indexedArgs, isSubmodule, lines, OWN_INDEX, parseIndexed } from '../core/stash/partial';
 import { filesFrom, keepOrder, type WalkFile } from '../core/changes/walk';
 import { chatAttachArgs, chatRange, workingLines, type PaneSelection } from '../core/diff/chat';
+import { visibleText } from '../core/l10n/shown';
 import { localise } from '../l10n';
 import { DiffProvider, nativeKey } from './content';
 import { refuseWhenUntrusted } from '../git/operations';
@@ -22,6 +28,7 @@ import { keepBlob, keepCopy } from '../conflicts/operations';
 import type { RepositoryManager } from '../repository/manager';
 import type { TokenAnswer, TokenService } from '../theme/tokens';
 import { safeWindow } from '../notify/messages';
+import { askEither, changedMeanwhile, onOneLine, PanelQuestions, titled } from '../notify/question';
 import { read as setting } from '../settings';
 import { showCommitFromPage } from '../blame/revision-blame';
 import { onDidChangeBlameOptions } from '../blame/ignore-revs';
@@ -44,7 +51,8 @@ type FromSideBySide =
   | { kind: 'ready' }
   | { kind: 'save'; text: string; revision?: unknown }
   | { kind: 'setIndex'; text: string }
-  | { kind: 'dirty'; dirty: boolean }
+  /** `text`: the unsaved text of the working column, up to 200 ms after each edit. */
+  | { kind: 'dirty'; dirty: boolean; text?: unknown }
   | { kind: 'diffAnyway' }
   /** Ctrl+click on a link in a column's text; `receiveOpenLink` checks the address. */
   | { kind: 'openLink'; url: unknown }
@@ -106,6 +114,13 @@ interface Shown {
   readonly workingFile: string | null;
   /** The repository that file is in, when it is a repository's — the write is checked against it. */
   readonly workingRoot: string | null;
+  /**
+   * The repository when the columns show its working tree as git sees it, a symbolic link as its own text. Null for
+   * documents, which VS Code reads through a link: the column then holds the text of the file the link points at.
+   */
+  readonly gitRoot: string | null;
+  /** The other worktree, whose file the left column shows in the same way (REQ-DIF-124). */
+  readonly leftRoot?: string | undefined;
   /** Which column that is. */
   readonly workingSide: 0 | 1 | null;
   /** Set when this is a file's HEAD ↔ Staged comparison, which follows the file (REQ-DIF-092). */
@@ -124,6 +139,19 @@ interface Shown {
   readonly asked?: Comparison | undefined;
 }
 
+/** git's mode for a symbolic link. */
+const LINK_MODE = '120000';
+
+/** What tells that the file at `path` itself (a link, not its target) was replaced or written; '' for no file. */
+function fileState(path: string): string {
+  try {
+    const info = lstatSync(path, { bigint: true });
+    return [info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs].join(':');
+  } catch {
+    return '';
+  }
+}
+
 const roleOf = (revision: Revision): PaneRole =>
   revision.kind === 'commit' ? 'commit' : revision.kind;
 
@@ -139,13 +167,21 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
   private panel: vscode.WebviewPanel | undefined;
   private current: Shown | undefined;
   /** The working tree's text as last read, so a save keeps its line endings. */
-  private workingText = '';
+  private get workingText(): string {
+    return (this.current && this.workingTexts.get(this.current)) ?? '';
+  }
+  /** The same for each comparison: a save can end when its tab is closed or shows another one. */
+  private readonly workingTexts = new WeakMap<Shown, string>();
   /** The number of the texts last sent to the page; a save names the one it was built on. */
   private sent = 0;
   get revision(): number {
     return this.sent;
   }
   private dirty = false;
+  /** The page's unsaved text as last reported, which a closed tab opens again with. */
+  private typed: string | undefined;
+  /** The questions over the page (REQ-NTF-021). */
+  questions: PanelQuestions | undefined;
   /** The notice on screen, when the comparison was over `diffEditor.maxFileSize` and was not read. */
   private large: TwoWayData | undefined;
   private get oversized(): boolean {
@@ -367,6 +403,8 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
 
   /** Two revisions of a file. False when it cannot be shown as text, and the caller opens `vscode.diff`. */
   async show(asked: Comparison): Promise<boolean> {
+    // The switch from VS Code's own diff takes the root from the documents' addresses.
+    if (!await this.repositories.serves(asked.repositoryRoot)) return false;
     const next = this.comparison(asked);
     const order = asked.list ? this.list?.() ?? [] : [];
     const answered = await this.display(next);
@@ -405,14 +443,14 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     const working = comparison.right.kind === 'working' ? 1 : comparison.left.kind === 'working' ? 0 : null;
     const indexSide = comparison.right.kind === 'index' || comparison.left.kind === 'index';
     const read = async (path: string, revision: Revision): Promise<string> => {
-      if (revision.kind === 'working') return localText(join(comparison.repositoryRoot, path));
+      if (revision.kind === 'working') return localText(vscode.Uri.file(join(comparison.repositoryRoot, path)).fsPath, comparison.repositoryRoot);
       return this.diffs.provideTextDocumentContent(DiffProvider.uriFor({ repositoryRoot: comparison.repositoryRoot, path, revision }));
     };
     const uri = (path: string, revision: Revision): vscode.Uri => (revision.kind === 'working'
-      ? vscode.Uri.file(join(comparison.repositoryRoot, path))
+      ? DiffProvider.workingUri(comparison.repositoryRoot, path)
       : DiffProvider.uriFor({ repositoryRoot: comparison.repositoryRoot, path, revision }));
     const size = (path: string, revision: Revision): Promise<number | null> => (revision.kind === 'working'
-      ? sizeOnDisk(join(comparison.repositoryRoot, path))
+      ? sizeOnDisk(join(comparison.repositoryRoot, path), comparison.repositoryRoot)
       : this.diffs.sizeOf({ repositoryRoot: comparison.repositoryRoot, path, revision }));
     return {
       title: diffTitle(comparison.path, comparison.left, comparison.right, comparison.leftPath),
@@ -432,6 +470,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
       asked: asked.stage ? asked : undefined,
       workingFile: working === null ? null : join(comparison.repositoryRoot, working === 1 ? comparison.path : comparison.leftPath),
       workingRoot: comparison.repositoryRoot,
+      gitRoot: comparison.repositoryRoot,
       workingSide: working,
       index: indexSide ? { root: comparison.repositoryRoot, path: comparison.path } : null,
       uris: [uri(comparison.leftPath, comparison.left), uri(comparison.path, comparison.right)],
@@ -449,7 +488,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
           return {
             index: await read(comparison.path, INDEX).catch(() => ''),
             headExists: head.exitCode === 0,
-            workExists: existsSync(join(cwd, comparison.path)),
+            workExists: isFileOrLink(cwd, comparison.path),
             text: {
               revert: vscode.l10n.t('Roll back this block'),
               block: vscode.l10n.t('Stage lines {0}–{1}'),
@@ -469,32 +508,44 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
   /**
    * REQ-DIF-090: any two documents, as another part of VS Code compared them. A writable file on
    * the right is the editable column; everything else is read-only and no arrow writes git.
+   *
+   * `roots`: the worktree of each side, for this extension's own comparison of two worktrees (REQ-DIF-124). A side that
+   * became a symbolic link since the tab opened then shows the link's own text, and a save does not go through it.
    */
-  showDocuments(left: vscode.Uri, right: vscode.Uri, title: string, workingRoot?: string): Promise<boolean> {
-    const text = async (uri: vscode.Uri) => (await vscode.workspace.openTextDocument(uri)).getText();
+  async showDocuments(left: vscode.Uri, right: vscode.Uri, title: string, roots?: { readonly left: string; readonly right: string }): Promise<boolean> {
+    const text = async (uri: vscode.Uri, root: string | undefined) => {
+      if (root !== undefined && uri.scheme === 'file') {
+        const path = relative(root, uri.fsPath);
+        const at = workingEntry(root, path);
+        if (at === null || 'link' in at) return diskText(root, path);
+      }
+      return (await vscode.workspace.openTextDocument(uri)).getText();
+    };
     const editable = right.scheme === 'file' && vscode.workspace.fs.isWritableFileSystem('file') !== false;
     const describe = (uri: vscode.Uri) => (uri.scheme === 'file' ? vscode.workspace.asRelativePath(uri) : uri.toString(true));
     return this.display({
       title,
-      read: async () => [await text(left), await text(right)],
+      read: async () => [await text(left, roots?.left), await text(right, roots?.right)],
       // A file on disk can be measured; any other document is already in VS Code's memory.
       sizes: async () => [
-        left.scheme === 'file' ? await sizeOnDisk(left.fsPath) : null,
-        right.scheme === 'file' ? await sizeOnDisk(right.fsPath) : null,
+        left.scheme === 'file' ? await sizeOnDisk(left.fsPath, roots?.left) : null,
+        right.scheme === 'file' ? await sizeOnDisk(right.fsPath, roots?.right) : null,
       ],
       data: ([a, b]) => twoWayData(
         { title: describe(left), detail: left.toString(true), text: a, role: 'document' },
         { title: describe(right), detail: right.toString(true), text: b, role: editable ? 'working' : 'document' },
       ),
       workingFile: editable ? right.fsPath : null,
-      // A document the user compared, not a path a repository named: nothing to confine it to, unless the caller
-      // names the repository the right-hand file is in (REQ-DIF-124), whose saves are then confined and kept.
-      workingRoot: editable && workingRoot !== undefined ? workingRoot : null,
+      // The caller names the repository the right-hand file is in (REQ-DIF-124); for any other document, Save asks
+      // which repository holds the file, if one does (`place`).
+      workingRoot: editable && roots ? roots.right : null,
+      gitRoot: editable && roots ? roots.right : null,
+      leftRoot: left.scheme === 'file' ? roots?.left : undefined,
       workingSide: editable ? 1 : null,
       index: null,
       uris: [left, right],
       file: right.scheme === 'file' ? right : left.scheme === 'file' ? left : undefined,
-      blame: [documentBlame(this.repositories, left), documentBlame(this.repositories, right)],
+      blame: [await documentBlame(this.repositories, left), await documentBlame(this.repositories, right)],
     });
   }
 
@@ -528,16 +579,39 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     // on it would drop the Local column's unsaved edits without a word. Only the page holds that
     // text, so the choice is to discard it or keep editing; keeping answers "shown" so nothing
     // else opens in its place.
-    if (!anyway && !(await this.mayDiscard(shown))) return true;
-    // A document that cannot be read as text — VS Code refuses a binary one — is left to the
-    // editor that was going to show it.
-    const sides = await this.sides(shown, anyway);
-    if ('problem' in sides) {
-      if (sides.problem !== null) void safeWindow.showInformationMessage(sides.problem);
-      return false;
-    }
-    await this.put(shown, sides);
+    const ready = await this.agreed(shown, async () => {
+      // A document that cannot be read as text — VS Code refuses a binary one — is left to the
+      // editor that was going to show it.
+      const sides = await this.sides(shown, anyway);
+      if ('problem' in sides) {
+        if (sides.problem !== null) void safeWindow.showInformationMessage(sides.problem);
+        return undefined;
+      }
+      return { sides, built: 'texts' in sides ? await this.withStage(shown, shown.data(sides.texts)) : sides.large };
+    });
+    if (ready === undefined) return false;
+    if (ready !== 'kept') this.put(shown, ready.sides, ready.built);
     return true;
+  }
+
+  /** The unsaved edits of the tab now, which an answer of the user is about. */
+  private unsaved(): readonly unknown[] {
+    return [this.generation, this.dirty, this.typed];
+  }
+
+  /**
+   * What `read` gives for `shown`, once `shown` may take the tab; `kept` when the user keeps the edits of the tab. Asked
+   * after the read, so that text typed during it is asked about too. An answer counts only for the edits that it was
+   * about, and the question lasts as long as the user takes: after it everything is read and compared again. The caller
+   * puts the result on the tab with no wait between.
+   */
+  private async agreed<T>(shown: Shown, read: () => Promise<T | undefined>): Promise<T | 'kept' | undefined> {
+    for (let discarded: readonly unknown[] | undefined; ;) {
+      const found = await read();
+      if (found === undefined || !this.dirty || isDeepStrictEqual(this.unsaved(), discarded)) return found;
+      discarded = this.unsaved();
+      if (!(await this.mayDiscard(shown))) return 'kept';
+    }
   }
 
   /**
@@ -560,9 +634,10 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
   private async mayDiscard(shown: Shown): Promise<boolean> {
     if (!this.dirty || !this.panel) return true;
     const discardEdits = vscode.l10n.t('Discard Edits');
-    const picked = await safeWindow.showWarningMessage(
-      vscode.l10n.t('The comparison has unsaved edits ({0}). Discard them to show {1}?', this.panel.title, shown.title),
-      { modal: true }, discardEdits);
+    const picked = await askEither(this.questions, {
+      ...titled(vscode.l10n.t('The comparison has unsaved edits ({0}).', onOneLine(this.panel.title)), vscode.l10n.t('Discard them to show {0}?', onOneLine(shown.title))),
+      buttons: [discardEdits], local: true, repository: null,
+    });
     if (picked === discardEdits) return true;
     this.panel?.reveal();
     return false;
@@ -596,10 +671,10 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
   }
 
   /** `shown` on the tab, with the sides read for it: a new page, or with `walk` in the page that is there. */
-  private async put(shown: Shown, sides: Exclude<Sides, { problem: unknown }>, walk?: { place: Place; note: string }, given?: TwoWayData): Promise<void> {
-    const built = 'large' in sides ? sides.large : given ?? await this.withStage(shown, shown.data(sides.texts));
+  private put(shown: Shown, sides: Exclude<Sides, { problem: unknown }>, built: TwoWayData, walk?: { place: Place; note: string }): void {
     this.current = shown;
-    this.dirty = false;
+    this.dirty = built.kept !== undefined;
+    this.typed = built.kept;
     if ('large' in sides) {
       this.texts = [];
       this.large = sides.large;
@@ -609,7 +684,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     } else {
       this.texts = sides.texts;
       this.large = undefined;
-      if (shown.workingSide !== null) this.workingText = sides.texts[shown.workingSide];
+      if (shown.workingSide !== null) this.workingTexts.set(shown, sides.texts[shown.workingSide]);
       this.watch(shown);
     }
     const data = this.large ?? { ...built, revision: ++this.sent };
@@ -623,7 +698,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
    */
   private swap(panel: vscode.WebviewPanel, shown: Shown, data: TwoWayData, walk: { place: Place; note: string }): void {
     this.selection = undefined;
-    panel.title = shown.title;
+    panel.title = visibleText(shown.title);
     this.generation++;
     this.shownLine = undefined;
     // Before the file: the page runs the keys pressed meanwhile as it arrives, and the lock it still shows is the one of
@@ -691,8 +766,8 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
         skipped.push(sides.problem === null ? vscode.l10n.t('{0} (cannot be read)', file.label) : vscode.l10n.t('{0} (not text)', file.label));
         continue;
       }
-      const built = 'texts' in sides ? await this.withStage(next, next.data(sides.texts)) : undefined;
-      if (built && 'texts' in sides) {
+      const built = 'texts' in sides ? await this.withStage(next, next.data(sides.texts)) : sides.large;
+      if ('texts' in sides) {
         if (built.chunks.length === 0) {
           skipped.push(vscode.l10n.t('{0} (no change in the text)', file.label));
           continue;
@@ -706,12 +781,23 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
       // Edits typed and saved while the files were read.
       await this.saving;
       if (stage && this.dirty) return held;
+      const asked = this.dirty;
+      const discarded = this.unsaved();
       if (!(await this.mayDiscard(next))) return { text: '', drop: true };
       if (this.opened !== opened || !this.panel) return undefined;
+      // The next file was read before the question.
+      if (asked) {
+        const same = isDeepStrictEqual(await this.sides(next), sides);
+        if (this.opened !== opened || !this.panel) return undefined;
+        if (!same || !isDeepStrictEqual(this.unsaved(), discarded)) {
+          changedMeanwhile(vscode.l10n.t('Discard Edits'));
+          return { text: '', drop: true };
+        }
+      }
       // The write of the file that is left is started before the next one is shown, and reports a failure by name.
       void this.writeStage(true);
       this.order = order;
-      await this.put(next, sides, { place: { pane, at: stage ? 'unstaged' : direction === 1 ? 'first' : 'last' }, note: skippedText(skipped) }, built);
+      this.put(next, sides, built, { place: { pane, at: stage ? 'unstaged' : direction === 1 ? 'first' : 'last' }, note: skippedText(skipped) });
       return undefined;
     }
     const end = stage ? vscode.l10n.t('There is nothing left to stage below.')
@@ -734,21 +820,27 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     const placement = this.panel ? undefined : this.placement;
     this.placement = undefined;
     const panel = this.panel ?? vscode.window.createWebviewPanel(
-      'gongjubao.sideBySideDiff', shown.title,
+      'gongjubao.sideBySideDiff', visibleText(shown.title),
       placement === undefined ? vscode.ViewColumn.Active : { viewColumn: placement, preserveFocus: true },
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'out')] },
     );
     if (!this.panel) {
       this.panel = panel;
       this.blame.show = setting<boolean>('diff.showBlame') === true;
+      const questions = this.questions = new PanelQuestions(panel, createNonce());
       panel.onDidDispose(() => {
         // REQ-DIF-103: closing writes what is pending.
         void this.writeStage();
+        const { current, typed, unstagedOnly } = this;
         this.panel = undefined;
+        this.questions = undefined;
         this.shownData = undefined;
         this.unstagedOnly = false;
+        this.dirty = false;
+        this.typed = undefined;
         this.watcher?.dispose();
         this.onClose?.();
+        if (current && typed !== undefined) void this.closed(current, typed, unstagedOnly);
       });
       panel.onDidChangeViewState(() => {
         // REQ-DIF-103: the tab going to the back is the window losing focus, for the boxes.
@@ -756,12 +848,14 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
         if (panel.visible) this.onVisible?.();
         if (panel.active) this.fileShown.fire();
       });
-      panel.webview.onDidReceiveMessage((raw: unknown) => void this.receive(raw));
+      panel.webview.onDidReceiveMessage((raw: unknown) => { if (!questions.takes(raw)) void this.receive(raw); });
     }
-    panel.title = shown.title;
+    panel.title = visibleText(shown.title);
     this.generation++;
     this.shownLine = data.line;
     this.shownData = data;
+    // A question over the page before this one is a Cancel.
+    this.questions?.gone();
     panel.webview.html = this.html(panel.webview, data);
     if (placement === undefined) panel.reveal();
     this.onShow?.(shown.staged);
@@ -771,6 +865,49 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
 
   close(): void {
     this.panel?.dispose();
+  }
+
+  /**
+   * The tab is closed with unsaved text (REQ-CNF-043). A page cannot stop that, so the popup asks after it, and
+   * without *Discard Edits* the comparison opens again with the text.
+   */
+  private async closed(shown: Shown, typed: string, unstagedOnly: boolean): Promise<void> {
+    const { texts } = this;
+    const { workingFile } = shown;
+    const before = this.workingTexts.get(shown);
+    // A save that still runs can write this very text.
+    await this.saving;
+    const saved = this.workingTexts.get(shown);
+    if (workingFile === null || saved === undefined || sameLines(typed, saved)) return;
+    // A save can format the text that it writes.
+    const onDisk = saved === before ? saved : await localText(workingFile, shown.gitRoot).catch(() => saved);
+    const discardEdits = vscode.l10n.t('Discard Edits');
+    const picked = await askEither(undefined, {
+      ...titled(vscode.l10n.t('The comparison has unsaved edits ({0}).', onOneLine(shown.title)), vscode.l10n.t('Discard them and close the comparison?')),
+      buttons: [discardEdits], local: true, repository: null,
+    });
+    if (picked === discardEdits) return;
+    // Another file can have taken the tab meanwhile, with unsaved edits of its own.
+    const ready = await this.agreed(shown, async () => {
+      // A file that cannot be shown as text any more does not cost the user the text: it opens on what it was.
+      const read = await this.sides(shown, true);
+      const sides = 'texts' in read ? read : { texts: texts as [string, string] };
+      const data = shown.data(sides.texts);
+      // Without what git says of the index only the boxes are missing.
+      return { sides, built: await this.withStage(shown, data).catch(() => data) };
+    });
+    if (ready === undefined || ready === 'kept') {
+      const document = await vscode.workspace.openTextDocument({ content: typed });
+      await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true, preview: false });
+      void safeWindow.showInformationMessage(vscode.l10n.t('The unsaved text of {0} is in a new text editor, because the comparison shows another file.', onOneLine(shown.title)));
+      return;
+    }
+    this.opened++;
+    this.unstagedOnly = unstagedOnly;
+    this.put(shown, ready.sides, { ...ready.built, kept: typed });
+    if (this.workingText !== onDisk) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('{0} changed on disk, and this comparison has unsaved edits to it.', vscode.workspace.asRelativePath(workingFile)));
+    }
   }
 
   /**
@@ -801,7 +938,8 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     // VS Code reloads a document it holds when its file changed on disk, some time later; a reload after the open put
     // the cursor at the end (IT-DIF-121: a document read before the file was written). So the open waits, up to 3 s,
     // until the document holds the text on disk (or unsaved text), as the diff's Save does.
-    const opened = await vscode.workspace.openTextDocument(shown.uris[shown.workingSide]);
+    // The file, also where the column shows a symbolic link's own text: Open File opens it as the Explorer does.
+    const opened = await vscode.workspace.openTextDocument(vscode.Uri.file(shown.workingFile));
     const document = await reloaded(opened, shown.workingFile) ?? await liveDocument(opened);
     // The cursor goes with the open, as VS Code's own Open File passes it, and VS Code reveals it.
     // ponytail: the diff's top line is not put at the top. A reveal after the open (`revealRange`, `revealLine`) was
@@ -818,24 +956,42 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
   private async handOver(shown: Shown, text: unknown, line: unknown): Promise<void> {
     const panel = this.panel;
     if (!panel) return;
-    const [left, right] = shown.uris;
-    // The tab is going: its watch on the working file would take the carried-over text for a change behind it.
-    this.dirty = false;
-    this.watcher?.dispose();
-    this.watcher = undefined;
+    const at = this.repositoryAt(shown);
+    // Only typed text changes a document; without it the switch just shows the file.
+    if (typeof text === 'string' && refuseWhenUntrusted('Moving typed text to the editor', undefined, at)) return;
+    if (typeof text === 'string' && shown.workingFile !== null && this.refusesWrite(shown, shown.workingFile)) return;
+    // The working column's document as it is now, and the other worktree's: a file can have taken the place of a link since the tab opened, or a
+    // link the place of a file, and each has another document.
+    const uris: [vscode.Uri, vscode.Uri] = [...shown.uris];
+    if (shown.gitRoot !== null && shown.workingSide !== null && shown.workingFile !== null) {
+      uris[shown.workingSide] = DiffProvider.workingUri(shown.gitRoot, relative(shown.gitRoot, shown.workingFile));
+    }
+    if (shown.leftRoot !== undefined) uris[0] = DiffProvider.workingUri(shown.leftRoot, relative(shown.leftRoot, uris[0].fsPath));
+    const [left, right] = uris;
     if (typeof text === 'string' && shown.workingSide !== null) {
       // The open document: one VS Code closed meanwhile keeps its old text and line count, and the edit below would
       // replace only part of the file's text.
-      const document = await liveDocument(await documents.open(shown.uris[shown.workingSide]));
-      if (splitLines(document.getText()).join('\n') !== splitLines(text).join('\n')) {
+      const document = await liveDocument(await documents.open(uris[shown.workingSide]));
+      if (!sameLines(document.getText(), text)) {
         const edit = new vscode.WorkspaceEdit();
         edit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), text);
-        if (!(await vscode.workspace.applyEdit(edit))) return;
+        // Refused: the text is still only in the page, which stays with its unsaved state and its watch.
+        if (!(await documents.apply(edit))) {
+          void safeWindow.showWarningMessage(vscode.l10n.t('The switch to VS Code\'s diff editor was not started: VS Code did not take your text into the editor of {0}. Your text stays in the comparison. Save it there, or try the switch again.', vscode.workspace.asRelativePath(document.uri)));
+          return;
+        }
       }
     }
+    // Another comparison took the tab while the edit ran: its unsaved state and its watch are not this one's to clear.
+    if (this.current !== shown || this.panel !== panel) return;
+    // The tab is going: its watch on the working file would take the carried-over text for a change behind it.
+    this.dirty = false;
+    this.typed = undefined;
+    this.watcher?.dispose();
+    this.watcher = undefined;
     const first = typeof line === 'number' && Number.isInteger(line) && line > 0 ? line - 1 : 0;
     this.diffs.ownNative.add(nativeKey(left, right));
-    await vscode.commands.executeCommand('vscode.diff', left, right, shown.title,
+    await vscode.commands.executeCommand('vscode.diff', left, right, visibleText(shown.title),
       { viewColumn: panel.viewColumn, selection: new vscode.Range(first, 0, first, 0) });
     panel.dispose();
   }
@@ -872,7 +1028,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
       if (stage?.index === this.stageIndex && texts.every((text, side) => text === this.texts[side])) return;
     }
     this.texts = texts;
-    if (shown.workingSide !== null) this.workingText = texts[shown.workingSide];
+    if (shown.workingSide !== null) this.workingTexts.set(shown, texts[shown.workingSide]);
     // REQ-DIF-121: the file may have gone or come back since the last draw.
     this.publishWorkingFile(shown);
     // Read after the read: a tab closed meanwhile (a test closes it right after Show Diff) has no
@@ -905,7 +1061,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     if (file === null) return;
     const onDisk = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(join(file, '..')), file.split(/[\\/]/).at(-1) ?? ''));
     const changed = async () => {
-      const now = await localText(file);
+      const now = await localText(file, shown.gitRoot);
       if (now === this.workingText) return;
       if (this.dirty) {
         const reload = vscode.l10n.t('Reload from Disk');
@@ -968,6 +1124,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
       }
       case 'dirty':
         this.dirty = message.dirty === true;
+        this.typed = this.dirty && typeof message.text === 'string' ? message.text : undefined;
         return;
       case 'handover':
         await this.handOver(shown, message.text, message.line);
@@ -988,15 +1145,18 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
         // REQ-BLM-031: a click on an annotation shows that commit (REQ-BLM-010's Show Commit Details).
         await showCommitFromPage(message.commit);
         return;
-      case 'save':
+      case 'save': {
         // REQ-DIF-118: a second Ctrl+S while one is written, or while another git command runs, is refused.
         // A plain file write: only a command that can change the working tree stops it, not an add or a commit.
         // A save built on texts the host has replaced since (typed in the file's editor, drawn 250 ms later) did
         // not see that text: it is not taken as shown, so saveAsVsCode asks before it replaces it. A test's save names none.
-        this.saving = this.guard.press(writeWord('saving'), () => this.save(shown, message.text,
+        const press = this.guard.press(writeWord('saving'), () => this.save(shown, message.text,
           message.revision === undefined || message.revision === this.sent), { file: true });
-        await this.saving;
+        // What waits for the save goes on also when it fails, as in the read of the repositories after the write.
+        this.saving = press.catch(() => undefined);
+        await press;
         return;
+      }
       case 'walk':
         await this.walk(shown, message.direction === -1 ? -1 : 1, message.stage === true, message.pane === 0 ? 0 : 1);
         return;
@@ -1034,7 +1194,7 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
         await this.guard.press(writeWord('staging'), async () => {
           const index = shown.index;
           if (typeof message.text !== 'string' || index === null || this.oversized) return;
-          await this.writeIndex(index, message.text);
+          await this.writeIndex(index, message.text, shown.workingSide !== null);
           this.guard.say(writeWord('refreshing'));
           await this.repositories.refresh(index.root);
           await this.refresh();
@@ -1043,35 +1203,78 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
     }
   }
 
+  /**
+   * The repository that holds the working column's file, null for a file in none, and why a write may not go there.
+   * `link`: the column shows the link's own text, so a write would put it into the file the link points at. A column
+   * that shows a document holds that file's text, so its save goes through a link that stays in the repository; for a
+   * file in none, in its workspace folder, or else in its own folder.
+   */
+  private place(shown: Shown, file: string): { root: string | null; problem: 'outside' | 'link' | null } {
+    const root = shown.workingRoot ?? this.repositories.locate(vscode.Uri.file(file))?.root ?? null;
+    const real = landing(file);
+    const base = root ?? vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file))?.uri.fsPath ?? dirname(file);
+    const inside = containedOnDisk(base, relative(base, file)) !== null
+      // A document the user compared may be any file, one under `.git` too, while no link took it there.
+      || (shown.workingRoot === null && real !== null && real === join(landing(base) ?? base, relative(base, file)));
+    if (shown.gitRoot !== null && isLink(file)) return { root, problem: 'link' };
+    return { root, problem: inside ? null : 'outside' };
+  }
+
+  /** Whether the working column's text may not be written to its file, the reason said; the page keeps the text. */
+  private refusesWrite(shown: Shown, file: string): boolean {
+    const { root, problem } = this.place(shown, file);
+    if (problem === null) return false;
+    void safeWindow.showWarningMessage(problem === 'link'
+      ? vscode.l10n.t('Saving was not started: {0} is a symbolic link, and the text would be written into the file it points at. Nothing was changed, and your text stays in the comparison. To change that file, open it.', file)
+      : root === null
+        ? vscode.l10n.t('Saving was not started: {0} leaves its folder through a symbolic link, or the link leads nowhere. Nothing was changed, and your text stays in the comparison. To change that file, open it.', file)
+        : vscode.l10n.t('Saving was not started: {0} leaves the repository through a symbolic link, or the link leads nowhere. Nothing was changed, and your text stays in the comparison. To save here, replace the link with a file or a folder.', file));
+    return true;
+  }
+
+  /** The repository whose file the working column shows, for the question of its trust. A plain file has none. */
+  private repositoryAt(shown: Shown): { git: RepositoryManager['git']; root: string } | undefined {
+    const root = shown.workingFile === null ? null : this.place(shown, shown.workingFile).root;
+    return root === null ? undefined : { git: this.repositories.git, root };
+  }
+
   /** REQ-DIF-072: the working column written to its file, then the repositories rescanned and the page redrawn. */
   private async save(shown: Shown, given: unknown, current = true): Promise<void> {
     // The page's columns are empty while oversized; saving one would empty the file.
     if (typeof given !== 'string' || shown.workingFile === null || this.oversized) return;
     // REQ-ARC-041: a write that does not go through git asks about trust itself.
-    if (refuseWhenUntrusted('Saving from the comparison')) return;
+    const at = this.repositoryAt(shown);
+    if (refuseWhenUntrusted('Saving from the comparison', undefined, at)) return;
     // What the page showed of the file at the press: an editor's text typed after it is the user's to keep.
     const showed = current ? this.workingText : undefined;
     // The page's editor uses `\n`; the file keeps the line ending it had.
     const text = joinLines(splitLines(given), this.workingText === '' ? given : this.workingText);
-    const file = shown.workingRoot === null
-      ? shown.workingFile
-      : containedOnDisk(shown.workingRoot, relative(shown.workingRoot, shown.workingFile));
-    if (file === null) {
-      void safeWindow.showWarningMessage(vscode.l10n.t('Saving was not started: {0} leaves the repository. Nothing was changed.', shown.workingFile));
-      return;
-    }
+    const file = shown.workingFile;
+    if (this.refusesWrite(shown, file)) return;
+    const { root } = this.place(shown, file);
     // The file as it was, kept before it is replaced.
-    if (shown.workingRoot !== null && this.log && existsSync(file)
-      && !(await keepCopy(this.repositories.git, shown.workingRoot, file, 'Before a save from the comparison', this.log))) {
+    if (root !== null && this.log && existsSync(file)
+      && !(await keepCopy(this.repositories.git, root, file, 'Before a save from the comparison', this.log))) {
       void safeWindow.showErrorMessage(vscode.l10n.t('Could not keep a copy of {0}; nothing was done.', shown.workingFile));
       return;
     }
     // REQ-DIF-120: VS Code's Save, so formatOnSave and the other save participants run; the redraw
     // below shows the file as saved.
     // The editor's unsaved text that the page does not show is replaced only when the user says so.
-    if (await saveAsVsCode(file, text, showed) !== 'saved') return;
-    this.workingText = text;
-    this.dirty = false;
+    try {
+      if (await saveAsVsCode(file, text, showed, () => this.place(shown, file).problem === null, { page: this.questions, at }) !== 'saved') return;
+    } catch (error) {
+      void safeWindow.showErrorMessage(vscode.l10n.t('Could not save {0}: {1}.', file, withoutPeriod((error as Error).message)));
+      return;
+    }
+    // Another file can have taken the tab while the save ran: its text and its unsaved edits are its own.
+    this.workingTexts.set(shown, text);
+    if (this.current === shown) {
+      // Text that was typed since the press is not in the file.
+      this.dirty = this.typed !== undefined && !sameLines(this.typed, given);
+      // The page answers whether it has edits typed since the press.
+      void this.panel?.webview.postMessage({ kind: 'saved', generation: this.generation });
+    }
     this.guard.say(writeWord('refreshing'));
     await this.repositories.rescan();
     await this.refresh();
@@ -1181,49 +1384,171 @@ export class SideBySideDiff implements vscode.Disposable, WrapTab {
 
   /**
    * The file's one index entry as `[mode, blob]` (empty for none), or undefined with a message when git holds a conflict
-   * (stages 1 to 3) or a submodule there: a write of one entry would end the conflict, or put a blob where a commit is.
+   * (stages 1 to 3), a submodule or a folder's files there: a write of one entry would end the conflict, or put a blob
+   * where a commit is. Also when git was told not to look at the file: `update-index` then reads nothing from the disk and
+   * says nothing, and a written entry would lose the mark.
    */
   private async plainEntry(index: { root: string; path: string }): Promise<string[] | undefined> {
-    const lines = (await this.repositories.git.text(['ls-files', '-s', '--', index.path], { cwd: index.root })).split('\n').filter((line) => line !== '');
-    const entry = (lines[0] ?? '').split(/\s+/);
-    if (lines.length <= 1 && entry[0] !== '160000') return entry;
-    void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: git shows a conflict or a submodule there. Nothing was done.', index.path));
-    return undefined;
+    const listed = await this.repositories.git.textOrNull([...indexedArgs, index.path], { cwd: index.root });
+    const entries = parseIndexed(listed ?? '');
+    const entry = entries[0];
+    if (listed !== null && entry === undefined) return [];
+    if (entry === undefined || entries.length > 1 || entry.path !== index.path || entry.stage !== '0' || isSubmodule(entry.entry)) {
+      void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: git shows a conflict or a submodule there. Nothing was done.', index.path));
+      return undefined;
+    }
+    if (entry.hidden) {
+      const [flag, off] = entry.skipped ? ['skip-worktree', '--no-skip-worktree'] : ['assume-unchanged', '--no-assume-unchanged'];
+      void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: git was told not to look at this file (its flag {1}). Nothing was done. To stage it, first run git update-index {2} on the file.', index.path, flag, off));
+      return undefined;
+    }
+    return entry.entry.slice(0, entry.entry.indexOf('\t')).split(' ').slice(0, 2);
   }
 
-  /** REQ-DIF-073: the index side as `text`, by blob and mode, so nothing else is touched. */
-  private async writeIndex(index: { root: string; path: string }, text: string): Promise<void> {
+  /**
+   * What `git add` makes of the working file, as `mode,blob`: git reads the file itself, with its filters, its mode, and a
+   * link's target that is not UTF-8. In an index of its own, so that the repository's index gets an entry only when the
+   * file is still the one that was compared (`state`). That index has the file's own entry, which says the mode and the
+   * line ends where the disk cannot, and the attribute files, which git reads there when they are not checked out.
+   */
+  private async asGitAdds(index: { root: string; path: string }, state: string): Promise<{ entry: string; failed: string } | { reason: string } | null> {
+    const scratch = await mkdtemp(join(tmpdir(), 'gongjubao-stage-'));
+    try {
+      const own = { cwd: index.root, indexFile: join(scratch, 'index') };
+      const folders = index.path.split('/').slice(0, -1);
+      const attributes = [...folders.keys(), folders.length].map((depth) => [...folders.slice(0, depth), '.gitattributes'].join('/'));
+      const listed = await this.repositories.git.text([...indexedArgs, index.path, ...attributes], { cwd: index.root });
+      let made = '';
+      let failed = '';
+      for (const [args, stdin] of [
+        [INDEX_INFO, lines(parseIndexed(listed).filter((each) => each.stage === '0').map((each) => each.entry))],
+        [FROM_DISK, lines([index.path])],
+        [[...IN_INDEX, '--', index.path], ''],
+      ] as const) {
+        const result = await this.repositories.git.run([...OWN_INDEX, ...args], { ...own, stdin, onStdout: (chunk) => (made += chunk) });
+        if (result.cancelled) return null;
+        if (result.exitCode !== 0) return { reason: gitReason(result) };
+        if (/^error: external filter .* failed/m.test(result.stderr)) failed = gitReason(result);
+      }
+      const [mode, blob] = made.split(' ');
+      return fileState(join(index.root, index.path)) === state && mode && blob ? { entry: `${mode},${blob}`, failed }
+        : { reason: vscode.l10n.t('the file changed on disk meanwhile, and nothing was staged') };
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * REQ-DIF-073: the index side as `text`, by blob and mode, so nothing else is touched. `taken`: the lines come from the
+   * working tree's column by an arrow, so a text that is that whole column means the file on disk.
+   */
+  private async writeIndex(index: { root: string; path: string }, text: string, taken = false): Promise<void> {
     const { git } = this.repositories;
     const cwd = index.root;
+    const refused = (reason: string) => void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: {1}.', index.path, reason));
+    const form = await this.formOf(index, text);
+    if (form === null) return refused(vscode.l10n.t('git could not say how it stores the file, and nothing was staged'));
     let blob = '';
-    const hashed = await git.run(['hash-object', '-w', '--stdin'], { cwd, intent: 'mutate', stdin: text, onStdout: (chunk) => (blob += chunk) });
+    // The page's text has the line ends of the index: `core.safecrlf` asks if a file on disk survives, and none is read.
+    // Without `-w` nothing is written: a text that a filter must encrypt does not go into the object store as it is.
+    const hashed = await git.run(['-c', 'core.safecrlf=false', 'hash-object', ...(form.whole ? [] : ['-w', ...form.convert]), '--stdin'], { cwd, intent: 'mutate', stdin: text, onStdout: (chunk) => (blob += chunk) });
     // Cancel on a review page ran nothing and is not an error.
     if (hashed.cancelled) return;
-    if (hashed.exitCode !== 0) {
-      void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: {1}.', index.path, gitReason(hashed)));
-      return;
-    }
+    if (hashed.exitCode !== 0) return refused(gitReason(hashed));
     // Read after the queued `hash-object`, so that a git command queued before it (a merge) has ended.
     const entry = await this.plainEntry(index);
     if (entry === undefined) return;
     const [staged, previous] = entry;
     const mode = staged && /^1[0-7]{5}$/.test(staged) ? staged : '100644';
+    const whole = await this.wholeVersion(index, text, mode, taken, form.whole);
+    if (whole === null) {
+      void safeWindow.showErrorMessage(form.whole ? vscode.l10n.t('Could not stage {0}: git stores this file in another form than the text here (a filter, an encoding or mixed line ends), so it can be staged from here only as a whole. Nothing was done. Take all its changes, or stage the file in the Changes view.', index.path) : vscode.l10n.t('Could not stage {0}: it is a symbolic link here, in HEAD or in the index, and git stages a link only as a whole. Nothing was done. Stage the file in the Changes view.', index.path));
+      return;
+    }
+    if (whole === 'none') return this.removeIndex(index);
+    const made = typeof whole === 'object' && 'working' in whole ? await this.asGitAdds(index, whole.working) : undefined;
+    if (made === null) return;
+    if (made && 'reason' in made) return refused(made.reason);
     // The entry being replaced is a blob already; a ref holds it (no copy).
     if (previous && this.log && !(await keepBlob(git, cwd, previous, `Before staging from the comparison: the index entry of ${index.path} was blob`, this.log))) {
       void safeWindow.showErrorMessage(vscode.l10n.t('Could not keep a copy of {0}; nothing was done.', index.path));
       return;
     }
-    const updated = await git.run(['update-index', '--add', '--cacheinfo', `${mode},${blob.trim()},${index.path}`], { cwd, intent: 'mutate' });
-    if (updated.cancelled) return;
-    if (updated.exitCode !== 0) {
-      void safeWindow.showErrorMessage(vscode.l10n.t('Could not stage {0}: {1}.', index.path, gitReason(updated)));
+    const next = made?.entry ?? (typeof whole === 'object' && 'head' in whole ? whole.head : `${mode},${blob.trim()}`);
+    // `.gitattributes` or the index's line ends can have changed since the text was converted.
+    if ((await this.formOf(index, text))?.said !== form.said) return refused(vscode.l10n.t('the way git stores the file changed meanwhile (.gitattributes), and nothing was staged'));
+    const updated = await git.run(['update-index', '--add', '--cacheinfo', `${next},${index.path}`], { cwd, intent: 'mutate' });
+    if (!updated.cancelled && updated.exitCode !== 0) return refused(gitReason(updated));
+    // As `git add` does it: a filter that is not `required` and fails leaves the text as it is, with exit 0.
+    if (!updated.cancelled && form.filter && made?.failed) void safeWindow.showWarningMessage(vscode.l10n.t('{0} was staged without its filter, so git stores its text as it is on disk: {1}.', index.path, made.failed));
+  }
+
+  /**
+   * How the page's `text` becomes what git stores. `convert`: the arguments with which `hash-object` converts it as
+   * `git add` does. None for an index with CRLF, unless the file has a `text` or `eol` attribute: `git add` keeps those
+   * line ends, and `hash-object` does not look at the index. `whole`: a part of the file cannot be converted, as the page mixes lines of git's form with lines of the
+   * disk's: a filter or an encoding, bytes that are no UTF-8 (U+FFFD in the text), or an index with mixed line ends
+   * or with text that git takes for binary, which the page's one line end would change in other lines too. `said`: what
+   * git said, to see later that it is still the same. Null when git could not say.
+   */
+  private async formOf(index: { root: string; path: string }, text: string): Promise<{ filter: boolean; whole: boolean; convert: string[]; said: string } | null> {
+    const { git } = this.repositories;
+    const [conversion, ends] = await Promise.all([conversionOf(git, index.root, index.path),
+      git.textOrNull(['ls-files', '--eol', '-z', '--', index.path], { cwd: index.root })]);
+    if (conversion === null || ends === null) return null;
+    // `i/<index> w/<disk> attr/<attributes>`, then a tab and the path.
+    const stored = /^i\/(\S*)/.exec(ends)?.[1] ?? '';
+    const attribute = /attr\/([^\t]*?) *\t/.exec(ends)?.[1] ?? '';
+    const mixed = stored === 'mixed' || stored === '-text';
+    const crlf = stored === 'crlf' && !/^text(?: |$)/.test(attribute);
+    return { filter: conversion.filter, said: `${conversion.said}${stored} ${attribute}`, whole: conversion.filter || conversion.encoding || mixed || (crlf && conversion.ident) || text.includes('\uFFFD'), convert: crlf ? [] : [`--path=${index.path}`] };
+  }
+
+  /**
+   * Which whole version of the file `text` is, when only a whole one can be staged (`whole`), or when the working tree,
+   * HEAD or the index (`staged`, its mode) has a symbolic link there; undefined for any other file. The page builds its text with the line ends of the index's text, which
+   * are not those of a link or of a file that took a link's place, so the lines only tell the version, and that version
+   * itself is staged. `working`: the file's state when it was read. `head`: HEAD's mode and blob. `none`: the version has
+   * no file there. Null: part of a version, or lines that two different versions share. `taken`: such lines are the disk's.
+   */
+  private async wholeVersion(index: { root: string; path: string }, text: string, staged: string, taken: boolean, whole: boolean): Promise<{ working: string } | { head: string } | 'none' | null | undefined> {
+    const { git } = this.repositories;
+    const cwd = index.root;
+    const file = join(cwd, index.path);
+    const state = fileState(file);
+    const at = workingEntry(cwd, index.path);
+    const linked = at !== null && 'link' in at;
+    const here = isFileOrLink(cwd, index.path);
+    // All taken from a column with no file: the file is gone, and an empty one would be another change.
+    if (taken && !here && text === '') return 'none';
+    const tree = await git.textOrNull(['ls-tree', '-z', '--full-tree', '--end-of-options', 'HEAD', '--', index.path], { cwd }) ?? '';
+    const head = /^(\d+) blob ([0-9a-f]+)\t/.exec(tree);
+    if (!whole && !linked && staged !== LINK_MODE && head?.[1] !== LINK_MODE) return undefined;
+    const lines = splitLines(text);
+    const same = (version: string): boolean => isDeepStrictEqual(splitLines(version), lines);
+    const isWork = here ? same(await diskText(cwd, index.path)) : text === '';
+    // A submodule or a folder in HEAD is no version of a file, and not the absence of one.
+    const isHead = head
+      ? same(await this.diffs.provideTextDocumentContent(DiffProvider.uriFor({ repositoryRoot: cwd, path: index.path, revision: HEAD })))
+      : tree === '' && text === '';
+    if (isWork && here && taken) return { working: state };
+    if (isWork && isHead) {
+      if (!here && !head) return 'none';
+      // Without symbolic links git has one in the working tree as a plain file with its text.
+      const asLink = linked || (here && staged === LINK_MODE
+        && (await git.textOrNull(['config', '--type=bool', '--get', 'core.symlinks'], { cwd }))?.trim() === 'false');
+      // The replacement character: bytes that are no text, which can differ where the text does not.
+      if (!here || !head || asLink !== (head[1] === LINK_MODE) || text.includes('\uFFFD')) return null;
     }
+    if (isHead) return head ? { head: `${head[1]},${head[2]}` } : 'none';
+    if (isWork) return here ? { working: state } : 'none';
+    return null;
   }
 
   private html(webview: vscode.Webview, data: unknown): string {
     const nonce = createNonce();
     const asset = (file: string) => pageFile(this.context.extensionUri, file);
-    return webviewDocument({ cspSource: webview.cspSource, nonce, title: 'Comparison', style: asset('side-by-side.css'), viewport: true }, `<div id="side-by-side" role="application" aria-label="Comparison" data-generation="${this.generation}"></div>
+    return webviewDocument({ cspSource: webview.cspSource, nonce, title: 'Comparison', style: asset('side-by-side.css'), viewport: true }, `<div id="side-by-side" role="application" aria-label="Comparison" data-generation="${this.generation}" data-questions="${this.questions?.nonce ?? ''}"></div>
 <script type="application/json" id="side-by-side-data">${scriptPayload(data)}</script>
 ${blameTextElement()}
 ${writeTextElement()}
@@ -1238,6 +1563,7 @@ ${inlineScript(nonce, asset('side-by-side.js'))}`);
     this.blameOptionsWatch.dispose();
     this.themed.dispose();
     this.fileShown.dispose();
+    this.typed = undefined;
     this.panel?.dispose();
   }
 }

@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { api, waitFor, fileRows } from '../support/harness';
+import { api, waitFor, fileRows, giveBackViews, showStub } from '../support/harness';
 
 /**
  * A repository inside another repository's working tree.
@@ -176,6 +176,7 @@ function folderPath(name: string): string {
  * paint is that the rows are the ones the user was just looking at.
  */
 describe('IT-LOG-120 — the cached page belongs to one scope', function () {
+  after(giveBackViews);
   this.timeout(60_000);
 
   const stubView = () => {
@@ -215,7 +216,7 @@ describe('IT-LOG-120 — the cached page belongs to one scope', function () {
       // Draw and cache the first repository's history.
       extension.scope.set({ kind: 'repositories', roots: [one] });
       const opened = stubView();
-      extension.graph.resolveWebviewView(opened.view);
+      showStub(extension.graph, opened.view);
       await extension.graph.receive({ kind: 'ready' });
       const cached = opened.posted.filter((message) => message.kind === 'graph').at(-1);
       const cachedHashes = (cached?.rows as { hash: string }[] | undefined) ?? [];
@@ -226,7 +227,7 @@ describe('IT-LOG-120 — the cached page belongs to one scope', function () {
       // between, which is the state the guard exists for.
       extension.scope.set({ kind: 'repositories', roots: [two] });
       const reopened = stubView();
-      extension.graph.resolveWebviewView(reopened.view);
+      showStub(extension.graph, reopened.view);
       await extension.graph.receive({ kind: 'ready' });
 
       /**

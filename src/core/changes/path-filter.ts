@@ -2,9 +2,8 @@
  * The Changes view's file filter (REQ-CMT-106): which paths a typed pattern shows, what the view says of it, and which
  * files an action on "all" takes while it is on.
  *
- * Not `repository/glob.ts`: that one builds a regular expression, which backtracks badly on a pattern such as
- * `*a*a*a*b`, and it has no `[…]`. Here a star goes back to one place only, so a path costs at most its length times
- * the pattern's.
+ * Not `repository/glob.ts`: that one has no `[…]`, and its `**` is not only for whole segments. Here a star goes back to
+ * one place only, so a path costs at most its length times the pattern's.
  */
 
 import { message, type Message } from '../l10n/message';
@@ -18,7 +17,7 @@ const STAR = Symbol('star');
 type Token = typeof STAR | ((char: string) => boolean);
 
 /** Whether `items` match `pattern`, whose stars take any number of items. Greedy: only the last star is tried again. */
-function wild<P, T>(pattern: readonly P[], items: readonly T[], star: (part: P) => boolean, one: (part: P, item: T) => boolean): boolean {
+export function wild<P, T>(pattern: readonly P[], items: readonly T[], star: (part: P) => boolean, one: (part: P, item: T) => boolean): boolean {
   let part = 0;
   let item = 0;
   let last = -1;

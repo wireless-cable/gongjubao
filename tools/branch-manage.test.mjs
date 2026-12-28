@@ -13,7 +13,7 @@
 import { createPlan } from '../src/core/branches/worktree-create.ts';
 import { describe, it, expect } from 'vitest';
 import {
-  createTagArgs, deleteTagArgs, deleteRemoteTagArgs, pushTagArgs, tagListArgs, parseTags, TAG_FIELD,
+  createTagArgs, deleteTagArgs, deleteRemoteTagArgs, pushTagArgs, tagListArgs, parseTags,
   parseRemotes, remotePickItem, addRemoteArgs, renameRemoteArgs, setRemoteUrlArgs, removeRemoteArgs,
   pruneDryRunArgs, pruneArgs, parsePruneDryRun,
   worktreeListArgs, parseWorktrees, removeWorktreeArgs, pruneWorktreesArgs, worktreeLosses,
@@ -73,8 +73,8 @@ describe('UT-BRN-041 — deleting and pushing tags', () => {
   it('deletes on a remote as a separate act, by full ref', () => {
     // `push --delete origin v1` is ambiguous when a branch and a tag share a name; the
     // full ref is not.
-    expect(deleteRemoteTagArgs('origin', 'v1')).toEqual([
-      'push', '--delete', '--end-of-options', 'origin', 'refs/tags/v1',
+    expect(deleteRemoteTagArgs('origin', 'v1', 'abc')).toEqual([
+      'push', '--force-with-lease=refs/tags/v1:abc', '--delete', '--end-of-options', 'origin', 'refs/tags/v1',
     ]);
     expect(pushTagArgs('origin', 'v1')).toEqual(['push', '--end-of-options', 'origin', 'refs/tags/v1']);
   });
@@ -99,10 +99,12 @@ describe('UT-BRN-033 — deleting a branch on the remote', () => {
     // Measured on git 2.55: `git push origin --delete topic` prints `- [deleted] topic`, and
     // `git branch -r` no longer lists `origin/topic` immediately afterwards. A second command
     // here would be one more chance to fail after the destructive half had succeeded.
-    expect(deleteRemoteBranchArgs({ remote: 'origin', branch: 'topic' })).toEqual([
-      'push', '--delete', '--end-of-options', 'origin', 'refs/heads/topic',
+    expect(deleteRemoteBranchArgs({ remote: 'origin', branch: 'topic' }, 'abc')).toEqual([
+      'push', '--force-with-lease=refs/heads/topic:abc', '--delete', '--end-of-options', 'origin', 'refs/heads/topic',
     ]);
-    expect(deleteRemoteBranchArgs({ remote: 'origin', branch: 'topic' }).join(' '))
+    // With no known commit, git deletes nothing that is there.
+    expect(deleteRemoteBranchArgs({ remote: 'origin', branch: 'topic' }, '')[1]).toBe('--force-with-lease=refs/heads/topic:');
+    expect(deleteRemoteBranchArgs({ remote: 'origin', branch: 'topic' }, 'abc').join(' '))
       .not.toContain('prune');
   });
 
@@ -144,10 +146,9 @@ describe('UT-BRN-033 — deleting a branch on the remote', () => {
   it('names both halves, and says there is no restore', () => {
     // REQ-BRN-041's shape, and the sentence it adds: a local delete has REQ-BRN-031's restore
     // behind it and this has nothing.
-    const prompt = render(remoteDeletePrompt({ remote: 'origin', branch: 'topic' }, []));
-    expect(prompt).toContain('origin');
-    expect(prompt).toContain('topic');
-    expect(prompt).toContain('There is no restore for this one.');
+    const { title, text } = remoteDeletePrompt({ remote: 'origin', branch: 'topic' }, []);
+    expect(render(title)).toBe('Delete topic on origin?');
+    expect(render(text)).toBe('Everyone who has fetched it keeps their copy, and everyone who has not will never see it. There is no restore for this one.');
   });
 
   it('says which local branches will be left with a gone upstream', () => {
@@ -162,9 +163,9 @@ describe('UT-BRN-033 — deleting a branch on the remote', () => {
     expect(orphanedBy({ remote: 'origin', branch: 'topic' }, locals)).toEqual(['topic2']);
     expect(orphanedBy({ remote: 'origin', branch: 'nothing' }, locals)).toEqual([]);
 
-    const one = render(remoteDeletePrompt({ remote: 'origin', branch: 'topic' }, ['topic2']));
+    const one = render(remoteDeletePrompt({ remote: 'origin', branch: 'topic' }, ['topic2']).text);
     expect(one).toContain('1 branch here will be left tracking a branch that is gone: topic2');
-    const two = render(remoteDeletePrompt({ remote: 'origin', branch: 'topic' }, ['a', 'b']));
+    const two = render(remoteDeletePrompt({ remote: 'origin', branch: 'topic' }, ['a', 'b']).text);
     expect(two).toContain('2 branches here will be left tracking a branch that is gone: a and b');
   });
 });
@@ -192,11 +193,7 @@ describe('UT-BRN-040 — reading the tag list', () => {
 
   it('tells an annotated tag from a lightweight one', () => {
     // Real output, git 2.55: `v1|tag|annotated one` and `v2|commit|base`.
-    const records = [
-      ['v1', 'tag', 'annotated one'].join(TAG_FIELD),
-      ['v2', 'commit', 'base'].join(TAG_FIELD),
-    ];
-    const tags = parseTags(records);
+    const tags = parseTags(['v1', 'tag', 'annotated one', '\nv2', 'commit', 'base', '\n']);
     expect(tags[0]).toEqual({ name: 'v1', annotated: true, message: 'annotated one' });
     expect(tags[1].annotated).toBe(false);
   });
@@ -205,7 +202,7 @@ describe('UT-BRN-040 — reading the tag list', () => {
     // `%(contents:subject)` on a lightweight tag returns the *commit's* subject, because
     // the tag has no contents of its own. `base` above is the commit message, and showing
     // it as the tag's would be a confident lie.
-    const tags = parseTags([['v2', 'commit', 'base'].join(TAG_FIELD)]);
+    const tags = parseTags(['v2', 'commit', 'base']);
     expect(tags[0].message).toBe('');
   });
 });
@@ -326,10 +323,10 @@ describe('UT-BRN-060 — worktrees', () => {
     const nested = [{ path: 'vendor/sdk', kind: 'plain' }, { path: 'tools/gen', kind: 'plain' }, { path: 'lib/proto', kind: 'submodule' }];
     // Its lines are messages, translated like every other word the view shows.
     expect(worktreeTooltip(tree, nested).map(render)).toEqual([
-      '`/w/wtpath2`', 'on `bugfix/FDAS-1234`', 'with vendor/sdk and tools/gen (nested repositories)', 'and lib/proto (submodule)',
+      '`/w/wtpath2`', 'on `bugfix/FDAS-1234`', 'with `vendor/sdk` and `tools/gen` (nested repositories)', 'and `lib/proto` (submodule)',
     ]);
-    expect(worktreeTooltip({ ...tree, branch: null }, [{ path: 'lib/proto', kind: 'submodule' }]).map(render)).toEqual(['`/w/wtpath2`', 'detached', 'with lib/proto (submodule)']);
-    expect(worktreeTooltip(tree, [...nested, { path: 'x', kind: 'plain' }]).map(render)[2]).toBe('with vendor/sdk, tools/gen, and x (nested repositories)');
+    expect(worktreeTooltip({ ...tree, branch: null }, [{ path: 'lib/proto', kind: 'submodule' }]).map(render)).toEqual(['`/w/wtpath2`', 'detached', 'with `lib/proto` (submodule)']);
+    expect(worktreeTooltip(tree, [...nested, { path: 'x', kind: 'plain' }]).map(render)[2]).toBe('with `vendor/sdk`, `tools/gen`, and `x` (nested repositories)');
   });
 
   it('lists a set of worktrees once when two open repositories share it', () => {
@@ -408,6 +405,12 @@ describe('UT-BRN-062 — the worktree this window has open is never deleted', ()
 
   it('ignores a trailing slash, which is the same directory', () => {
     expect(worktreeRemovalProblem(worktree({ path: '/w/here/' }), '/w/here')).not.toBe(null);
+    expect(worktreeRemovalProblem(worktree({ path: '/w/here///' }), '/w/here/')).not.toBe(null);
+  });
+
+  it('reads a path with a very long run of slashes in it one time', () => {
+    // Such a path comes from a file in `.git/worktrees`. The old pattern read the run again from each slash.
+    expect(worktreeRemovalProblem(worktree({ path: `/w${'/'.repeat(200_000)}x` }), '/w/here')).toBe(null);
   });
 
   it('refuses a locked one and says how to proceed', () => {
@@ -528,14 +531,8 @@ describe('UT-BRN-070 — acting on every root', () => {
  * record that `-z` always leaves, a `worktree list` line arriving before its header, and
  * a `prunable` line with no reason after it. The first is the same trap the branch-ref
  * parser has a test for and the tag parser did not.
- *
- * One guard is deliberately left uncovered and said here instead of tested around:
- * `parseTags`' `if (name === undefined) continue` cannot fire, because `String.split`
- * never yields an empty array — the empty record already returned above it.
  */
 describe('UT-BRN-040 — the tag and worktree parsers on awkward input', () => {
-  const tag = (...fields) => fields.join(TAG_FIELD);
-
   it('reads no tags from no output', () => {
     expect(parseTags([])).toEqual([]);
   });
@@ -543,15 +540,22 @@ describe('UT-BRN-040 — the tag and worktree parsers on awkward input', () => {
   it('ignores the empty trailing record -z always leaves', () => {
     // `git for-each-ref -z` terminates every record, so the last split is always empty.
     // Without the guard this becomes a tag named "".
-    expect(parseTags([tag('v1', 'commit', ''), ''])).toEqual([
+    expect(parseTags(['v1', 'commit', '', '\n'])).toEqual([
       { name: 'v1', annotated: false, message: '' },
+    ]);
+  });
+
+  it('keeps a message whole, whatever is in it, and reads no tag that is not one', () => {
+    const forged = 'text\x1fv9\x1ftag\x1fforged';
+    expect(parseTags(['v1', 'tag', forged, '\nv2', 'tag', '', '\nv3', 'no type', 'x', '\n'])).toEqual([
+      { name: 'v1', annotated: true, message: forged }, { name: 'v2', annotated: true, message: '' },
     ]);
   });
 
   it('keeps a tag name with spaces and non-ASCII characters intact', () => {
     // git permits both: a tag name may hold spaces and any UTF-8, and the field separator
     // is what delimits records, not whitespace.
-    const parsed = parseTags([tag('v1 ürlaub release', 'tag', 'released on a Tuesday')]);
+    const parsed = parseTags(['v1 ürlaub release', 'tag', 'released on a Tuesday']);
     expect(parsed).toEqual([
       { name: 'v1 ürlaub release', annotated: true, message: 'released on a Tuesday' },
     ]);
@@ -559,8 +563,8 @@ describe('UT-BRN-040 — the tag and worktree parsers on awkward input', () => {
 
   it('keeps a multi-word annotation, and drops one a lightweight tag never had', () => {
     // Measured: `%(contents:subject)` on a lightweight tag returns the *commit's* subject.
-    expect(parseTags([tag('v2', 'commit', 'the commit subject')])[0].message).toBe('');
-    expect(parseTags([tag('v2', 'tag', '  padded  ')])[0].message).toBe('padded');
+    expect(parseTags(['v2', 'commit', 'the commit subject'])[0].message).toBe('');
+    expect(parseTags(['v2', 'tag', '  padded  '])[0].message).toBe('padded');
   });
 
   it('reads no worktrees from no output', () => {
@@ -610,6 +614,7 @@ describe('UT-BRN-040 — the tag and worktree parsers on awkward input', () => {
     expect(removeWorktreeArgs('/w/a')).toEqual(['worktree', 'remove', '--end-of-options', '/w/a']);
     expect(removeWorktreeArgs('/w/a', false)).not.toContain('--force');
     expect(removeWorktreeArgs('/w/a', true)).toContain('--force');
+    expect(removeWorktreeArgs('/w/a', false, true)).toEqual(['worktree', 'remove', '--force', '--force', '--end-of-options', '/w/a']);
   });
 
   it('terminates options before a path that could look like one', () => {

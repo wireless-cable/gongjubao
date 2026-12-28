@@ -75,7 +75,7 @@ describe('UT-A11Y-020 — user-visible text goes through l10n.t', () => {
 
   it('accepts a ternary between values, and a choice form for the count', () => {
     expect(check(`l10n.t('Remove {0} from {1}?', n, pick ? a : b);`)).toEqual([]);
-    expect(check(`l10n.t('Remove {0} {0,choice,1#file\\'s|2#files\\'} changes?', n);`)).toEqual([]);
+    expect(check(`message('Remove {0} {0,choice,1#file\\'s|2#files\\'} changes?', n);`)).toEqual([]);
   });
 
   it('says which call and which argument, so the fix needs no searching', () => {
@@ -93,21 +93,17 @@ describe('UT-A11Y-021 — counted messages are parameterised, not "(s)"', () => 
     expect(problem.message).toContain('{0,choice,1#commit|2#commits}');
   });
 
-  it('accepts the reference implementation\'s verified choice form', () => {
-    expect(check(`l10n.t('{0,choice,1#commit|2#commits} pushed', count);`)).toEqual([]);
+  it('accepts the reference implementation\'s verified choice form in a Message', () => {
+    expect(check(`localise(message('{0,choice,1#commit|2#commits} pushed', count));`)).toEqual([]);
+    // The pattern alone, for a page that puts the count in.
+    expect(check(`l10n.t('{0} {0,choice,1#file|2#files} selected');`)).toEqual([]);
   });
 
-  it('rejects an expandChoices array that does not hold the count at the choice\'s index', () => {
-    // `[lines]` for a `{1,choice,…}` left the form unexpanded in the status bar.
-    const [missing] = check(`expandChoices(l10n.t('{0} ({1} {1,choice,1#line|2#lines})', hash, lines), [lines]);`);
-    expect(missing.rule).toBe('REQ-A11Y-021');
-    expect(missing.message).toContain('element 1');
-    expect(rules(`expandChoices(l10n.t('{0} {1,choice,1#a|2#b}', hash, lines), [lines, hash]);`)).toEqual(['REQ-A11Y-021']);
-  });
-
-  it('accepts an expandChoices array that lines up with l10n.t\'s arguments', () => {
-    expect(check(`expandChoices(l10n.t('{0} ({1} {1,choice,1#line|2#lines})', hash, lines), [hash, lines]);`)).toEqual([]);
-    expect(check(`expandChoices(l10n.t('Wrote {0} {0,choice,1#file|2#files} to {1}.', n, path), [n]);`)).toEqual([]);
+  it('rejects a choice form in l10n.t with arguments, also inside expandChoices', () => {
+    expect(rules(`l10n.t('Wrote {0} {0,choice,1#file|2#files} to {1}.', n, path);`)).toEqual(['REQ-A11Y-021']);
+    const [problem] = check(`expandChoices(l10n.t('Wrote {0} {0,choice,1#file|2#files} to {1}.', n, path), [n]);`);
+    expect(problem.rule).toBe('REQ-A11Y-021');
+    expect(problem.message).toContain('localise(message(');
   });
 });
 
@@ -199,7 +195,26 @@ describe('UT-A11Y-021 — the choice form renders', () => {
         'x at a1 — not merged: 2 commits no other branch has']);
   });
 
-  it('leaves ordinary substitutions to l10n.t', () => {
+  it('never reads an argument as a pattern, in either language', () => {
+    // A translation with its own order and its own forms, as a bundle gives it.
+    const german = { 'Discard {0} {0,choice,1#file|2#files}: {1}.': '{1}: {0} {0,choice,1#Datei|2#Dateien} verwerfen.' };
+    const texts = { en: (pattern) => pattern, de: (pattern) => german[pattern] ?? pattern };
+    const say = (language, ...args) => renderMessage(message('Discard {0} {0,choice,1#file|2#files}: {1}.', ...args), texts[language], language);
+    // One form that starts in the first name and ends in the last: the name between them must stay.
+    const names = ['a{0,choice,0#.txt|999999999#', 'src/mine.ts', 'z}'];
+    expect(say('en', 3, names)).toBe('Discard 3 files: a{0,choice,0#.txt|999999999#, src/mine.ts, and z}.');
+    expect(say('de', 3, names)).toBe('a{0,choice,0#.txt|999999999#, src/mine.ts und z}: 3 Dateien verwerfen.');
+    expect(say('en', 1, 'x{1}{0}{0,choice,1#a|2#b}')).toBe('Discard 1 file: x{1}{0}{0,choice,1#a|2#b}.');
+    // A message inside a message is rendered before it goes in, and is not a pattern after that.
+    expect(renderMessage(message('Rollback will {0}. {1,choice,1#One|2#Two}.', message('replace {0}', '{1,choice,1#p|2#q}'), 2), texts.en, 'en'))
+      .toBe('Rollback will replace {1,choice,1#p|2#q}. Two.');
+    // An alternative can have a placeholder of its own.
+    expect(renderMessage(message('{0,choice,0#no files|1#{0} file of {1}|2#{0} files of {1}}.', 2, '{0,choice,1#a}'), texts.en, 'en')).toBe('2 files of {0,choice,1#a}.');
+    // A choice selects on the number, not on its digits as the reader's language groups them.
+    expect(say('de', 5000, 'x')).toBe('x: 5.000 Dateien verwerfen.');
+  });
+
+  it('leaves ordinary substitutions to renderMessage', () => {
     expect(expandChoices('Wrote {0} to {1}.', [3, 'x'])).toBe('Wrote {0} to {1}.');
   });
 });

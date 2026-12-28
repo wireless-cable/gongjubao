@@ -47,6 +47,11 @@ export function logDidNotAnswer(): Message {
   return message('git did not answer in {0} s; the Log stopped waiting and tries again on the next refresh', deadlineMs / 1000);
 }
 
+/** The same for a regex filter: its pattern is the likely reason. */
+export function logFilterTooSlow(): Message {
+  return message('git did not answer in {0} s. A regular expression can be too slow for a very long commit message. Change the filter, or turn Regex off.', deadlineMs / 1000);
+}
+
 /** `git config --show-origin --get core.fsmonitor`'s answer: `file:/path<TAB>value`, or nothing. */
 export function parseConfigOrigin(output: string): { value: string; origin: string } | undefined {
   const line = output.split('\n')[0] ?? '';

@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { parseCherry } from '../../../src/core/log/navigate';
-import { api, git, reset, write } from '../support/harness';
+import { api, git, reset, write, giveBackViews, showStub } from '../support/harness';
 
 /**
  * "Not Cherry-Picked Commits" greys what the chosen source branch already has (REQ-LOG-040).
@@ -16,6 +16,7 @@ import { api, git, reset, write } from '../support/harness';
  * highlighter with the source pick cancelled: nothing greyed.
  */
 describe('IT-LOG-040 — Not Cherry-Picked Commits greys what the chosen branch already has', function () {
+  after(giveBackViews);
   this.timeout(120_000);
 
   /** A webview that records what the extension posts to it. */
@@ -98,7 +99,7 @@ describe('IT-LOG-040 — Not Cherry-Picked Commits greys what the chosen branch 
   it('greys nothing with no source chosen, then exactly what git cherry says is already there', async () => {
     const extension = await api();
     const stub = stubView();
-    extension.graph.resolveWebviewView(stub.view);
+    showStub(extension.graph, stub.view);
 
     const offered = await highlight(['notCherryPicked'], undefined);
     assert.ok(offered.includes('source') && !offered.includes('main'), `offered ${offered.join(', ')}: the other branches, not the current one`);

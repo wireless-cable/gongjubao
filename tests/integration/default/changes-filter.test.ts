@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, fileRows, git, reset, root, waitFor, write, type ChangeRow, type PageMessage } from '../support/harness';
+import { api, hideChanges, fileRows, git, reset, root, waitFor, write, type ChangeRow, type PageMessage } from '../support/harness';
 
 /**
  * IT-CMT-106 — the Changes view's file filter, and what each action takes while it is on.
@@ -35,6 +35,7 @@ describe('IT-CMT-106 — the Changes file filter', function () {
   beforeEach(async () => {
     rmSync(list(), { force: true });
     await reset();
+    await hideChanges();
     said = [];
     window.showInformationMessage = async (text: string) => { said.push(text); return undefined; };
     for (const path of ['f/a.lst', 'f/a.java', 'f/b.lst', 'f/b.java']) write(path, 'base\n');
@@ -92,6 +93,7 @@ describe('IT-CMT-106 — the Changes file filter', function () {
       const button = buttons[0] as string | { title: string };
       return button;
     };
+    await hideChanges();
     await vscode.commands.executeCommand('gongjubao.rollback', await row((each) => each.id === 'section:unstaged'));
     await waitFor(() => !status().some((line) => line.endsWith('a.lst')), () => `a.lst rolled back: ${asked.join()}`);
     assert.ok(status().includes(' M f/a.java') && status().includes('M  f/b.java'), status().join());

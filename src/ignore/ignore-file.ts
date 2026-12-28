@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { refuseWhenUntrusted } from '../git/operations';
 import { followsLink } from '../git/working-tree';
 import { localise } from '../l10n';
+import { printable } from '../core/git/delimited';
 import {
   IGNORE_TARGETS, ignorePattern, appendPattern, trackedRefusal, gitignoreChoices, ignoreFileBase, type IgnoreTargetId,
 } from '../core/ignore/pattern';
@@ -75,6 +76,8 @@ export class IgnoreActions {
 
     const outside: string[] = [];
     const tracked: string[] = [];
+    /** The names with a line break, which no line of an ignore file can hold. */
+    const unnamed: string[] = [];
     /** Repository root → the patterns to add there, with where to write them. */
     const byRepository = new Map<string, { file: vscode.Uri; base: string; patterns: string[] }>();
 
@@ -84,6 +87,7 @@ export class IgnoreActions {
         outside.push(resource.fsPath);
         continue;
       }
+      if (refuseWhenUntrusted('Add to .gitignore', undefined, { git: this.repositories.git, root: located.root })) return;
       // REQ-EDT-031: git consults the ignore files only for paths it is not tracking.
       if (await this.isTracked(located.root, located.path)) {
         tracked.push(located.path);
@@ -106,6 +110,10 @@ export class IgnoreActions {
         }
       }
       const pattern = ignorePattern(path, { directory: await this.isDirectory(resource) });
+      if (pattern === null) {
+        unnamed.push(printable(located.path));
+        continue;
+      }
       const entry = byRepository.get(located.root) ?? { file, base: ignoreFileBase(targetId, located.root, located.repository.gitDir), patterns: [] };
       entry.patterns.push(pattern);
       byRepository.set(located.root, entry);
@@ -117,6 +125,9 @@ export class IgnoreActions {
           ? vscode.l10n.t('Add to .gitignore was not started for {0}: not inside a repository GongJuBao tracks.', outside.join(', '))
           : vscode.l10n.t('Add to .git/info/exclude was not started for {0}: not inside a repository GongJuBao tracks.', outside.join(', ')),
       );
+    }
+    if (unnamed.length > 0) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('Not added to {0}: {1}. A name with a line break cannot be in an ignore file.', target.label, unnamed.join(', ')));
     }
     // REQ-EDT-032: in the Explorer a `when` clause cannot ask a path's git status, so the
     // entry is offered on a tracked file and refuses here, in full, rather than being
@@ -148,7 +159,7 @@ export class IgnoreActions {
     const all = [...byRepository.values()].flatMap((entry) => entry.patterns);
     if (all.length === 1) {
       const [entry] = [...byRepository.values()];
-      const confirmed = await vscode.window.showInputBox({
+      const confirmed = await safeWindow.showInputBox({
         title: vscode.l10n.t('Add to {0}', target.label),
         prompt: vscode.l10n.t('This line will be added to {0} — {1}.', vscode.workspace.asRelativePath(entry?.file as vscode.Uri, true), target.audience),
         value: all[0] as string,

@@ -16,7 +16,7 @@ import { SCHEME, decodeQuery, titledRevision } from '../core/diff/revision';
 import { BlamePane, type PaneRow } from './pane';
 import { shallowNotice, shallowWarning } from '../core/repository/state';
 import { localise } from '../l10n';
-import { expandChoices } from '../core/l10n/plural';
+import { message } from '../core/l10n/message';
 import { isCommitHash } from '../core/log/menu';
 import { blameOptions, blameOptionsChanged, onDidChangeBlameOptions, sessionHidden } from './ignore-revs';
 import { BoundedCache } from '../core/cache/bounded';
@@ -430,7 +430,7 @@ export class BlameAnnotations implements vscode.Disposable {
     const uri = editor.document.uri;
     const ref = uri.scheme === SCHEME ? decodeQuery(uri.path, uri.query) : undefined;
     if (ref && ref.revision.kind === 'commit') revision ??= ref.revision.rev;
-    const target = ref ? { root: ref.repositoryRoot, path: ref.path } : this.repositories.locate(uri);
+    const target = await this.targetOf(editor);
     if (!target) {
       // REQ-BLM-028: the command completed successfully having done nothing, and the progress
       // indicator it runs inside appeared and vanished within a frame. Which of the two
@@ -918,7 +918,7 @@ export class BlameAnnotations implements vscode.Disposable {
    * beside this one, annotated as of it. This editor and its annotation are not touched.
    */
   async annotateRevision(editor: vscode.TextEditor, hash: string): Promise<void> {
-    const target = this.targetOf(editor);
+    const target = await this.targetOf(editor);
     if (!target || !isCommitHash(hash)) return;
     const date = (await this.repositories.git.text(
       ['show', '-s', '--format=%as', '--end-of-options', hash], { cwd: target.root })).trim();
@@ -931,7 +931,7 @@ export class BlameAnnotations implements vscode.Disposable {
    * root commit) it says so and opens nothing; hiding the commit is a separate command.
    */
   async annotatePreviousRevision(editor: vscode.TextEditor, hash: string): Promise<void> {
-    const target = this.targetOf(editor);
+    const target = await this.targetOf(editor);
     const previous = this.active.get(editor.document.uri.toString())?.commits.get(hash)?.previous;
     if (!target || !previous || !isCommitHash(previous.hash)) {
       void safeWindow.showInformationMessage(
@@ -943,11 +943,11 @@ export class BlameAnnotations implements vscode.Disposable {
   }
 
   /** Where an editor's file lives: the working tree's repository, or a revision tab's address. */
-  private targetOf(editor: vscode.TextEditor): { root: string; path: string } | undefined {
+  private async targetOf(editor: vscode.TextEditor): Promise<{ root: string; path: string } | undefined> {
     const uri = editor.document.uri;
     if (uri.scheme !== SCHEME) return this.repositories.locate(uri);
     const ref = decodeQuery(uri.path, uri.query);
-    return { root: ref.repositoryRoot, path: ref.path };
+    return await this.repositories.serves(ref.repositoryRoot) ? { root: ref.repositoryRoot, path: ref.path } : undefined;
   }
 
   private async openAnnotated(root: string, path: string, rev: string, kind: AnnotationKind, languageId: string): Promise<void> {
@@ -1130,9 +1130,7 @@ export function registerBlame(
       }
       const picked = await vscode.window.showQuickPick(merges.map((hash) => hash.slice(0, 8)), {
         title: vscode.l10n.t('Show merge sources'),
-        placeHolder: expandChoices(
-          vscode.l10n.t('{0} {0,choice,1#commit|2#commits} attributed through a merge', merges.length),
-          [merges.length]),
+        placeHolder: localise(message('{0} {0,choice,1#commit|2#commits} attributed through a merge', merges.length)),
       });
       const full = merges.find((hash) => hash.startsWith(picked ?? '\u0000'));
       if (full) await reveal(full);

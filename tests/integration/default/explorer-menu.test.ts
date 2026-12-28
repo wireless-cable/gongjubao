@@ -1,5 +1,7 @@
 import * as assert from 'node:assert/strict';
+import { join } from 'node:path';
 import * as vscode from 'vscode';
+import { api, reset, root, waitFor, write } from '../support/harness';
 import { EXPLORER_GIT_ABSENT, explorerGitCommands } from '../support/spec-tables';
 
 /**
@@ -39,5 +41,36 @@ describe('IT-EDT-053 — the Explorer submenu\'s commands all exist at runtime',
       assert.ok(!registered.includes(suspect), `${suspect} exists now — EXPLORER_GIT_ABSENT is stale`);
     }
     assert.equal(EXPLORER_GIT_ABSENT.length, 4);
+  });
+
+  // Stage has its own case (IT-NTF-022). Pull, push and fetch run on the repository, with no file to read.
+  it('takes the clicked file, as the Explorer gives it', async () => {
+    write('one.txt', 'changed\n');
+    await (await api()).repositories.rescan();
+    const uri = vscode.Uri.file(join(root(), 'one.txt'));
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const names = ['showQuickPick', 'showInputBox', 'showWarningMessage', 'showInformationMessage', 'showErrorMessage'];
+    const saved = Object.fromEntries(names.map((name) => [name, window[name]]));
+    // Each question is cancelled.
+    for (const name of names) window[name] = async () => undefined;
+    const threw: string[] = [];
+    try {
+      for (const command of explorerGitCommands().filter((each) => !/\.(stage|annotate|pull|push|fetch|openOnRemote)$/.test(each))) {
+        let ended = false;
+        void Promise.resolve(vscode.commands.executeCommand(command, uri, [uri]))
+          .catch((error: Error) => { threw.push(`${command}: ${error.message}`); })
+          .finally(() => { ended = true; });
+        // A list of its own stays open until something closes it.
+        await waitFor(async () => {
+          await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
+          return ended;
+        }, `${command} to end`);
+      }
+    } finally {
+      Object.assign(window, saved);
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await reset();
+    }
+    assert.deepEqual(threw, []);
   });
 });

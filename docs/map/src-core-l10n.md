@@ -16,7 +16,7 @@ Requirements: REQ-A11Y-020, REQ-A11Y-022, REQ-ARC-020
 
 ICU-style choice forms, expanded (REQ-A11Y-021).
 
-- `expandChoices(message: string, args: readonly (string | number)[]): string` — Expand every choice form in `message` against `args`.
+- `expandChoices(pattern: string, args: readonly (string | number)[]): string` — Expand every choice form in `pattern` against `args`: `{0,choice,…}` selects on the first one.
 
 Requirements: REQ-A11Y-021
 
@@ -34,4 +34,7 @@ Text that came from git or from a remote, made safe to show in a notification or
 
 - `NOTIFICATION_LINK` — VS Code's own notification link pattern, as read in the 1.142 bundle; the tests assert it finds nothing.
 - `SHOWN_MAX` — The longest message shown; the rest is in the console or the log.
-- `shownText(text: string, max = SHOWN_MAX): string` — `text` with link syntax broken (`](` becomes `] (`, which the pattern cannot match), C0 and C1 controls removed but line breaks kept, zero-width and bidirectional marks and the BOM removed, and at most `max` characters.
+- `shownText(text: string, max = SHOWN_MAX, hidden: RegExp = NOT_DRAWN): string` — `text` with link syntax broken (`](` becomes `] (`, which the pattern cannot match), C0 controls removed but line breaks kept, each other character that is not drawn shown as its code (C1 controls, zero-width and bidirectional marks, the BO
+- `HIDDEN_CHARACTERS` — The characters of a compared text that a reader cannot see, or that change the order in which the text beside them is drawn: bidirectional controls, zero-width characters, control characters, separators that look like a new line, and blank 
+- `characterCode` — What a page draws in the place of a hidden character: `⟨U+202E⟩`.
+- `visibleText` — A name or a path in one line, with the code of each character in it that a reader cannot see.

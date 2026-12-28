@@ -21,8 +21,6 @@ jobs:
     # Runs only in the public repository.
     if: github.repository == 'wireless-cable/gongjubao'
     runs-on: ubuntu-latest
-    outputs:
-      prerelease: ${{ steps.channel.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,21 +32,13 @@ jobs:
       - run: npm ci
       - name: Tag matches the version in package.json
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
-      # REQ-PKG-025: an odd minor is a pre-release. `tools/check-channel.mjs` holds the rule (`UT-PKG-025`).
-      - id: channel
-        name: Stable or pre-release, from the version
-        run: node tools/check-channel.mjs --github-output >> "$GITHUB_OUTPUT"
       # REQ-ARC-045: every release carries GongJuBao and the companion together.
       - name: Package GongJuBao and the companion
-        env:
-          PRERELEASE: ${{ steps.channel.outputs.prerelease }}
         run: |
           version=$(node -p "require('./package.json').version")
           companion=$(node -p "require('./companion/package.json').version")
-          pre=""
-          if [ "$PRERELEASE" = "true" ]; then pre="--pre-release"; fi
           mkdir dist
-          npx vsce package $pre --out "dist/gongjubao-$version.vsix"
+          npx vsce package --out "dist/gongjubao-$version.vsix"
           (cd companion && npx vsce package --no-dependencies --out "../dist/gongjubao-companion-$companion.vsix")
       # REQ-PKG-013: no native modules, so exactly one platform-independent GongJuBao VSIX.
       - name: Exactly one VSIX of GongJuBao, for every platform
@@ -130,10 +120,7 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
-          pre=""
-          if [ "$PRERELEASE" = "true" ]; then pre="--prerelease"; fi
           {
             cat in/release-notes.md
             echo
@@ -143,4 +130,4 @@ jobs:
             echo "    gh attestation verify <file> -R $GITHUB_REPOSITORY"
           } > notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "$GITHUB_REF_NAME" --notes-file notes.md $pre in/dist/*
+            --title "$GITHUB_REF_NAME" --notes-file notes.md in/dist/*

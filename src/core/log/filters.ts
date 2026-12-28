@@ -7,6 +7,7 @@
  */
 
 import { message, type Message } from '../l10n/message';
+import { readRecords } from '../git/delimited';
 import { STASH_REF } from './refs';
 
 export interface LogFilters {
@@ -191,7 +192,7 @@ export function onlyClears(before: LogFilters, after: LogFilters): boolean {
  * A non-zero exit with no output is indistinguishable from "nothing matched", which is
  * exactly the "clear the results" failure the requirement forbids.
  *
- * JavaScript's regex engine is not git's — git uses POSIX basic or extended — so this
+ * JavaScript's regex engine is not git's (`gitPattern`), so this
  * catches the common mistakes rather than every difference. That is stated rather than
  * implied: it is a validation, not a compiler.
  */
@@ -204,6 +205,47 @@ export function textFilterError(text: string, regex: boolean): string | null {
     return error instanceof Error ? error.message : 'Invalid regular expression';
   }
 }
+
+/** How git reads a `--grep`: `--perl-regexp`, which git has only when it was built with it, or `--extended-regexp`. */
+export type GrepSyntax = 'perl' | 'extended';
+
+/**
+ * The patterns that each syntax reads as JavaScript does, piece by piece. Left out is what git takes for something else
+ * and does not refuse: `\h` or `\Q`, `[[:alpha:]]`, an empty `[]`, `{,3}`, `\1` (a group that matched nothing is empty text
+ * in JavaScript, and no match in git), and in the extended syntax a lazy `+?`, a `(?…)`, `\b` and a `\` in brackets. git reads
+ * bytes, because it runs with `LC_ALL=C`: a letter outside of ASCII is not one character for it in brackets or before a `+`, and
+ * `\xe9` is one byte.
+ */
+const LETTER = String.raw`[\x80-\uffff](?![?*+{])`;
+const TIMES = String.raw`\{\d+(?:,\d*)?\}`;
+const READ_ALIKE: Record<GrepSyntax, RegExp> = {
+  perl: new RegExp(String.raw`^(?:[^\\[{\x80-\uffff]|${LETTER}|\\(?:[bBdDsSwWtnrf_]|[!-/:-@[-^{-~ ]|x[0-7][0-9A-Fa-f])|${TIMES}|\{(?![\d, ])`
+    + String.raw`|\[(?!\^?\])\^?(?:[^\\\][\x80-\uffff]|\\(?:[bdDsSwWtnrf_]|[!-/:-@[-^{-~ ]|x[0-7][0-9A-Fa-f])|\[(?![:.=]))+\])*$`),
+  extended: new RegExp(String.raw`^(?:[^\\[{(?*+\x80-\uffff]|${LETTER}|\((?!\?)|[?*+](?![?*+])|\\(?:[dDsSwW]|[!-&(-/:;=?@[-^{-~])|${TIMES}(?!\?)`
+    + String.raw`|\[(?!\^?\])\^?[^\\\][\x80-\uffff]+\])*$`),
+};
+const CLASSES: Record<string, string> = {
+  d: '[0-9]', D: '[^0-9]', w: '[A-Za-z0-9_]', W: '[^A-Za-z0-9_]', s: '[[:space:]]', S: '[^[:space:]]',
+};
+
+/** The pattern of the text filter as `syntax` spells it, or null when git would read another pattern in it. */
+export function gitPattern(text: string, syntax: GrepSyntax): string | null {
+  if (!READ_ALIKE[syntax].test(text)) return null;
+  return syntax === 'perl' ? text : text.replace(/\\(.)/g, (written, char: string) => CLASSES[char] ?? written);
+}
+
+const grepArgs = (text: string, syntax: GrepSyntax): string[] => [
+  `--${syntax}-regexp`, `--grep=${gitPattern(text, syntax) ?? text}`,
+];
+
+/** Asks git, without a walk, whether it has `syntax` and can read the pattern: it fails when not. */
+export const grepProbeArgs = (text: string, syntax: GrepSyntax): string[] => ['log', '--max-count=0', ...grepArgs(text, syntax), '--all'];
+
+/** Whether the probe failed for the pattern or the syntax itself, and not because git could not run or read the repository. */
+export const patternRefused = (stderr: string): boolean => /^fatal: (?:command line, |cannot use Perl-compatible regexes)/m.test(stderr);
+
+/** Why a regex filter shows nothing when only git can answer it and `gitPattern` has no form for it. */
+export const notReadByGit = (): Message => message('git cannot read this regular expression as it is written here. Change the filter, or turn Regex off.');
 
 /**
  * REQ-LOG-136: VS Code's agent host (1.133 and later) keeps a checkpoint of every chat turn as
@@ -256,19 +298,24 @@ export function isHiddenRef(refName: string, showAgentCheckpoints = false): bool
  * "option '--not' must come before non-option arguments". `^ref` is positional and works
  * wherever the refs do.
  */
-export function filterArgs(filters: LogFilters, showAgentCheckpoints = false): string[] {
+export function filterArgs(filters: LogFilters, showAgentCheckpoints = false, syntax: GrepSyntax = 'extended'): string[] {
   const args: string[] = [];
 
-  for (const user of filters.users) args.push(`--author=${user}`);
+  const text = filters.text.trim() !== '';
+  const regex = text && filters.regex;
+  // An author is text, not a pattern, and git reads both in one way: with a regex its special characters are escaped.
+  for (const user of filters.users) args.push(`--author=${regex ? user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : user}`);
   if (filters.since) args.push(`--since=${filters.since}`);
   if (filters.until) args.push(`--until=${filters.until}`);
 
-  if (filters.text.trim() !== '') {
-    args.push(`--grep=${filters.text}`);
+  if (regex) args.push(...grepArgs(filters.text, syntax));
+  else if (text) args.push(`--grep=${filters.text}`);
+  if (text || filters.users.length > 0) {
     // Match Case *on* is git's default; off adds `-i`. Regex off is `--fixed-strings`,
     // which is what makes a search for `[bracket]` find the literal text — measured.
-    if (!filters.matchCase) args.push('-i');
-    if (!filters.regex) args.push('--fixed-strings');
+    // An author without a text matches in either case, as in the index.
+    if (!text || !filters.matchCase) args.push('-i');
+    if (!regex) args.push('--fixed-strings');
   }
 
   // `--all` goes **before** `--end-of-options`, and that is not cosmetic. Measured on
@@ -317,7 +364,7 @@ export function restoredNotice(filters: LogFilters): Message | null {
  *
  * **A sample, and the picker says so.** `git shortlog -sne` is the exact answer and walks the
  * whole history to give it; on the 250 000-commit reference repository a bounded
- * `git log --format=%aN%x1f%aE --max-count=10000` is **57 ms**, against 262 ms at 50 000 and
+ * `git log --format=<name and email> --max-count=10000` is **57 ms**, against 262 ms at 50 000 and
  * 16 ms at 2 000. Ten thousand is the knee: wide enough that anyone active appears, cheap
  * enough to open a picker with.
  *
@@ -334,13 +381,16 @@ interface LogAuthor {
   readonly email: string;
 }
 
-export function authorsFrom(records: readonly string[]): LogAuthor[] {
+export function authorSampleArgs(count: number): string[] {
+  return ['log', '-z', `--max-count=${count}`, '--format=%x00%H%x00%aN%x00%aE'];
+}
+
+/** `authorSampleArgs`' output, read by position (`RecordSplitter`): a name cannot move into the email. */
+export function authorsFrom(stdout: string): LogAuthor[] {
   const byEmail = new Map<string, LogAuthor>();
-  for (const record of records) {
-    const separator = record.indexOf('\x1f');
-    if (separator < 0) continue;
-    const name = record.slice(0, separator).trim();
-    const email = record.slice(separator + 1).trim();
+  for (const { head } of readRecords(stdout, 3, false)) {
+    const name = head[1]!.trim();
+    const email = head[2]!.trim();
     if (email === '' || byEmail.has(email)) continue;
     byEmail.set(email, { name: name === '' ? email : name, email });
   }

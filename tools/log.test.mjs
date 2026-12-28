@@ -7,7 +7,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { layout } from '../src/core/log/layout.ts';
+import { layout, MAX_LANES } from '../src/core/log/layout.ts';
+import { isMergeCommit } from '../src/core/log/columns.ts';
 import { LANE_COLOUR_IDS, laneColourVariable } from '../src/core/log/lane-colours.ts';
 
 /** `a -> b c` shorthand, newest first, so a fixture reads like the graph it describes. */
@@ -58,6 +59,31 @@ describe('UT-LOG-001 — lanes and edges follow the true parent set', () => {
     expect(parents).toEqual(['a', 'b', 'c', 'd', 'e']);
     // Every segment carries the slot it left from, so none is anonymous.
     expect(result.rows[0].edges.map((edge) => edge.parentIndex).sort()).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('draws at most 500 parents and lanes, counts the rest, and keeps the first parent of each commit', () => {
+    const names = (from, count) => Array.from({ length: count }, (_, at) => `p${from + at}`);
+    // The largest merge that people have made has 66 parents: each has its segment, and no count.
+    for (const count of [2, 16, 66, MAX_LANES]) {
+      const [row] = layout([{ hash: 'm', parents: names(0, count) }]).rows;
+      expect(row.edges.map((edge) => edge.target)).toEqual(names(0, count));
+      expect(row).not.toHaveProperty('undrawn');
+    }
+    // A page after a commit with 50 000 parents, none of which is on it: 50 million segments without the limit.
+    const page = [
+      { hash: 'm', parents: names(0, 50_000) },
+      { hash: 'n', parents: ['own', 'p3', 'new'] },
+      ...Array.from({ length: 998 }, (_, at) => ({ hash: `c${at}`, parents: at === 997 ? [] : [`c${at + 1}`] })),
+    ];
+    const { rows, width } = layout(page);
+    expect(width).toBe(MAX_LANES + 2);
+    expect(rows[0]).toMatchObject({ undrawn: 50_000 - MAX_LANES });
+    // The first parent always, a parent whose lane is open already, and not a new one.
+    expect(rows[1].edges.filter((edge) => edge.parentIndex >= 0).map((edge) => edge.target)).toEqual(['own', 'p3']);
+    expect(rows[1].undrawn).toBe(1);
+    expect(rows[2].edges.at(-1)).toMatchObject({ target: 'c1', parentIndex: 0 });
+    expect(rows.reduce((sum, row) => sum + row.edges.length, 0)).toBeLessThan(600_000);
+    expect(isMergeCommit({ edges: [], undrawnLabel: '1 parent not drawn' })).toBe(true);
   });
 
   it('labels both lines of a criss-cross merge, so the crossing is attributable', () => {

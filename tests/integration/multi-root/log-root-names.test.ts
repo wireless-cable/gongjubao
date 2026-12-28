@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import * as vscode from 'vscode';
-import { api, waitFor } from '../support/harness';
+import { api, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /** Whether the repository at `root` has the commit. */
 const has = (root: string, hash: string): boolean => {
@@ -23,6 +23,7 @@ const has = (root: string, hash: string): boolean => {
  * is asked which repository holds each row's commit.
  */
 describe('IT-TW-005 — three repositories: each Log row carries its repository', function () {
+  after(giveBackViews);
   this.timeout(60_000);
 
   it('sends the three repositories, named and in three colours, and each row its own', async () => {
@@ -31,7 +32,7 @@ describe('IT-TW-005 — three repositories: each Log row carries its repository'
     await waitFor(() => extension.repositories.all.length === 3, 'three repositories');
     type Posted = Record<string, unknown> & { kind: string };
     const posted: Posted[] = [];
-    extension.graph.resolveWebviewView({
+    showStub(extension.graph, {
       visible: true,
       webview: {
         options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: vscode.Uri) => uri,

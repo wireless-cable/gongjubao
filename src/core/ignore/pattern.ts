@@ -8,7 +8,9 @@
  * under plain Node (REQ-ARC-020).
  */
 
+import { fitsOnLine } from '../git/delimited';
 import { message, type Message } from '../l10n/message';
+import { withoutEndSlashes } from '../workspace/paths';
 
 export type IgnoreTargetId = 'gitignore' | 'exclude';
 
@@ -82,16 +84,19 @@ interface PatternOptions {
  *
  * Both targets take the same form — `.git/info/exclude` is read with the same syntax and
  * the same root as a `.gitignore` at the top of the working tree.
+ *
+ * Null for a name with a line break: the format has no escape for it, and what follows it would be a rule of its own.
  */
-export function ignorePattern(path: string, options: PatternOptions = {}): string {
-  const trimmed = path.replace(/^\.\//, '').replace(/^\/+/, '').replace(/\/+$/, '');
+export function ignorePattern(path: string, options: PatternOptions = {}): string | null {
+  if (!fitsOnLine(path)) return null;
+  const trimmed = withoutEndSlashes(path.replace(/^\.\//, '').replace(/^\/+/, ''));
   if (trimmed === '') throw new Error('An ignore pattern needs a path relative to the repository root.');
 
   const body = trimmed.split('/').map(escapeSegment).join('/');
   const suffix = options.directory ? '/' : '';
   // A trailing space survives only if escaped; without this, `/log dir` silently becomes
   // `/log dir` with the space stripped and matches nothing.
-  return `/${body.replace(/ +$/, (spaces) => spaces.replace(/ /g, '\\ '))}${suffix}`;
+  return `/${body.replace(/(?<! ) +$/, (spaces) => spaces.replace(/ /g, '\\ '))}${suffix}`;
 }
 
 interface AppendResult {
@@ -116,7 +121,7 @@ export function appendPattern(text: string, pattern: string): AppendResult {
   if (existing >= 0) return { text, added: false, line: existing };
 
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
-  const body = text === '' ? '' : text.replace(/(\r?\n)+$/, '') + eol;
+  const body = text === '' ? '' : text.replace(/(?<!\n\r?)(?:\r?\n)+$/, '') + eol;
   return { text: `${body}${pattern}${eol}`, added: true, line: body === '' ? 0 : body.split(/\r?\n/).length - 1 };
 }
 

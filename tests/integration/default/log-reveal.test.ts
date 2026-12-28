@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, reset, write, git, waitFor } from '../support/harness';
+import { api, reset, write, git, waitFor, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-LOG-080 — a commit from outside the Log is selected, or honestly reported as filtered out.
@@ -14,6 +14,7 @@ import { api, reset, write, git, waitFor } from '../support/harness';
  * so a commit seven back is pages away.
  */
 describe('IT-LOG-080 — revealing a commit pages to it, and only a filter says "doesn\'t match"', function () {
+  after(giveBackViews);
   this.timeout(120_000);
 
   const configuration = () => vscode.workspace.getConfiguration('gongjubao.log');
@@ -37,7 +38,7 @@ describe('IT-LOG-080 — revealing a commit pages to it, and only a filter says 
     // IT-LOG-115) leaves the provider on that stub with no page live; the real view, still shown,
     // never posts `ready` again, so the reveal waited for good and both cases timed out.
     const extension = await api();
-    extension.graph.resolveWebviewView({
+    showStub(extension.graph, {
       visible: true,
       webview: {
         options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: vscode.Uri) => uri,

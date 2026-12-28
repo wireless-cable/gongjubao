@@ -11,8 +11,7 @@
  * The pattern is the translation key, whole and stable, and the adapter is the only place
  * that knows how to translate it:
  *
- *     const announcement = conflictAnnouncement(changes, conflicts);
- *     expandChoices(vscode.l10n.t(announcement.message, ...announcement.args), announcement.args)
+ *     localise(conflictAnnouncement(changes, conflicts))
  *
  * What this buys beyond compliance: a translator receives a whole sentence. The shape it
  * replaces — `${n} conflict${n === 1 ? '' : 's'} remaining` — cannot be translated into a

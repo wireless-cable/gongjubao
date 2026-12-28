@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { api, git, reset, root, waitFor, withSideBySideStyle, withWorkspaceSettings, write } from '../support/harness';
+import { api, git, reset, root, waitFor, withSideBySideStyle, withWorkspaceSettings, write, giveBackViews, showStub } from '../support/harness';
 
 /**
  * IT-BLM-034 — ignore a revision in blame from a Log or History row.
@@ -18,6 +18,7 @@ const FILE = 'ignore-revs.txt';
 const IGNORE = '.git-blame-ignore-revs';
 
 describe('IT-BLM-034 — Add to Ignore-Revs File and Ignore in Blame for This Session', function () {
+  after(giveBackViews);
   this.timeout(60_000);
   type Posted = Record<string, unknown> & { kind: string };
   const window = vscode.window as unknown as Record<string, unknown>;
@@ -64,7 +65,7 @@ describe('IT-BLM-034 — Add to Ignore-Revs File and Ignore in Blame for This Se
   /** The Log, with a page that records what it is sent. */
   async function log(extension: Awaited<ReturnType<typeof api>>) {
     const posted: Posted[] = [];
-    extension.graph.resolveWebviewView({
+    showStub(extension.graph, {
       visible: true,
       webview: {
         options: {}, html: '', cspSource: 'self', asWebviewUri: (uri: unknown) => uri,
@@ -169,6 +170,45 @@ describe('IT-BLM-034 — Add to Ignore-Revs File and Ignore in Blame for This Se
       symlinkSync(join(outside, 'target'), join(root(), IGNORE));
       await vscode.commands.executeCommand('gongjubao.addToIgnoreRevsFile', first);
       assert.equal(readFileSync(join(outside, 'target'), 'utf8'), 'kept\n', 'the link\'s target is untouched');
+
+      // Nor one that leads nowhere, which a write would create the target of.
+      rmSync(join(root(), IGNORE));
+      symlinkSync(join(outside, 'absent'), join(root(), IGNORE));
+      said = [];
+      await vscode.commands.executeCommand('gongjubao.addToIgnoreRevsFile', first);
+      assert.equal(existsSync(join(outside, 'absent')), false, 'the link\'s target was created');
+      assert.match(said.join('\n'), /^warning: The ignore-revs file git names .* a symbolic link that leads nowhere/);
+
+      // A link that stays in the repository is written through, and is still a link.
+      rmSync(join(root(), IGNORE));
+      write('config/real-revs', '');
+      symlinkSync('config/real-revs', join(root(), IGNORE));
+      await vscode.commands.executeCommand('gongjubao.addToIgnoreRevsFile', first);
+      assert.equal(readFileSync(join(root(), 'config/real-revs'), 'utf8'), `${first}\n`);
+
+      // Its folder replaced by a link out of the repository while git reads the commit.
+      rmSync(join(root(), IGNORE));
+      git('config', 'blame.ignoreRevsFile', 'config/late-revs');
+      const { git: executor } = (await api()).repositories;
+      const own = executor.run;
+      let swapped = false;
+      executor.run = async (...given: Parameters<typeof own>) => {
+        const result = await own.apply(executor, given);
+        if (!swapped && given[0].some((arg) => arg.endsWith('^{commit}'))) {
+          swapped = true;
+          rmSync(join(root(), 'config'), { recursive: true });
+          symlinkSync(outside, join(root(), 'config'));
+        }
+        return result;
+      };
+      try {
+        await vscode.commands.executeCommand('gongjubao.addToIgnoreRevsFile', first);
+      } finally {
+        executor.run = own;
+        git('config', '--unset', 'blame.ignoreRevsFile');
+      }
+      assert.ok(swapped, 'the control: the folder was replaced');
+      assert.equal(existsSync(join(outside, 'late-revs')), false, 'the file was made outside');
     } finally {
       rmSync(outside, { recursive: true, force: true });
       rmSync(join(root(), 'config'), { recursive: true, force: true });

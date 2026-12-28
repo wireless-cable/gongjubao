@@ -18,7 +18,7 @@
  * `tests/review-exemptions.baseline`, so a new one is a review item, not a silent hole.
  */
 
-import { isSubcommand, subcommandOf } from './describe';
+import { isSubcommand, optionWords, subcommandOf } from './describe';
 import { message, type Message } from '../l10n/message';
 
 export const REVIEW_LEVELS = ['none', 'some', 'all'] as const;
@@ -43,7 +43,7 @@ export const EXEMPT = Object.freeze({
 
 /** Whether an option is in the argv, as itself or as `--opt=value`. */
 const has = (argv: readonly string[], ...options: string[]): boolean =>
-  argv.some((arg) => options.some((option) => arg === option || (option.startsWith('--') && arg.startsWith(`${option}=`))));
+  optionWords(argv).some((arg) => options.some((option) => arg === option || (option.startsWith('--') && arg.startsWith(`${option}=`))));
 
 /** Never reviewed, at any level: stash, and what reads or maintains without changing the work. */
 export const NOT_REVIEWED: ReadonlySet<string> = new Set([
@@ -99,12 +99,14 @@ export function readOnlyUse(sub: string, argv: readonly string[]): boolean {
     case 'worktree':
       return argv[1] === 'list';
     case 'apply':
-      return has(argv, '--check', '--stat', '--numstat', '--summary') && !has(argv, '--index', '--cached', '--apply');
+      return has(argv, '--check', '--stat', '--numstat', '--summary')
+        // As git reads them, shortened too (`--ap`), and the option that writes an index of its own.
+        && !argv.some((arg) => /^--(?:ap|bu|ca|ind)/.test(arg));
     case 'read-tree':
       return !has(argv, '-u', '-m', '--reset');
     case 'symbolic-ref':
-      // `symbolic-ref HEAD` reads; with a value, or `--delete`, it writes.
-      return !has(argv, '-d', '--delete') && argv.filter((arg) => !arg.startsWith('-')).length <= 2;
+      // `symbolic-ref HEAD` reads; with a value, or `--delete` (shortened or bundled too: `--del`, `-qd`), it writes.
+      return !argv.some((arg) => /^-(?:-|[a-z]*)d/.test(arg)) && argv.filter((arg) => !arg.startsWith('-')).length <= 2;
     case 'config':
       return has(argv, '--get', '--get-all', '--get-regexp', '--list', '-l', '--get-urlmatch', '--get-color', '--get-colorbool')
         || (argv[1] === 'get' || argv[1] === 'list');
@@ -119,7 +121,7 @@ export function readOnlyUse(sub: string, argv: readonly string[]): boolean {
     case 'notes':
       return argv.length === 1 || argv[1] === 'list' || argv[1] === 'show';
     case 'reflog':
-      return !(argv[1] === 'expire' || argv[1] === 'delete');
+      return !['expire', 'delete', 'drop', 'write'].includes(argv[1] ?? '');
     case 'replace':
       return has(argv, '-l', '--list');
     default:

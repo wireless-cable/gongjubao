@@ -246,6 +246,31 @@ describe('E2E-HIS-032 — the History accordion', function () {
       if (open) open.click();`);
   });
 
+  it('shows the change to the file of the rows when the history goes to another file of the open commit', async () => {
+    // Posted as the host's own messages say it: the same commit in the history of two files.
+    const HASH = 'f073f073f073f073f073f073f073f073f073f073';
+    const seen = await driver().executeAsyncScript(`
+      const done = arguments[arguments.length - 1];
+      const rows = (path) => ({ kind: 'rows', rows: [{ hash: '${HASH}', subject: 'both', author: 'A', date: '2026-11-01' }],
+        tabs: [], empty: null, path, open: '${HASH}', truncated: false });
+      const diff = (path) => ({ kind: 'diff', path, hash: '${HASH}', diff: '@@ -1 +1 @@\\n+' + path, note: null });
+      const shown = () => document.getElementById('diff-${HASH}')?.textContent ?? null;
+      const seen = [];
+      const steps = [rows('a.txt'), diff('a.txt'), rows('a.txt'), rows('b.txt'), diff('a.txt'), diff('b.txt')];
+      const next = () => {
+        if (steps.length === 0) { done(seen); return; }
+        addEventListener('message', () => setTimeout(() => { seen.push(shown()); next(); }, 0), { once: true });
+        window.postMessage(steps.shift(), '*');
+      };
+      next();`);
+    await leaveWebview();
+    await (await new ActivityBar().getViewControl('Explorer')).openView();
+    await (await new ActivityBar().getViewControl('Commit')).openView();
+    await switchToWebviewWith('#rows[role="listbox"]');
+    await driver().wait(async () => (await evaluate("return document.querySelectorAll('.row').length;")) >= 3, TIMEOUT, 'the real rows back');
+    assert.deepEqual(seen, ['', '@@ -1 +1 @@+a.txt', '@@ -1 +1 @@+a.txt', '', '', '@@ -1 +1 @@+b.txt']);
+  });
+
   it('is reachable and operable from the keyboard alone', async () => {
     // REQ-A11Y-001. The requirement names the cost of leaving a native tree, so this asserts
     // the replacement rather than trusting it: one row in the tab order, arrows to move,
@@ -336,7 +361,7 @@ describe('E2E-HIS-032 — the History accordion', function () {
       const done = arguments[arguments.length - 1];
       const look = () => { ${look} };
       window.postMessage({ kind: 'rows', rows: [{ hash: '${HASH}', subject: 'waiting', author: 'A', date: '2026-11-01' }],
-        tabs: [], empty: null, path: null, open: '${HASH}', truncated: false }, '*');
+        tabs: [], empty: null, path: '${FILE}', open: '${HASH}', truncated: false }, '*');
       const seen = [];
       setTimeout(() => seen.push(look()), 100);
       setTimeout(() => { seen.push(look()); done(seen); }, 600);`);
@@ -362,7 +387,7 @@ describe('E2E-HIS-032 — the History accordion', function () {
     }
     seen.push(await driver().executeAsyncScript(`
       const done = arguments[arguments.length - 1];
-      window.postMessage({ kind: 'diff', hash: '${HASH}', diff: '', note: 'No changes.' }, '*');
+      window.postMessage({ kind: 'diff', path: '${FILE}', hash: '${HASH}', diff: '', note: 'No changes.' }, '*');
       setTimeout(() => { ${look.replace(/return \{/, 'done({').replace(/\};\s*$/, '});')} }, 100);`));
     await leaveWebview();
     await (await new ActivityBar().getViewControl('Explorer')).openView();

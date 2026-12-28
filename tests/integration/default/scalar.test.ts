@@ -364,7 +364,7 @@ describe('IT-GIT-060 — Scalar: Register, Unregister, Reconfigure and Run Maint
   });
 
   /** Clone with Scalar from `url` into `parent`, with the dialogs answered; what was said. */
-  async function cloneVia(url: string, parent: string, answers: { warning?: string; information?: string; pick?: string }, onInformation?: (text: string) => void): Promise<string[]> {
+  async function cloneVia(url: string, parent: string, answers: { warning?: string; information?: string; pick?: string }, onInformation?: (text: string) => void, onWarning?: () => void): Promise<string[]> {
     const keep = { input: window.showInputBox, open: window.showOpenDialog };
     window.showInputBox = async () => url;
     window.showOpenDialog = async () => [vscode.Uri.file(parent)];
@@ -373,6 +373,10 @@ describe('IT-GIT-060 — Scalar: Register, Unregister, Reconfigure and Run Maint
         if (onInformation) {
           const answer = window.showInformationMessage as (text: string) => Promise<unknown>;
           window.showInformationMessage = async (text: string) => { onInformation(text); return answer(text); };
+        }
+        if (onWarning) {
+          const answer = window.showWarningMessage as (...args: unknown[]) => Promise<unknown>;
+          window.showWarningMessage = async (...args: unknown[]) => { onWarning(); return answer(...args); };
         }
         return vscode.commands.executeCommand('gongjubao.scalarClone');
       });
@@ -416,17 +420,22 @@ describe('IT-GIT-060 — Scalar: Register, Unregister, Reconfigure and Run Maint
     assert.equal(existsSync(enlistment), false, 'removed on request');
   });
 
-  it('a clone into a folder that already exists is refused by scalar; the folder and its file stay, and no removal is offered', async () => {
+  it('a clone into a folder that appears during the questions is refused by scalar; the folder and its file stay, and no removal is offered', async () => {
     const parent = join(dir, 'existing');
     const enlistment = join(parent, 'no-such-repository');
-    mkdirSync(enlistment, { recursive: true });
-    writeFileSync(join(enlistment, 'mine.txt'), 'mine\n');
-    const asked = await cloneVia(join(dir, 'no-such-repository'), parent, { pick: 'Sparse (top-level files)', warning: 'Clone', information: 'Remove Folder' });
+    mkdirSync(parent);
+    const mine = () => {
+      mkdirSync(enlistment, { recursive: true });
+      writeFileSync(join(enlistment, 'mine.txt'), 'mine\n');
+    };
+    const asked = await cloneVia(join(dir, 'no-such-repository'), parent, { pick: 'Sparse (top-level files)', warning: 'Clone', information: 'Remove Folder' }, undefined, mine);
     assert.ok(asked.some((text) => /^scalar exited with/.test(text)), asked.join(' | '));
     assert.ok(asked.some((text) => text.startsWith(`${enlistment} already exists`)), asked.join(' | '));
     assert.equal(asked.some((text) => text.startsWith('The failed clone left')), false, 'no Remove Folder offered');
     assert.equal(readFileSync(join(enlistment, 'mine.txt'), 'utf8'), 'mine\n');
     assert.equal(existsSync(join(enlistment, 'src')), false, 'nothing written');
+    // Now that it is there, the command asks for another name, and without one it starts nothing.
+    assert.deepEqual(await cloneVia(join(dir, 'no-such-repository'), parent, { pick: 'Sparse (top-level files)', warning: 'Clone' }), []);
   });
 
   it('a clone with maintenance into a symlinked parent is found scheduled under its real path', async () => {

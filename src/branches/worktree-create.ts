@@ -1,10 +1,12 @@
 import { gitReason } from '../core/git/delimited';
 import { parseVersion, type GitVersion } from '../core/git/version';
+import { message, type Message } from '../core/l10n/message';
 import { renderMessage } from '../core/l10n/render';
 import {
-  branchSource, createPlan, sparseUnavailable, type BranchSource, type CreateForm, type PlannedCommand,
+  branchSource, createPlan, sparseUnavailable, submoduleAddressArgs, type BranchSource, type CreateForm, type PlannedCommand,
 } from '../core/branches/worktree-create';
 import type { GitExecutor } from '../git/executor';
+import { inTheWay, submoduleSources } from './submodules';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { added, changePlan, leavingPaths, narrows, skipWorktreePaths, statusPaths, wholeAboveCone, type ChangeForm } from '../core/branches/sparse-change';
@@ -20,12 +22,40 @@ export interface CreateOutcome {
   /** The nested repository the command made, if it made one. */
   readonly nested?: string;
   readonly ok: boolean;
-  /** git's reason, when it failed. */
-  readonly reason?: string;
+  /** git's reason, when it failed, or why it did not run. */
+  readonly reason?: Message | string;
+  /** git did not run: a check before the command stopped it. */
+  readonly notStarted?: true;
+  /** A submodule that is not cloned because the user did not accept its address: not a failure. */
+  readonly declined?: true;
   /** How a plain nested repository got the branch (`detached` when it was already checked out). */
   readonly source?: BranchSource;
   /** The commit a nested repository made is at, short, for its result row. */
   readonly head?: string;
+}
+
+/** Asks the user whether git may clone the submodule at `path` from `address`, which no configuration of the user names. */
+export type AskAddress = (path: string, address: string) => Promise<boolean>;
+const noAnswer: AskAddress = async () => false;
+
+/** Why the nested repository at `nested` must not be made in the worktree at `at`; null when it can be. */
+async function refused(git: GitExecutor, at: string, nested: string, submodule: boolean, ask: AskAddress): Promise<Pick<CreateOutcome, 'reason' | 'declined'> | null> {
+  const read = async () => (await submoduleSources(git, at, [nested])).get(nested) ?? null;
+  const source = submodule ? await read() : undefined;
+  if (source === null) return { reason: message('.gitmodules has no address for it that git can use') };
+  const asks = source !== undefined && !source.configured;
+  if (asks) {
+    if (source.shown === null) return { reason: message('Its address has a form that can hide the host that git connects to') };
+    if (!(await ask(nested, source.shown))) return { reason: message('Its address was not accepted'), declined: true };
+    if (JSON.stringify(await read()) !== JSON.stringify(source)) return { reason: message('Its address changed while the question was open') };
+  }
+  // The branch can have a symbolic link where the nested repository goes, and git would then write outside of the worktree.
+  const blocked = await inTheWay(at, nested);
+  if (blocked) return { reason: blocked };
+  if (!asks) return null;
+  // `submodule update --init` clones from the address in the configuration when there is one, and never from another.
+  const set = await git.run(submoduleAddressArgs(source.name, source.address), { cwd: at, intent: 'mutate' });
+  return set.exitCode === 0 ? null : { reason: gitReason(set) };
 }
 
 /** Where each plain nested repository kept will take the branch from, read from its own refs. */
@@ -44,6 +74,21 @@ export async function readSources(git: GitExecutor, form: Pick<CreateForm, 'nest
   return sources;
 }
 
+/**
+ * For each submodule of `nested` whose address only the commit has, its name and that address; null when it cannot be cloned
+ * from there. `at` and `next` are those of `submoduleSources`.
+ */
+export async function readAddresses(
+  git: GitExecutor, nested: CreateForm['nested'], at: string, next?: Parameters<typeof submoduleSources>[3],
+): Promise<Map<string, { name: string; address: string } | null>> {
+  const addresses = new Map<string, { name: string; address: string } | null>();
+  const paths = nested.filter((each) => each.kind === 'submodule').map((each) => each.path);
+  for (const [path, source] of await submoduleSources(git, at, paths, next)) {
+    if (!source?.configured) addresses.set(path, source?.shown ? source : null);
+  }
+  return addresses;
+}
+
 /** The git version that sparse checkout is gated by (`SPARSE_SINCE`); null when git does not say. */
 export async function gitVersionAt(git: GitExecutor, cwd: string): Promise<GitVersion | null> {
   return parseVersion((await git.textOrNull(['--version'], { cwd })) ?? '');
@@ -60,6 +105,7 @@ export async function runCreate(
   progress?: (plan: readonly PlannedCommand[], outcomes: readonly CreateOutcome[], running: number | null) => void,
   /** Cancel while it runs: stops after the running step, keeping what is made. */
   stopped: () => boolean = () => false,
+  ask: AskAddress = noAnswer,
 ): Promise<CreateOutcome[]> {
   const off = form.folders !== null ? sparseUnavailable(await gitVersionAt(git, form.root)) : null;
   // Past the page's own gate only (it shows the localised sentence), so the English text is enough here.
@@ -69,7 +115,7 @@ export async function runCreate(
     return refused;
   }
   const sources = await readSources(git, form);
-  return runPlan(git, createPlan(form, sources), form.path, sources, progress, stopped);
+  return runPlan(git, createPlan(form, sources), form.path, sources, progress, stopped, ask);
 }
 
 /**
@@ -80,20 +126,22 @@ export async function runPlan(
   git: GitExecutor, plan: readonly PlannedCommand[], path: string, sources: ReadonlyMap<string, BranchSource>,
   progress?: (plan: readonly PlannedCommand[], outcomes: readonly CreateOutcome[], running: number | null) => void,
   stopped: () => boolean = () => false,
+  ask: AskAddress = noAnswer,
 ): Promise<CreateOutcome[]> {
   const outcomes: CreateOutcome[] = [];
   for (const [index, command] of plan.entries()) {
     if (stopped()) break;
     progress?.(plan, outcomes, index);
-    const result = await git.run(command.args, { cwd: command.cwd, intent: 'mutate' });
-    const ok = result.exitCode === 0;
+    const blocked = command.nested === undefined ? null : await refused(git, path, command.nested, command.args[0] === 'submodule', ask);
+    const result = blocked ? null : await git.run(command.args, { cwd: command.cwd, intent: 'mutate' });
+    const ok = result?.exitCode === 0;
     const head = ok && command.nested !== undefined
       ? (await git.textOrNull(['rev-parse', '--short', 'HEAD'], { cwd: `${path}/${command.nested}` }))?.trim()
       : undefined;
     outcomes.push({
       args: command.args, cwd: command.cwd, ok,
       ...(command.nested !== undefined ? { nested: command.nested } : {}),
-      ...(ok ? {} : { reason: gitReason(result) }),
+      ...(ok ? {} : result ? { reason: gitReason(result) } : { ...blocked!, notStarted: true as const }),
       ...(command.nested !== undefined && sources.has(command.nested) ? { source: sources.get(command.nested)! } : {}),
       ...(head ? { head } : {}),
     });
@@ -151,6 +199,7 @@ export async function runChange(
   git: GitExecutor, form: ChangeForm,
   progress?: (plan: readonly PlannedCommand[], outcomes: readonly CreateOutcome[], running: number | null) => void,
   stopped: () => boolean = () => false,
+  ask: AskAddress = noAnswer,
 ): Promise<CreateOutcome[] | { refused: string[] }> {
   const off = sparseUnavailable(await gitVersionAt(git, form.root));
   if (off) return { refused: [renderMessage(off, (pattern) => pattern, 'en')] };
@@ -158,5 +207,5 @@ export async function runChange(
   const work = await workLeaving(git, form);
   if (work.length > 0) return { refused: work };
   const sources = await readSources(git, { nested: added(form), branch: form.branch });
-  return runPlan(git, changePlan(form, sources), form.path, sources, progress, stopped);
+  return runPlan(git, changePlan(form, sources), form.path, sources, progress, stopped, ask);
 }

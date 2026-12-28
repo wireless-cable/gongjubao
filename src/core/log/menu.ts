@@ -4,6 +4,7 @@ import {
 } from './commit-menu';
 import { MAX_SELECTION } from './selection';
 import type { FromWebview, RefKind } from './protocol';
+import type { Asking } from '../question';
 import { FILE_SECTION, fileMenuMessage } from './files';
 import { COLUMN_SECTION, columnMenuMessage } from './columns';
 import { shownTitle } from '../history/pull-request';
@@ -231,6 +232,8 @@ export interface LogMenuOwner {
   refusal(command: string, hash: string, selectionCount: number): Promise<string | null>;
   /** A page message, as the page would have posted it: the changed-files and column-header menus' items. */
   receive(message: FromWebview): Promise<void>;
+  /** The questions over the view's page (REQ-NTF-021). */
+  readonly questions?: Asking;
 }
 
 /**
@@ -258,6 +261,8 @@ export function runFromLogMenu(id: string, args: readonly unknown[], run: (...ar
   readonly warn: (text: Message | string) => void;
   /** A context this build does not accept (REQ-ARC-031: a restored older page), for the log. */
   readonly refused: (id: string) => void;
+  /** The Log that the menu was opened in, told before `run`: it asks what the command asks. */
+  readonly from?: (owner: LogMenuOwner | undefined) => void;
 }): unknown {
   const [first] = args;
   const page = typeof first === 'object' && first !== null ? pageMenuMessage(id, first as Record<string, unknown>) : undefined;
@@ -277,7 +282,10 @@ export function runFromLogMenu(id: string, args: readonly unknown[], run: (...ar
     return undefined;
   }
   const hash = invocation.hash;
-  if (hash === null) return run(...invocation.args);
+  if (hash === null) {
+    deps.from?.([...deps.owners].find((each) => each.webviewId === first.webview));
+    return run(...invocation.args);
+  }
   return (async () => {
     const all = [...deps.owners].filter((owner) => owner.owns(hash));
     const owner = all.find((each) => each.webviewId === first.webview) ?? all[0];
@@ -291,6 +299,7 @@ export function runFromLogMenu(id: string, args: readonly unknown[], run: (...ar
       deps.warn(reason);
       return undefined;
     }
+    deps.from?.(owner);
     return run(...invocation.args);
   })();
 }

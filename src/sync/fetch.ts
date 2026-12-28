@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { readOnlyRefusal } from '../core/git/invocation';
 import {
   fetchArgs, shouldAutoFetch, autoFetchSkipReason, autoFetchIntervalSeconds,
   fetchRemoteFor, AUTO_FETCH_DEADLINE_MS,
@@ -28,6 +29,8 @@ export class Fetcher implements vscode.Disposable {
   private timer: NodeJS.Timeout | undefined;
   /** Repositories a periodic fetch has already reported a skip for, so it says it once. */
   private readonly reported = new Set<string>();
+  /** The read-only repositories that a fetch of several left out, each said once in a window. */
+  private readonly skipSaid = new Set<string>();
   /** A repository fetched successfully — what the status bar's "Last fetch" reads (REQ-EDT-011). */
   private readonly fetched = new vscode.EventEmitter<void>();
   readonly onDidFetch = this.fetched.event;
@@ -63,6 +66,15 @@ export class Fetcher implements vscode.Disposable {
       // refs (worktrees of one repository, a submodule and its superproject: `Repository.store`) one after another.
       // Once cancelled, the ones not started are not fetched, as the loop's `return` did.
       await eachBounded(targets, syncJobs(read<number>('parallelSyncJobs')), signal, async (repository) => {
+        // For one repository, git's refusal says it. Among several, the others are fetched and this one is named once.
+        if (targets.length > 1 && vscode.workspace.isTrusted && !this.repositories.git.trusts(repository.root)) {
+          this.output.info(`Fetch skipped ${repository.identity.label}: it is read-only.`);
+          if (!this.skipSaid.has(repository.root)) {
+            this.skipSaid.add(repository.root);
+            void safeWindow.showInformationMessage(vscode.l10n.t('{0} was not fetched. {1}.', repository.identity.label, readOnlyRefusal(repository.root)));
+          }
+          return;
+        }
         const remotes = await this.repositories.git.remoteNames(repository.root);
         if (remotes.length === 0) return;
 
@@ -168,7 +180,7 @@ export class Fetcher implements vscode.Disposable {
     await eachBounded(this.repositories.all, syncJobs(read<number>('parallelSyncJobs')), NEVER, async (repository) => {
       const context = {
         enabled: this.interval() !== null,
-        trusted: vscode.workspace.isTrusted,
+        trusted: this.repositories.git.trusts(repository.root),
         hasRemote: (await this.repositories.git.remoteNames(repository.root)).length > 0,
       };
 

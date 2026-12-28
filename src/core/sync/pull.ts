@@ -183,6 +183,8 @@ interface LocalChangePrompt {
   message: Message;
   /** The files, then what Smart runs: the modal's plain detail text. */
   detail: Message;
+  /** The part of `detail` after the files: what Smart runs, or empty. */
+  commands: Message;
   /**
    * Button titles, in order, with the cancel choice last.
    *
@@ -192,7 +194,7 @@ interface LocalChangePrompt {
    * not part of taking prose out of this layer, so it is left as it is rather than
    * half-done.
    */
-  buttons: string[];
+  buttons: [smart: string, force: string, cancel: string];
 }
 
 /** How many files the modal names; Show Files (N)… holds them all. */
@@ -206,6 +208,11 @@ export function localChangePrompt(operation: string, files: readonly string[], c
   // The paths are git data, one per line. Not a `MessageArg` list: this is a vertical listing,
   // not a sentence's "a, b and c".
   const named = files.slice(0, NAMED).join('\n');
+  const runs = commands.length === 0 ? message('') : message('{0}\n{1}',
+    operation === 'Pull'
+      ? message('Smart Pull stashes them, pulls, and restores them:')
+      : message('Smart Checkout stashes them, switches, and restores them:'),
+    commands.map((line) => `$ ${line}`).join('\n'));
   return {
     // `operation.toLowerCase()` is safe only because `operation` is an English verb the
     // caller passes as a literal — "Pull", "Checkout". When those become messages this
@@ -215,11 +222,8 @@ export function localChangePrompt(operation: string, files: readonly string[], c
       files.length, operation.toLowerCase()),
     detail: message('{0}{1}{2}', named,
       files.length > NAMED ? message('\n…and {0} more (Show Files)', files.length - NAMED) : message(''),
-      commands.length === 0 ? message('') : message('\n\n{0}\n{1}',
-        operation === 'Pull'
-          ? message('Smart Pull stashes them, pulls, and restores them:')
-          : message('Smart Checkout stashes them, switches, and restores them:'),
-        commands.map((line) => `$ ${line}`).join('\n'))),
+      commands.length === 0 ? message('') : message('\n\n{0}', runs)),
+    commands: runs,
     buttons: [`Smart ${operation}`, `Force ${operation}`, `Don't ${operation}`],
   };
 }

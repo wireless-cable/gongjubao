@@ -272,6 +272,10 @@ describe('UT-DIF-119 — the queue tells when a repository is locked by a write,
     expect(affects(['update-ref', '-d', 'HEAD'])).toBe('index');
     expect(affects(['update-ref', '--end-of-options', 'refs/heads/main', 'abc'])).toBe('index');
     expect(affects(['add', '--', 'a'])).toBe('index');
+    // A file can have the name of an option.
+    expect(affects(['rm', '-f', '--', '--cached'])).toBe('tree');
+    expect(affects(['restore', '--', '--staged'])).toBe('tree');
+    expect(affects(['restore', '--staged', '--', '--worktree'])).toBe('index');
     // A commit runs hooks (pre-commit, lint-staged), which may stash, rewrite and restore the working tree.
     expect(affects(['commit', '-m', 'x'])).toBe('tree');
     // Leading `-c k=v` pairs (the gated commit's `core.hooksPath`) do not change what the command is.

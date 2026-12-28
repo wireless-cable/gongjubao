@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset } from '../support/harness';
+import { api, git, giveBackViews, openLog, reset } from '../support/harness';
 
 /**
  * IT-LOG-081 — the commit clicked in the Log is the one its commands act on.
@@ -14,6 +14,8 @@ import { api, git, reset } from '../support/harness';
  */
 describe('IT-LOG-081 — the commit clicked in the Log is the one its commands act on', function () {
   this.timeout(30_000);
+  before(openLog);
+  after(giveBackViews);
   beforeEach(async () => reset());
 
   const three = (): string[] => {
@@ -37,6 +39,7 @@ describe('IT-LOG-081 — the commit clicked in the Log is the one its commands a
     const extension = await api();
     const [, middle, oldest] = three();
     await extension.repositories.rescan();
+    await extension.graph.reload();
     await extension.graph.receive({ kind: 'select', hashes: [middle] });
     await vscode.commands.executeCommand('gongjubao.goToParent');
     await vscode.env.clipboard.writeText('');

@@ -36,7 +36,7 @@ export async function commitHookGate(
   git: GitExecutor, root: string, found: readonly string[], commitArgs: readonly string[], message: string, signoff: boolean,
 ): Promise<CommitHookGate | null> {
   const hooks = BEFORE_COMMIT.some((hook) => found.includes(hook)) ? [...BEFORE_COMMIT] : [];
-  if (!git.reviewing() || hooks.length === 0 || !commitArgs.includes('--file=-')) return null;
+  if (!git.reviewing(root) || hooks.length === 0 || !commitArgs.includes('--file=-')) return null;
   if (!hookRunSupported(parseVersion(await git.text(['--version'], { cwd: root })))) return null;
   const paths = (await git.textOrNull(['rev-parse', '--path-format=absolute', '--git-path', 'COMMIT_EDITMSG', '--git-path', 'index', '--git-path', 'hooks'], { cwd: root }))
     ?.trim().split('\n');

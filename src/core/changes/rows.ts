@@ -10,6 +10,7 @@
 import { filesIn, type TreeNode } from './tree';
 import { MAX_FILTER } from './path-filter';
 import { message, type Message } from '../l10n/message';
+import { shownText } from '../l10n/shown';
 import { isFromTreePage, type FromTreePage, type ToTreePage, type TreeRow } from '../tree-page';
 
 // The tree page's own parts, shared with Branches and Worktrees.
@@ -138,9 +139,10 @@ export interface EmptyState { text: Message; links: { label: Message; command: s
 
 /**
  * The tree's three `viewsWelcome` contents, which a webview view does not show (REQ-CMT-090, REQ-GIT-001): looking
- * while a scan runs with no repository yet, Initialize and Clone once it ended without one, else no changes.
+ * while a scan runs with no repository yet, Initialize and Clone once it ended without one, else no changes. `unread`: a
+ * repository whose status git did not give, and why. Nothing is known of its changes.
  */
-export function emptyState(scanning: boolean, hasRepository: boolean, hiddenByFilter = 0, byPath = false): EmptyState {
+export function emptyState(scanning: boolean, hasRepository: boolean, hiddenByFilter = 0, byPath = false, unread?: { label: string; why: string }): EmptyState {
   if (!hasRepository && scanning) return { text: message('Looking for Git repositories in this workspace…'), links: [] };
   if (!hasRepository) {
     return { text: message('No Git repository is open in this workspace.'), links: [
@@ -159,7 +161,9 @@ export function emptyState(scanning: boolean, hasRepository: boolean, hiddenByFi
       : message('No conflicted files. The filter hides {0} changed files.', hiddenByFilter),
     links: [{ label: message('Show All Changes'), command: 'gongjubao.filterByConflicted' }] };
   }
-  return { text: message('There are no changes: every file matches the last commit.'), links: [
+  const text = unread ? message('The changes of {0} could not be read: {1}', shownText(unread.label), shownText(unread.why))
+    : message('There are no changes: every file matches the last commit.');
+  return { text, links: [
     { label: message('Show Git Panel'), command: 'gongjubao.showGitPanel' },
   ] };
 }

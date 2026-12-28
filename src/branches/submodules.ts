@@ -1,7 +1,7 @@
 import { lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import {
-  fillSubmoduleArgs, gitlinks, initialisedSubmodules, isPartialClone, isWorktreeRecord, submoduleConfigArgs, submoduleNames, submodulePathArgs,
+  entries, fillSubmoduleArgs, gitlinks, hostOf, initialisedSubmodules, isPartialClone, isWorktreeRecord, shownAddress, submoduleAddress, submoduleConfigArgs, submoduleNames, submodulePathArgs, submoduleSourceArgs,
 } from '../core/branches/submodules';
 import { failed, gitReason } from '../core/git/delimited';
 import { message, type Message } from '../core/l10n/message';
@@ -12,6 +12,61 @@ import type { GitExecutor } from '../git/executor';
 /** A submodule that stayed empty, and why. */
 export interface EmptySubmodule { readonly path: string; readonly reason: Message | string }
 
+/** A submodule: its name, and its address when only the commit has one (`configured` is false). */
+export interface SubmoduleSource {
+  readonly name: string;
+  readonly configured: boolean;
+  /** What goes into the configuration. */
+  readonly address: string;
+  /** What git connects to for it, for the question; null when it has a form in which the host is not certain. */
+  readonly shown: string | null;
+}
+
+/**
+ * The submodules at `paths` of the checkout at `at`, or of the one that `next` describes, before it is made: the commit, the
+ * branch and the folder. Null for one that `.gitmodules` has no address for, or more than one name for its path.
+ */
+export async function submoduleSources(
+  git: GitExecutor, at: string, paths: readonly string[], next?: { readonly rev: string; readonly branch: string; readonly path: string },
+): Promise<Map<string, SubmoduleSource | null>> {
+  const sources = new Map<string, SubmoduleSource | null>();
+  if (paths.length === 0) return sources;
+  const output = async (...args: string[]) => await git.textOrNull(args, { cwd: at }) ?? '';
+  const listed = await output(...submodulePathArgs(next?.rev ?? null, 'path|url'));
+  const [names, urls] = [submoduleNames(listed), new Map(entries(listed))];
+  const config = new Map(entries(await output(...submoduleSourceArgs)));
+  const remoteOf = async () => {
+    const branch = next?.branch ?? (await output('symbolic-ref', '--quiet', '--short', 'HEAD')).trim();
+    const remotes = (await output('remote')).split('\n').filter(Boolean);
+    const remote = config.get(`branch.${branch}.remote`) ?? (remotes.length === 1 ? remotes[0]! : 'origin');
+    return {
+      base: config.get(`remote.${remote}.url`) ?? next?.path ?? await realpath(at),
+      // As the clone does, which does not read the configuration of this repository.
+      own: (await output('--git-dir=/dev/null', 'config', '-z', '--get', 'clone.defaultRemoteName')).split('\0')[0] || 'origin',
+    };
+  };
+  let remote: Awaited<ReturnType<typeof remoteOf>> | undefined;
+  for (const path of paths) {
+    const name = names.get(path);
+    if (name !== undefined && config.has(`submodule.${name}.url`)) {
+      sources.set(path, { name, configured: true, address: '', shown: null });
+      continue;
+    }
+    const url = urls.get(`submodule.${name}.url`);
+    const { base, own } = remote ??= await remoteOf();
+    const address = name === undefined || url === undefined ? null : submoduleAddress(url, base);
+    if (name === undefined || address === null) {
+      sources.set(path, null);
+      continue;
+    }
+    // The clone writes the address as the URL of its remote, and connects to the first URL of that remote: one in the user's own
+    // configuration comes before it, and `url.<base>.insteadOf` changes it.
+    const used = await git.textOrNull(['--git-dir=/dev/null', '-c', `remote.${own}.url=${address}`, 'ls-remote', '--get-url', '--', own], { cwd: at });
+    sources.set(path, { name, configured: false, address, shown: used === null || hostOf(address) === null ? null : shownAddress(used.replace(/\r?\n$/, '')) });
+  }
+  return sources;
+}
+
 const there = (path: string): Promise<boolean> => lstat(path).then(() => true, () => false);
 
 /** The submodules of the checkout at `at` that the repository with the git directory `store` has initialised. */
@@ -19,9 +74,9 @@ export async function submodulesToFill(git: GitExecutor, at: string, store: stri
   const links = gitlinks(await git.textOrNull(['ls-files', '-t', '--stage', '-z'], { cwd: at }) ?? '');
   if (links.length === 0) return [];
   const urls = initialisedSubmodules(await git.textOrNull(submoduleConfigArgs(join(store, 'config')), { cwd: at }) ?? '');
-  const listed = await git.textOrNull(submodulePathArgs('commit'), { cwd: at }) ?? '';
+  const listed = await git.textOrNull(submodulePathArgs('HEAD'), { cwd: at }) ?? '';
   // git reads the file in the folder. One that says something else (a filter, a hook) can name another submodule.
-  if (listed !== await git.textOrNull(submodulePathArgs('folder'), { cwd: at })) return [];
+  if (listed !== await git.textOrNull(submodulePathArgs(null), { cwd: at })) return [];
   const names = submoduleNames(listed);
   return links.flatMap((link) => {
     const name = names.get(link.path);

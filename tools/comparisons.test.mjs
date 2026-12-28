@@ -15,7 +15,7 @@ import { otherWorktrees, parseWorktrees, worktreeListArgs } from '../src/core/br
 import { parseWorktreeFiles, worktreeChanges, worktreeFilesArgs, WorktreeListingError, WORKTREE_FILE_LIMIT } from '../src/core/compare/worktree.ts';
 import { worktreeDiff, WorktreeHashes } from '../src/compare/worktree-files.ts';
 import { OneQueued } from '../src/core/compare/queue.ts';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { comparisonId } from '../src/core/compare/stack.ts';
@@ -299,6 +299,38 @@ describe('UT-DIF-125 — a folder compared with the same folder of another workt
       rmSync(join(theirs, 'y.ts'));
       expect(await worktreeDiff(git, ours, theirs, undefined, hashes)).toEqual([{ status: 'M', path: 'x.ts' }, { status: 'A', path: 'y.ts' }]);
       expect(hashes.size).toBe(2);
+    } finally { done(); }
+  });
+
+  it('compares a symbolic link by its target path, and never the file behind it', async () => {
+    const { base, theirs, ours, git, done } = sides();
+    try {
+      for (const name of ['one', 'two']) writeFileSync(join(base, name), 'same\n');
+      mkdirSync(join(base, 'folder'));
+      const both = (name, there, here) => { symlinkSync(there, join(theirs, name)); symlinkSync(here, join(ours, name)); };
+      // Other targets with the same contents, and one target that has other contents in each worktree.
+      both('other', '../one', '../two');
+      both('real', 'text', 'text');
+      writeFileSync(join(theirs, 'text'), 'text there');
+      writeFileSync(join(ours, 'text'), 'text here!');
+      both('folder', '../folder', '../folder');
+      both('latin', Buffer.from('m\xe9', 'latin1'), Buffer.from('m\xe8', 'latin1'));
+      symlinkSync('../nowhere', join(ours, 'new'));
+      symlinkSync('../folder', join(theirs, 'gone'));
+      // A file that holds the link's text is not the link.
+      symlinkSync('text', join(theirs, 'kind'));
+      writeFileSync(join(ours, 'kind'), 'text');
+      const latin = process.platform === 'linux' ? [{ status: 'M', path: 'latin' }] : [];
+      expect(await worktreeDiff(git, ours, theirs, undefined, new WorktreeHashes())).toEqual([
+        { status: 'D', path: 'gone' }, { status: 'M', path: 'kind' }, ...latin, { status: 'A', path: 'new' },
+        { status: 'M', path: 'other' }, { status: 'M', path: 'text' }]);
+      // Behind a folder that is a link out of the worktree git has no file, tracked or not.
+      writeFileSync(join(base, 'folder', 'a.ts'), 'outside\n');
+      git.listed = ['folder/a.ts'];
+      rmSync(join(theirs, 'folder'));
+      mkdirSync(join(theirs, 'folder'));
+      writeFileSync(join(theirs, 'folder', 'a.ts'), 'outside\n');
+      expect(await worktreeDiff(git, ours, theirs, undefined, new WorktreeHashes())).toEqual([{ status: 'D', path: 'folder/a.ts' }]);
     } finally { done(); }
   });
 

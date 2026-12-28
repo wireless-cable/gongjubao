@@ -14,7 +14,6 @@
  */
 
 import * as vscode from 'vscode';
-import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
 import { read } from '../settings';
 import { localise } from '../l10n';
@@ -24,13 +23,16 @@ import { dryRunAllowed, ticketFor, type Plan, type PlanStep, type ReviewActions,
 import { isFromReviewPage, linkLabel, nextState, type PlanState, type ReviewLabels, type RunStepView, type ToReviewPage } from '../core/review/protocol';
 import { planView, visible } from '../core/review/view';
 import { linkAddress } from '../core/review/describe';
-import { displayCommandLine, displayWords } from '../core/review/quote';
+import { displayWords, pasteLine } from '../core/review/quote';
 import { reviewLevelOf, type ReviewLevel } from '../core/review/scope';
 import {
-  CONTENT_READ, FINGERPRINT_READS, OPERATION_PATHS_READ, contentPaths, drift, fingerprintOf, parseStatus, type Fingerprint,
+  addSeen, CONTENT_READ, FINGERPRINT_READS, OPERATION_PATHS_READ, contentPaths, drift, fingerprintOf, parseStatus, readPart, stdinPaths, type Fingerprint, type Seen,
 } from '../core/review/fingerprint';
 import type { GitExecutor, RunResult } from '../git/executor';
 import { DryRun, tail } from './dry-run';
+import { operationFile } from '../repository/filesystem';
+import { regularFiles } from './apply';
+import { copyCommands } from '../notify/copy-command';
 import { safeWindow } from '../notify/messages';
 import { pageFile } from '../page-files';
 
@@ -55,7 +57,7 @@ export class ReviewPanel implements ReviewActions {
     return reviewLevelOf(read<unknown>(REVIEW_SETTING));
   }
 
-  review(plan: Plan, executable: (step: PlanStep) => string, signal?: AbortSignal, gate?: ReviewGate): Promise<ReviewAnswer> {
+  review(plan: Plan, executable: (step: PlanStep) => string, signal?: AbortSignal, gate?: ReviewGate, seen: Seen = new Map()): Promise<ReviewAnswer> {
     if (this.open.has(plan.id)) {
       this.output.warn(`Review page: refused plan ${plan.id}, which is already on a page.`);
       return Promise.resolve('cancel');
@@ -159,7 +161,7 @@ export class ReviewPanel implements ReviewActions {
         if (raw.kind === 'copy') {
           const step = [...plan.steps, ...(plan.recovery ?? [])][raw.step];
           // A display-only step offers no Copy; a message asking for one anyway copies nothing.
-          if (step && step.displayOnly !== true) await vscode.env.clipboard.writeText(displayCommandLine(executable(step), step.argv));
+          if (step && step.displayOnly !== true) await copyCommands(pasteLine([[executable(step), ...step.argv]]));
           return;
         }
         if (raw.kind === 'openFile') {
@@ -225,6 +227,7 @@ export class ReviewPanel implements ReviewActions {
           if (raw.decision === 'again' && phase === 'drifted') {
             // The plan for review again, read against the repository as it is now.
             const old = session;
+            if (old.drifted) addSeen(seen, ...old.drifted);
             session = undefined;
             state = 'awaiting';
             void old.dispose().catch((error: unknown) => this.output.warn(`Could not remove the dry run's copy: ${String(error)}`));
@@ -268,16 +271,21 @@ export class ReviewPanel implements ReviewActions {
         const after = await this.fingerprint(plan.repository.root);
         // A Cancel that arrived during the check won: it already answered and closed the page.
         if (state !== 'awaiting') return;
-        if (before && !after && !unchecked) {
-          // A read that failed is not "nothing moved".
+        // Neither is there for a folder that is no repository, which has nothing to compare.
+        if ((before || after) && (!before || !after || before.unreadable || after.unreadable) && !unchecked) {
+          // A read that failed, now or when the page opened, is not "nothing moved".
           unchecked = true;
+          // From here on, the content is compared with the first read of it that git gave.
+          before = before?.unreadable && after ? { ...before, contents: after.contents, unreadable: after.unreadable } : before ?? after;
           gateState('pending');
           current = { ...current, notes: [vscode.l10n.t('Could not check whether the repository changed while this page was open. Check it yourself, then Continue.')] };
           void panel.webview.postMessage({ kind: 'plan', view: current } satisfies ToReviewPage);
           return;
         }
-        const moved = before && after ? drift(before, after, plan) : [];
-        if (moved.length > 0) {
+        // The page has said that the content could not be read, and Continue must not wait for that for ever. The rest still counts.
+        const moved = before && after ? drift(...readPart(before, after), plan) : [];
+        if (before && after && moved.length > 0) {
+          addSeen(seen, ...readPart(before, after), plan);
           before = after;
           gateState('pending');
           const notes = [vscode.l10n.t('The repository changed while this page was open. Check the steps again, then Continue.'), ...moved.map((each) => visible(localise(each)))];
@@ -370,6 +378,7 @@ export class ReviewPanel implements ReviewActions {
         }
         hookGate.settled(!failed);
         const after = await this.fingerprint(plan.repository.root);
+        if (start && after) addSeen(seen, ...readPart(start, after), plan);
         const changed = start && after ? drift(start, after, plan).map((each) => visible(localise(each))) : [];
         shownMessage = failed ? null : await hookGate.message();
         show(failed ? 'failed' : 'passed', changed, shownMessage);
@@ -403,11 +412,10 @@ ${inlineScript(scriptNonce, file('review.js'))}`);
       git.textOrNull(OPERATION_PATHS_READ, { cwd: root }),
     ]);
     if (refs == null || index == null || status == null || paths == null) return null;
-    const operation = await Promise.all(paths.split('\n').filter(Boolean).map((path) =>
-      readFile(isAbsolute(path) ? path : join(root, path), 'utf8').catch(() => null)));
-    const changed = contentPaths(parseStatus(status));
-    const contents = changed.length === 0 ? '' : await git.textOrNull(CONTENT_READ, { cwd: root, stdin: `${changed.join('\n')}\n` });
-    return fingerprintOf({ head: head ?? '', refs, index, status, operation, contents: contents ?? '' });
+    const operation = paths.split('\n').filter(Boolean).map((path) => operationFile(isAbsolute(path) ? path : join(root, path)));
+    const changed = await regularFiles(root, contentPaths(parseStatus(status)));
+    const contents = changed.length === 0 ? '' : await git.textOrNull(CONTENT_READ, { cwd: root, stdin: stdinPaths(changed) });
+    return fingerprintOf({ head: head ?? '', refs, index, status, operation, contents: contents ?? '', unreadable: contents === null });
   }
 }
 

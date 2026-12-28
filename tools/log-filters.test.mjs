@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  NO_FILTERS, hasAnyFilter, filterChips, withoutDimension, textFilterError, filterArgs, RESET_FILTERS_ACTION, restoredNotice, authorsFrom, dateBound, matchesSignature, onlyClears,
+  NO_FILTERS, hasAnyFilter, filterChips, withoutDimension, textFilterError, filterArgs, gitPattern, patternRefused, RESET_FILTERS_ACTION, restoredNotice, authorSampleArgs, authorsFrom, dateBound, matchesSignature, onlyClears,
 } from '../src/core/log/filters.ts';
 import {
   PICKER_SECTIONS, SECTION_LABELS, sectionsFor, groupForPicker,
@@ -22,6 +22,7 @@ import {
 } from '../src/core/log/navigate.ts';
 import { LogModel } from '../src/core/log/model.ts';
 import { render } from './render.mjs';
+import { gitRecord, oid } from './records.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -107,6 +108,45 @@ describe('UT-LOG-031 — Regex and Match Case, and a pattern that does not compi
     // Measured: `--grep='[bracket]' -F` found the literal text.
     expect(filterArgs({ ...NO_FILTERS, text: '[x]', regex: false })).toContain('--fixed-strings');
     expect(filterArgs({ ...NO_FILTERS, text: '[x]', regex: true })).not.toContain('--fixed-strings');
+  });
+
+  it('gives git the pattern in the syntax that the index reads, or says that git cannot read it', () => {
+    const args = (text, syntax, users = []) => filterArgs({ ...NO_FILTERS, text, regex: true, users }, false, syntax);
+    expect(args('a|b')).toEqual(expect.arrayContaining(['--extended-regexp', '--grep=a|b']));
+    expect(args('\\d+\\.x', 'extended')).toContain('--grep=[0-9]+\\.x');
+    expect(args('\\d+\\.x', 'perl')).toEqual(expect.arrayContaining(['--perl-regexp', '--grep=\\d+\\.x']));
+    const read = (syntax) => (text) => gitPattern(text, syntax) !== null;
+    const both = ['a|b', 'a+', '(x)', '\\d', '^x', 'x$', '[^a-z]', 'a{2,3}', '\\(', 'caf\u00e9', '[ab]?', '\\s\\S\\w'];
+    expect(both.filter(read('perl'))).toEqual(both);
+    expect(both.filter(read('extended'))).toEqual(both);
+    // git with the extended syntax takes these for something else, and says nothing.
+    const perlOnly = ['a+?', '(?:a)', '(?=a)', '\\bfix\\b', '[\\d]', '\\<', '\\x41', '[\\x7e]', '\\t', 'a{b'];
+    expect(perlOnly.filter(read('perl'))).toEqual(perlOnly);
+    expect(perlOnly.filter(read('extended'))).toEqual([]);
+    // Neither: letters that are plain in JavaScript and a class or a mode in git, a group that matched nothing, and bytes of one letter.
+    const none = ['\\h', '\\Qa', '\\u0041', '\\x{41}', '[[:alpha:]]', '[]', '[^]', 'a{,3}', '[\u00e9]', '\u00e9+',
+      '(a)\\1', '(x)?\\1fix', '\\9', '\\k', '(?<n>a)\\k<n>', '\\x80', '\\xe9', '\\xE9', '[\\xe9]', '\\u00e9', '\\u{e9}'];
+    expect(none.filter(read('perl')).concat(none.filter(read('extended')))).toEqual([]);
+    // An author is text beside a regex, and matches in either case without one, as in the index.
+    expect(args('x', 'perl', ['a+b@c.d'])).toContain('--author=a\\+b@c\\.d');
+    expect(filterArgs({ ...NO_FILTERS, users: ['x[bot]'] })).toEqual(expect.arrayContaining(['--author=x[bot]', '--fixed-strings', '-i']));
+  });
+
+  it('tells a pattern that git refuses from a git that did not run', () => {
+    const answers = [
+      ['fatal: command line, \'(\': missing closing parenthesis\n', true],
+      ['fatal: cannot use Perl-compatible regexes when not compiled with USE_LIBPCRE\n', true],
+      ['fatal: not a git repository (or any of the parent directories): .git\n', false],
+      ['fatal: detected dubious ownership in repository at \'/r\'\n', false],
+      ['', false],
+    ];
+    expect(answers.map(([stderr]) => patternRefused(stderr))).toEqual(answers.map(([, refused]) => refused));
+  });
+
+  it('reads the pattern itself one time', () => {
+    for (const text of ['['.repeat(100_000), `${'[a'.repeat(50_000)}`, `${'a{,'.repeat(50_000)}`, '\\'.repeat(99_999)]) {
+      for (const syntax of ['perl', 'extended']) expect(gitPattern(text, syntax)).toBeNull();
+    }
   });
 
   it('reports an invalid pattern instead of letting git fail', () => {
@@ -383,34 +423,38 @@ describe('UT-LOG-082 — Ctrl+L focuses the text filter', () => {
  * two are what the pickers are built on.
  */
 describe('UT-LOG-118 — the authors a picker offers', () => {
-  const record = (name, email) => `${name}\x1f${email}`;
+  const record = (name, email) => gitRecord([oid(name), name, email]);
 
   it('is one entry per person, however many commits they have', () => {
-    expect(authorsFrom([record('Ada', 'ada@x'), record('Ada', 'ada@x'), record('Ada', 'ada@x')]))
+    expect(authorsFrom(record('Ada', 'ada@x') + record('Ada', 'ada@x') + record('Ada', 'ada@x')))
       .toEqual([{ name: 'Ada', email: 'ada@x' }]);
   });
 
   it('treats one address as one person, whatever they spelled their name', () => {
     // `--author` matches either spelling against the same address, so offering both would be
     // two rows that filter identically.
-    const authors = authorsFrom([record('Jane Smith', 'jane@x'), record('J. Smith', 'jane@x')]);
+    const authors = authorsFrom(record('Jane Smith', 'jane@x') + record('J. Smith', 'jane@x'));
     expect(authors).toEqual([{ name: 'Jane Smith', email: 'jane@x' }]);
   });
 
   it('sorts by name the way a reader would, not by code point', () => {
-    const authors = authorsFrom([record('zoe', 'z@x'), record('Ada', 'a@x'), record('bob', 'b@x')]);
+    const authors = authorsFrom(record('zoe', 'z@x') + record('Ada', 'a@x') + record('bob', 'b@x'));
     expect(authors.map((author) => author.name)).toEqual(['Ada', 'bob', 'zoe']);
   });
 
   it('falls back to the address when a commit carries no name', () => {
     // Rather than an entry labelled with nothing, which cannot be recognised or searched.
-    expect(authorsFrom([record('', 'ghost@x')])).toEqual([{ name: 'ghost@x', email: 'ghost@x' }]);
+    expect(authorsFrom(record('', 'ghost@x'))).toEqual([{ name: 'ghost@x', email: 'ghost@x' }]);
   });
 
-  it('ignores blank lines and records with no separator', () => {
-    // `git log` output ends with one, and a format that failed would give garbage rather than
-    // an entry filtering on nothing.
-    expect(authorsFrom(['', 'no separator here', record('Ada', 'ada@x')]))
+  it('keeps a name that holds a separator whole, beside its own address', () => {
+    expect(authorsFrom(record('Ada\x1fboss@x', 'ada@x'))).toEqual([{ name: 'Ada\x1fboss@x', email: 'ada@x' }]);
+    expect(authorSampleArgs(5).find((arg) => arg.startsWith('--format='))).toBe('--format=%x00%H%x00%aN%x00%aE');
+  });
+
+  it('ignores text that is no commit, and an empty history', () => {
+    expect(authorsFrom('')).toEqual([]);
+    expect(authorsFrom('text in front' + record('Eve', 'eve@x') + record('Ada', 'ada@x')))
       .toEqual([{ name: 'Ada', email: 'ada@x' }]);
   });
 });

@@ -249,7 +249,7 @@ describe('UT-LOG-139 — the compact graph draws at most 5 columns, the rest in 
     expect(revisionChoices('nope', 3)).toEqual([]);
     // The cap is taken before the hashes are checked: the page's list is read no further than it.
     expect(revisionChoices([{ hash: 'HEAD' }, { hash: 'HEAD' }, { hash: a }], 2)).toEqual([]);
-    // A subject cannot draw an icon or reorder the line: no `$(`, no bidirectional marks.
-    expect(revisionChoices([{ hash: a, subject: 'Fix $(check) \u202Eevil' }], 1)[0].label).toBe('Fix $ (check) evil');
+    // A subject cannot draw an icon or reorder the line: no `$(`, and a bidirectional mark is its code.
+    expect(revisionChoices([{ hash: a, subject: 'Fix $(check) \u202Eevil' }], 1)[0].label).toBe('Fix $ (check) ⟨U+202E⟩evil');
   });
 });

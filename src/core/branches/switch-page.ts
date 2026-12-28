@@ -1,7 +1,7 @@
 import { stashPathsArgs } from '../stash/rows';
 import { message, type Message } from '../l10n/message';
 import { lineChunks } from '../diff/align';
-import { displayWords } from '../review/quote';
+import { displayWords, pasteLine, type PasteLine } from '../review/quote';
 
 /**
  * Local changes in the way of a branch switch, as a page (REQ-BRN-025).
@@ -116,14 +116,24 @@ export interface ShownCommand {
 }
 
 /** What the page shows for `plan`: exactly its argv, after `git`. */
-export function shownCommands(plan: readonly SwitchStep[]): ShownCommand[] {
+export function shownCommands(plan: readonly SwitchStep[], platform?: string): ShownCommand[] {
   const smartStep = plan.findIndex((step) => step.role === 'smart') + 1;
   return plan.map((step) => {
     // REQ-BRN-021/025, exact commands: quoted so that pasted into a shell each word is the argv's.
-    const words = displayWords('git', step.argv);
+    const words = displayWords('git', step.argv, platform);
     if (step.role !== 'restore') return { role: step.role, words, placeholders: [] };
     return { role: step.role, words: [...words, `<step ${smartStep}’s stash>`], placeholders: [words.length] };
   });
+}
+
+/**
+ * `plan` for the clipboard, one command a line and no comments: zsh runs a pasted line that starts with `#`, and cmd does too,
+ * so the names in a comment would be read as a command. The restore names its stash by a plain word, which git does not know,
+ * so it does nothing until the user puts the stash there.
+ */
+export function pastedCommands(plan: readonly SwitchStep[], platform?: string): PasteLine[] {
+  const smartStep = plan.findIndex((step) => step.role === 'smart') + 1;
+  return plan.map((step) => pasteLine([['git', ...step.argv, ...(step.role === 'restore' ? [`STASH_OF_STEP_${smartStep}`] : [])]], platform));
 }
 
 /** What each step's comment in the command box says (the mockup's `# 1. …` lines). */

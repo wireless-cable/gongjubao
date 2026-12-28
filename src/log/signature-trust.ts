@@ -10,6 +10,8 @@ import {
 import { readKeyFile } from '../theme/key-file';
 import type { CompanionSignatureKeys } from '../core/theme/companion';
 import { onDidChange, read } from '../settings';
+import { programOnPath } from '../core/diff/external';
+import { isExecutable } from '../git/locator';
 
 /** How long one gpg import may take. */
 const GPG_TIMEOUT_MS = 20_000;
@@ -238,9 +240,10 @@ export class SignatureTrust implements vscode.Disposable {
     // folders passes that check too. Upgrade path: none short of not running a configured program.
     let program: string | undefined;
     let home = folder;
-    for (const candidate of new Set([chosen, 'gpg'])) {
+    // Looked up here: a relative entry of PATH, or Windows itself, would take a file of the folder VS Code was started in.
+    for (const candidate of new Set([chosen, 'gpg'].map((name) => programOnPath(name, process.env.PATH ?? '', isExecutable)))) {
       for (const form of windows ? [folder, msysPath(folder)] : [folder]) {
-        if (program === undefined && usesHome((await gpg(candidate, ['--homedir', form, '--version'], undefined, { LC_ALL: 'C', LANGUAGE: 'C' })).stdout, form, process.platform)) {
+        if (candidate !== null && program === undefined && usesHome((await gpg(candidate, ['--homedir', form, '--version'], undefined, { LC_ALL: 'C', LANGUAGE: 'C' })).stdout, form, process.platform)) {
           [program, home] = [candidate, form];
         }
       }

@@ -2,8 +2,14 @@ import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { reset, write, git, root } from '../support/harness';
 import { RevisionFileSystem } from '../../../src/history/revision-fs';
-import { historyArgs, parseHistory, showFileAtRevisionArgs } from '../../../src/core/history/file-history';
+import { historyArgs, HistoryStream, showFileAtRevisionArgs } from '../../../src/core/history/file-history';
 import { rangeArgs, parseRangeLog, looksLikeContentMove } from '../../../src/core/history/range';
+
+const parseHistory = (stdout: string) => {
+  const stream = new HistoryStream();
+  stream.push(stdout);
+  return stream.end();
+};
 
 /**
  * History commands, run against a real repository with real renames.

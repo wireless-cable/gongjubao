@@ -21,12 +21,14 @@ import { WaitingIndicator } from './waiting';
 import { reportFocus } from './page-focus';
 import type { PageFocus } from '../core/page-focus';
 import { guardSelection } from './selection';
+import { questions } from './question';
+import type { FromQuestion } from '../core/question';
 
 // The selected text's colour, when the theme's own would not read.
 guardSelection();
 
 interface VsCodeApi {
-  postMessage(message: FromHistory | PageFocus): void;
+  postMessage(message: FromHistory | PageFocus | FromQuestion | { type: 'questions-ready' }): void;
 }
 
 declare function acquireVsCodeApi(): VsCodeApi;
@@ -79,8 +81,10 @@ let focused: string | null = null;
  * selecting two revisions to compare is not the same act as reading one of them.
  */
 let marked: string | null = null;
-/** The diff for whichever row is open, keyed so a late reply for a closed row is dropped. */
+/** The diff for whichever row is open, keyed so a late reply for a closed row is dropped. All are of `path`. */
 let diffs = new Map<string, { diff: string; note: string | null }>();
+/** The file whose history the rows are. */
+let path: string | null = null;
 
 const post = (message: FromHistory): void => vscode.postMessage(message);
 
@@ -255,6 +259,12 @@ function render(): void {
     message.className = 'empty';
     message.textContent = emptyMessage;
     list.append(message);
+    if (trust !== undefined) {
+      const button = document.createElement('button');
+      button.textContent = trust;
+      button.addEventListener('click', () => post({ kind: 'trustWithheld' }));
+      message.append(' ', button);
+    }
     return;
   }
 
@@ -355,6 +365,7 @@ function render(): void {
 
 let tabs: readonly { label: string; kind: 'following' | 'pinned'; active: boolean }[] = [];
 let emptyMessage: string | null = null;
+let trust: string | undefined;
 /** REQ-PERF-012: whether the history shown is a bounded first page rather than all of it. */
 let truncated = false;
 
@@ -425,6 +436,7 @@ window.addEventListener('message', (event: MessageEvent<ToHistory>) => {
     rows = message.rows;
     tabs = message.tabs;
     emptyMessage = message.empty;
+    trust = message.trust;
     truncated = message.truncated;
     /**
      * **The extension says which row is open, and this page believes it.**
@@ -441,6 +453,9 @@ window.addEventListener('message', (event: MessageEvent<ToHistory>) => {
      * `open` the current chunk has not reached yet simply shows nothing rather than dangling.
      */
     open = message.open;
+    // One commit can be in the history of two files. The host sends the open row's diff of this one after the rows.
+    if (message.path !== path) diffs.clear();
+    path = message.path;
     // The open row's diff is **kept** whatever the list currently holds, for that same
     // reason: dropping it on a partial list is how the restored diff was lost after every
     // reload — the diff had already arrived and the next chunk threw it away.
@@ -451,9 +466,13 @@ window.addEventListener('message', (event: MessageEvent<ToHistory>) => {
     return;
   }
   if (message.kind === 'diff') {
+    if (message.path !== path) return;
     diffs.set(message.hash, { diff: message.diff, note: message.note });
     if (open === message.hash) render();
   }
 });
 
 render();
+// After a question whose row is gone, the focus goes to the row that Tab goes to.
+questions((message) => vscode.postMessage(message), { focus: () => list.querySelector<HTMLElement>('[role="option"][tabindex="0"]')?.focus() });
+vscode.postMessage({ type: 'questions-ready' });

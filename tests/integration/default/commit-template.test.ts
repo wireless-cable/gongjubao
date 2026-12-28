@@ -1,8 +1,8 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { writeFileSync, symlinkSync, rmSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, symlinkSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { api, git, reset, root, waitFor, write } from '../support/harness';
+import { api, git, reset, root, skipBecause, waitFor, write } from '../support/harness';
 
 /**
  * IT-CMT-041 — `commit.template`: a template inside the repository pre-fills a new message,
@@ -72,6 +72,32 @@ describe('IT-CMT-041 — commit.template', function () {
       git('config', 'commit.template', value);
       const text = await seeded();
       assert.equal(text, '', `commit.template = ${value} seeded a message: ${JSON.stringify(text)}`);
+    }
+  });
+
+  it('reads nothing through a link of the repository for a ~/ or a relative path of the user\'s own configuration', async function () {
+    if (process.platform === 'win32') skipBecause(this, 'a link needs a right that the runner does not have');
+    const { repositories } = await api();
+    // As an unpacked repository has them: a folder `~` with a link out, and a link beside it.
+    rmSync(join(root(), '~'), { recursive: true, force: true });
+    mkdirSync(join(root(), '~'));
+    symlinkSync(outside, join(root(), '~', 'gongjubao-no-such-template'));
+    rmSync(link, { force: true });
+    symlinkSync(outside, link);
+    // The scope is the one part that is played: git reads the value from the local file, with the options asked for.
+    const executor = repositories.git as unknown as { run(args: string[], options: { onStdout?: (chunk: string) => void }): Promise<unknown> };
+    const own = executor.run;
+    executor.run = (args, options) => own.call(executor, args, args.includes('--show-scope')
+      ? { ...options, onStdout: (chunk) => options.onStdout?.(chunk.replace(/^local\t/, 'global\t')) } : options);
+    try {
+      for (const value of ['~/gongjubao-no-such-template', 'link-s22']) {
+        git('config', 'commit.template', value);
+        assert.equal(await seeded(), '', `commit.template = ${value} seeded a message through the link`);
+      }
+    } finally {
+      executor.run = own;
+      rmSync(join(root(), '~'), { recursive: true, force: true });
+      rmSync(link, { force: true });
     }
   });
 

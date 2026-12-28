@@ -24,6 +24,8 @@ const FILL = 16;
 const SCRATCH = join(__dirname, '..', 'workspaces', 'scratch');
 const SHOTS = resolve('.vscode-test', 'screenshots');
 const LONG = 'popup/a-very-long-branch-name/that-needs-more-than-one-line-in-a-narrow-log/because-it-goes-on-and-on-and-on-to-the-end';
+/** Two names that look the same when they are drawn as they are, and one that reads from right to left. */
+const CODES = ['popup-codes/release', 'popup-codes/rel\u200base', 'popup-codes/a\u202eb'];
 const git = (...args) => execFileSync('git', args, {
   cwd: SCRATCH, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
 });
@@ -113,6 +115,8 @@ describe('E2E-LOG-004 — the refs behind +N, in a popup', function () {
     commit('popup long');
     branch(LONG);
     branch('popup-long');
+    commit('popup codes');
+    for (const name of CODES) branch(name);
     commit('popup twelve');
     for (let at = 1; at <= 9; at += 1) branch(`popup-twelve/feature-${at}`);
     // A name that HTML would read as an element; Windows has no such file name.
@@ -179,6 +183,17 @@ describe('E2E-LOG-004 — the refs behind +N, in a popup', function () {
     }
     await moveTo(await evaluate(`return ${row('popup twelve')}.querySelector('.chip.overflow');`)).catch(() => undefined);
     assert.deepEqual(await evaluate(cells), before, 'the cells moved');
+  });
+
+  it('shows an invisible character of a name as its code, in the chips, the popup and the label of the row', async () => {
+    const shown = { 'popup-codes/release': 'popup-codes/release', 'popup-codes/rel\u200base': 'popup-codes/rel⟨U+200B⟩ase', 'popup-codes/a\u202eb': 'popup-codes/a⟨U+202E⟩b' };
+    const seen = await hover('popup codes');
+    // The name itself stays as git has it: the menu of the chip acts on it.
+    assert.deepEqual(Object.fromEntries(seen.names.map((each) => [each.name, each.text])), shown, JSON.stringify(seen));
+    const drawn = await evaluate(`const row = ${row('popup codes')}; return { label: row.getAttribute('aria-label'),
+      chips: [...row.querySelectorAll('[data-name]')].map((each) => [each.dataset.name, each.textContent]) };`);
+    assert.ok(drawn.chips.length > 0 && drawn.chips.every(([name, text]) => text.endsWith(` ${shown[name]}`)), JSON.stringify(drawn));
+    for (const text of Object.values(shown)) assert.ok(drawn.label.includes(text), JSON.stringify(drawn));
   });
 
   it('opens for a pointer that stays on +N, and not for one that only crosses it', async () => {
@@ -358,6 +373,19 @@ describe('E2E-LOG-004 — the refs behind +N, in a popup', function () {
     await (await driver().findElement({ css: ".refs-popup .chip[data-name='popup-two/two']" })).click();
     await driver().wait(() => evaluate(`return ${row('popup two')}.getAttribute('aria-selected') === 'true';`), 5_000, 'the click did not select the commit');
     assert.ok(await isOpen(), 'the click closed it, so a double click could not select a word');
+  });
+
+  it('says before the subject how many parents of a commit the graph does not draw', async () => {
+    // The largest number that is drawn is 500. One parent named 502 times makes the same segments as 502 commits.
+    const person = 'GongJuBao Tests <tests@gongjubao.invalid>';
+    const now = Math.floor(Date.now() / 1000);
+    const text = `tree ${git('rev-parse', 'HEAD^{tree}').trim()}\n${`parent ${two}\n`.repeat(502)}author ${person} ${now} +0000\ncommitter ${person} ${now} +0000\n\npopup many parents\n`;
+    const many = execFileSync('git', ['hash-object', '-t', 'commit', '-w', '--literally', '--stdin'], { cwd: SCRATCH, input: text, encoding: 'utf8' }).trim();
+    branch('popup-many', many);
+    const seen = await driver().wait(() => evaluate(`const found = [...document.querySelectorAll('.row')].find((each) => each.querySelector('.subject')?.textContent.includes('popup many parents'));
+      return found ? { subject: found.querySelector('.subject').textContent, label: found.getAttribute('aria-label') } : null;`), TIMEOUT, 'the commit is not in the Log');
+    assert.equal(seen.subject, '2 parents not drawn popup many parents');
+    assert.ok(seen.label.includes('2 parents not drawn'), JSON.stringify(seen));
   });
 
   it('a shot of each in dark and light', async () => {

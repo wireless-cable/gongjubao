@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readlinkSync } from 'node:fs';
 import * as vscode from 'vscode';
-import { api, git, reset, root, waitFor, write } from '../support/harness';
+import { api, git, reset, root, waitFor, write, giveBackViews, showStub } from '../support/harness';
 
 /**
  * M3 — the Log reads its pages from one parked `git log`.
@@ -70,6 +70,7 @@ async function pages(count: number): Promise<void> {
 }
 
 describe('IT-LOG-009 — the Log\'s pages from one parked process', function () {
+  after(giveBackViews);
   this.timeout(120_000);
 
   before(async () => {
@@ -108,14 +109,14 @@ describe('IT-LOG-009 — the Log\'s pages from one parked process', function () 
     });
     try {
       const streamed = stubView();
-      extension.graph.resolveWebviewView(streamed.view);
+      showStub(extension.graph, streamed.view);
       extension.graph.streamIdleMs = 60_000;
       await pages(5);
       assert.deepEqual(skips, [], 'the streamed pages asked git for no --skip page');
 
       // An idle timeout of zero ends the stream after the first page: the rest are --skip.
       const paged = stubView();
-      extension.graph.resolveWebviewView(paged.view);
+      showStub(extension.graph, paged.view);
       extension.graph.streamIdleMs = 0;
       await pages(5);
       assert.ok(skips.length >= 4, `the control: the paged run took ${skips.length} --skip pages`);
@@ -131,7 +132,7 @@ describe('IT-LOG-009 — the Log\'s pages from one parked process', function () 
   it('leaves no git log running after a filter change, a ref change, an idle minute or disposal', async () => {
     const extension = await api();
     const stub = stubView();
-    extension.graph.resolveWebviewView(stub.view);
+    showStub(extension.graph, stub.view);
     extension.graph.streamIdleMs = 60_000;
 
     await pages(1);
@@ -168,7 +169,7 @@ describe('IT-LOG-009 — the Log\'s pages from one parked process', function () 
   it('carries on from --skip when the process is killed, without a lost or repeated row', async () => {
     const extension = await api();
     const stub = stubView();
-    extension.graph.resolveWebviewView(stub.view);
+    showStub(extension.graph, stub.view);
     extension.graph.streamIdleMs = 60_000;
     await pages(2);
     const [pid] = liveLogs();

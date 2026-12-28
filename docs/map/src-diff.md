@@ -14,7 +14,7 @@ Requirements: REQ-DIF-010, REQ-DIF-011, REQ-DIF-040, REQ-DIF-041, REQ-DIF-042, R
 
 Virtual documents for file content at a revision (REQ-DIF-001…004, REQ-DIF-012).
 
-- `class DiffProvider { uriFor, provideTextDocumentContent, sizeOf, side, followRename, openDiff, openFiles, openChanges, dispose }` — Virtual documents for file content at a revision (REQ-DIF-001…004, REQ-DIF-012).
+- `class DiffProvider { uriFor, provideTextDocumentContent, sizeOf, workingUri, side, followRename, openDiff, openFiles, openChanges, dispose }` — Virtual documents for file content at a revision (REQ-DIF-001…004, REQ-DIF-012).
 - `nativeKey(left: vscode.Uri, right: vscode.Uri): string` — A comparison's identity, for `ownNative`: the URIs unencoded, because the tab reports the documents through URIs revived on the other side of an IPC boundary, whose encoding of a query differed from the one this side built (measured: the bi
 
 Settings read: `diff.viewer`, `diffEditor`
@@ -75,12 +75,14 @@ Requirements: REQ-ARC-014, REQ-CMT-023, REQ-DIF-047, REQ-DIF-049, REQ-EDT-007
 
 ## local-files.ts
 
-A file's size on disk, or `null` when it cannot be read (absent is not large).
+A file's text on disk as git sees it: a symbolic link's own text, never the file it points at.
 
-- `sizeOnDisk(file: string): Promise<number | null>` — A file's size on disk, or `null` when it cannot be read (absent is not large).
-- `localText(file: string): Promise<string>` — A file's text as the user has it: an open editor's unsaved edits, else the disk's.
+- `diskText(root: string, path: string): Promise<string>` — A file's text on disk as git sees it: a symbolic link's own text, never the file it points at.
+- `sizeOnDisk(file: string, root: string | null = null): Promise<number | null>` — A file's size on disk, or `null` when it cannot be read (absent is not large).
+- `localText(file: string, root: string | null): Promise<string>` — A file's text as the user has it: an open editor's unsaved edits, else the disk's.
 - `documents` — How `saveAsVsCode`, the diff's handover and a conflict lens's action open a file's document, and how the save edits it; a tier-2 test hands an old or closed document, or a refused edit, through it.
-- `saveAsVsCode(file: string, text: string, shown?: string): Promise<'saved' | 'kept' | 'failed'>` — REQ-DIF-120, REQ-CNF-054: `text` saved into `file` as VS Code's own Save does, through the file's document, so the save participants the user's settings turn on run (`editor.formatOnSave` with its language overrides and `formatOnSaveMode`, 
+- `saidMoved(name: string): void` — The user told that a save was not started, as a link took the place of the file (`name`) or of its folder meanwhile.
+- `saveAsVsCode(file: string, text: string, shown: string | undefined, allowed: () => boolean, over: { page?: Asking | undefined; same?: () => Promise<boolean>; at?: Parameters<typeof refuseWhenUntrusted>[2] } = {}): Promise<'saved' | 'kept' | 'failed'>` — REQ-DIF-120, REQ-CNF-054: `text` saved into `file` as VS Code's own Save does, through the file's document, so the save participants the user's settings turn on run (`editor.formatOnSave` with its language overrides and `formatOnSaveMode`, 
 - `liveDocument(document: vscode.TextDocument): Promise<vscode.TextDocument>` — The file's open document.
 - `reloaded(given: vscode.TextDocument, file: string): Promise<vscode.TextDocument | undefined>` — The file's open document once it holds the text on disk (read in the document's encoding) or unsaved text, polled for up to 3 s; undefined when it does not.
 
@@ -97,7 +99,7 @@ VS Code's question and its trusted domains read the address with `Uri`: it must 
 REQ-BLM-030: what a comparison's column blames, in which repository, at which path.
 
 - `interface ColumnBlame` — REQ-BLM-030: what a comparison's column blames, in which repository, at which path.
-- `documentBlame(repositories: RepositoryManager, uri: vscode.Uri): ColumnBlame` — A compared document's blame: a revision document its revision, a file in a repository its working tree.
+- `documentBlame(repositories: RepositoryManager, uri: vscode.Uri): Promise<ColumnBlame>` — A compared document's blame: a revision document its revision, a file in a repository its working tree.
 - `columnBlames(git: GitExecutor, columns: readonly ColumnBlame[], texts: readonly string[], show: boolean): Promise<BlameColumn[]>` — Each column's gutter, or why it has none (an empty side has none either).
 - `comparisonBlame(root: string, left: { path: string; revision: { kind: string; rev?: string } }, right: { path: string; revision: { kind: string; rev?: string } }): [ColumnBlame, ColumnBlame]` — A revision comparison's two columns: each blames its own revision of its own path.
 - `class TabBlame { answer }` — One tab's Blame toggle (REQ-BLM-030: off, or `diff.showBlame`, when the tab opens; the tab's own after that) and the last blame it gave its page, which a tier-2 test reads.
@@ -115,7 +117,7 @@ What the page sends: edits are its own until saved; the index changes at once, t
 
 Settings read: `diffEditor`
 
-Requirements: REQ-ARC-031, REQ-ARC-041, REQ-BLM-010, REQ-BLM-030, REQ-BLM-031, REQ-BLM-034, REQ-DIF-055, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-090, REQ-DIF-092, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119, REQ-DIF-120, REQ-DIF-121, REQ-DIF-122, REQ-DIF-124, REQ-DIF-127, REQ-DIF-128, REQ-DIF-129, REQ-HIS-022
+Requirements: REQ-ARC-031, REQ-ARC-041, REQ-BLM-010, REQ-BLM-030, REQ-BLM-031, REQ-BLM-034, REQ-CNF-043, REQ-DIF-055, REQ-DIF-070, REQ-DIF-072, REQ-DIF-073, REQ-DIF-090, REQ-DIF-092, REQ-DIF-103, REQ-DIF-104, REQ-DIF-106, REQ-DIF-107, REQ-DIF-113, REQ-DIF-118, REQ-DIF-119, REQ-DIF-120, REQ-DIF-121, REQ-DIF-122, REQ-DIF-124, REQ-DIF-127, REQ-DIF-128, REQ-DIF-129, REQ-HIS-022, REQ-NTF-021
 
 ## staged-follow.ts
 

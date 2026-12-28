@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { join } from 'node:path';
-import { api, git, reset, write, waitFor, fileRows, quiesce, root } from '../support/harness';
+import { api, git, hideChanges, reset, write, waitFor, fileRows, quiesce, root } from '../support/harness';
 
 /**
  * Choosing a file inside a commit opens that file's history.
@@ -124,7 +124,8 @@ describe('IT-HIS-033 — a revert from history reaches the Changes tree', functi
 
     await extension.history.show(vscode.Uri.file(join(root(), 'reverted.txt')));
     await waitFor(() => extension.history.rows().length > 0, 'the history rows');
-    // It asks first, as the Log's Revert This File's Changes does; answered Revert.
+    // It asks first, as the Log's Revert This File's Changes does; answered Revert, in the popup because the History is hidden.
+    await hideChanges();
     const window = vscode.window as unknown as Record<string, unknown>;
     const warn = window.showWarningMessage;
     window.showWarningMessage = async (_text: string, ...rest: unknown[]) => rest.find((item) => item === 'Revert');

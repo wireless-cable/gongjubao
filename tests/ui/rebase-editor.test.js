@@ -148,14 +148,13 @@ describe('E2E-RWR-040 — the interactive rebase editor', function () {
   after(async () => {
     await leaveWebview();
     await closeEditors();
-    // REQ-RWR-045: closing the panel with an edited plan asks before throwing it away, and
-    // this suite always leaves one edited. The dialog is answered rather than left up: a
-    // VS Code modal covers the workbench, so an unanswered one fails every later suite with
-    // `element click intercepted` on the activity bar, nowhere near this file.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const blockers = await driver().findElements(By.css('.monaco-dialog-modal-block'));
-      if (blockers.length === 0) break;
-      await driver().actions().sendKeys(Key.ESCAPE).perform();
+    // REQ-RWR-045: closing the panel with an edited plan asks, which is so here only when a case failed between the two
+    // moves. A VS Code modal covers the workbench, so an unanswered one fails every later suite with `element click
+    // intercepted`. Enter is Discard; Escape is Continue Rebasing, which opens the editor again.
+    const dialogs = async () => (await driver().findElements(By.css('.monaco-dialog-box'))).length;
+    if (await driver().wait(async () => (await dialogs()) > 0, 2_000).catch(() => false)) {
+      await driver().actions().sendKeys(Key.ENTER).perform();
+      await driver().wait(async () => (await dialogs()) === 0, 10_000, 'the question to close');
     }
     for (const args of [['rebase', '--abort'], ['reset', '--hard', 'HEAD'], ['checkout', 'main'],
       ['branch', '-D', 'work']]) {

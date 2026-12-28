@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, waitFor, write } from '../support/harness';
+import { api, git, hideBranches, reset, waitFor, write } from '../support/harness';
 
 /**
  * IT-BRN-021 — Pull's local-changes dialog lists every file in the way, each opening its diff.
@@ -25,6 +25,7 @@ describe('IT-BRN-021 — Pull\'s Show Files lists the files in the way, each ope
 
   beforeEach(async () => {
     await reset();
+    await hideBranches();
     start = git('rev-parse', 'HEAD').trim();
   });
 

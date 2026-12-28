@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, reset, write, waitFor, git, root, subcommandOf, cancellingPages } from '../support/harness';
+import { api, reset, write, waitFor, git, root, subcommandOf, cancellingPages, hideChanges } from '../support/harness';
 import { ticketFor, type Plan, type PlanStep } from '../../../src/core/review/plan';
 
 /**
@@ -49,7 +49,10 @@ describe('IT-CMT-054 — the CRLF warning does what its buttons say', function (
     return git('rev-parse', 'HEAD').trim();
   }
 
-  beforeEach(async () => reset());
+  beforeEach(async () => {
+    await reset();
+    await hideChanges();
+  });
   afterEach(() => {
     window.showWarningMessage = original;
     try {
@@ -148,6 +151,18 @@ describe('IT-CMT-054 — the CRLF warning does what its buttons say', function (
     assert.equal(committedHex('img.png'), png.toString('hex'), 'the binary file was rewritten');
     assert.equal(committedHex('latin1.txt'), Buffer.from('caf\xe9\nna\xefve\n', 'latin1').toString('hex'), 'the latin-1 file was corrupted');
     assert.equal(git('cat-file', '-p', 'HEAD:crlf.txt'), 'one\ntwo\n');
+  });
+
+  it('keeps what a filter made, byte for byte, on Fix and Commit', async () => {
+    const before = await stageCrlf('Fix and Commit');
+    write('.gitattributes', 'made.txt filter=other\n');
+    git('add', '--', '.gitattributes');
+    stageRaw('made.txt', Buffer.from('made\r\nby a filter\r\n'));
+    await (await api()).repositories.rescan();
+    await vscode.commands.executeCommand('gongjubao.commit');
+    await waitFor(() => git('rev-parse', 'HEAD').trim() !== before, 'the commit to land');
+    assert.equal(git('cat-file', '-p', 'HEAD:made.txt'), 'made\r\nby a filter\r\n');
+    assert.equal(git('cat-file', '-p', 'HEAD:crlf.txt'), 'one\ntwo\n', 'the control');
   });
 
   it('commits nothing, and says so, when the rewritten blob cannot be written', async () => {

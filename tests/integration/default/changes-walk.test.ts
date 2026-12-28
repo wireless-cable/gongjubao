@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, git, reset, root, rowsFor, waitFor, withGatedGit, withSideBySideStyle, write, dropBackupRefs } from '../support/harness';
+import { api, askInPopup, git, reset, root, rowsFor, waitFor, withGatedGit, withSideBySideStyle, write, dropBackupRefs } from '../support/harness';
 
 /**
  * IT-DIF-127 — the changes of all files as one list, the host's half.
@@ -183,9 +183,11 @@ describe('IT-DIF-127 — the next file of the Changes list, the host\'s half', f
     const warning = window.showWarningMessage;
     const asked: string[] = [];
     let answer: string | undefined;
-    window.showWarningMessage = async (text: string) => { asked.push(text); return answer; };
+    let meanwhile: (() => Promise<unknown>) | undefined;
+    window.showWarningMessage = async (text: string) => { asked.push(text); await meanwhile?.(); return answer; };
     try {
       await play('walk/a.txt', async (page) => {
+        await askInPopup('sideBySide');
         await page.send({ kind: 'dirty', dirty: true });
         assert.equal(await page.walk(1, true), 'walk/a.txt');
         assert.deepEqual([page.stayed(), asked], ['Save your edits first: Space stages only what is saved.', []], 'Space asks nothing and stays');
@@ -193,6 +195,9 @@ describe('IT-DIF-127 — the next file of the Changes list, the host\'s half', f
         assert.equal(asked.length, 1);
         assert.equal(page.posts.filter((each) => each.kind === 'stay').at(-1)?.drop, true, 'keys pressed during the question are dropped');
         answer = 'Discard Edits';
+        meanwhile = async () => { meanwhile = undefined; await page.send({ kind: 'dirty', dirty: true, text: 'typed during the question\n' }); };
+        assert.equal(await page.walk(1), 'walk/a.txt', 'the answer was not about the text typed during the question');
+        assert.match(asked.splice(1).join(' | '), /Discard Edits was not started/);
         assert.equal(await page.walk(1), 'walk/b.txt');
         assert.equal(asked.length, 2);
         // The end of the list asks nothing: nothing is left behind there.

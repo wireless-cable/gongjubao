@@ -76,10 +76,11 @@ Push, and everything that has to be true before one (REQ-SYN-030…036).
 - `hasUpstream(line: string): boolean` — Whether `upstreamArgs`' output names an upstream.
 - `PUSH_TARGET_FORMAT` — What `for-each-ref` is asked for: where git itself would push the branch (`%(push)`).
 - `upstreamPushArgs(branch: string, target: string): string[] | null` — Commit and Push without the review: the one branch, named in full, to the branch git itself would push it to, and nothing else.
+- `batchSsh(command: string, variant: string): string` — The user's ssh `command` so that it fails where it would ask.
 - `parseProtectedPatterns(patterns: readonly string[]): { valid: string[]; invalid: PatternProblem[]; }` — Split a configured pattern list into the usable and the broken.
 - `skippedPatternMessage(problem: PatternProblem): Message` — REQ-SYN-033's verified wording for a pattern that was skipped.
 - `forcePushAllowed(branch: string | null, patterns: readonly string[]): boolean` — Whether force push may be offered at all — unavailable, not merely warned about.
-- `forcePushConfirmation(remote: string, branch: string, safe: boolean): Message` — REQ-SYN-035: the specification's verified body, with the target named as the requirement asks.
+- `forcePushConfirmation(remote: string, branch: string, safe: boolean, known = false): Message` — REQ-SYN-035: the specification's verified body, with the target named as the requirement asks.
 - `REJECTION_ACTIONS`
 - `rewrittenSincePush(reflog: string, tracking: string | null, trackingInBranch: boolean): boolean` — Whether a non-fast-forward rejection is this branch's own rewrite, not new commits at the remote: the remote-tracking ref is a position the branch held (its reflog, `git reflog show --format=%H refs/heads/<b>`), and no longer an ancestor of
 - `notCheckedOutRejection` — What a rejection says when the branch is not checked out, so Update is not offered (`rejectionChoices`).
@@ -90,11 +91,11 @@ Push, and everything that has to be true before one (REQ-SYN-030…036).
 - `rejectionReason(stderr: string): string | null` — Git's own reason for a refused push, the text of its `[rejected]` or `[remote rejected]` line after the arrow (`main -> main (non-fast-forward)`), or null.
 - `remoteLines(stderr: string): string[]` — What the remote said on its `remote:` lines, which is where a refusing hook explains itself (`remote: POLICY: no rewrites on main`), with git's padding and any control characters removed, at most 10 lines and 500 characters.
 - `UPSTREAM_FORMAT` — The format for `trackingRefFor`: the branch's upstream, as git maps it.
-- `trackingRefFor(upstream: string, remote: string, target: string, fetch: string, exists: (ref: string) => boolean): string | null` — The remote-tracking ref holding `remote`'s `refs/heads/<target>`, by git's own mapping: the branch's upstream when that is exactly it (`for-each-ref` with `UPSTREAM_FORMAT`; any fetch refspec), else `refs/remotes/<remote>/<target>` only whe
+- `trackingRefFor(upstream: string, remote: string, target: string, fetch: string): string | null` — The remote-tracking ref holding `remote`'s `refs/heads/<target>`, by git's own mapping: the branch's upstream when that is exactly it (`for-each-ref` with `UPSTREAM_FORMAT`), else where `remote.<remote>.fetch` (`fetch`, one refspec per line
 - `isNonFastForward(stderr: string): boolean` — Whether git's refusal was a non-fast-forward, as opposed to anything else.
-- `FIELD_SEPARATOR` — The field separator inside one `git log` record.
 - `outgoingArgs(range: string, notOn?: string): string[]`
-- `parseOutgoing(records: readonly string[]): PushCommit[]` — The commits about to be pushed, from that output.
+- `parseOutgoing(values: readonly string[]): PushCommit[]` — The commits of `%h%x00%s -z` (or `%H`), from that output split at NUL.
+- `commitLines(output: string): string[]` — The same output as one line for each commit, for a confirmation's list.
 - `describePush(request: PushRequest, commits: readonly PushCommit[]): string` — REQ-SYN-030: what the review surface says before anything is sent.
 - `type PushDialog` — `gongjubao.commitAndPush.pushDialog` (one choice in place of two booleans).
 - `shouldReviewPush(choice: PushDialog, branchProtected: boolean): boolean` — Whether Commit-and-Push stops to show the review (REQ-SYN-037).

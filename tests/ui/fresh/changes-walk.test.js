@@ -17,6 +17,7 @@ const { join } = require('node:path');
 const { ActivityBar, By, Key, VSBrowser } = require('vscode-extension-tester');
 const { ready, runCommandByKeyboard, closeEditors, dismissModals, switchToWebviewWith, leaveWebview } = require('../support/chrome');
 const { rows, clickRow, inPage, PAGE } = require('../support/changes-tree');
+const question = require('../support/question');
 const { themedScreenshots } = require('../support/blame-columns');
 
 const SCRATCH = join(__dirname, '..', '..', 'workspaces', 'scratch');
@@ -240,17 +241,16 @@ describe('E2E-DIF-127 — the changes of all files are one list', function () {
     await clickLine(1, 'D3 x');
     await alt(Key.UP);
     await until((now) => now.opening === 'Opening the file before…', 'the toolbar says which file opens');
-    await leaveWebview();
-    const button = (label) => driver().wait(async () => {
-      for (const each of await driver().findElements(By.css('.monaco-dialog-box .monaco-button'))) if ((await each.getText()).trim() === label) return each;
-      return false;
-    }, TIMEOUT, `the ${label} button of the question`);
-    await (await button('Cancel')).click();
+    question.over(question.pageOf('#side-by-side .side-by-side-box'));
+    await question.asked();
+    await question.press(Key.ENTER);
+    await question.closed();
     await switchToWebviewWith('#side-by-side .side-by-side-box');
     await until((now) => now.file === 'd.txt' && now.column === 1 && now.caret === 'D3 x', 'the edit and the focus kept');
     await alt(Key.DOWN);
-    await leaveWebview();
-    await (await button('Discard Edits')).click();
+    await question.asked();
+    await question.press(Key.ARROW_RIGHT, Key.ENTER);
+    question.over();
     await switchToWebviewWith('#side-by-side .side-by-side-box');
     await until((now) => now.file === 'n.txt' && now.column === 1, 'the next file, the focus in the same column');
     // Nothing of the file before is left to undo in this one.
@@ -259,6 +259,30 @@ describe('E2E-DIF-127 — the changes of all files are one list', function () {
     await until((now) => now.caret === 'yn1', 'typed into the new file as it was');
     await driver().actions().keyDown(Key.CONTROL).sendKeys('z').keyUp(Key.CONTROL).perform();
     await until((now) => now.caret === 'n1', 'and undone');
+  });
+
+  it('tells the host the last text typed before it asks for the next file, so one answer is enough', async () => {
+    await start('s.txt');
+    await clickLine(1, 'S2');
+    // The report of an edit after the first one waits 200 ms: the step begins in the same turn that finds it waiting.
+    const seen = await evaluate(`
+      document.execCommand('insertText', false, 'x');
+      return (async () => {
+        while (document.body.dataset.reporting !== 'pending') {
+          document.execCommand('insertText', false, 'x');
+          await new Promise((resolve) => setTimeout(resolve));
+        }
+        document.querySelector('#side-by-side .tw-toolbar button[aria-label="Next Change"]').click();
+        return { reporting: document.body.dataset.reporting ?? null, moving: document.getElementById('side-by-side').dataset.moving };
+      })();`);
+    assert.deepEqual(seen, { reporting: null, moving: 'true' });
+    question.over(question.pageOf('#side-by-side .side-by-side-box'));
+    await question.asked();
+    await question.press(Key.ARROW_RIGHT, Key.ENTER);
+    question.over();
+    await switchToWebviewWith('#side-by-side .side-by-side-box');
+    await until((now) => now.file === 'a.txt' && !now.moving, 'the next file after one answer');
+    assert.equal(readFileSync(join(SCRATCH, path('s.txt')), 'utf8'), WORK['s.txt']);
   });
 
   it('takes no write while the next file opens, and waits for one step of Next Change', async () => {
@@ -273,22 +297,16 @@ describe('E2E-DIF-127 — the changes of all files are one list', function () {
     await click('#side-by-side .tw-toolbar button[aria-label="Copy to Right"]');
     const dropped = await until((now) => now.status.endsWith('Opening: wait for the next file'), 'the copy dropped, and why');
     assert.ok(dropped.file === 's.txt', 'the file is still shown');
-    // The dialog has the focus, so the column is read by its lines.
+    // The question has the focus, so the column is read by its lines.
     assert.deepEqual(await evaluate(`return [...document.querySelectorAll('#side-by-side .cm-content')[1].querySelectorAll('.cm-line')].map((line) => line.textContent);`),
       ['s1', 'S2 x', ''], 'the working tree column is as it was');
     await evaluate(`const content = document.querySelectorAll('#side-by-side .cm-content')[1];
       content.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true }));`);
     for (let each = 0; each < 3; each++) await click('#side-by-side .tw-toolbar button[aria-label="Next Change"]');
-    await leaveWebview();
-    await driver().wait(async () => {
-      for (const each of await driver().findElements(By.css('.monaco-dialog-box .monaco-button'))) {
-        if ((await each.getText()).trim() === 'Discard Edits') {
-          await each.click();
-          return true;
-        }
-      }
-      return false;
-    }, TIMEOUT, 'the Discard Edits button');
+    question.over(question.pageOf('#side-by-side .side-by-side-box'));
+    await question.asked();
+    await question.press(Key.ARROW_RIGHT, Key.ENTER);
+    question.over();
     await switchToWebviewWith('#side-by-side .side-by-side-box');
     // a.txt at its first change, then one step of the three pressed meanwhile; no step to d.txt after it.
     const settled = await until((now) => now.file === 'a.txt' && !now.moving, 'a.txt with no step left');

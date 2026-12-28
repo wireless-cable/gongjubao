@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { api, git, reset, write, root, waitFor, withSideBySideStyle } from '../support/harness';
+import { api, git, reset, write, root, waitFor, withSideBySideStyle, giveBackViews, showStub } from '../support/harness';
 import { join } from 'node:path';
 
 /**
@@ -51,6 +51,7 @@ function stubView(): {
 }
 
 describe('IT-HIS-032 — an open diff survives the view being hidden', function () {
+  after(giveBackViews);
   this.timeout(60_000);
 
   beforeEach(async () => {
@@ -69,7 +70,7 @@ describe('IT-HIS-032 — an open diff survives the view being hidden', function 
       'gongjubao.showHistory', vscode.Uri.file(join(root(), 'reloaded.txt')));
 
     const { view, posted, becomeVisible } = stubView();
-    extension.history.resolveWebviewView(view);
+    showStub(extension.history, view);
 
     const rows = extension.history.rows().filter((row) => row.hash !== '');
     assert.ok(rows.length >= 2, `expected two revisions, got ${rows.length}`);
@@ -95,6 +96,71 @@ describe('IT-HIS-032 — an open diff survives the view being hidden', function 
       'the view forgot which row was open');
   });
 
+  /** Two files changed by the same commit, the history of the first one open on that commit. */
+  const openInFirst = async () => {
+    const extension = await api();
+    for (const text of ['one', 'two']) {
+      for (const name of ['harmless.txt', 'other.txt']) write(name, `${name} ${text}\n`);
+      git('add', '-A');
+      git('commit', '-q', '--no-gpg-sign', '-m', `both ${text}`);
+    }
+    await extension.repositories.rescan();
+    const show = (name: string) => vscode.commands.executeCommand('gongjubao.showHistory', vscode.Uri.file(join(root(), name)));
+    await show('harmless.txt');
+    const { view, posted } = stubView();
+    showStub(extension.history, view);
+    const hash = git('rev-parse', 'HEAD').trim();
+    /** The diffs that the page keeps: those of the file of the last rows before them. */
+    const kept = () => {
+      let path: unknown = null;
+      let diffs: string[] = [];
+      for (const message of posted) {
+        if (message.kind === 'rows' && message.path !== path) { path = message.path; diffs = []; }
+        if (message.kind === 'diff') diffs.push(String(message.diff));
+      }
+      return { path, diffs };
+    };
+    return { extension, show, posted, hash, kept };
+  };
+
+  it('sends the open commit\'s diff again when the history changes to another file of that commit', async () => {
+    const { extension, show, hash, kept } = await openInFirst();
+    if (extension.history.openRevision !== hash) await extension.history.receive({ kind: 'activate', hash });
+    await waitFor(() => kept().diffs.some((diff) => diff.includes('+harmless.txt two')), 'the control: the diff of the first file');
+    await show('other.txt');
+    await waitFor(() => kept().path === 'other.txt' && kept().diffs.length > 0, 'a diff after the rows of the other file', 15_000);
+    assert.equal(extension.history.openRevision, hash, 'the control: the same commit is still open');
+    for (const diff of kept().diffs) assert.ok(diff.includes('+other.txt two') && !diff.includes('harmless'), diff);
+  });
+
+  it('drops a diff whose file is no longer the one shown when git answers', async () => {
+    const { extension, show, posted, hash, kept } = await openInFirst();
+    if (extension.history.openRevision !== null) await extension.history.receive({ kind: 'activate', hash: extension.history.openRevision });
+    const executor = extension.repositories.git as unknown as { text(args: string[], options: unknown): Promise<string> };
+    const own = executor.text;
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let asked = false;
+    executor.text = async (args, options) => {
+      const text = await own.call(executor, args, options);
+      if (args.includes('harmless.txt') && args.includes(hash)) { asked = true; await held; }
+      return text;
+    };
+    try {
+      const opening = extension.history.receive({ kind: 'activate', hash });
+      await waitFor(() => asked, 'the control: git asked for the diff of the first file');
+      posted.length = 0;
+      await show('other.txt');
+      release();
+      await opening;
+      await waitFor(() => kept().path === 'other.txt' && kept().diffs.length > 0, 'the diff of the other file', 15_000);
+    } finally {
+      release();
+      executor.text = own;
+    }
+    assert.ok(!posted.some((message) => message.kind === 'diff' && String(message.diff).includes('harmless')), 'the late diff went to the page');
+  });
+
   it('sends no diff when no row is open', async () => {
     // The other half of the control: `restore` must not invent a diff for a closed accordion,
     // which is what a fix that simply re-sent the last hash would do.
@@ -107,7 +173,7 @@ describe('IT-HIS-032 — an open diff survives the view being hidden', function 
       'gongjubao.showHistory', vscode.Uri.file(join(root(), 'closed.txt')));
 
     const { view, posted, becomeVisible } = stubView();
-    extension.history.resolveWebviewView(view);
+    showStub(extension.history, view);
     assert.equal(extension.history.openRevision, null, 'the control: nothing is open');
 
     posted.length = 0;

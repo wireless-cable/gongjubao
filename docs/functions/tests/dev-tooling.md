@@ -58,23 +58,23 @@ The rule rejects a `textDecoration` value that smuggles extra CSS declarations, 
 Not a test and no longer a gate. It once meant the packaging gate building the proposed-API variant, reading its manifest back out of the archive and asserting the committed manifest unchanged afterwards. That variant was retired with REQ-DIF-076, so `tools/check-package.mjs` packages one artifact and nothing builds the other. What survives of the idea is [CI-PKG-028](#ci-pkg-028), which reads the one manifest back out of its archive and refuses a proposed API.
 
 <a id="ut-arc-020"></a>
-## UT-ARC-020 — layer imports, through ESLint
+## UT-ARC-020 — layer imports
 
-**Where:** `tools/lint-layers.test.mjs:21` · **Covers:** REQ-ARC-020
+**Where:** `tools/architecture.test.mjs:313` · **Covers:** REQ-ARC-020
 
-The ESLint rule behind `npm run check:lint`, run through ESLint's own API on virtual files: each layer rule of `docs/ARCHITECTURE.md` §1 fails on one scratch import and passes on what the layer may import. `src/core` rejects `vscode`, `node:path` and `../../git/executor`, and accepts core, `node:crypto` and a re-export from core. `src/webview` rejects `../views/changes`, a `require('vscode')` and `lit` (no longer a dependency), and accepts `@codemirror/view`, `./` and `../core`. A feature importing `../extension` and a dynamic `import('../webview/sideBySide')` from the host fail. `node:child_process` fails in `src/log` and passes in the executor and the external tools. With the rule turned off all five cases fail (measured). It replaced an older check in `tools/architecture.mjs` (`check:architecture`) that refused only a `vscode` import under `src/core` and accepted `node:path` there, which the ESLint rule refuses (arcdedup).
+Each case writes one file under a temporary root and runs `checkLayers` of `tools/architecture.mjs` on it. The first group has each form of an import: value, side-effect, type-only, re-export, dynamic, deferred, `require`, import-equals and import type. The second group has what the check does not read as an import: a variable or a template as the name, `require.resolve`, `module.require`, the name of a declared module, a comment, a string. The third group has the files: `.d.ts` files and a folder with the name `out` are checked; `.tsx`, `.mts`, `.js`, `node_modules` and files outside `src` are not. The last groups have the rules for `src/core`, `src/webview`, `src/extension.ts`, the host and `child_process`, each with a refused import and an allowed import. One more case checks the line number, and one checks that a root with no `.ts` file under `src` is a violation. The last two run `tools/check-architecture.mjs` on a small root: a refused import gives exit code 1 and an allowed import passes. `npm run check:architecture` checks the real tree.
 
 <a id="ut-arc-023"></a>
 ## UT-ARC-023 — the executor collects output
 
-**Where:** `tools/git-core.test.mjs:1271`, `tools/git-core.test.mjs:1437` · **Covers:** REQ-ARC-023 (the block's `@covers`, with REQ-ARC-023's own Tests line). Until 2026-10-08 the block was titled UT-GIT-021 and shared that ID with the NUL-splitting block, which stays [UT-GIT-021](repositories.md#ut-git-021)
+**Where:** `tools/git-core.test.mjs:1758`, `tools/git-core.test.mjs:1955` · **Covers:** REQ-ARC-023 (the block's `@covers`, with REQ-ARC-023's own Tests line). Until 2026-10-08 the block was titled UT-GIT-021 and shared that ID with the NUL-splitting block, which stays [UT-GIT-021](repositories.md#ut-git-021)
 
-The four collecting helpers of `GitExecutor` (`text`, `records`, `configValue`, `remoteNames`), run against a fake child process that emits given stdout and stderr chunks and then closes with a chosen exit code. `text` joins stdout chunks in order without losing a boundary and returns the empty string when there was none. It deliberately does **not** throw on a non-zero exit (a failed probe is an answer, which every caller now relies on) and it reports stdout even when git also wrote to stderr. `records` rejoins NUL-delimited records split across chunks, keeps a final record that arrived without its terminator, and returns the exit code beside the records, so a command that matched nothing (exit 0) and one that failed (exit 128) are told apart. `configValue` reads a set key, reads an unset key (exit 1, empty output) as `null` rather than the empty string, and asks git for `config --get <key>`, not the whole config. `remoteNames` returns git's own order, `[]` for no remotes, and does not invent a remote from trailing whitespace. A second block: a promise returned from `onStdout` pauses the stream until it settles and resumes it after; a run whose process exits while the last chunk is still being consumed resolves only once that promise has settled; and any other return value — `(chunk) => (out += chunk)` — never pauses. Since then three more cases: a chunk that still arrives while one is pending — Node can emit one already decoded after `pause` — is queued and delivered in order, never concurrently; a consumer whose promise rejects has git killed and the run rejects with its error; and a cancel while paused on a promise that never settles still finishes the run. And with M3: a parkable run leaves the foreground count while it is parked, so a background run waiting behind it starts then and not before.
+The four collecting helpers of `GitExecutor` (`text`, `records`, `configValue`, `remoteNames`), run against a fake child process that emits given stdout and stderr chunks and then closes with a chosen exit code. `text` joins stdout chunks in order without losing a boundary and returns the empty string when there was none. It deliberately does **not** throw on a non-zero exit (a failed probe is an answer, which every caller now relies on) and it reports stdout even when git also wrote to stderr. `records` rejoins NUL-delimited records split across chunks, keeps a final record that arrived without its terminator, and returns the exit code beside the records, so a command that matched nothing (exit 0) and one that failed (exit 128) are told apart. `configValue` reads a set key, reads an unset key (exit 1, empty output) as `null` rather than the empty string, and asks git for `config --get <key>`, not the whole config. `remoteNames` returns git's own order, `[]` for no remotes, and does not invent a remote from trailing whitespace. A second block: a promise returned from `onStdout` pauses the stream until it settles and resumes it after; a run whose process exits while the last chunk is still being consumed resolves only once that promise has settled; and any other return value — `(chunk) => (out += chunk)` — never pauses. Since then three more cases: a chunk that still arrives while one is pending — Node can emit one already decoded after `pause` — is queued and delivered in order, never concurrently; a consumer whose promise rejects has git killed and the run rejects with its error; and a cancel while paused on a promise that never settles still finishes the run. And with M3: a parkable run leaves the foreground count while it is parked, so a background run waiting behind it starts then and not before. When the consumer throws, git stops and the run is rejected. Red first: the error had no catcher in the event of the stream.
 
 <a id="it-arc-023"></a>
 ## IT-ARC-023 — backpressure keeps git output in the pipe
 
-**Where:** `tests/integration/large/budgets.test.ts:529` · **Covers:** REQ-ARC-023
+**Where:** `tests/integration/large/budgets.test.ts:530` · **Covers:** REQ-ARC-023
 
 On the `large` label, the same `git log` of 60 000 commits with names (`--name-only -z`) is read twice by a consumer that spends twenty event-loop turns per chunk. Once it returns that wait as a promise: a paused stream emits no data, so the consumer must never be handed another chunk while it is busy. Once (the control) it spends the same turns without returning it, as every consumer did before M4, and is handed chunk after chunk while busy — that output is in the host, not the pipe. Measured 2026-10-11: held 0 of ~34 000 chunks overlapping, control ~59 400 of ~59 400; the control must overlap more than ten times for the check to mean anything. A first version compared heap growth instead; run after other tests it inverted (garbage from consumed chunks outweighed what the control retained), so it is logged, not asserted.
 
@@ -88,13 +88,13 @@ A spec-level assertion, not an AST rule: it parses `REQUIREMENTS.md` and require
 <a id="ut-arc-025"></a>
 ## UT-ARC-025 — every invocation is observed, and nothing an observer does breaks it
 
-**Where:** `tools/git-core.test.mjs:1556` · **Covers:** REQ-ARC-025 (REQ-ARC-025's Tests line; the block's `@covers` is REQ-TW-010 and REQ-ARC-025). Until 2026-10-08 the block was titled UT-GIT-024, which it shared with the per-repository queue block (now the only [UT-GIT-024](repositories.md#ut-git-024)), and it was listed under no requirement
+**Where:** `tools/git-core.test.mjs:2074` · **Covers:** REQ-ARC-025 (REQ-ARC-025's Tests line; the block's `@covers` is REQ-TW-010 and REQ-ARC-025). Until 2026-10-08 the block was titled UT-GIT-024, which it shared with the per-repository queue block (now the only [UT-GIT-024](repositories.md#ut-git-024)), and it was listed under no requirement
 
 The observer surface of the executor, which is the Git console's hook, and the failure modes of the process it watches. Every run is reported to each registered observer with its working directory, redacted argv (the secret in a push URL appears as `***`) and exit code. A disposed observer stops receiving events while the others keep receiving them, and an observer that throws neither breaks the command nor stops the other observers. When git cannot be spawned at all, `run` rejects, both when `spawn` throws synchronously and when the child emits `error`. Cancelling through an `AbortSignal` signals the whole process group (a negative pid, so a helper such as `git-remote-https` that holds the stdout pipe is stopped too) and does not also kill the child; on Windows, which has no process group, it kills the child instead, and the test asserts whichever branch the platform takes. When the group cannot be signalled, it falls back to killing the child.
 
 A second block runs a real child that is not git (tier 1 spawns no git): a shell script that writes git's last line, leaves `sleep 20 &` holding its stdout and stderr, and exits 0, as git does after a push whose pre-push hook did that. The run must end with exit 0, not cancelled, after the 1 s grace (`OUTPUT_HELD_MS`) and in under 3 s, with git's line in its stderr and `heldOpen` told to the observers; the control is that the sleep still runs. A cancel 100 ms after the script exited must leave the result exit 0, not cancelled. Red on bacf9ca6: the first timed out at 5 s, the second came back cancelled.
 
-A third block (fake children) has 13 cases. The probe: stdout data with a consumer that never settles, then `exit`, then the abort, then `close`; the run must end at once with exit 0, as cancelled. A read gets no grace: it ends at `close`, however long after `exit`. A mutation's output is let go only after a grace with no data, and the result says `heldOpen`. A cancelled commit gets SIGINT, then SIGKILL after 10 s and not sooner, and the result then says `hooksKilled`; a commit that SIGINT stopped does not, and any other command still gets SIGTERM. `onStart` runs in the queue slot after the job ahead, and never for a run cancelled while it waited. A finished job is never "ahead". What a run waits for is redacted as one string (`--token ***`). Stderr is redacted by the line, so a URL split across two reads is still hidden in `onStderr`, the result and the watcher's events. Runs are numbered across executors. A spawn error and a cancel while waiting are told to the watcher (`failed`, `declined`). 11 of them failed on c3ea12aa; the two controls (a commit stopped by SIGINT, a push cancelled with SIGTERM) passed.
+A third block (fake children) has 14 cases. The probe: stdout data with a consumer that never settles, then `exit`, then the abort, then `close`; the run must end at once with exit 0, as cancelled. A read gets no grace: it ends at `close`, however long after `exit`. A cancelled read does: its output is let go 1 s after `exit`, as nobody takes the rest. A mutation's output is let go only after a grace with no data, and the result says `heldOpen`. A cancelled commit gets SIGINT, then SIGKILL after 10 s and not sooner, and the result then says `hooksKilled`; a commit that SIGINT stopped does not, and any other command still gets SIGTERM. `onStart` runs in the queue slot after the job ahead, and never for a run cancelled while it waited. A finished job is never "ahead". What a run waits for is redacted as one string (`--token ***`). Stderr is redacted by the line, so a URL split across two reads is still hidden in `onStderr`, the result and the watcher's events. Runs are numbered across executors. A spawn error and a cancel while waiting are told to the watcher (`failed`, `declined`). 11 of them failed on c3ea12aa; the two controls (a commit stopped by SIGINT, a push cancelled with SIGTERM) passed.
 
 A fourth block, 4 cases, each failed on f0f343f9: the review page's gated commit (`-c core.hooksPath=… -c hook.pre-commit.enabled=false commit …`) gets SIGINT, as a plain commit does; a Cancel while `onStart` runs starts no git and comes back cancelled; a line with no end is handed on, redacted as one line (a URL split across two reads included), 1 s after the last output and not before; output that keeps coming after git's exit holds the run at most 5 s after the exit, and the run then says `heldOpen`.
 
@@ -175,9 +175,16 @@ The cache is `~/.cache/gongjubao-test` unless `GONGJUBAO_TEST_CACHE` names anoth
 <a id="ut-tst-064"></a>
 ## UT-TST-064 — the dependency report sorts updates, majors, holds, a stale node_modules, audit findings, action pins, the companion and the dev environment
 
-**Where:** `tools/deps.test.mjs:10` · **Covers:** REQ-TST-064
+**Where:** `tools/deps.test.mjs:11` · **Covers:** REQ-TST-064
 
-Over fixtures of `npm outdated --json`, `npm audit --json` and workflow text; no npm, `gh` or network. An in-range update and a major update are listed apart, and one package can be in both; a package that is not installed is in neither. `@types/vscode` above the major.minor of `engines.vscode` (`^1.145.3`: 1.146.0, 2.0.0) is held with its reason and is in neither list; at or below it (1.144.0 to 1.145.0) it is a normal update. With `engines.node` `>=22.12`, `@types/node` 26.6.11 is held with its reason and 22.20.7 is an update; from 20.1.0, 22.20.7 is a normal major update. With the peer ranges of `@typescript-eslint/parser` 8.75.0 (`typescript >=4.8.4 <6.1.0`), typescript 7.0.2 is held with `@typescript-eslint/parser 8.75.0 accepts typescript >=4.8.4 <6.1.0`, 6.0.3 is an update; `vitest` and `@vitest/coverage-v8` 4.1.12, which pin each other, both move to 5.1.2 as major updates. A `node_modules` record equal to the lockfile gives no stale package, a missing optional package included; another installed version, an installed package that is not locked, a locked one not installed and no record at all are listed by name. Audit counts by severity, and only high and critical packages with their fix (`npm audit fix`, `<name>@<version> (major)`, or none). A `uses:` line pinned to a 40-character SHA with a `# vX.Y.Z` comment is read, a sub-path action under its repository; a tag-only pin and a SHA pin with no tag comment are not. The companion: with no dependencies the report says `Companion: no dependencies` and, with equal engines, has no engines finding; with dependencies and no lockfile it is a finding and npm is not run, with a lockfile its outdated lines are indented under the `Companion:` line. With `engines.vscode` `^1.145.3` in `package.json` and `^1.140.0` in the companion, the hold is at 1.140 with `of companion/package.json` in its reason, and a `Finding: engines.vscode differs` line names both. The dev environment: one high and two moderate findings stand under `Dev environment (tools/dev-env):`, with the high package and its fix, and the root's `Audit:` line stays at 0. With npm's error JSON in place of a result, the root, the companion and the dev environment each say `Audit: did not run: <reason>`, and the outdated lines say `Updates: not checked: <reason>`, never 0. The same for an npm that crashed, was stopped by a signal, did not start, printed `{}` with exit 1 or printed no JSON: the reason is its last line on stderr, the signal or the status. `{}` with exit 0 is a real empty result. The controls: with the error check taken out, that case fails; without the dev environment lines in the report, that case fails; with the `@types/vscode` rule taken out, the hold case fails; with the `@types/node` rule, the peer range test, or the exception for a pair that moves together taken out, its case fails; with the version comparison or the optional exception taken out of the stale check, the stale case fails; with the highest engine taken instead of the lowest, the companion-engine case fails.
+Over fixtures of `npm outdated --json`, `npm audit --json` and workflow text; no npm, `gh` or network. An in-range update and a major update are listed apart, and one package can be in both; a package that is not installed is in neither. `@types/vscode` above the major.minor of `engines.vscode` (`^1.145.3`: 1.146.0, 2.0.0) is held with its reason and is in neither list; at or below it (1.144.0 to 1.145.0) it is a normal update. With `engines.node` `>=22.12`, `@types/node` 26.6.11 is held with its reason and 22.20.7 is an update; from 20.1.0, 22.20.7 is a normal major update. With the peer ranges of `some-parser` 8.75.0 (`typescript >=4.8.4 <6.1.0`), typescript 7.0.2 is held with `some-parser 8.75.0 accepts typescript >=4.8.4 <6.1.0`, 6.0.3 is an update; `vitest` and `@vitest/coverage-v8` 4.1.12, which pin each other, both move to 5.1.2 as major updates. A `node_modules` record equal to the lockfile gives no stale package, a missing optional package included; another installed version, an installed package that is not locked, a locked one not installed and no record at all are listed by name. Audit counts by severity, and only high and critical packages with their fix (`npm audit fix`, `<name>@<version> (major)`, or none). An action release of exactly 3 days is taken, one a second younger or without a date gets a note, and both `.npmrc` files hold the same 3 days. A `uses:` line pinned to a 40-character SHA with a `# vX.Y.Z` comment is read, a sub-path action under its repository; a tag-only pin and a SHA pin with no tag comment are not. The companion: with no dependencies the report says `Companion: no dependencies` and, with equal engines, has no engines finding; with dependencies and no lockfile it is a finding and npm is not run, with a lockfile its outdated lines are indented under the `Companion:` line. With `engines.vscode` `^1.145.3` in `package.json` and `^1.140.0` in the companion, the hold is at 1.140 with `of companion/package.json` in its reason, and a `Finding: engines.vscode differs` line names both. The dev environment: one high and two moderate findings stand under `Dev environment (tools/dev-env):`, with the high package and its fix, and the root's `Audit:` line stays at 0. With npm's error JSON in place of a result, the root, the companion and the dev environment each say `Audit: did not run: <reason>`, and the outdated lines say `Updates: not checked: <reason>`, never 0. The same for an npm that crashed, was stopped by a signal, did not start, printed `{}` with exit 1 or printed no JSON: the reason is its last line on stderr, the signal or the status. `{}` with exit 0 is a real empty result. The controls: with the error check taken out, that case fails; without the dev environment lines in the report, that case fails; with the `@types/vscode` rule taken out, the hold case fails; with the `@types/node` rule, the peer range test, or the exception for a pair that moves together taken out, its case fails; with the version comparison or the optional exception taken out of the stale check, the stale case fails; with the highest engine taken instead of the lowest, the companion-engine case fails.
+
+<a id="ut-tst-065"></a>
+## UT-TST-065 — the upcoming git: which commit, built once, and the git of the system when there is none
+
+**Where:** `tools/git-next.test.mjs:25` · **Covers:** REQ-TST-065
+
+With stand-ins for the network and the build. Of the output of `git ls-remote`, only the line of `refs/heads/next` is taken, and only a full commit (it becomes a folder name): no line, another branch and `../../x` are refused. Two runs on one commit build it once and give the same `prefix`, `bin`, version, commit and date; a new commit is built again. No network and a failed build each give no upcoming git and one line with the reason (the first line only), leave no marker and no lock, and the next run builds. `GONGJUBAO_GIT_NEXT` with the folder of a build gives that build, and `system` gives the git of the system, both with no network and no build. The environment of the label has the folder first in PATH and names no default format of git; without an upcoming git it is empty. That a real run uses this git in the extension and in the tests is checked by `mustUseUpcomingGit` (`tests/integration/support/upcoming-git.ts`, called by the harness): it throws `extension must run the upcoming git in …, not /usr/bin/git`, or the same for the tests, and accepts any git with `system`. The steps of the download and the build get a list of variables and a home directory of their own: no token, no ssh agent, no askpass, and a proxy only for the download.
 
 <a id="ci-tst-060"></a>
 ## CI-TST-060 — the code map is current in every check
@@ -198,7 +205,7 @@ The third and fourth blocks (X3 from the requirements review) cover two more che
 <a id="ut-tst-001"></a>
 ## UT-TST-001 — the tier-1 rules reject what they exist to reject
 
-**Where:** `tools/runners.test.mjs:284` · **Covers:** REQ-TST-001
+**Where:** `tools/runners.test.mjs:286` · **Covers:** REQ-TST-001
 
 Fixture test files are placed in a temp directory and run through the tier rules of `tools/tiers.mjs`. The rules reject a test that imports `vscode` (however spelled), one that spawns git (under either module name), and one that writes to the filesystem without a temp directory; they allow a write rooted in one. A test file belonging to no tier is reported, and the tier-1 rules still apply to it. Finally the real suite must produce no complaint: `npm run check:tiers` (`tools/check-tiers.mjs`) runs these rules over every test file and fails on any, before `npm test` in `npm run check`, and this test asserts that wiring rather than parsing the suite again under vitest's timeout.
 
@@ -264,7 +271,7 @@ The orphan block's third case pins the two holes the parser-based scan closed: a
 
 ## UT-TST-014 — the vscode-mock gate can fail
 
-**Where:** `tools/runners.test.mjs:513` · **Covers:** REQ-TST-014
+**Where:** `tools/runners.test.mjs:515` · **Covers:** REQ-TST-014
 
 The gate that forbids a `vscode` mock finds one in each of three spellings and nested anywhere in the tree, leaves an unrelated `__mocks__` directory and a file merely named `vscode.ts` alone, and passes this repository (the positive control).
 
@@ -280,28 +287,28 @@ That check passes a configuration whose every suite has sources, and rejects: a 
 <a id="ut-tst-021"></a>
 ## UT-TST-021 — `--disable-extensions` and an isolated git everywhere
 
-**Where:** `tools/runners.test.mjs:158` · **Covers:** REQ-TST-021
+**Where:** `tools/runners.test.mjs:160` · **Covers:** REQ-TST-021
 
 Every imported configuration passes `--disable-extensions` and `--force-disable-user-env` (without it VS Code laid the developer's login-shell environment over the runner's: IT-TST-021 failed on the developer's `SSH_AUTH_SOCK`), and none requires a third-party extension because the extension is self-contained. Every configuration also gives the extension's git its own copy of `tests/fixtures/gitconfig` as `GIT_CONFIG_GLOBAL` (`.vscode-test/gitenv/<label>/gitconfig`, equal to the fixture), `GIT_CONFIG_NOSYSTEM=1`, `XDG_CONFIG_HOME` under the same folder, every maintenance scheduler answered by `true` and an empty `SSH_AUTH_SOCK`, empty `SSH_ASKPASS` and `GIT_ASKPASS` with `SSH_ASKPASS_REQUIRE=never` (isoconf, testiso, `tools/test-env.mjs`), takes no editor from the caller's shell, and the fixture sets nothing in `[pull]`, `[rebase]` or `[merge]`. `isolatedEnv` rewrites a copy a run changed back to the fixture. The behaviour it stands for: IT-SYN-011 without its old per-test `pull.rebase` / `rebase.autoStash` overrides failed 5 of 5 on a developer machine with no isolation and passes 5 of 5 with it.
 
 <a id="ut-tst-022"></a>
 ## UT-TST-022 — assert against git, not against ourselves (documentation half only)
 
-**Where:** `tools/runners.test.mjs:395` · **Covers:** REQ-TST-022 (its Tests line also names the mutation-testing check `CI-TST-022`, which no block carries)
+**Where:** `tools/runners.test.mjs:397` · **Covers:** REQ-TST-022 (its Tests line also names the mutation-testing check `CI-TST-022`, which no block carries)
 
 Only the documentation half exists: `DEVELOPING.md` states the rule with the reason (a test must verify the outcome by invoking git, and the example failure is code that "never ran git at all") and names the commands a tier-2 test should verify with (`rev-parse`, `status --porcelain=v2 -z`, `cat-file`, `for-each-ref`). The block's comment says it deliberately claims no coverage. The specification's acceptance (a deliberately broken implementation that updates its model without running git fails the suite, via mutation testing) is not what this checks.
 
 <a id="ut-tst-023"></a>
 ## UT-TST-023 — deterministic waiting
 
-**Where:** `tools/runners.test.mjs:236` · **Covers:** REQ-TST-023
+**Where:** `tools/runners.test.mjs:238` · **Covers:** REQ-TST-023
 
 The no-sleep rule rejects a fixed `setTimeout` sleep and a polling interval, allows yielding to the event loop, and the contributing guide documents the rule as forbidden. That the real suite is clean is the gate's job: `npm run check:tiers` runs the rule over every tier with no timeout and exits 1 on a sleep, before `npm test` in `npm run check`; the test asserts that wiring. Parsing the suite inside the test was CPU work whose wall time followed the machine's load, and it timed out three times.
 
 <a id="ut-tst-024"></a>
 ## UT-TST-024 — the known runner limitation is documented
 
-**Where:** `tools/runners.test.mjs:378` · **Covers:** REQ-TST-024
+**Where:** `tools/runners.test.mjs:380` · **Covers:** REQ-TST-024
 
 `DEVELOPING.md` must say CLI tests cannot run alongside another instance of the same VS Code channel, and must prescribe the workaround.
 
@@ -332,7 +339,7 @@ Tests `tools/coverage.mjs` against invented summaries. It splits the domain laye
 <a id="ut-tst-027"></a>
 ## UT-TST-027 — the tier-3 runner still forces workspace trust
 
-**Where:** `tools/runners.test.mjs:730` · **Covers:** REQ-TST-027
+**Where:** `tools/runners.test.mjs:732` · **Covers:** REQ-TST-027
 
 A canary. It reads the file where `vscode-extension-tester` builds its launch arguments, and asserts the file is the right one, that it still hardcodes `--disable-workspace-trust`, and that no caller option reaches that argument list: a config field for arguments may stand only in the `runner` section, which `extest` does not read, and no code of the tester reads that field or that section. The controls: a field `launchArgs` planted in the `run` section, also as `readonly`, quoted, nested or in a `Pick`, and a planted `runner` field that the code reads, are both found. The day the runner stops forcing trust these fail, which is the signal to write the real REQ-ARC-041 test. It does not claim coverage of REQ-ARC-041. The driver lives in `tools/dev-env` (`npm run install:dev`), so on a checkout without it the block skips itself with that reason instead of failing; CI's tier-3 job runs this file after installing the driver, which UT-CI-008 asserts.
 
@@ -346,14 +353,14 @@ The tier-2 canary. It asserts the host is trusted anyway (`@vscode/test-electron
 <a id="ut-git-053"></a>
 ## UT-GIT-053 — no tier-2 assertion takes an object name to be SHA-1 only
 
-**Where:** `tools/runners.test.mjs:883` · **Covers:** REQ-GIT-053
+**Where:** `tools/runners.test.mjs:885` · **Covers:** REQ-GIT-053
 
 Reads every file of the tier-2 suite (`tests/integration/`) and fails on a line with the 40-digit pattern `[0-9a-f]{40}` that does not also take the 64-digit length (`{64}`, or `{24}` as an extension of 40). Added after `sha256Reftable` failed the 0.11.6 release on three such controls (an IT-SYN-022 case, IT-CNF-052's two kept-entry checks), whose stash entries had 64-digit names.
 
 <a id="ut-tst-030"></a>
 ## UT-TST-030 — the tier-3 gate can fail
 
-**Where:** `tools/runners.test.mjs:588`, `tools/runners.test.mjs:673` (the second block asserts the real flow table and baseline) · **Covers:** REQ-TST-030 (by `@covers`; REQ-TST-030's Tests line names `E2E-TST-030` and `UT-TST-030`)
+**Where:** `tools/runners.test.mjs:590`, `tools/runners.test.mjs:675` (the second block asserts the real flow table and baseline) · **Covers:** REQ-TST-030 (by `@covers`; REQ-TST-030's Tests line names `E2E-TST-030` and `UT-TST-030`)
 
 Two tests cover the runner's options: `uiCodeVersion` takes `--vscode <version>` (or `--vscode=<version>`) over the floor, and refuses a bare `--vscode`; `uiSuites` keeps every suite without `--suite`, picks the named ones by path from the root, file name or absolute path, returns the names that match nothing, refuses a bare `--suite`, and the runner calls it on `process.argv`. `uiWindowSteps` gives a window `setup-and-run` (this tree packaged) without `--vsix`, and with `--vsix <file>` `get-vscode`, `get-chromedriver`, `install-vsix` of that file and `run-tests` with the same suites and settings, `-c` in each; the runner reads `--vsix`, refuses a file that does not exist and prints the build's version from its `extension/package.json`. Before `--vsix` these three cases failed (no `uiWindowSteps`). A block added for tests `runWindows`: after a window that fails, the next ones still run, each gets a line, and only the failed one is named; a window ended by a signal or one that could not start counts as failed, with its reason. The rest tests `checkUiFlows`. A done surface whose suite was never written fails the build; a done surface with its suite passes; a surface not built yet is not asked for a suite; a baselined flow passes; a baseline entry whose suite now exists fails (the list only shrinks); a baseline entry naming an unlisted flow fails; a flow table naming a package the delivery record lacks fails. The second block checks the real table: all seven required flows are listed, each maps to a real package, at least one suite exists, and the real baseline has nothing to complain about. `uiWindowSteps` installs extra extensions (`extras`) after this one and before the suites, with or without `--vsix`, and the runner passes it the fixture grammar it packages from `tests/ui/fixtures/grammar-extension` (E2E-DIF-106).
 
@@ -506,7 +513,7 @@ Every workflow job that uses npm runs `npm ci` and none runs `npm install`; `pac
 <a id="ci-perf-006"></a>
 ## CI-PERF-006 — a regression past the allowance fails the build
 
-**Where:** `tools/perf.test.mjs:288` · **Covers:** REQ-CI-006
+**Where:** `tools/perf.test.mjs:289` · **Covers:** REQ-CI-006
 
 Tests the comparison in `tools/perf-gate.mjs`: a measurement inside the allowance passes and one past it fails; a benchmark the baseline does not name fails (a new one cannot watch nothing); a baseline entry nothing measured fails (a rename cannot lose one); an artificially slowed graph layout fails (the requirement's own acceptance), the fast and fivefold layouts timed alternately, sample by sample, so a change of load between them cannot hide the regression; the committed baseline names every benchmark at the stated workload; and the generated history has lanes that open and close. Since M1 the gate also measures the path resolver and the Changes mapping, and since P2 the status parser, the commit index, the visible window and the line alignment; the baseline must name a workload for every benchmark it holds; the slowed-layout acceptance compares the layout alone, so jitter on a millisecond-sized benchmark cannot be a second regression it did not cause.
 
@@ -553,7 +560,7 @@ The manifest declares no `"*"` activation event, the `gates` job packages throug
 <a id="ut-pkg-003"></a>
 ## UT-PKG-003 — the engines floor is a version that is actually tested
 
-**Where:** `tools/runners.test.mjs:219` · **Covers:** REQ-PKG-003
+**Where:** `tools/runners.test.mjs:221` · **Covers:** REQ-PKG-003
 
 The `minimum` runner label's version equals the minimum implied by `engines.vscode`. And the type packages describe that floor: `@types/vscode` is `~` the engine's major.minor, and `@types/node`'s major is `engines.node`'s, so an API newer than the floor does not typecheck (with `@types/node` 26, `URLPattern`, a Node 24 global, typechecked against a Node 22 floor).
 
@@ -567,63 +574,63 @@ Each build target bundles into a single entry file, the package contains no sour
 <a id="ci-pkg-010"></a>
 ## CI-PKG-010 — packaging builds what it packages
 
-**Where:** `tools/distribution.test.mjs:149` · **Covers:** REQ-PKG-010 (also traced from REQ-PERF-009)
+**Where:** `tools/distribution.test.mjs:148` · **Covers:** REQ-PKG-010 (also traced from REQ-PERF-009)
 
 `vscode:prepublish` is the bundling hook `vsce` runs; type-checking is separate because esbuild does not type-check; minification happens for production only.
 
 <a id="ci-pkg-011"></a>
 ## CI-PKG-011 — the file list is approved
 
-**Where:** `tools/distribution.test.mjs:181` · **Covers:** REQ-PKG-011
+**Where:** `tools/distribution.test.mjs:180` · **Covers:** REQ-PKG-011
 
 `.vscodeignore` excludes everything the requirement names; the built archive is asserted against the snapshot, not only the working tree; the snapshot lives in the repository so drift is a diff.
 
 <a id="ut-pkg-012"></a>
 ## UT-PKG-012 — nothing depends on a function keeping its name
 
-**Where:** `tools/distribution.test.mjs:114` · **Covers:** REQ-PKG-012
+**Where:** `tools/distribution.test.mjs:113` · **Covers:** REQ-PKG-012
 
 The TypeScript checker, over `src/` as `tsconfig.json` defines it, lists every `.name` read whose object is a function or a constructor: its type has a call or construct signature, or is `Function` itself, which is how `x.constructor` is typed. Minification renames functions, so such a read behaves differently once packaged. Every read must be on the allow-list in the test file (`FUNCTION_NAME_READS`, by file and expression, with the reason), and that list is empty: `src/` reads none. The scan is by type, not by spelling, because `.name` on a repository or a file entry is everywhere. The control plants a scratch copy of `src/planted.ts` in memory with `handler.name`, `Thing.name`, `new Thing().constructor.name` and an arrow function's `.name`. All four are found and an object's `.name` is not; unlisted they fail, and once the allow-list records them they pass. The program holding `src/extension.ts` is checked first, so the scan is known to cover the real source.
 
 <a id="ci-pkg-013"></a>
 ## CI-PKG-013 — one VSIX, because there are no native modules
 
-**Where:** `tools/distribution.test.mjs:215` · **Covers:** REQ-PKG-013
+**Where:** `tools/distribution.test.mjs:214` · **Covers:** REQ-PKG-013
 
 The manifest has no runtime dependencies and the release fails if more than one GongJuBao VSIX is produced.
 
 <a id="ci-pkg-019"></a>
 ## CI-PKG-019 — no publish job: the release is built, validated and attached on every tag
 
-**Where:** `tools/distribution.test.mjs:234` · **Covers:** REQ-PKG-019
+**Where:** `tools/distribution.test.mjs:233` · **Covers:** REQ-PKG-019
 
 The workflow has no `publish` job and holds no `vsce publish`, `ovsx` or `PUBLISH_TO_REGISTRIES`; `build` runs only in `wireless-cable/gongjubao`, and `validate` and `release` have no `if`, so build, validate and attach run on every tag; validation runs on the artifact that was built, not a rebuild.
 
 <a id="ci-pkg-020"></a>
 ## CI-PKG-020 — no Marketplace credential in the workflow
 
-**Where:** `tools/distribution.test.mjs:257` · **Covers:** REQ-PKG-020
+**Where:** `tools/distribution.test.mjs:256` · **Covers:** REQ-PKG-020
 
 No Marketplace personal access token anywhere in the workflow, and no `azure/login`. Only `release` gets `id-token: write`, for the build provenance attestations.
 
 <a id="ci-pkg-021"></a>
 ## CI-PKG-021 — Open VSX is not published from this workflow
 
-**Where:** `tools/distribution.test.mjs:276` · **Covers:** REQ-PKG-021
+**Where:** `tools/distribution.test.mjs:275` · **Covers:** REQ-PKG-021
 
 The workflow has no publish job, runs no `ovsx` and holds no `OVSX_PAT`.
 
 <a id="ci-pkg-022"></a>
 ## CI-PKG-022 — the VSIX is attached to the release
 
-**Where:** `tools/distribution.test.mjs:285` · **Covers:** REQ-PKG-022
+**Where:** `tools/distribution.test.mjs:284` · **Covers:** REQ-PKG-022
 
 The release job needs only `build` and `validate`, there is no publish job, and `gh release create` uploads the files themselves (`in/dist/*`).
 
 <a id="ci-pkg-023"></a>
 ## CI-PKG-023 — the documented install command is the one CI runs
 
-**Where:** `tools/distribution.test.mjs:299` · **Covers:** REQ-PKG-023
+**Where:** `tools/distribution.test.mjs:298` · **Covers:** REQ-PKG-023
 
 The README contains the three `code --install-extension gongjubao-<version>.vsix` forms (plain, `--force`, `--profile Work`) verbatim, and the GUI path "Install from VSIX…". The release `validate` job runs `tools/check-install.mjs`, and the activation probe loads the installed copy (it contains `wireless-cable\.gongjubao-` and calls `extension.activate()`), so the check cannot pass by pointing at the working tree.
 
@@ -637,35 +644,28 @@ No block carries this id. `INSTALL_COMMAND` in `check-install.mjs` is "the part 
 <a id="ut-pkg-024"></a>
 ## UT-PKG-024 — the Dev Container snippet is present and valid
 
-**Where:** `tools/distribution.test.mjs:328` · **Covers:** REQ-PKG-024
+**Where:** `tools/distribution.test.mjs:327` · **Covers:** REQ-PKG-024
 
 The README carries a snippet that parses as JSON and names this extension, using the identifier the manifest produces.
 
 <a id="ci-pkg-025"></a>
-## CI-PKG-025 — even minors are stable, odd minors are pre-release
+## CI-PKG-025 — each release is a normal release, whatever its number
 
-**Where:** `tools/distribution.test.mjs:344` · **Covers:** REQ-PKG-025
+**Where:** `tools/distribution.test.mjs:343` · **Covers:** REQ-PKG-025
 
-`channelFor` reads the channel from the version and nothing else (1.0.0 stable, 1.1.0 pre-release, 0.2.7 stable, 2.11.3 pre-release); it refuses `1.2` and `1.2.3-beta.1`; `--pre-release` is passed to packaging and `--prerelease` to the GitHub release.
-
-<a id="ut-pkg-025"></a>
-## UT-PKG-025 — the channel rule (comment only)
-
-**Where:** `tools/channel.mjs:10`, `tools/check-channel.mjs:7`, `.github/workflows/release.yml:39` · **Covers:** REQ-PKG-025 (not traced under this id)
-
-Cited as the test of `channelFor`; the assertions are in the CI-PKG-025 block.
+No step of `release.yml` and nothing in `tools/release-local.mjs` marks a package or a GitHub release as a pre-release.
 
 <a id="ci-pkg-026"></a>
 ## CI-PKG-026 — no proposed-API key survives to the package
 
-**Where:** `tools/distribution.test.mjs:368` · **Covers:** REQ-PKG-026
+**Where:** `tools/distribution.test.mjs:354` · **Covers:** REQ-PKG-026
 
 `enabledApiProposals` is absent from the manifest and is asserted against the packaged manifest too.
 
 <a id="ut-pkg-027"></a>
 ## UT-PKG-027 — the Commit container icon
 
-**Where:** `tools/distribution.test.mjs:490` · **Covers:** REQ-PKG-027
+**Where:** `tools/distribution.test.mjs:476` · **Covers:** REQ-PKG-027
 
 The container icon points at an asset of this extension rather than a borrowed codicon, the asset ships, and it is tintable so it follows theme and active state.
 
@@ -709,14 +709,14 @@ Tier 3 on the 250 000-commit reference repository in its own window. It loads th
 <a id="ut-perf-006"></a>
 ## UT-PERF-006 — a filtered page comes out of the index
 
-**Where:** `tools/log-index-page.test.mjs:19`, `tools/log-index.test.mjs:252` · **Covers:** REQ-PERF-006
+**Where:** `tools/log-index-page.test.mjs:19`, `tools/log-index.test.mjs:297` · **Covers:** REQ-PERF-006
 
 Page: the window is taken from the resolved hash list; git is asked for exactly those commits with `--no-walk=unsorted`. Index: scanning the serialised index finds the same commits a full parse would, and is a superset before it is an answer (candidates still go through the real matcher). Case-insensitive search does not lower-case a copy of the body for an ASCII needle (enforced by making `toLowerCase` throw on a large string during the search), stays equal to a full parse over random messages with `İ`, `ß`, `ǅ` and the Kelvin sign, and parses everything once a needle is in more than 20 000 lines.
 
 <a id="ut-perf-008"></a>
 ## UT-PERF-008 — the discovery walk yields
 
-**Where:** `tools/repository.test.mjs:490` · **Covers:** REQ-PERF-008
+**Where:** `tools/repository.test.mjs:586` · **Covers:** REQ-PERF-008
 
 With an injected clock and yield, `discoverYielding` hands the thread back when its time budget is spent (time, not directory count), and pausing does not change the answer.
 
@@ -737,14 +737,14 @@ The LRU cache holds no more than its bound, evicts least recently used (reads an
 <a id="ut-perf-012"></a>
 ## UT-PERF-012 — the first screen is bounded, and parsed once
 
-**Where:** `tools/history.test.mjs:534` · **Covers:** REQ-PERF-012
+**Where:** `tools/history.test.mjs:600` · **Covers:** REQ-PERF-012
 
 File history asks git for a bounded first page (500, plus one to tell "exactly 500" from "more"), and a chunked stream (chunk boundaries inside records, fields and on the separator) parses to exactly what one parse of the whole gives.
 
 <a id="ut-perf-014"></a>
 ## UT-PERF-014 — a background invocation waits for the foreground to finish
 
-**Where:** `tools/git-core.test.mjs:1755` · **Covers:** REQ-PERF-014
+**Where:** `tools/git-core.test.mjs:2273` · **Covers:** REQ-PERF-014
 
 Reported from the field: log indexing (eight full-history walks at once) starved foreground work such as Annotate. The executor now holds a `background` git invocation until no foreground invocation is running. The test uses a fake child process, because the question is the order of spawns, which a real git would turn into a stopwatch. Three cases: a background command does not start while a foreground one runs (checked across two event-loop turns, so a one-tick delay would be caught) and starts when it closes; with nothing in the foreground it starts at once; and a second foreground command is not queued behind the waiting background one.
 
@@ -767,21 +767,21 @@ sequenceDiagram
 <a id="it-perf-002"></a>
 ## IT-PERF-002 — the Log of large pages from one walk
 
-**Where:** `tests/integration/large/budgets.test.ts:694` · **Covers:** REQ-PERF-002
+**Where:** `tests/integration/large/budgets.test.ts:695` · **Covers:** REQ-PERF-002
 
 On the `large` label, with the commit-graph moved aside for the case (the budget is stated without one) and the default page size: the second page is answered within 150 ms and a scroll to the end of all 250 000 commits finishes within 30 s. Measured 2026-10-11: second page 20–22 ms and scroll 4.8–5.0 s, against 1 315 ms a page and about 330 s for the scroll on the `--skip` route the same day.
 
 <a id="it-perf-001"></a>
 ## IT-PERF-001 — first paint on large
 
-**Where:** `tests/integration/large/budgets.test.ts:77` · **Covers:** REQ-PERF-001
+**Where:** `tests/integration/large/budgets.test.ts:78` · **Covers:** REQ-PERF-001
 
 On the `large` label (250 000 commits, 5 000 refs, 60 000 files) the first screen paints within 1 000 ms. The suite first asserts the repository is the size §22 describes, has the 5 000-line file, and has no commit-graph.
 
 <a id="it-perf-003"></a>
 ## IT-PERF-003 — extension-host heap with the log fully scrolled
 
-**Where:** `tests/integration/large/budgets.test.ts:127` · **Covers:** REQ-ARC-023, REQ-PERF-003
+**Where:** `tests/integration/large/budgets.test.ts:128` · **Covers:** REQ-ARC-023, REQ-PERF-003
 
 With all 250 000 commits loaded the extension host stays under 250 MB, read after a forced collection and printed (M6: 108.8 MB before, about 32 MB after).
 
@@ -802,28 +802,28 @@ A status refresh completes within 500 ms; no task runs for 50 ms or more, and no
 <a id="it-perf-006"></a>
 ## IT-PERF-006 — filtering large
 
-**Where:** `tests/integration/large/budgets.test.ts:180` · **Covers:** REQ-PERF-006
+**Where:** `tests/integration/large/budgets.test.ts:181` · **Covers:** REQ-PERF-006
 
 A text filter returns first results within 500 ms on `large`.
 
 <a id="it-perf-007"></a>
 ## IT-PERF-007 — blame on large
 
-**Where:** `tests/integration/large/budgets.test.ts:313` · **Covers:** REQ-PERF-007
+**Where:** `tests/integration/large/budgets.test.ts:314` · **Covers:** REQ-PERF-007
 
 A 5 000-line file renders blame within 2 000 ms; cancelling stops it and leaves what was on screen alone. A further suite, run before the commit-graph is built (a blame of ~2.5 s), cancels at 25 %, 50 % and 90 % of the run and asserts each stops within 200 ms (measured 15–24 ms). Its control cancels a token the run never sees, as an ignoring handler would: at 25 % and 50 % that runs on 1.2–1.9 s and fails the bound; at 90 % only ~10 % of the run is left (175–259 ms measured), so when it is within 50 ms of the bound the control is skipped with the measured reason printed. A deeper blame fixture would make the 90 % control reliable.
 
 <a id="it-perf-008"></a>
 ## IT-PERF-008 — the host stays responsive; a save does not re-ask git
 
-**Where:** `tests/integration/large/budgets.test.ts:486`, `tests/integration/default/index-maintenance.test.ts:21` · **Covers:** REQ-PERF-008
+**Where:** `tests/integration/large/budgets.test.ts:487`, `tests/integration/default/index-maintenance.test.ts:21` · **Covers:** REQ-PERF-008
 
 On `large`, an unrelated command is answered within 100 ms during a full index build. In the default label, a file save does not trigger `for-each-ref` for every index, while a commit that moved HEAD does (asserted as a comparison of invocation counts).
 
 <a id="it-perf-011"></a>
 ## IT-PERF-011 — the commit-graph offer
 
-**Where:** `tests/integration/large/budgets.test.ts:233` · **Covers:** REQ-PERF-011
+**Where:** `tests/integration/large/budgets.test.ts:234` · **Covers:** REQ-PERF-011
 
 Keeps what the user has scrolled when a graph is written; writes nothing when the setting is off however slow the page was; writes one without asking when the setting is on. A second block, in `tests/integration/default/log-args.test.ts`: in a linked worktree made in a temporary folder, after `commit-graph write --split`, the old place (`objects/info/commit-graph` under the worktree's git directory) has nothing and the chain is under the common directory (the controls), and the log view's `hasCommitGraph` answers true; a961c294 looked only for the single file, under the git directory.
 
@@ -851,7 +851,13 @@ In the fresh window, 5 000 staged files in `scale-rows/` of the scratch reposito
 <a id="it-arc-041"></a>
 ## IT-ARC-041 — an untrusted read runs none of the repository's programs
 
-**Where:** `tests/integration/default/untrusted-programs.test.ts:26`, `tests/integration/untrusted/remote-contact.test.ts:24` · **Covers:** REQ-ARC-041
+**Where:** `tests/integration/default/address-root.test.ts:24`, `tests/integration/default/named-pipes.test.ts:26`, `tests/integration/default/untrusted-programs.test.ts:26`, `tests/integration/default/repository-trust.test.ts:27`, `tests/integration/default/untrusted-settings.test.ts:12`, `tests/integration/untrusted/remote-contact.test.ts:24`, `tests/integration/untrusted/planted-config.test.ts:25` · **Covers:** REQ-ARC-041
+
+A file of the `default` label holds that the address of a document reaches the repositories of this window only. A repository outside the workspace has a `textconv` that leaves a marker file. Its folder goes into a `gongjubao-git` and a `gongjubao-rev` address: the document is empty, Blame, the comparison columns and the diff commands run no git there, and no marker is there. The control: git's own blame there runs the program. A repository of the window and a worktree that it lists outside the workspace are served, and a listed folder that now holds another repository is not. An answer asked before the first walk waits for it. A network folder that only the list of a repository names is not looked at. In `repository-trust.test.ts` also: eight folders of the workspace whose `.git` leads to a repository outside it (a link, a `.git` file, the file of its worktree, a path with the form of a submodule's, a `.git` directory with its `commondir`, a `commondir` through a link inside `.git`, one with a space at its end, and links in the place of `refs` and `objects`) are listed read-only, a commit there is refused, one message is for all of them, and Add Repository names the other git directory and trusts that folder only, until its `.git` leads to another place; one answer then trusts the others, and the question names each with its place; with the rule of Windows it is withheld; corrected, it is trusted without a question. A linked worktree, one with relative paths, a submodule, one that git still makes (no `core.worktree` yet) and a plain repository ask nothing (red before: the link, the worktree's file, the submodule's form and the `commondir` were trusted, and the plain file was left out). Add Repository of a folder that no walk has seen says where its `.git` leads, with a hidden character of its name as a code; with the rule of Windows a second question says it, and the first yes does not count for that place. Two folders whose names differ only in the variant of an emoji, a joiner or the kind of a space have different names in the question, and so has the place (red before). A folder with a `commondir` of 33 MB is not trusted; the control is the folder before that file. When git fails one time to say where a repository is: without an earlier answer the repository is not trusted, no question comes, the reason is there, and the extension asks again by itself; with an earlier answer nothing changes; after its `.git` became a link to another repository it is not trusted, and the question comes when git answers. All of this is run also with the rule of Windows (red before: there the repository stayed away): it keeps its row with git's words, no other git runs there, and for the link no git runs at all, because the files say enough. The question that comes again is only for the repositories without an answer, with no walk; it comes again also after git could not start; after the longest wait of 5 minutes with the same refusal the next wait begins, and a change of the `config` starts a walk (red before: the first git that could not start ended it, and so did the longest wait). A long message of git with the `safe.directory` advice stays whole; the tooltip shows it in one line, with a code for a hidden character, and at most 1000 characters. A folder whose `.git` file names a bare repository is not added, and a message says why: before the question, and with the rule of Windows after the yes, because nothing there is read before it (red before: no message). With links in the place of `objects`, `logs` and `packed-refs`, and with a link in a git directory that is elsewhere, the question names each place, and the yes counts until one is new or another one (red before: only the first place). With the rule of Windows, only the exact questions where a repository is run in one without an answer; not in a folder without a yes, and not when a link or a `.git` file leads to another place. A worktree that its git directory names is asked about (red before: each `rev-parse` ran). A link in the place of `packed-refs`, `index`, `config` or `HEAD` is not trusted, also when its target is not there; the control is a `HEAD` that is a link to its own branch.
+
+The file `named-pipes.test.ts` puts a named pipe in the place of a file that the extension reads itself: the state of a rebase, the ignore-revs file, a list in `info/`, the records of the worktrees and the list of the other object stores. A writer gives its text after two seconds, so that a reader that waits gets it. No reader gets it, and a list that cannot be read is not written over.
+
+`repository-trust.test.ts` adds a repository outside the workspace whose `core.fsmonitor` leaves a marker file. Cancel adds nothing. As read-only, its status is shown, a change is refused, its linked worktree is read-only too, and no marker is there. After Trust Repository the marker is there (the control) and a change runs. There is no question for a worktree of the workspace's repository, for a link to a workspace folder, or after one yes. A repository in the registry without an answer gives one message. Before anything is added, no folder outside the workspace is trusted, also when its git directory is spelled in another way. A worktree that the user trusts and its main repository that the user does not keep their own decisions in each order, and an answer does not count on another remote. With the rule of Windows switched on, on any system: the question has only Trust Repository and Cancel, a repository in the registry without an answer is not in the list, one message and the line above the list name it, and git does not start there or in its linked worktree. The control: with the rule off, git runs. After Trust Repository it is in the list, and its worktree has its trust until its `.git` file leads out of the trusted folder. When the last trusted repository is disabled, the event with the text of the empty views comes. Remove Repository in the message removes an added one, and the next window says nothing. A worktree whose `.git` file has the path of the workspace folder before its links are resolved is read. One that has another link to that folder, a folder in it with a no of the user, or a folder beside it is not read, and none of these gets trust. Initialize Repository stops with a message in a folder with `.GIT` and in a folder whose names cannot be listed; the control is a folder in no repository, where the picker opens. Add Repository on a repository without a working tree, and on one in a folder that cannot be listed, asks for the trust and keeps the yes; the control is a folder that is no repository. Delete Worktree does not look at what the `.git` file of an untrusted folder names. The row says *read-only*. Add to .gitignore writes nothing, names the repository and has the button. A repository that lists another repository's folder as its worktree starts nothing there on Delete Worktree. Beside a trusted one, Commit names it and commits nothing, Fetch leaves it out and says so one time, and Update Project gives the reason. After the yes, the Log reads it again. A `.git` file or a link that names another repository is decided again at the next run. An earlier no stays in a folder that is opened later, and Add Repository asks again without the words *outside the folders*. Commit Empty and Push are refused before anything is asked. So are Undo Commit and Drop Commit, and a rebase of several repositories when one of them is read-only. A listed folder without a `.git` gets its reason, and git does not run there. An answer counts also when VS Code gives an older value of the saved state for a moment, and it is saved again when VS Code lost it. When a program overwrites the `.git` file of a trusted folder in an open window with another place, the trust ends without a command of the user (red before: the yes stayed).
 
 Builds a throwaway repository that plants a script everywhere a read was measured running one: a clean filter marked `required = true` (as `git lfs install` does) and a textconv selected by `.gitattributes`, a textconv selected from `.git/info/attributes` under a driver named `z=q`, and `gpg.program` with a commit carrying a signature header. Each script leaves a marker file. It then runs status (over a stale file time), blame on both files, `log -L`, `log --format=%G?` and `diff` through the executor the extension builds, once with trust answering yes and once with no. The trusted run is the control: every marker appears, so the plants are live. Untrusted, no marker appears, every command exits 0 and the diff still contains the changed line. The runner forces trust (see IT-TST-020), so this drives the executor's own trust question rather than an untrusted window. The scripts are written with `/` paths, so they run on Windows too, through the `sh` of Git for Windows.
 
@@ -860,6 +866,10 @@ The `untrusted` label's file does the same for the commands that contact a remot
 In the same file, a superproject with a checked-out submodule whose own config plants a clean filter and a diff command (selected by the submodule's `.gitattributes`), with `diff.submodule=diff` and `submodule.sub.ignore=none` in the superproject. Status (the extension's own argv), `diff HEAD`, `log -p`, `show` and `diff-index` run over a stale file time. Trusted, both plants run (the control); untrusted, neither runs and every command exits 0.
 
 A third part runs three writes with the default intent, `read` (`update-ref` of a tag, `config` of a key, `branch`). Trusted, all three are written (the control); untrusted, each is refused with the explanation and git shows none of them.
+
+A second file of the `untrusted` label plants what a list of driver names can miss. Untrusted, a clean filter with an empty name does not run and `status` answers; one with the byte 0xFF as its name does not run and `status` is refused; a filter added after the first `status` does not run in the second. `git diff` over a stale file time does not write the index and starts no configured `post-index-change` hook. A diff and a blame with `cachetextconv` write no ref. A fetch refspec that makes `--output=notes` the upstream gives no upstream, and `rev-list --output=notes` is refused, so the file keeps its content. `format.signatureFile` does not go into a commit's patch. A `status` that waits on an included named pipe ends when it is cancelled (not on Windows). A configuration that includes `/dev/stdin` gets a `hash-object --stdin` refused, where the text on stdin names a filter; git's stdin is a pipe there, because Linux does not open the socket that Node makes (not on Windows). Two refused `text` reads in one folder, which look like empty answers, show one warning and the status-bar text; a read that works there takes the text away, and a refusal after it warns again. A folder that is gone gives no warning. More folders give no second warning: the tooltip names five and counts the others, and a folder that is deleted or whose workspace folder leaves goes from it. The trusted run is the control for each plant; for the pipe, the old executor is: its read did not end.
+
+The settings file of the `default` label holds the actions that write a setting of the workspace: the built-in Git, the Changes layout and the Log columns where the workspace sets them, and a value, a reset and the settings file on the Workspace tab of the settings page. Each is refused with one message, and no setting changes. A Log column that only the user's settings hold still changes.
 
 ```mermaid
 flowchart LR

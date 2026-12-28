@@ -3,13 +3,12 @@
 Back to [the reference](../REFERENCE.md#accessibility-theming-and-localisation).
 
 <a id="ut-a11y-002"></a>
-## UT-A11Y-002 — the webview scripts are operable, and their code is real
+## UT-A11Y-002 — the webview scripts are operable
 
-**Where:** `tools/a11y.test.mjs:181` · **Covers:** REQ-A11Y-002
+**Where:** `tools/a11y.test.mjs:192` · **Covers:** REQ-A11Y-002
 
-Static checks on the script blocks embedded in `src/conflicts/merge-editor.ts` and `src/rewrite/rebase-editor.ts`. Those scripts live inside template literals, so TypeScript never checks them. The tests assert that:
+Static checks on the page scripts of the merge view (`src/webview/merge.ts`) and the rebase editor (`src/webview/rebase.ts`). The tests assert that:
 
-* every function a script calls is defined in it (a `post('escape')` once shipped with no `post` defined);
 * each script calls `.focus()` and handles `event.key === 'Escape'`;
 * neither script intercepts `'Tab'`, so focus is not trapped;
 * the rebase editor rows are focusable (`tabIndex = 0`) and handle `ArrowUp` and `ArrowDown`, giving reorder a keyboard route.
@@ -19,7 +18,7 @@ Static checks on the script blocks embedded in `src/conflicts/merge-editor.ts` a
 
 **Where:** `tools/a11y.test.mjs:17` · **Covers:** REQ-A11Y-003
 
-Checks the accessible names and structure the graph and the merge view expose. `rowLabel` must produce `Fix the parser, by Ada, 2 hours ago, commit abc12345, branch main, tag v1.0`, name each ref's kind, name the repository after the hash (`, in app`) when there is one to name, and drop empty parts. The log shell source must contain `role="grid"`, `aria-label="Git log"`, `role="rowgroup"` and a hidden lane canvas, and the graph script must set `row` and `gridcell` roles and `aria-rowcount`. The column list is Graph, Subject, Author, Date, Hash. `conflictAnnouncement` renders whole sentences with correct plurals (rendered through the same translate-then-expand path as the adapter), every case ends in a full stop and contains no `${`, and the merge editor source has region, `aria-live="polite"` and `role="status"` attributes with four labelled regions. Finally, every embedded script is checked to contain no backtick, which would break the enclosing template literal. One more (sbslive): each webview page bundle of `tools/build.mjs` (main, history, three-way, sideBySide, merge, review), with the local modules it imports, makes at most one `role="status"`, counting `waiting.ts`'s shared region where the page brings it in; main, sideBySide, merge and review have exactly one (the control). It failed on 8a71fdec, with sideBySide at 2 (its toolbar status beside the shared region).
+Checks the accessible names and structure the graph and the merge view expose. `rowLabel` must produce `Fix the parser, by Ada, 2 hours ago, commit abc12345, branch main, tag v1.0`, name each ref's kind, name the repository after the hash (`, in app`) when there is one to name, and drop empty parts. The log shell source must contain `role="grid"`, `aria-label="Git log"`, `role="rowgroup"` and a hidden lane canvas, and the graph script must set `row` and `gridcell` roles and `aria-rowcount`. The column list is Graph, Subject, Author, Date, Hash. `conflictAnnouncement` renders whole sentences with correct plurals (rendered through the same translate-then-expand path as the adapter), every case ends in a full stop and contains no `${`, and the merge editor source has region, `aria-live="polite"` and `role="status"` attributes with four labelled regions. Finally, every embedded script is checked to contain no backtick, which would break the enclosing template literal. One more (sbslive): each webview page bundle of `tools/build.mjs` (main, history, three-way, sideBySide, merge, review), with the local modules it imports, makes at most one `role="status"`, counting `waiting.ts`'s shared region where the page brings it in; main, sideBySide, merge and review have exactly one (the control). It failed on 8a71fdec, with sideBySide at 2 (its toolbar status beside the shared region). An invisible character of a ref name is said as its code (`rel⟨U+200B⟩ase`). The label also says how many parents of a commit the graph does not draw.
 
 ```mermaid
 flowchart LR
@@ -34,7 +33,7 @@ flowchart LR
 <a id="ut-a11y-004"></a>
 ## UT-A11Y-004 — nothing is carried by colour alone
 
-**Where:** `tools/a11y.test.mjs:134` · **Covers:** REQ-A11Y-004
+**Where:** `tools/a11y.test.mjs:145` · **Covers:** REQ-A11Y-004
 
 Every required file status in the decoration table has a non-empty badge and label (unversioned `?`, conflicted `U`). Every entry in the `NON_COLOUR_CUES` list names a non-empty non-colour carrier. The graph script gives ref chips an `aria-label` and a glyph.
 
@@ -48,7 +47,7 @@ Tier 3, design package DP1 (DESIGN.md §7.2). The window's theme is set to Defau
 <a id="ut-a11y-005"></a>
 ## UT-A11Y-005 — contrast follows the theme, because nothing is fixed
 
-**Where:** `tools/a11y.test.mjs:242` · **Covers:** REQ-A11Y-005
+**Where:** `tools/a11y.test.mjs:263` · **Covers:** REQ-A11Y-005
 
 A second describe measures, from a fixture of measured theme colours: `tests/fixtures/theme-colours-vscode-1.141.json` holds every built-in theme's resolved colours, read from a VS Code 1.141 window. Each blame author colour (`gongjubao.blameAuthorN`, a theme colour per kind) composited over its band (`gongjubao.blameBandN`) over the editor background must clear 4.5:1 for all six hues in all four theme kinds, each kind taken at its worst theme. The control: the Log's lane colours it replaced fail, orange below 2:1 on the light themes. The first describe does not measure contrast; measuring needs a rendered page in four themes. It checks the mechanism instead: `src/webview/graph.css` contains no hex, `rgb(` or `hsl(` literal, and has more than 20 `var(--vscode-` references (the control, since an empty stylesheet would also pass the first check). The canvas painter reads `--vscode-editorLineNumber-foreground` after `getComputedStyle` and never assigns a literal to `fillStyle` or `strokeStyle`.
 
@@ -57,14 +56,14 @@ A third describe checks the selected text's colour (`selectedTextColour`, `src/w
 <a id="ut-a11y-006"></a>
 ## UT-A11Y-006 — motion is suppressed when the user asks
 
-**Where:** `tools/a11y.test.mjs:163` · **Covers:** REQ-A11Y-006
+**Where:** `tools/a11y.test.mjs:174` · **Covers:** REQ-A11Y-006
 
 The graph stylesheet contains the `prefers-reduced-motion` media query, and within it sets `animation-duration`, `transition-duration` and `scroll-behavior`.
 
 <a id="ut-a11y-010"></a>
 ## UT-A11Y-010 — the contributed lane colours
 
-**Where:** `tools/log.test.mjs:220` · **Covers:** REQ-A11Y-010
+**Where:** `tools/log.test.mjs:246` · **Covers:** REQ-A11Y-010
 
 Ties the manifest to the painter. `contributes.colors` must list exactly the ids the painter cycles through, then a blame band for each (`gongjubao.blameBand1`–`6`) and, once it exists, the revision tint; each has a default in all four theme kinds (dark, light, highContrast, highContrastLight). Each default is a reference to another theme colour, or, by REQ-A11Y-010's exception for a translucent overlay, an `#RRGGBBAA` literal with alpha at most 0x40. The control: `#3794FF41` and the opaque `#3794FF` are refused, `#3794FF40` and `charts.blue` allowed. `laneColourVariable(0)` is `--vscode-gongjubao-graphLane1`, lane 6 wraps to lane 1, and every id has exactly one dot. The single dot matters: an earlier id with two dots was published by VS Code under a different custom-property name than the painter asked for, so every lane drew in one colour.
 
@@ -79,7 +78,7 @@ flowchart LR
 <a id="ut-a11y-020"></a>
 ## UT-A11Y-020 — all strings are localisable
 
-**Where:** `tools/l10n.test.mjs:21`, `tools/l10n.test.mjs:217`, `tools/l10n.test.mjs:305`, `tools/l10n.test.mjs:358` · **Covers:** REQ-A11Y-020
+**Where:** `tools/l10n.test.mjs:21`, `tools/l10n.test.mjs:232`, `tools/l10n.test.mjs:320`, `tools/l10n.test.mjs:373` · **Covers:** REQ-A11Y-020
 
 Four groups, each proved in both directions (a sample that must be rejected and one that must pass).
 
@@ -105,21 +104,21 @@ flowchart TD
 <a id="ut-a11y-021"></a>
 ## UT-A11Y-021 — counted messages are parameterised, not "(s)"
 
-**Where:** `tools/l10n.test.mjs:89`, `tools/l10n.test.mjs:143` · **Covers:** REQ-A11Y-021
+**Where:** `tools/l10n.test.mjs:89`, `tools/l10n.test.mjs:139` · **Covers:** REQ-A11Y-021
 
-The lint rejects `{0} commit(s) pushed` and suggests `{0,choice,1#commit|2#commits}`, which it accepts. It also rejects an `expandChoices(l10n.t(pattern, …args), [counts])` whose array element at a `{n,choice,…}` index is missing or is not the same expression `l10n.t` substitutes for `{n}` (cpy162: `[lines]` for `{1,choice,…}`), and accepts one that lines up. The choice form must also render: singular at 1, plural at 2 and above, first alternative at 0, selection on the argument index named (not always the first), several forms in one message, and an untouched pattern when the argument is not a number or is missing. Plain `{0}` substitutions are left to `l10n.t`. A count that can be 0 says the plural at 0: below every threshold the first alternative wins, so `Copied 0 Git console entry` was shown; the console copy, the affected-paths placeholder and the two unmerged-branch delete messages now have a `0#` form, and each is rendered at 0, 1 and 2 (red on the console copy before the fix).
+The lint rejects `{0} commit(s) pushed` and suggests `{0,choice,1#commit|2#commits}`, which it accepts. In a `message(…)` it accepts the form, and in `l10n.t` only without arguments, for a page that counts itself: it rejects `l10n.t` with a choice form and arguments, also inside `expandChoices`. The choice form must also render: singular at 1, plural at 2 and above, first alternative at 0, selection on the argument index named (not always the first), several forms in one message, and an untouched pattern when the argument is not a number or is missing. Plain `{0}` substitutions are left to `renderMessage`. An argument is never read as a pattern: three file names, of which the first starts a choice form and the last ends it, are all in the message, in English and in a German translation with another order; the same for a name with a whole form and for a message inside a message (red when the arguments go in first). An alternative can hold a `{0}` of its own. A count that can be 0 says the plural at 0: below every threshold the first alternative wins, so `Copied 0 Git console entry` was shown; the console copy, the affected-paths placeholder and the two unmerged-branch delete messages now have a `0#` form, and each is rendered at 0, 1 and 2 (red on the console copy before the fix).
 
 <a id="ut-a11y-022"></a>
 ## UT-A11Y-022 — git's own vocabulary is never translated
 
-**Where:** `tools/l10n.test.mjs:115` · **Covers:** REQ-A11Y-022
+**Where:** `tools/l10n.test.mjs:111` · **Covers:** REQ-A11Y-022
 
 `l10n.t` called with `--force`, `-m`, `HEAD`, `MERGE_HEAD`, `refs/heads/main` or a hash is rejected under rule `REQ-A11Y-022`. Prose that mentions a branch or HEAD (`Delete branch main?`) passes, and git argument arrays never reach `l10n.t`, so they are not flagged.
 
 <a id="e2e-a11y-001"></a>
 ## E2E-A11Y-001 — a keyboard-only run
 
-**Where:** `tests/ui/keyboard-only.test.js:38` · **Covers:** REQ-A11Y-001 (the test also tags REQ-A11Y-002, REQ-TST-030, REQ-TST-031)
+**Where:** `tests/ui/keyboard-only.test.js:39` · **Covers:** REQ-A11Y-001 (the test also tags REQ-A11Y-002, REQ-TST-030, REQ-TST-031)
 
 The specification's keyboard script, run in a real VS Code window against a scratch repository on a branch `keys` with three commits. After the log has focus nothing is clicked, and focus is asserted at each step, because sending keys to a page that swallowed them would otherwise pass.
 

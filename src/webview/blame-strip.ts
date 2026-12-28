@@ -1,6 +1,7 @@
 import type { BlameColumn, BlameRow } from '../core/blame/columns';
 import type { Chunk } from '../core/diff/align';
 import { ARROW_PX, blameStrip, centredRoom, equalPairs, stripFit, type StripLine } from '../core/blame/strip';
+import { visibleText } from '../core/l10n/shown';
 import { BLAME_TEXT, namesOnly, paintCell } from './blame-cells';
 
 /**
@@ -83,7 +84,7 @@ export function drawStrip(layer: HTMLElement, panes: readonly (BlameColumn | und
   const cell = (row: BlameRow | undefined, x: number, width: number, top: number, height: number, text: string, place: 'l' | 'r' | 'c', line: number) => {
     const div = document.createElement('div');
     paintCell(div, row, 0);
-    div.textContent = text;
+    div.textContent = visibleText(text);
     div.classList.add(`blame-${place}`);
     Object.assign(div.dataset, { place, line: String(line) });
     Object.assign(div.style, { left: `${x}px`, width: `${width}px`, top: `${top}px`, height: `${height}px`, lineHeight: `${height}px` });

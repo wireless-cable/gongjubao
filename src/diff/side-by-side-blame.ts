@@ -15,10 +15,10 @@ export interface ColumnBlame {
 }
 
 /** A compared document's blame: a revision document its revision, a file in a repository its working tree. */
-export function documentBlame(repositories: RepositoryManager, uri: vscode.Uri): ColumnBlame {
+export async function documentBlame(repositories: RepositoryManager, uri: vscode.Uri): Promise<ColumnBlame> {
   if (uri.scheme === SCHEME) {
     const ref = decodeQuery(uri.path, uri.query);
-    return { root: ref.repositoryRoot, path: ref.path, source: columnSource(ref.revision) };
+    return { root: await repositories.serves(ref.repositoryRoot) ? ref.repositoryRoot : null, path: ref.path, source: columnSource(ref.revision) };
   }
   const located = uri.scheme === 'file' ? repositories.locate(uri) : undefined;
   return located

@@ -7,10 +7,11 @@ import {
   streamIndexArgs, indexHeaderLine,
   extendIndexArgs, extendIndexStdin, droppedTipsStdin,
   parseIndex, indexAnswers,
-  queryIndexText,
+  queryIndex, queryIndexText,
   indexingDisabledReason, indexProgress, indexIsStale,
-  type IndexRecord, type IndexableFilters,
+  parseIndexHeader, type IndexHeader, type IndexRecord, type IndexableFilters,
 } from '../core/log/commit-index';
+import { FILTER_TIME_LIMIT_MS, withinLimit } from './issue-match';
 import { read } from '../settings';
 import { hiddenRefArgs, isHiddenRef } from '../core/log/filters';
 import { message, type Message } from '../core/l10n/message';
@@ -31,18 +32,6 @@ import { abortOn } from '../git/operations';
  * held structurally rather than by discipline: there is no path through this file that
  * returns a partial answer as if it were a complete one.
  */
-/**
- * What a saved index says about itself, without its records.
- *
- * Read on its own so `matching` can decide whether the file is worth parsing before parsing
- * 45 MB of it.
- */
-interface IndexHeader {
-  readonly tips: string[];
-  readonly complete: boolean;
-}
-
-
 export class CommitIndexer implements vscode.Disposable {
   private records: IndexRecord[] = [];
   private indexing: vscode.CancellationTokenSource | undefined;
@@ -59,6 +48,12 @@ export class CommitIndexer implements vscode.Disposable {
    * and a run that should take thirty seconds did not finish.
    */
   private readonly headers = new Map<string, IndexHeader>();
+  /** The tips (joined) whose walk had a commit that could not be read or was too large: the same tips are not walked again. */
+  private readonly unreadable = new Map<string, string>();
+  /** Per repository, the last regex filter that ran past its time limit: git answers it at once from then on. */
+  private readonly slowFilters = new Map<string, string>();
+  /** The output channel, for the line about such a commit. */
+  output?: Pick<vscode.LogOutputChannel, 'warn'>;
 
   constructor(
     private readonly storage: vscode.Uri,
@@ -177,16 +172,20 @@ export class CommitIndexer implements vscode.Disposable {
     const remembered = await this.rememberedHeader(repository);
     if (remembered?.complete
       && !indexIsStale(remembered.tips, await this.refTips(repository))) return;
+    // Resume Indexing walks again, as the user asked for it.
+    if (!showProgress && this.unreadable.has(repository.root)
+      && this.unreadable.get(repository.root) === (await this.refTips(repository)).join()) return;
 
     const { count, reason } = await this.countAndReason(repository);
     if (reason) return;
 
     const currentTips = await this.refTips(repository);
-    // The saved header decides whether to walk, and is remembered so the check above can be
-    // made without touching the file: it is 45 MB, and this runs on every change.
+    // From the file, not the remembered one: another window, also one with an older version of the extension, can
+    // have written the file since, and a walk that extends or resumes it keeps the records in it.
     // The header line alone; the file is hundreds of MB on a monorepo.
-    const known = this.headers.get(repository.root) ?? await this.readHeader(repository) ?? undefined;
+    const known = await this.readHeader(repository) ?? undefined;
     if (known) this.headers.set(repository.root, known);
+    else this.headers.delete(repository.root);
     if (known?.complete && !indexIsStale(known.tips, currentTips)) return;
 
     const cancellation = new vscode.CancellationTokenSource();
@@ -269,7 +268,7 @@ export class CommitIndexer implements vscode.Disposable {
     try {
       const result = await this.git.run(streamIndexArgs(skip), {
         cwd: repository.root,
-        signal: abortOn(token),
+        signal: AbortSignal.any([abortOn(token), writer.refused]),
         background: true,
         stdin: `${tips.join('\n')}\n`,
         // One call per 64 KiB rather than per pipe read (~128 B on `large`): git's writes then
@@ -282,7 +281,7 @@ export class CommitIndexer implements vscode.Disposable {
       if (!token.isCancellationRequested && result.exitCode === 0) {
         // Only now is the tail a whole record; a cancelled walk's tail is dropped.
         writer.finish();
-        finished = true;
+        finished = writer.whole();
       }
       // Every write that started is on disk before the handle closes, cancelled or not, so
       // the file ends on a whole record.
@@ -291,7 +290,13 @@ export class CommitIndexer implements vscode.Disposable {
       await writer.settled().catch(() => undefined);
       await handle.close();
     }
+    // A resume counts the records in the file as the commits to skip, so a file without one of them is no start.
+    if (!writer.whole()) {
+      await truncate(path, 0);
+      this.refuse(repository, tips);
+    }
     if (!finished) return;
+    this.unreadable.delete(repository.root);
 
     const header = await open(path, 'r+');
     try {
@@ -327,27 +332,45 @@ export class CommitIndexer implements vscode.Disposable {
     // block at a time. Kept until the end, the records a ref move brought were all in memory at once, and one commit
     // over a whole vendored tree is tens of MB; read whole, the old body cost 3-4 times the file.
     let cancelled = false;
+    let refused = false;
     const replaced = await replaceHeadWith(this.fileFor(repository).fsPath, async (target) => {
       await target.write(indexHeaderLine(tips, true));
       const writer = batchWriter(target, () => undefined);
       try {
         const walked = await this.git.run(extendIndexArgs(), {
-          cwd, background: true, signal: abortOn(token), stdin: extendIndexStdin(tips, known.tips),
+          cwd, background: true, signal: AbortSignal.any([abortOn(token), writer.refused]), stdin: extendIndexStdin(tips, known.tips),
           stdoutChunk: 64 * 1024,
           onStdout: (chunk) => writer.push(chunk),
         });
-        cancelled = walked.cancelled || token.isCancellationRequested;
-        if (cancelled || walked.exitCode !== 0) return false;
+        refused = !writer.whole();
+        cancelled = !refused && (walked.cancelled || token.isCancellationRequested);
+        if (refused || cancelled || walked.exitCode !== 0) return false;
         writer.finish();
+        refused = !writer.whole();
+        if (refused) return false;
       } finally {
         await writer.settled();
       }
       return true;
     });
     if (cancelled) return true;
+    if (refused) {
+      // The whole walk would meet the same commit. The old file stays: it is stale, so it answers nothing.
+      this.refuse(repository, tips);
+      return true;
+    }
     if (!replaced) return false;
+    this.unreadable.delete(repository.root);
     this.headers.set(repository.root, { tips: [...tips], complete: true });
     return true;
+  }
+
+  /** No index for these tips, and one line that says so for each repository. */
+  private refuse(repository: Repository, tips: readonly string[]): void {
+    if (!this.unreadable.has(repository.root)) {
+      this.output?.warn(`The commit index of ${repository.root} is not built: a commit cannot be read or is too large. git answers the filters.`);
+    }
+    this.unreadable.set(repository.root, tips.join());
   }
 
   /** REQ-LOG-101: indexing can be restarted by hand after a cancellation; the one build that shows its progress. */
@@ -380,6 +403,7 @@ export class CommitIndexer implements vscode.Disposable {
     this.supersede(repository);
     this.queue = this.queue.then(async () => {
       this.headers.delete(repository.root);
+      this.unreadable.delete(repository.root);
       this.records = [];
       try {
         await vscode.workspace.fs.delete(this.fileFor(repository));
@@ -440,8 +464,16 @@ export class CommitIndexer implements vscode.Disposable {
     // Scanned rather than parsed: `queryIndexText` reads the raw lines and builds only the
     // records that could match, which is the difference between 544 ms and a fraction of it
     // when the answer is a handful of commits out of 250 000.
-    const hits = queryIndexText(file.body, filters);
-    return file.body === '' ? null : hits;
+    if (file.body === '') return null;
+    if (!filters.regex) return queryIndexText(file.body, filters);
+    // The author of a commit writes the message, and one long line can keep an ordinary pattern busy for hours. git
+    // answers in a process of its own then. Not again for each page and each refresh.
+    const filter = JSON.stringify([filters.text, filters.matchCase]);
+    if (this.slowFilters.get(repository.root) === filter) return null;
+    const records = parseIndex(file.body);
+    const hits = withinLimit(FILTER_TIME_LIMIT_MS, () => queryIndex(records, filters));
+    if (hits === null) this.slowFilters.set(repository.root, filter);
+    return hits;
   }
 
   /**
@@ -458,10 +490,8 @@ export class CommitIndexer implements vscode.Disposable {
     try {
       const text = await this.readFileFor(repository);
       const split = text.indexOf('\n');
-      return {
-        header: headerOf(JSON.parse(split < 0 ? text : text.slice(0, split))),
-        body: split < 0 ? '' : text.slice(split + 1),
-      };
+      const header = parseIndexHeader(split < 0 ? text : text.slice(0, split));
+      return header && { header, body: split < 0 ? '' : text.slice(split + 1) };
     } catch {
       return null;
     }
@@ -487,12 +517,7 @@ export class CommitIndexer implements vscode.Disposable {
   /** The saved index's header, read from its first line only. */
   private async readHeader(repository: Repository): Promise<IndexHeader | null> {
     const line = await readHeaderLine(this.fileFor(repository).fsPath);
-    if (line === null) return null;
-    try {
-      return headerOf(JSON.parse(line));
-    } catch {
-      return null;
-    }
+    return line === null ? null : parseIndexHeader(line);
   }
 
   get size(): number {
@@ -518,11 +543,4 @@ export class CommitIndexer implements vscode.Disposable {
     this.indexing?.cancel();
     this.indexing = undefined;
   }
-}
-
-function headerOf(parsed: { tips?: unknown; complete?: unknown }): IndexHeader {
-  return {
-    tips: Array.isArray(parsed.tips) ? parsed.tips.filter((t): t is string => typeof t === 'string') : [],
-    complete: parsed.complete === true,
-  };
 }

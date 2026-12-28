@@ -124,6 +124,19 @@ body[data-vscode-theme-kind^='vscode-high-contrast'] .tw-toolbar button[aria-pre
   line-height: 1.4;
 }
 
+/* A character that cannot be seen or that turns the order of the text beside it: its code is drawn, not the character.
+   An inline block keeps a change of direction inside it. */
+.hidden-character {
+  display: inline-block;
+  font-size: 0;
+  outline: 1px solid var(--vscode-editorUnicodeHighlight-border);
+  outline-offset: -1px;
+  background: var(--vscode-editorUnicodeHighlight-background);
+}
+.hidden-character::before {
+  content: attr(data-code);
+  font-size: var(--vscode-editor-font-size);
+}
 /* REQ-DIF-107: word wrap, as the host says; the line number stays at the top of its line. */
 [data-wrap='on'] .tw-line, [data-wrap='wordWrapColumn'] .tw-line, [data-wrap='bounded'] .tw-line { white-space: pre-wrap; }
 [data-wrap='on'] .tw-text, [data-wrap='wordWrapColumn'] .tw-text, [data-wrap='bounded'] .tw-text { min-width: 0; overflow-wrap: anywhere; }

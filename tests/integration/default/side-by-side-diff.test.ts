@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { chmodSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, closedDocument, git, reset, root, waitFor, withSideBySideStyle, withSaveParticipants, write, dropBackupRefs } from '../support/harness';
+import { api, askInPopup, closedDocument, git, reset, root, waitFor, withSideBySideStyle, withSaveParticipants, write, dropBackupRefs } from '../support/harness';
 
 /**
  * The side-by-side comparison, through the real commands (REQ-DIF-070, REQ-DIF-072, REQ-DIF-073).
@@ -304,6 +304,7 @@ describe('IT-DIF-072 — Save writes the working column to the file, and nothing
       await withSideBySideStyle(async () => {
         await vscode.commands.executeCommand('gongjubao.compareWithStaged', file('one.txt'));
         await waitFor(() => sideBySideTabs()[0]?.label === 'one.txt (Staged ↔ Local)', 'one.txt side-by-side');
+        await askInPopup('sideBySide');
         // The page reports an edit it has not saved.
         await extension.sideBySide.receive({ kind: 'dirty', dirty: true });
 
@@ -421,6 +422,7 @@ describe('IT-DIF-120 — Save formats and tidies the file as VS Code\'s own Save
         await vscode.commands.executeCommand('gongjubao.compareWithStaged', file('f.txt'));
         await waitFor(() => sideBySideTabs().length === 1, 'the side-by-side tab');
         await waitFor(() => extension.sideBySide.texts[1] === 'a\nB', 'the page to show the file');
+        await askInPopup('sideBySide');
         // The save names the texts the page built it on. The page draws text typed in the editor 250 ms after it
         // is typed (REQ-DIF-092); a save pressed on the page before that draw reached it was built without the typed
         // text, though the host had already sent it. Under load that draw came before this save (the full `default`
@@ -460,6 +462,7 @@ describe('IT-DIF-120 — Save formats and tidies the file as VS Code\'s own Save
       await withSideBySideStyle(async () => {
         await vscode.commands.executeCommand('gongjubao.compareWithStaged', file('f.txt'));
         await waitFor(() => sideBySideTabs().length === 1, 'the side-by-side tab');
+        await askInPopup('sideBySide');
         documents.open = async (uri: vscode.Uri) => {
           const opened = await open(uri);
           if (opened.uri.fsPath !== file('f.txt').fsPath) return opened;
