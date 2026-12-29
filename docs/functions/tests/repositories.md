@@ -394,9 +394,9 @@ In the `companion` label both extensions run in one local host, and the seam `co
 <a id="ut-arc-043"></a>
 ## UT-ARC-043 — the Dev Container fixture has what MV-ARC-043 relies on
 
-**Where:** `tools/mv-arc-043.test.mjs:59` · **Covers:** — (on REQ-ARC-043's Tests line; deliberately no `@covers`: it proves the checklist's fixture, not the requirement)
+**Where:** `tools/mv-arc-043.test.mjs:58` · **Covers:** — (on REQ-ARC-043's Tests line; deliberately no `@covers`: it proves the checklist's fixture, not the requirement)
 
-Reads the inputs `docs/checklists/mv-arc-043/prepare.sh` builds the fixture from: `commits.txt` has three distinct commits; `template/Dockerfile` is `FROM debian:stable-slim`, installs `git` with `--no-install-recommends` and marks the mounted workspace safe (without that, git in the container refuses it as `detected dubious ownership` — measured); `template/devcontainer.json` builds that Dockerfile, mounts the fixture at `@CONTAINER_PATH@` (the decoy's path) as the workspace folder, and has no `customizations`, `features`, `postCreateCommand`, `postStartCommand` or `extensions`; `prepare.sh` uses all three. The control: without the Dockerfile exactly one problem comes back; two commits, or a devcontainer.json that installs an extension, are each refused.
+Reads the inputs `docs/checklists/mv-arc-043/prepare.sh` builds the fixture from: `commits.txt` has three distinct commits; `template/Dockerfile` is `FROM debian:stable-slim`, installs `git` with `--no-install-recommends` and marks the mounted workspace safe (without that, git in the container refuses it as `detected dubious ownership` — measured); `template/devcontainer.json` builds that Dockerfile, mounts the fixture at `@CONTAINER_PATH@` (the decoy's path) as the workspace folder, and has no `customizations`, `features`, `postCreateCommand`, `postStartCommand` or `extensions`; `prepare.sh` uses all three. The control: without the Dockerfile exactly one problem comes back; two commits, or a devcontainer.json that installs an extension, are each refused. The kit's `run.mjs` runs the checklist itself in a real Dev Container, off screen; it is not part of the gate.
 
 <a id="ut-arc-041"></a>
 ## UT-ARC-041 — writers that bypass git are still gated on trust

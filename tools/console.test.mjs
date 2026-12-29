@@ -262,7 +262,10 @@ describe('UT-NTF-004 — one notification for N repositories', () => {
   });
 
   it('names the repository directly when there is only one', () => {
-    expect(render(aggregate({ operation: 'Committed', outcomes: [outcomes[0]] }).message)).toBe('Committed — app');
+    const one = aggregate({ operation: 'Committed', outcomes: [outcomes[0]] });
+    expect(render(one.message)).toBe('Committed — app');
+    // The headline has the name, so the row does not repeat it.
+    expect(one.detail.map(render)).toEqual(['2 files']);
   });
 
   it('is a warning when some failed and an error when all did', () => {

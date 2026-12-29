@@ -6,6 +6,19 @@ All notable changes to this extension are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-29
+
+- When git refuses a commit, the message no longer starts with *Committed*. It names the repository that has no commit
+  and gives git's reason. When git refuses only some of several repositories, it says for example
+  *Committed in 2 of 3 repositories*. When the commit worked and the push after it failed, the message says so.
+- **Cancel** now also ends a push, a commit or another command that still waits for its check before git starts. Before,
+  a check that hung could not be cancelled, and the next commands of the repository waited behind it.
+- After such a Cancel, a rewrite of commits no longer shows a late message, and GongJuBao no longer offers to remove a
+  lock file that another program made in that time.
+- GongJuBao Settings no longer shows loose backticks around the names of other settings.
+- A filter that you change while the Log still loads no longer runs the same git search two times.
+- Ships together with **GongJuBao Companion 1.2.2**, unchanged.
+
 ## [1.3.0] - 2026-12-28
 
 ### New

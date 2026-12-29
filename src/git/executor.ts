@@ -96,8 +96,10 @@ export interface RunOptions {
    * Awaited in the mutation's queue slot, just before git starts, and never for a run that
    * did not start. Commit reads HEAD here, so a command ahead of it that moved HEAD is not taken for its own.
    * `seen`: the changes that the review page of this command named and the user continued with.
+   * Cancel does not wait for it: the run ends as cancelled and the queue goes on. So it must only
+   * read. A git command of its own ends at Cancel too when it has `signal`, the run's.
    */
-  onStart?: (seen?: Seen) => Promise<void>;
+  onStart?: (seen?: Seen, signal?: AbortSignal) => Promise<void>;
   /** Set by the queue when this run waited for its turn: how long, for the Git console. */
   waitedMs?: number;
   env?: Record<string, string>;
@@ -321,6 +323,19 @@ export const DRIVERS_DEADLINE_MS = 10_000;
 
 /** How long a signature read waits for a key build before it runs without the keys (REQ-LOG-137). */
 export const SIGNATURE_KEYS_WAIT_MS = 10_000;
+
+/** `work`, but no longer than until `signal` aborts: work that never ends then holds nothing up. */
+async function untilAborted(work: () => Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal) return work();
+  let stop = () => {};
+  const aborted = new Promise<void>((resolve) => { stop = resolve; });
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    await Promise.race([work(), aborted]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
 
 /**
  * Signal the child's whole process group, not just the child (REQ-ARC-025).
@@ -828,9 +843,10 @@ export class GitExecutor {
       if (ahead !== undefined) options.onWait?.(null);
       const run = ahead === undefined ? options : { ...options, waitedMs: Date.now() - queuedAt };
       const go = () => throughLock(args, () => this.execute(args, run, 'mutate'), options.signal, () => this.continueState(options.cwd));
-      // Cancel may come while `onStart` runs: then git does not start.
       const seen = options.review && 'ticket' in options.review ? this.seen.get(options.review.ticket) : undefined;
-      return options.onStart ? options.onStart(seen).then(() => (options.signal?.aborted ? this.declined(args) : go())) : go();
+      const { onStart } = options;
+      // Cancel may come while `onStart` runs: then git does not start, and this job ends without it.
+      return onStart ? untilAborted(() => onStart(seen, options.signal), options.signal).then(() => (options.signal?.aborted ? this.declined(args) : go())) : go();
     }, label, affects(args), options.signal);
     // Said after `queue.run`, whose job starts no sooner than the next microtask.
     if (ahead !== undefined) {

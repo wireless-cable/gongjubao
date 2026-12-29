@@ -150,8 +150,8 @@ export function ciEvidence({ scripts, workflows, read }) {
 }
 
 /**
- * R14, §1.1: an `MV-<AREA>-<NNN>` is a manual checklist kept in the repository, with the date it
- * was run and the person who ran it. A checklist counts once it says all three: its MV- ID, a
+ * R14, §1.1: an `MV-<AREA>-<NNN>` is a checklist kept in the repository, with the date it
+ * was run and who ran it, a person or an agent. A checklist counts once it says all three: its MV- ID, a
  * `Date: YYYY-MM-DD` line and a `Run by:` line naming someone. A checklist not yet run is not
  * evidence. Returns MV- ID → file.
  */

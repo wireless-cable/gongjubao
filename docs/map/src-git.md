@@ -79,7 +79,7 @@ Git operations more than one surface needs, each of which was written more than 
 - `abortOn(token: vscode.CancellationToken): AbortSignal` — Bridge VS Code's cancellation token to the `AbortSignal` the executor takes (REQ-ARC-025).
 - `runPush(git: GitExecutor, args: readonly string[], options: Parameters<GitExecutor['run']>[1]): Promise<RunResult & Partial<LateCancel>>` — Runs `args` (`pushArgs` or `upstreamPushArgs`: the remote and one refspec come last).
 - `listBranchRefs(git: GitExecutor, cwd: string): Promise<BranchRef[]>` — Every branch ref of a repository in one invocation, or none with the reason shown (the Branches popup and New Branch share it).
-- `resolveRef(git: GitExecutor, cwd: string, ref: string): Promise<string>`
+- `resolveRef(git: GitExecutor, cwd: string, ref: string, signal?: AbortSignal): Promise<string>`
 - `stashAll(git: GitExecutor, repository: Repository, message = stashMessage(repository.identity.label), review?: ReviewOption, args = stashAllArgs(message), start?: Pick<RunOptions, 'signal' | 'onStart'>): Promise<{ pushed: RunResult; ref: string | null }>` — Stash everything under a name, and hand back the ref that names it (REQ-SYN-022).
 - `stashAllArgs(message: string): string[]` — `stashAll`'s command, for a plan that shows it before it runs (review mode).
 - `readRebaseDirt(git: GitExecutor, root: string): Promise<{ dirty: boolean; pointers: string[] }>` — The dirty probe of what git runs as a rebase (`rebaseDirt`), read now: the status, submodules included, and `submodule.recurse`.

@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accepts, marksBetween, matches, placeOf, rowsOf, titleOf, defaultsOf, onTab } from '../src/core/welcome/settings.ts';
+import { accepts, marksBetween, matches, placeOf, rowsOf, titleOf, defaultsOf, onTab, spansOf } from '../src/core/welcome/settings.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -44,6 +44,23 @@ describe('UT-SET-043 — the settings page model', () => {
     expect(titleOf('autoFetch.intervalSeconds')).toBe('Auto Fetch: Interval Seconds');
     expect(titleOf('warnAboutLargeFilesMb')).toBe('Warn About Large Files Mb');
     expect(titleOf('diff.threeWayViewer')).toBe('Diff: Three Way Viewer');
+  });
+
+  it('draws a reference to another setting as its title in code, and leaves no Markdown sign in any description', () => {
+    expect(spansOf('Off while `#gongjubao.diff.viewer#` is `native`, **not** [here](https://x.y).')).toEqual([
+      { kind: 'text', text: 'Off while ' }, { kind: 'code', text: 'Diff: Viewer' }, { kind: 'text', text: ' is ' },
+      { kind: 'code', text: 'native' }, { kind: 'text', text: ', ' }, { kind: 'bold', text: 'not' }, { kind: 'text', text: ' here.' }]);
+    const all = rowsOf(untagged, text);
+    const left = all.filter((each) => spansOf(each.description).some((span) =>
+      /#gongjubao\./.test(span.text) || (span.kind !== 'code' && /`|\*\*/.test(span.text)))).map((each) => each.key);
+    expect(left).toEqual([]);
+    // The control: the check reads descriptions that have such references.
+    expect(all.filter((each) => each.description.includes('`#gongjubao.')).length).toBeGreaterThan(3);
+  });
+
+  it('has no Markdown in the text of a choice, which VS Code and the page show as it is', () => {
+    const marked = rowsOf(untagged, text).flatMap((each) => (each.choices ?? []).filter((choice) => /`|\*\*|#gongjubao\./.test(choice.label)).map((choice) => `${each.key}: ${choice.value}`));
+    expect(marked).toEqual([]);
   });
 
   it('gives each declared type its control', () => {

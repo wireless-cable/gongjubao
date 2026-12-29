@@ -123,7 +123,8 @@ export function aggregate(input: {
   const notification: Notification = {
     severity,
     message: headline,
-    detail: input.outcomes.map((outcome) => message('{0}: {1}', outcome.repository, outcome.summary)),
+    // The headline names the only repository; its row does not repeat it.
+    detail: input.outcomes.map((outcome) => count === 1 ? outcome.summary : message('{0}: {1}', outcome.repository, outcome.summary)),
     actions: [...(input.actions ?? []), ...(failures.length > 0 ? [ACTIONS.showDetails] : [])],
   };
   if (input.consoleEntryId !== undefined) notification.consoleEntryId = input.consoleEntryId;

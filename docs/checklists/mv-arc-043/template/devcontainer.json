@@ -1,6 +1,7 @@
 {
   "name": "MV-ARC-043",
-  "build": { "dockerfile": "Dockerfile" },
+  "build": { "dockerfile": "Dockerfile", "options": ["--label=gongjubao-devcont=@CONTAINER_PATH@"] },
+  "runArgs": ["--label=gongjubao-devcont=@CONTAINER_PATH@"],
   "workspaceMount": "source=${localWorkspaceFolder},target=@CONTAINER_PATH@,type=bind",
   "workspaceFolder": "@CONTAINER_PATH@"
 }

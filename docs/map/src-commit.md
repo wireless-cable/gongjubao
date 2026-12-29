@@ -37,7 +37,7 @@ What this file needs of the repositories.
 - `refsNow(git: Reads, root: string, refs: readonly string[]): Promise<Now | undefined>` — The refs that a question is about, to compare after its answer: the commit of each, its upstream, and the ref that a symbolic one points to.
 - `revisionNow(git: Reads, root: string, revision: string): Promise<Now>` — What `revision` is now, '' for nothing: a reference under its full name, a detached HEAD as `head`, else a name that `Seen` never has.
 - `remotesNow(git: Reads, root: string, refs: readonly string[]): Promise<Now | undefined>` — As `refsNow`, with the URLs of the remotes: for a question about what is on a remote.
-- `guard(same: Same): { signal: AbortSignal; onStart: (seen?: Seen) => Promise<void> }` — Options of a git run that stop it when `same` does not hold: `signal` is aborted then, and git did not start.
+- `guard(same: Same): { signal: AbortSignal; onStart: (seen?: Seen, signal?: AbortSignal) => Promise<void> }` — Options of a git run that stop it when `same` does not hold: `signal` is aborted then, and git did not start.
 - `runUnchanged(git: Pick<GitExecutor, 'run'>, args: readonly string[], options: Omit<Parameters<GitExecutor['run']>[1], 'signal' | 'onStart'>, same: Same): Promise<RunResult | null>` — Runs `args` when `same` holds, as `guard` does, else nothing: null then.
 - `diskNow` — The time and size on disk of the repository's `paths`, to compare after an answer.
 - `pathsNow(git: Reads, root: string, paths: readonly string[]): Promise<Now | undefined>` — As `headNow`, with the files at `paths` on disk: for an action that writes them.

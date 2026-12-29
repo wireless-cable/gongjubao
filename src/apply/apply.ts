@@ -150,7 +150,8 @@ export class ApplyOperations {
     await this.repositories.rescan();
     if (result.exitCode === 0) return 'done';
     if (result.cancelled) {
-      void offerToRemoveLeftLocks(repository.gitDir, locksBefore);
+      // A git that did not start left no lock: one that is there now is another program's.
+      if (!result.notStarted) void offerToRemoveLeftLocks(repository.gitDir, locksBefore);
       return 'cancelled';
     }
 

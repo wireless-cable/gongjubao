@@ -266,16 +266,16 @@ Second half of the describe shared with UT-CMT-060: the confirmation. It states 
 <a id="it-cmt-072"></a>
 ## IT-CMT-072 — a commit to several repositories is named as one, on its button too
 
-**Where:** `tests/integration/multi-root/commit-label.test.ts:19` · **Covers:** REQ-CMT-071
+**Where:** `tests/integration/multi-root/commit-label.test.ts:20` · **Covers:** REQ-CMT-071
 
-Multi-root workspace. A change is staged in two of the three repositories and **Commit** is run with the confirmation captured: it asks with the text naming 2 repositories and a single button, **Commit to 2 Repositories**; declining leaves both repositories' `HEAD` where it was. With the Changes view open the same question asks over the view, with the names in its text. The button was "Commit" until `commitLabel` was wired.
+Multi-root workspace. A change is staged in two of the three repositories and **Commit** is run with the confirmation captured: it asks with the text naming 2 repositories and a single button, **Commit to 2 Repositories**; declining leaves both repositories' `HEAD` where it was. With the Changes view open the same question asks over the view, with the names in its text. The button was "Commit" until `commitLabel` was wired. A second case stages a change in all three, continues on the first review page and cancels the second: one commit is made, and the message starts with *Committed in 1 of 3 repositories.* (red on e6370013: *Committed — <repository>*).
 
 <a id="it-cmt-075"></a>
 ## IT-CMT-075 — Commit and Push shows its push, and Cancel stops it
 
-**Where:** `tests/integration/default/push-held.test.ts:193` · **Covers:** REQ-CMT-075
+**Where:** `tests/integration/default/push-held.test.ts:218` · **Covers:** REQ-CMT-075
 
-. `scratch` workspace, `showPushDialogForCommitAndPush` off, and a pre-push hook that prints *pre-push: checking the branch* and then sleeps 30 s. Commit and Push runs with the progress notifications replaced: the push must have its own **Pushing main to origin** notification, the hook's line must reach it, and the test cancels it there. The commit must stay, the remote must not move, the row must say *could not push: the push was cancelled*, and all of it must end within 20 s. Red on bacf9ca6: the push ran inside the Commit notification, with no Cancel and no lines. A second case cancels once the remote moved, while a `post-receive` hook of the remote sleeps 20 s: the row must end with *— pushed*. Red on d48d644c: *could not push: the push was cancelled*, though the remote had the commit; red on 645dc60e: the row did not name the push.
+. `scratch` workspace, `showPushDialogForCommitAndPush` off, and a pre-push hook that prints *pre-push: checking the branch* and then sleeps 30 s. Commit and Push runs with the progress notifications replaced: the push must have its own **Pushing main to origin** notification, the hook's line must reach it, and the test cancels it there. The commit must stay, the remote must not move, the row must say *could not push: the push was cancelled*, and all of it must end within 20 s. Red on bacf9ca6: the push ran inside the Commit notification, with no Cancel and no lines. A second case cancels once the remote moved, while a `post-receive` hook of the remote sleeps 20 s: the row must end with *— pushed*. Red on d48d644c: *could not push: the push was cancelled*, though the remote had the commit; red on 645dc60e: the row did not name the push. In one more case a pre-commit hook refuses the commit, and the one message must be *Could not commit in <repository>.* and the line of the hook. Then a pre-push hook refuses only the push, and the message must be *Committed — <repository> — <hash>  1 file — could not push: <line of the hook>*. Red on c8dc8284: the first message started with *Committed*. When the push throws, the message must still say *Committed* with the hash, and *could not push: the push broke* (red on e6370013: *Could not commit: the push broke.*).
 
 A second block (`push-held.test.ts:125`, REQ-TW-032) cancels Commit itself during Commit and Push, the Commit notification replaced:
 - A commit queued behind a command that moves HEAD and then runs on (a commit whose hooks sleep only with `HOLD` set, standing in for a Pull) is cancelled once HEAD moved: nothing is reported as committed, the message stays in the editor, no commit carries it, and nothing is pushed. Red on c3ea12aa: *Committed*, with the message cleared and a push attempted.
@@ -301,12 +301,12 @@ The wording of the pre-commit notice. For two repositories it reads `Commits to 
 
 **Where:** `tools/multi-commit.test.mjs:91` · **Covers:** REQ-CMT-073
 
-`summarise` builds one notification, `Committed in 2 repositories`, with one detail row per repository. A row shows the short hash and file count (`4f7a2b1  2 files`, `1 file` in the singular). A skipped repository is listed as `skipped — nothing included` and is not marked as failed. A failure puts only the first line of git's error in the row and turns the notification into a warning. A commit that succeeded but whose push failed is marked not ok and reads `could not push: <reason>` after its hash.
+`summarise` builds one notification, `Committed in 2 repositories`, with one detail row per repository. A row shows the short hash and file count (`4f7a2b1  2 files`, `1 file` in the singular). A skipped repository is listed as `skipped — nothing included` and is not marked as failed. A failure puts only the first line of git's error in the row and turns the notification into a warning. A commit that succeeded but whose push failed is marked not ok and reads `could not push: <reason>` after its hash; the headline still says *Committed*. When git refused every commit, the headline is *Could not commit in app.* or *Could not commit in 2 repositories.*; when it refused some, *Committed in 2 of 3 repositories.*, with the refused rows first. A repository that a Cancel left out counts in the total, and its row says *not committed: cancelled*. Red on c8dc8284: *Committed — app*, then *app: Author identity unknown*.
 
 <a id="ut-cmt-074"></a>
 ## UT-CMT-074 — amend resolves per repository, and refuses as a whole
 
-**Where:** `tools/multi-commit.test.mjs:143` · **Covers:** REQ-CMT-074
+**Where:** `tools/multi-commit.test.mjs:177` · **Covers:** REQ-CMT-074
 
 `amendRefusal` returns nothing when no repository objects. When one objects (for example a protected branch) the whole action is refused and the text names that repository and the reason, and not the ones that were fine. When several object each is named with its reason, and the text explains that the repositories do not correspond to one action, which is why it is all or nothing.
 

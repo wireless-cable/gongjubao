@@ -160,6 +160,46 @@ describe('IT-RWR-005 — Modify Commit stops with the commit staged, Amend repla
     assert.match(asked.join(' | '), /Amend was not started: the files or the repository changed/);
   });
 
+  it('Cancel while the check before the rebase hangs leaves a rebase that another program started, and says nothing when the check ends', async () => {
+    commit('a.txt', 'a1\n', 'A');
+    const b = commit('b.txt', 'b1\n', 'B');
+    commit('c.txt', 'c1\n', 'C');
+    type Check = (...args: unknown[]) => Promise<void>;
+    const executor = (await api()).repositories.git as unknown as { run: (args: readonly string[], options: { onStart?: Check }) => Promise<unknown> };
+    const own = Object.getOwnPropertyDescriptor(executor, 'run');
+    const run = executor.run.bind(executor);
+    const progress = window.withProgress;
+    const source = new vscode.CancellationTokenSource();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let checked: Promise<void> | undefined;
+    executor.run = (args, options) => {
+      const check = options.onStart;
+      if (!args.includes('rebase') || !check) return run(args, options);
+      return run(args, { ...options, onStart: (...given) => {
+        checked = held.then(() => check(...given));
+        return checked;
+      } });
+    };
+    window.withProgress = async (_options: unknown, task: (progress: unknown, token: vscode.CancellationToken) => Promise<unknown>) => task({ report: () => undefined }, source.token);
+    try {
+      const done = modify(b);
+      await waitFor(() => checked !== undefined, 'the check');
+      git('-c', 'sequence.editor=sed -i 1s/^pick/edit/', 'rebase', '-q', '-i', 'HEAD~1');
+      assert.equal(rebasing(), true, 'the control: the other rebase is open');
+      source.cancel();
+      await done;
+      assert.equal(rebasing(), true, 'the rebase of the other program was aborted');
+      release();
+      await checked;
+      assert.deepEqual([asked, told], [[], []], 'something was said after the Cancel');
+    } finally {
+      release();
+      window.withProgress = progress;
+      if (own) Object.defineProperty(executor, 'run', own); else delete (executor as { run?: unknown }).run;
+    }
+  });
+
   it('with only a submodule dirty, starts as git\'s rebase would, and leaves the submodule\'s change', async () => {
     commit('a.txt', 'a1\n', 'A');
     const b = commit('b.txt', 'b1\n', 'B');

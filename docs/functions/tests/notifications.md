@@ -82,7 +82,7 @@ flowchart LR
 Feeds `aggregate` per-repository outcomes and checks the single notification that comes back.
 
 - **Three repositories, one balloon.** "Committed in 3 repositories", with one detail row each: `app: 2 files`, `sdk: 1 file`, `docs: skipped — nothing included`.
-- **One repository is named directly.** "Committed — app".
+- **One repository is named directly.** "Committed — app", and its detail row does not repeat the name.
 - **Severity.** Info when all succeeded, warning when some failed, error when all failed.
 - **Console action only on failure.** All-ok has no actions; a failure adds exactly "Show details in console".
 
@@ -101,7 +101,7 @@ flowchart TD
 <a id="ut-ntf-011"></a>
 ## UT-NTF-011 — determinate progress phrasing
 
-**Where:** `tools/console.test.mjs:284` · **Covers:** REQ-NTF-011 (the block's `@covers` also names REQ-NTF-010, whose Tests line lists only `IT-NTF-010`)
+**Where:** `tools/console.test.mjs:287` · **Covers:** REQ-NTF-011 (the block's `@covers` also names REQ-NTF-010, whose Tests line lists only `IT-NTF-010`)
 
 Guarantees multi-item progress is worded and measured as the reference implementation does.
 
@@ -112,7 +112,7 @@ Guarantees multi-item progress is worded and measured as the reference implement
 <a id="ut-ntf-012"></a>
 ## UT-NTF-012 — cancellation reports what was left behind
 
-**Where:** `tools/console.test.mjs:298` · **Covers:** REQ-NTF-012
+**Where:** `tools/console.test.mjs:301` · **Covers:** REQ-NTF-012
 
 Checks the text of `cancellationReport` for a cancelled cherry-pick in `app`.
 

@@ -240,7 +240,7 @@ export class CommitRunner {
     try {
       return await this.commitAll(options, busy);
     } catch (error) {
-      void safeWindow.showErrorMessage(vscode.l10n.t('Could not commit: {0}.', reasonOf(error instanceof Error ? error.message : String(error))));
+      void safeWindow.showErrorMessage(vscode.l10n.t('Could not commit: {0}.', reasonOfError(error)));
       return false;
     } finally {
       busy.done();
@@ -372,25 +372,38 @@ export class CommitRunner {
     for (const [index, entry] of affected.entries()) {
       // REQ-CMT-072: deterministic order, and a failure here does not stop the rest.
       const result = await this.commitOne(entry.repository, entry.paths, message, options, busy,
-        affected.length > 1 ? { index: index + 1, of: affected.length } : undefined);
+        affected.length > 1 ? { index: index + 1, of: affected.length } : undefined)
+        // Thrown before there was a commit (`commitOne`): this repository has none, and those before it keep theirs.
+        // The only repository has no others to report: its error is said as one sentence.
+        .catch((error: unknown): RepositoryResult => {
+          if (affected.length === 1) throw error;
+          return { ...unmade(entry), error: reasonOfError(error) };
+        });
       // Review mode: Cancel on a repository's page stops there; the ones before it are committed,
       // and the rest named, as Rollback does.
       if (result.cancelled) {
         const rest = affected.slice(index).map((each) => each.repository.identity.label);
         if (index > 0) void safeWindow.showInformationMessage(vscode.l10n.t('Commit was cancelled; not committed: {0}.', rest.join(', ')));
+        // Counted with the others, so that "Committed in 1 of 3" says how many Commit was for.
+        if (index > 0) results.push(...affected.slice(index).map((each) => ({ ...unmade(each), cancelled: true })));
         break;
       }
       results.push(result);
     }
     if (results.length === 0) return false;
+    const made = results.some((result) => result.error === undefined && !result.cancelled);
 
     busy.say(vscode.l10n.t('Refreshing…'));
-    await this.repositories.rescan();
-    // REQ-CMT-050: a commit that succeeded has consumed its message. Leaving the text in
-    // the editor is how a successful commit comes to look like one that did nothing.
-    if (results.some((result) => result.error === undefined)) await this.message.clear();
+    try {
+      await this.repositories.rescan();
+      // REQ-CMT-050: a commit that succeeded has consumed its message. Leaving the text in
+      // the editor is how a successful commit comes to look like one that did nothing.
+      if (made) await this.message.clear();
+    } catch (error) {
+      void safeWindow.showWarningMessage(vscode.l10n.t('Could not refresh after the commit: {0}.', reasonOfError(error)));
+    }
     this.report(results, affected.reduce((sum, entry) => sum + hiddenChangesOf(entry.repository).length, 0));
-    return results.some((result) => result.error === undefined);
+    return made;
   }
 
   /**
@@ -537,7 +550,11 @@ export class CommitRunner {
         ...(gate ? {} : { stdin: message }),
         review: { ticket, step: at },
         signal: busy.signal,
-        onStart: async () => { before = await git.textOrNull(['rev-parse', '--verify', '-q', 'HEAD'], { cwd: repository.root }); },
+        onStart: async () => {
+          const head = await git.textOrNull(['rev-parse', '--verify', '-q', 'HEAD'], { cwd: repository.root, signal: busy.signal });
+          // Cancelled in this read: git does not start, and `before` stays unread.
+          if (!busy.signal.aborted) before = head;
+        },
         // A commit behind another command of this repository says what it waits for.
         onWait: (ahead) => busy.say(ahead === null ? vscode.l10n.t('Committing…') : vscode.l10n.t('Waiting for {0} to finish…', ahead)),
         onStderr: (chunk) => (stderr += chunk),
@@ -555,10 +572,11 @@ export class CommitRunner {
         return result;
       }
 
-      const hash = await this.repositories.git.text(['rev-parse', '--short', 'HEAD'], { cwd: repository.root });
-      result.hash = hash.trim();
+      // The commit is made. From here an error is one of the hash or of the push, never of the commit.
+      const hash = await git.textOrNull(['rev-parse', '--short', 'HEAD'], { cwd: repository.root }).catch(() => null);
+      if (hash !== null) result.hash = hash.trim();
 
-      if (options.push) {
+      if (options.push) try {
         // Cancel came after git made the commit; the push it asked for is not started.
         if (committed.cancelled) {
           result.notPushed = vscode.l10n.t('Commit was cancelled');
@@ -595,11 +613,14 @@ export class CommitRunner {
         } else {
           result.pushed = true;
         }
+      } catch (error) {
+        result.pushError = reasonOfError(error);
       }
 
       return result;
     } finally {
-      await gate?.dispose();
+      // A folder that stays behind does not change what became of the commit.
+      await gate?.dispose().catch(() => undefined);
     }
   }
 
@@ -761,6 +782,12 @@ function rollbackDetail(plan: Parameters<typeof affectedPaths>[0], deleteUntrack
     ? `${paths}\n\n${localise(POINTER_NOTE)}`
     : paths;
 }
+
+/** What Commit reports of a repository where it made no commit. */
+const unmade = (entry: { repository: Repository; paths: readonly string[] }): RepositoryResult =>
+  ({ label: entry.repository.identity.label, root: entry.repository.workspacePath, fileCount: entry.paths.length });
+
+const reasonOfError = (error: unknown): string => reasonOf(error instanceof Error ? error.message : String(error));
 
 /** The first line of an error or of git's output, without the full stop the sentence around it adds. */
 function reasonOf(text: string): string {

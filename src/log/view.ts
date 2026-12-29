@@ -1182,10 +1182,11 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     // The rows of the filter before are of no use, and its git can run for as long as the deadline.
     this.pageAbort.abort();
     this.closeStream();
-    await this.context.workspaceState.update(GraphView.FILTERS_KEY, filters);
     // A filter changes what is *shown*, never what the repositories are, so this reloads.
     // REQ-PERF-006's budget is stated against this path.
-    await this.reload();
+    // Asked for in the same turn as the change: during a wait for the storage a reload that was queued before could start,
+    // read the new filter, and leave this one to walk the history with it a second time.
+    await Promise.all([this.context.workspaceState.update(GraphView.FILTERS_KEY, filters), this.reload()]);
     // REQ-LOG-138: the selected commit stays selected and in view. A filter removed lists it again, so
     // the Log pages to it; a filter added or changed keeps it only when the first page has it, and pages nothing.
     if (kept === null || root === undefined || this.selected !== kept) return;
@@ -1819,6 +1820,8 @@ ${inlineScript(nonce, asset('webview.js'))}`);
     this.queuedQuiet = options.quiet === true;
     return this.inOrder(async () => {
       this.reloadQueued = false;
+      // From here a change of the filter queues a reload of its own, and ends this one at any of its waits.
+      this.pageAbort = new AbortController();
       const quiet = this.queuedQuiet;
       // A quiet reload reloads as many rows as were shown, so a place past the first page
       // is still there to keep.
@@ -2043,7 +2046,7 @@ ${inlineScript(nonce, asset('webview.js'))}`);
   private readonly pageSignal = (): AbortSignal =>
     (this.stepSignal ? AbortSignal.any([this.pageAbort.signal, this.stepSignal]) : this.pageAbort.signal);
 
-  /** Stops the reads of the page that is loading; a change of the filter does. */
+  /** Stops the reads of the pages of one reload; a change of the filter does, and the next reload makes a new one. */
   private pageAbort = new AbortController();
   /** Whether the first page came from the index: the next ones do too, or the list starts again. */
   private fromIndex = false;
@@ -2145,9 +2148,9 @@ ${inlineScript(nonce, asset('webview.js'))}`);
       return;
     }
 
-    // Before the first wait: a change of the filter during any of them ends this load, and it starts no git with the new one.
+    // The reload's own: a change of the filter since that reload began ends this load, and it starts no git with the new one.
     const step = this.stepSignal;
-    const changed = (this.pageAbort = new AbortController()).signal;
+    const changed = this.pageAbort.signal;
     const signal = this.pageSignal();
     const settings = this.settings();
     // Read once per reload, not per page: what is incoming changes with a fetch, which reloads.

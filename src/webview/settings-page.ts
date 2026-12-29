@@ -8,7 +8,7 @@
  * Enter or when they lose focus.
  */
 
-import { matches, titleOf, type Marks, type Place, type Row, type Tab } from '../core/welcome/settings';
+import { matches, spansOf, type Marks, type Place, type Row, type Tab } from '../core/welcome/settings';
 import { announce } from './waiting';
 import { keepSelectAllInFields } from './select-all';
 
@@ -64,15 +64,10 @@ const shown = (value: unknown): string => {
   return typeof value === 'string' ? value : JSON.stringify(value);
 };
 
-/** A description's Markdown, as text: `code` in code, **bold** in bold, a link as its words. */
 function description(markdown: string): HTMLElement {
   const out = element('div', 's-d');
-  // VS Code's `#gongjubao.key#` reference to another setting, shown as that setting's title in code.
-  markdown = markdown.replace(/#gongjubao\.([\w.]+)#/g, (_, key: string) => `\`${titleOf(key)}\``);
-  for (const part of markdown.split(/(`[^`]+`|\*\*[^*]+\*\*)/)) {
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 1) out.append(element('code', undefined, part.slice(1, -1)));
-    else if (part.startsWith('**') && part.endsWith('**') && part.length > 3) out.append(element('b', undefined, part.slice(2, -2)));
-    else out.append(document.createTextNode(part.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')));
+  for (const { kind, text } of spansOf(markdown)) {
+    out.append(kind === 'text' ? document.createTextNode(text) : element(kind === 'code' ? 'code' : 'b', undefined, text));
   }
   return out;
 }

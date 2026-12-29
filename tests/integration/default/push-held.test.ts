@@ -71,6 +71,31 @@ describe('IT-SYN-030 — a push git made is reported as made, Cancel or not', fu
     assert.ok(took < 10_000, `waited for the hook's job: ${took} ms`);
   });
 
+  it('ends at Cancel when the read before the push never ends: nothing is pushed, that read is told, and the next push runs', async () => {
+    const git = (await api()).repositories.git as unknown as { run: (args: readonly string[], options: { signal?: AbortSignal }) => Promise<unknown> };
+    const own = Object.getOwnPropertyDescriptor(git, 'run');
+    const run = git.run.bind(git);
+    // A git that answers nothing, for the read of the commit about to be pushed.
+    let held: { signal?: AbortSignal } | undefined;
+    git.run = (args, options) => {
+      if (args.join(' ') !== 'rev-parse --verify --end-of-options refs/heads/main') return run(args, options);
+      held = options;
+      return new Promise(() => undefined);
+    };
+    try {
+      const { said, took } = await pushAndCancel(() => held !== undefined, 'the read before the push');
+      assert.deepEqual(said, []);
+      assert.equal(held?.signal?.aborted, true, 'the read was not told of the Cancel');
+      assert.equal(remoteMain(), main, 'nothing was pushed');
+      assert.ok(took < 10_000, `waited for the read: ${took} ms`);
+    } finally {
+      if (own) Object.defineProperty(git, 'run', own); else delete (git as { run?: unknown }).run;
+    }
+    const next = await (await api()).repositories.git.run(['push', '--end-of-options', 'origin', 'refs/heads/main:refs/heads/main'], { cwd: root(), intent: 'mutate' });
+    assert.equal(next.exitCode, 0, `the control: the next push runs: ${next.stderr}`);
+    assert.notEqual(remoteMain(), main, 'the control: the next push reached the remote');
+  });
+
   it('says Pushed when Cancel stops git after the remote moved, while the remote\'s own hook still runs', async () => {
     writeFileSync(remoteHook('post-receive'), '#!/bin/sh\nsleep 20\n', { mode: 0o755 });
     const { head, said, took } = await pushAndCancel((pushed) => remoteMain() === pushed, 'the push');
@@ -259,6 +284,48 @@ describe('IT-CMT-075 — Commit and Push shows its push, and Cancel stops it', f
     assert.ok(reported.some((text) => text.includes('pre-push: checking the branch')), `the hook's line was not shown: ${JSON.stringify(reported)}`);
     assert.ok(said.some((text) => /could not push: the push was cancelled/.test(text)), `the cancel was not reported: ${JSON.stringify(said)}`);
     assert.ok(took < 20_000, `Cancel did not stop the push: ${took} ms`);
+  });
+
+  it('says that the commit was not made when a hook refuses it, and that it was made when only the push fails', async () => {
+    const label = ((await api()).repositories as unknown as { atRoot(root: string): { identity: { label: string } } | undefined }).atRoot(root())?.identity.label;
+    const refuse = join(root(), '.git', 'hooks', 'pre-commit');
+    const before = git('rev-parse', 'HEAD').trim();
+    writeFileSync(refuse, '#!/bin/sh\necho "no commit today" >&2\nexit 1\n', { mode: 0o755 });
+    try {
+      const { said } = await commitAndPush(() => () => undefined);
+      assert.equal(git('rev-parse', 'HEAD').trim(), before, 'the control: no commit was made');
+      assert.deepEqual(said, [`Could not commit in ${label}. no commit today`]);
+    } finally {
+      rmSync(refuse, { force: true });
+    }
+    writeFileSync(hook(), '#!/bin/sh\necho "no push today" >&2\nexit 1\n', { mode: 0o755 });
+    const { said } = await commitAndPush(() => () => undefined);
+    const hash = git('rev-parse', '--short', 'HEAD').trim();
+    assert.equal(git('log', '-1', '--format=%s').trim(), 'held commit', 'the control: the commit was made');
+    assert.deepEqual(said, [`Committed — ${label} — ${hash}  1 file — could not push: no push today`]);
+  });
+
+  it('says that the commit was made when its push throws', async () => {
+    const { repositories } = await api();
+    const label = (repositories as unknown as { atRoot(root: string): { identity: { label: string } } | undefined }).atRoot(root())?.identity.label;
+    const executor = repositories.git as unknown as { run: (args: readonly string[], options: unknown) => Promise<unknown> };
+    const own = Object.getOwnPropertyDescriptor(executor, 'run');
+    const run = executor.run.bind(executor);
+    let thrown = 0;
+    executor.run = (args, options) => {
+      if (args[0] !== 'push') return run(args, options);
+      thrown += 1;
+      return Promise.reject(new Error('the push broke.'));
+    };
+    let said: string[];
+    try {
+      ({ said } = await commitAndPush(() => () => undefined));
+    } finally {
+      if (own) Object.defineProperty(executor, 'run', own); else delete (executor as { run?: unknown }).run;
+    }
+    assert.equal(thrown, 1, 'the control: the push threw');
+    assert.equal(git('log', '-1', '--format=%s').trim(), 'held commit', 'the control: the commit was made');
+    assert.deepEqual(said, [`Committed — ${label} — ${git('rev-parse', '--short', 'HEAD').trim()}  1 file — could not push: the push broke`]);
   });
 
   it('reports the push as made when Cancel stops git after the remote moved', async () => {

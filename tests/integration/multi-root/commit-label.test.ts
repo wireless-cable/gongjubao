@@ -4,6 +4,7 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import type { ChangesPage } from '../../../src/views/changes-page';
+import { ticketFor, type Plan, type PlanStep } from '../../../src/core/review/plan';
 import { api, hideChanges, quiesce, waitFor } from '../support/harness';
 
 /**
@@ -81,5 +82,48 @@ describe('IT-CMT-072 — a commit to several repositories is named as one, on it
     await done;
     await hideChanges();
     two.forEach((repository, index) => assert.equal(git(repository.root, 'rev-parse', 'HEAD').trim(), heads[index], 'declined, so nothing was committed'));
+  });
+
+  it('counts each repository when the review page of the second one is cancelled', async () => {
+    await hideChanges();
+    const extension = await api();
+    await extension.repositories.rescan();
+    await waitFor(() => extension.repositories.all.length === 3, 'three repositories');
+    const heads = extension.repositories.all.map(({ root }) => ({ root, head: git(root, 'rev-parse', 'HEAD').trim() }));
+    for (const { root } of heads) {
+      const path = git(root, 'ls-files').split('\n').filter(Boolean)[0] as string;
+      appendFileSync(join(root, path), 'a change for IT-CMT-072\n');
+      git(root, 'add', '--', path);
+      staged.push({ root, path });
+    }
+    await extension.repositories.rescan();
+    await quiesce(extension.repositories);
+    await vscode.commands.executeCommand('gongjubao.openCommitMessage');
+    const editor = vscode.window.activeTextEditor;
+    assert.ok(editor);
+    await editor.edit((builder) => builder.replace(new vscode.Range(0, 0, editor.document.lineCount, 0), 'across three repositories'));
+
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const saved = { showWarningMessage: window.showWarningMessage, showInformationMessage: window.showInformationMessage, showErrorMessage: window.showErrorMessage };
+    const said: string[] = [];
+    const show = async (text: string, ...rest: unknown[]) => {
+      said.push(text);
+      return rest.includes('Commit to 3 Repositories') ? 'Commit to 3 Repositories' : undefined;
+    };
+    Object.assign(window, { showWarningMessage: show, showInformationMessage: show, showErrorMessage: show });
+    const executor = extension.repositories.git as unknown as { reviewer: unknown };
+    const real = executor.reviewer;
+    let pages = 0;
+    executor.reviewer = { level: () => 'all', review: async (plan: Plan, executable: (step: PlanStep) => string) => ((pages += 1) === 1 ? ticketFor(plan, executable) : 'cancel') };
+    try {
+      await vscode.commands.executeCommand('gongjubao.commit');
+      const moved = heads.filter(({ root, head }) => git(root, 'rev-parse', 'HEAD').trim() !== head);
+      assert.deepEqual([pages, moved.length], [2, 1], `the control: one commit was made ${JSON.stringify(said)}`);
+      assert.ok(said.some((text) => text.startsWith('Committed in 1 of 3 repositories. ')), JSON.stringify(said));
+    } finally {
+      executor.reviewer = real;
+      Object.assign(window, saved);
+      for (const { root, head } of heads) git(root, 'reset', '-q', '--soft', head);
+    }
   });
 });

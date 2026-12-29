@@ -242,7 +242,7 @@ Same block as [UT-TW-001](#ut-tw-001). The manifest binds Show Git Panel to `alt
 <a id="ut-tw-032"></a>
 ## UT-TW-032 — a running mutation is in the console while it runs
 
-**Where:** `tools/console.test.mjs:474` · **Covers:** REQ-TW-032
+**Where:** `tools/console.test.mjs:477` · **Covers:** REQ-TW-032
 
 `LiveLines` splits a running command's output into lines: a line ending in `\n` (or `\r\n`) is written as it completes, a line git redraws with `\r` keeps only its latest value, which `flush` writes once and not again until it changes, and `end` writes what is left. A counter finished with `\r` and then `\n` is written once. `formatLive` says `waiting for …` or `running…` under the entry's own head line. The executor tells a watcher (`watch`) of a mutation's start, its stderr and its stdout when no caller reads it, redacted and with its stream, and nothing of a read; a mutation queued behind another is reported with the command ahead (redacted) and starts with `waitedMs`.
 

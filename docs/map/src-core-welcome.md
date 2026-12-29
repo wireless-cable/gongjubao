@@ -11,6 +11,8 @@ The settings page's model (REQ-SET-043): every `contributes.configuration` entry
 - `type Kind` — How a row is edited.
 - `interface Row`
 - `titleOf(key: string): string` — VS Code's own rule for a setting's title: the last part in words, the parts before it as the category.
+- `interface Span` — A piece of a description as the page draws it.
+- `spansOf(markdown: string): Span[]` — A description's Markdown as the pieces to draw: `code`, **bold**, a link as its words.
 - `rowsOf(groups: readonly ConfigurationGroup[], text: (raw: string) => string): Row[]` — Every declared setting as a row, in the manifest's group order and, within a group, its declaration order.
 - `accepts(row: Row, value: unknown): boolean` — Whether the page may write `value` to `row` (REQ-ARC-030: the page is not trusted; a message is checked against the declared type before anything is written).
 - `inRange(row: Row, value: number): boolean` — Whether `value` lies in the row's declared range, which VS Code's Settings editor flags too.

@@ -44,6 +44,8 @@ describe('IT-ARC-041 — a repository outside the workspace is read only until t
 
   before(async function () {
     if (process.platform === 'win32') skipBecause(this, 'the planted program is a shell script');
+    // The trusted repository at its pushed commit: Rebase asks its question about a published commit only there.
+    await reset();
     repositories = (await api()).repositories as unknown as RepositoryManager;
     base = realpathSync(mkdtempSync(join(tmpdir(), 'gongjubao-outside-')));
     outside = join(base, 'outside');
@@ -257,7 +259,8 @@ describe('IT-ARC-041 — a repository outside the workspace is read only until t
     const trusted = repositories.atRoot(root())!;
     await apply.rebase('HEAD', trusted);
     const [question] = asked.splice(0);
-    assert.doesNotMatch(question ?? '', /was not started/, 'the control: it is asked for the trusted one');
+    assert.ok(question, 'the control: Rebase asked nothing for the trusted one');
+    assert.doesNotMatch(question, /was not started/, 'the control: it is asked for the trusted one');
     await apply.rebase('HEAD', [trusted, readOnly]);
     assert.deepEqual(asked, [`Rebase Anyway was not started. ${readOnlyRefusal(outside)}.`]);
   });

@@ -61,6 +61,24 @@ export function titleOf(key: string): string {
   return parts.length === 0 ? name : `${parts.join(' › ')}: ${name}`;
 }
 
+/** A piece of a description as the page draws it. */
+export interface Span { readonly kind: 'text' | 'code' | 'bold'; readonly text: string }
+
+/**
+ * A description's Markdown as the pieces to draw: `code`, **bold**, a link as its words. VS Code's reference to another
+ * setting is the key between hash signs and in backticks, and the backticks are a part of it: the whole is that
+ * setting's title, in code.
+ */
+export function spansOf(markdown: string): Span[] {
+  return markdown
+    .replace(/`#gongjubao\.([\w.]+)#`/g, (_, key: string) => `\`${titleOf(key)}\``)
+    .split(/(`[^`]+`|\*\*[^*]+\*\*)/)
+    .filter((part) => part !== '')
+    .map((part): Span => /^`[^`]+`$/.test(part) ? { kind: 'code', text: part.slice(1, -1) }
+      : /^\*\*[^*]+\*\*$/.test(part) ? { kind: 'bold', text: part.slice(2, -2) }
+        : { kind: 'text', text: part.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1') });
+}
+
 function kindOf(declared: Declared): { kind: Kind; nullable: boolean } {
   const types = declared.type === undefined ? [] : typeof declared.type === 'string' ? [declared.type] : [...declared.type];
   const nullable = types.includes('null');

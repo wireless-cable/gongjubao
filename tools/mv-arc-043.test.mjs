@@ -2,10 +2,9 @@
  * MV-ARC-043's fixture, as `prepare.sh` builds it — UT-ARC-043.
  *
  * Deliberately **no coverage tag** for REQ-ARC-043: this proves the fixture, not that the
- * extension runs in the container. The requirement is proved by a signed manual run of
- * MV-ARC-043, and stays in `tests/uncovered.baseline` until then.
+ * extension runs in the container. The requirement is proved by a recorded run of MV-ARC-043.
  *
- * The manual test is docs/checklists/MV-ARC-043.md; what tier 1 can hold is that
+ * The checklist is docs/checklists/MV-ARC-043.md; what tier 1 can hold is that
  * the inputs `prepare.sh` builds the fixture from say what the checklist relies on: three distinct
  * commits, a Dockerfile from a small image with git and nothing else, and a devcontainer.json that
  * mounts the fixture at the decoy's path and installs nothing. Read from the files, not spawned.

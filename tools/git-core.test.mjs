@@ -2658,6 +2658,28 @@ describe('UT-ARC-025 — a gated commit, a Cancel during onStart, and output hel
     expect(children).toHaveLength(0);
   });
 
+  it('ends at Cancel while `onStart` never ends, frees the queue, and starts no git when `onStart` ends later', async () => {
+    const children = [];
+    const executor = new GitExecutor('git', (_git, args) => { const child = pausable(); children.push({ child, args }); return child; });
+    const abort = new AbortController();
+    let end;
+    const check = new Promise((resolve) => { end = resolve; });
+    let reached = false;
+    const push = executor.run(['push'], { cwd: '/repo', intent: 'mutate', signal: abort.signal, onStart: () => { reached = true; return check; } });
+    const next = executor.run(['fetch'], { cwd: '/repo', intent: 'mutate' });
+    await vi.waitFor(() => expect(reached).toBe(true));
+    expect(children).toHaveLength(0);
+    abort.abort();
+    expect((await push).cancelled).toBe(true);
+    await vi.waitFor(() => expect(children).toHaveLength(1));
+    expect(children[0].args).toContain('fetch');
+    end();
+    children[0].child.emit('close', 0, null);
+    await next;
+    for (let i = 0; i < 5; i++) await tick();
+    expect(children).toHaveLength(1);
+  });
+
   it('hands on a line that has no end after 1 s without output, redacted', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {

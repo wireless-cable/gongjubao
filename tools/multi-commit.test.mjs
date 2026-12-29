@@ -119,6 +119,40 @@ describe('UT-CMT-073 — one result, itemised', () => {
     expect(rows.join('\n')).not.toContain('line two');
   });
 
+  const refused = (label) => ({ label, root: label, fileCount: 1, error: 'Author identity unknown\n\n*** Please tell me who you are.' });
+  const said = (outcomes) => { const { message: head, detail } = summarise(outcomes); return [head, ...detail].map(render); };
+
+  it('says that git refused the commit, and names the one repository one time', () => {
+    expect(said([refused('app')])).toEqual(['Could not commit in app.', 'Author identity unknown']);
+    expect(summarise([refused('app')]).severity).toBe('error');
+  });
+
+  it('never says Committed when every repository refused', () => {
+    expect(said([refused('app'), refused('sdk')])).toEqual([
+      'Could not commit in 2 repositories.', 'app: Author identity unknown', 'sdk: Author identity unknown']);
+  });
+
+  it('counts the commits that were made when some were refused, the refused first, as the balloon shows one row', () => {
+    expect(said([results[0], refused('docs'), results[1]])).toEqual([
+      'Committed in 2 of 3 repositories.', 'docs: Author identity unknown', 'app: 4f7a2b1  2 files', 'sdk: c091e58  1 file']);
+  });
+
+  it('counts the repositories that a Cancel left out, and names each', () => {
+    const cancelled = (label) => ({ label, root: label, fileCount: 1, cancelled: true });
+    expect(said([results[0], cancelled('sdk'), cancelled('docs')])).toEqual([
+      'Committed in 1 of 3 repositories.', 'app: 4f7a2b1  2 files', 'sdk: not committed: cancelled', 'docs: not committed: cancelled']);
+    expect(said([results[0], refused('sdk'), cancelled('docs')])).toEqual([
+      'Committed in 1 of 3 repositories.', 'sdk: Author identity unknown', 'app: 4f7a2b1  2 files', 'docs: not committed: cancelled']);
+    expect(said([refused('app'), cancelled('sdk')])[0]).toBe('Could not commit in app.');
+  });
+
+  it('says Committed for a commit whose push failed, as the commit was made', () => {
+    const made = { ...results[1], pushError: 'rejected' };
+    expect(said([made])).toEqual(['Committed — sdk', 'c091e58  1 file — could not push: rejected']);
+    expect(said([results[0], made])).toEqual([
+      'Committed in 2 repositories', 'app: 4f7a2b1  2 files', 'sdk: c091e58  1 file — could not push: rejected']);
+  });
+
   it('reports a commit that succeeded whose push failed as not ok', () => {
     const row = summariseRow({ label: 'app', root: 'app', fileCount: 1, hash: 'abc1234', pushError: 'rejected' });
     expect(row.ok).toBe(false);

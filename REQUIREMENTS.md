@@ -205,8 +205,8 @@ runs inside a real Extension Development Host), and `E2E-<AREA>-<NNN>` (UI autom
 Selenium). [Test strategy](#23-test-strategy) defines the three tiers.
 
 Two more forms name evidence that is not a test file: `CI-<AREA>-<NNN>` is verified by a named
-CI job or `npm run check` step, and the evidence is that step passing; `MV-<AREA>-<NNN>` is a manual
-checklist kept in the repository, with the date it was run and the person who ran it.
+CI job or `npm run check` step, and the evidence is that step passing; `MV-<AREA>-<NNN>` is a
+checklist kept in the repository, with the date it was run and who ran it, a person or an agent.
 
 ### 1.2 Evidence classes
 
@@ -616,7 +616,7 @@ flowchart TB
 > repository and the `git` binary are — inside the container, the SSH host, or the Codespace.
 > **Acceptance:** Installed into a Dev Container, the extension operates on the container's
 > repository, not the local machine's.
-> **Tests:** manual verification checklist `MV-ARC-043` (not automatable in CI; `docs/checklists/MV-ARC-043.md` with its scripts), `UT-ARC-043` (the checklist's fixture only, not proof)
+> **Tests:** checklist `MV-ARC-043` (`docs/checklists/MV-ARC-043.md`; `run.mjs` of its kit runs it off screen with Docker, not in CI), `UT-ARC-043` (the checklist's fixture only, not proof)
 
 > **REQ-ARC-044 (MUST)** — Dump Diagnostics
 > **Observed:** the extension appears stuck, and nothing says what it waits on.
@@ -995,7 +995,8 @@ flowchart TB
 > **Requirement:** Mutating git commands MUST be serialised per repository. Two commands
 > that both take `index.lock` MUST NOT be issued concurrently.
 > **Observed:** a cancelled command that still waits in its repository's queue
-> MUST end at once, as cancelled, and MUST NEVER start. While a commit or push waits, its progress
+> MUST end at once, as cancelled, and MUST NEVER start. Cancel MUST also end a command whose check before git has not
+> ended. While a commit or push waits, its progress
 > notification MUST say *"Waiting for git <first words of the command ahead> to finish…"*, with
 > any credential redacted (REQ-GIT-023).
 > When another program holds `index.lock`, `--continue` of a merge, cherry-pick or revert MAY be repeated for about 1.5 s, only
@@ -2728,7 +2729,7 @@ index already does — the clearest case of *adapt, don't clone*. See
 > **Requirement:** The outcome MUST be a single notification listing each repository, its
 > new commit's short hash, and its file count; failures listed with their error. It MUST NOT
 > produce one notification per repository
-> ([REQ-NTF-004](#201-notifications)).
+> ([REQ-NTF-004](#201-notifications)). The notification MUST NOT say *Committed* when no repository got a commit.
 > **Acceptance:** A three-repository commit produces one notification with three rows.
 > **Tests:** (planned) `IT-CMT-075`, `UT-CMT-073`
 

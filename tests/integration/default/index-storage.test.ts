@@ -493,19 +493,24 @@ describe('IT-LOG-101 — a regex filter finds the same commits with and without 
     assert.deepEqual(last('graph')?.rows?.map((row) => row.hash), [wanted]);
   });
 
-  it('starts git one time for a filter that changes while a page before it still reads the refs', async () => {
-    await reset();
-    const wanted = commit('it-log-101 held');
-    const { extension, last, filter } = await openLog();
-    const graph = extension.graph as unknown as { refTips(...args: unknown[]): Promise<string> };
-    const refTips = graph.refTips;
-    let release = (): void => undefined;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    let entered = (): void => undefined;
-    const inside = new Promise<void>((resolve) => { entered = resolve; });
-    graph.refTips = async function (...args) { entered(); await held; return refTips.apply(this, args); };
-    undo.push(() => { release(); delete (graph as Partial<typeof graph>).refTips; });
-    const executor = extension.repositories.git;
+  /** The Log's next call of `name` waits until `release`; `inside` resolves when it does. */
+  const hold = (graph: object, name: 'refTips' | 'refreshAvailableActions') => {
+    const held = gate();
+    const inside = gate();
+    const own = graph as Record<string, ((...args: unknown[]) => Promise<unknown>) | undefined>;
+    const real = own[name]!;
+    own[name] = async function (...args) { inside.open(); await held.opened; return real.apply(this, args); };
+    undo.push(() => { held.open(); delete own[name]; });
+    return { inside: inside.opened, release: held.open };
+  };
+  const gate = () => {
+    let open = (): void => undefined;
+    const opened = new Promise<void>((resolve) => { open = resolve; });
+    return { open, opened };
+  };
+  /** The pattern of each `git log` with a text filter, from now on. */
+  const countWalks = async () => {
+    const executor = (await api()).repositories.git;
     const run = executor.run.bind(executor);
     const walks: string[] = [];
     executor.run = ((args: readonly string[], options: Parameters<typeof run>[1]) => {
@@ -513,13 +518,66 @@ describe('IT-LOG-101 — a regex filter finds the same commits with and without 
       return run(args as string[], options);
     }) as typeof executor.run;
     undo.push(() => { executor.run = run; });
-    const before = extension.graph.refresh();
+    return walks;
+  };
+
+  it('starts git one time for a filter that changes while a page before it still reads the refs', async () => {
+    await reset();
+    const wanted = commit('it-log-101 held');
+    const { extension, last, filter } = await openLog();
+    const { inside, release } = hold(extension.graph, 'refTips');
+    const walks = await countWalks();
+    // `reload` and not `refresh`: a refresh reloads after its rescan, and that is a second request when the page
+    // held here belongs to a watcher and the rescan ends after the filter's own reload.
+    const before = extension.graph.reload();
     await inside;
     const next = filter('101 he(ld)');
     release();
     await Promise.all([before, next]);
     assert.deepEqual(last('graph')?.rows?.map((row) => row.hash), [wanted]);
     assert.deepEqual(walks, ['--grep=101 he(ld)'], 'the load of before starts no git with the new filter');
+  });
+
+  it('starts git one time for a filter that is stored only after a reload that waited has run', async () => {
+    await reset();
+    const wanted = commit('it-log-101 stored');
+    const { extension, last, filter } = await openLog();
+    const graph = extension.graph as unknown as { context: vscode.ExtensionContext };
+    const { inside, release } = hold(graph, 'refTips');
+    const walks = await countWalks();
+    const stored = gate();
+    const { context } = graph;
+    const { workspaceState } = context;
+    graph.context = Object.create(context, { workspaceState: { value: {
+      get: workspaceState.get.bind(workspaceState), keys: () => workspaceState.keys(),
+      update: async (key: string, value: unknown) => { await stored.opened; await workspaceState.update(key, value); },
+    } } }) as vscode.ExtensionContext;
+    undo.push(() => { stored.open(); graph.context = context; });
+    const running = extension.graph.reload();
+    await inside;
+    const waiting = extension.graph.reload();
+    const next = filter('101 sto(red)');
+    release();
+    await Promise.all([running, waiting]);
+    stored.open();
+    await next;
+    assert.deepEqual(last('graph')?.rows?.map((row) => row.hash), [wanted]);
+    assert.deepEqual(walks, ['--grep=101 sto(red)'], 'the reload that waited is the one of the filter');
+  });
+
+  it('starts git one time for a filter that changes before the reload in front of it has begun its page', async () => {
+    await reset();
+    const wanted = commit('it-log-101 early');
+    const { extension, last, filter } = await openLog();
+    const { inside, release } = hold(extension.graph, 'refreshAvailableActions');
+    const walks = await countWalks();
+    const before = extension.graph.reload();
+    await inside;
+    const next = filter('101 ear(ly)');
+    release();
+    await Promise.all([before, next]);
+    assert.deepEqual(last('graph')?.rows?.map((row) => row.hash), [wanted]);
+    assert.deepEqual(walks, ['--grep=101 ear(ly)'], 'the reload in front starts no git with the new filter');
   });
 
   it('does not wait for the filter before when the filter changes', async () => {

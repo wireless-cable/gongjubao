@@ -70,8 +70,8 @@ import { backArgs, type Restore } from '../core/rewrite/pivot';
 /** One run of an action: the page that asks its questions, and whether what they are about is still so. */
 interface Started {
   readonly page: Asking | undefined;
-  /** Says it when it is not. For the job of the action's first command. */
-  same(): Promise<boolean>;
+  /** Says it when it is not, unless `signal` is aborted: the action then ended at Cancel. For the job of the action's first command. */
+  same(seen?: unknown, signal?: AbortSignal): Promise<boolean>;
 }
 
 /**
@@ -152,9 +152,9 @@ export class RewriteOperations {
     const before = await now();
     return {
       page,
-      same: async () => {
+      same: async (_seen, signal) => {
         if (unchanged(before, await now())) return true;
-        changedMeanwhile(what);
+        if (!signal?.aborted) changedMeanwhile(what);
         return false;
       },
     };
@@ -548,7 +548,7 @@ export class RewriteOperations {
     if (resetMode(mode).destructive) {
       // Read after Stash and Continue, which changes the working tree.
       const files = await this.started(target, vscode.l10n.t('Reset'), page, () => treeNow(this.repositories.git, target.root, commit));
-      same = async () => (await started.same()) && files.same();
+      same = async (seen, signal) => (await started.same(seen, signal)) && files.same(seen, signal);
       const says = localise(hardResetWarning(abbreviate(commit)));
       const confirmed = await this.ask(target, started, {
         message: says, page: { title: vscode.l10n.t('Reset {0} to {1}?', target.state.branch ?? 'HEAD', abbreviate(commit)), text: says }, buttons: ['Reset Hard'],
@@ -683,10 +683,10 @@ export class RewriteOperations {
     const args = rebaseArgs(base);
     const prepared = await this.planRebase(target, args, abbreviate(hash), undefined, page);
     if (!prepared) return;
-    const same = async () => {
-      if (!(await started.same())) return false;
+    const same: Started['same'] = async (seen, signal) => {
+      if (!(await started.same(seen, signal))) return false;
       if (await prepared.same()) return true;
-      changedMeanwhile('Interactive Rebase');
+      if (!signal?.aborted) changedMeanwhile('Interactive Rebase');
       return false;
     };
     const point = await this.recordRecoveryPoint(target, 'Interactive Rebase');
@@ -971,7 +971,7 @@ export class RewriteOperations {
     what: string,
     described: { kind: RewriteKind; commit: string; count?: number; files?: readonly string[]; hash?: string; branch?: string | null },
     /** Whether the plan may still start: asked in the job of its first step, once every question and the review page are answered. */
-    may?: () => Promise<boolean>,
+    may?: Started['same'],
   ): Promise<boolean> {
     const git = this.repositories.git;
     // No `--no-overwrite-ignore` here, on purpose: this checkout
@@ -990,9 +990,10 @@ export class RewriteOperations {
     for (const [index, step] of plan.steps.entries()) {
       const review = { ticket, step: index };
       const options = { review, ...(check && index === 0 ? { check } : {}), ...(step.stdin === undefined ? {} : { stdin: step.stdin }), ...(step.env ? { env: { ...step.env } } : {}), ...(step.quietOnConflict ? { quietOnConflict: true } : {}) };
-      if (await this.run(target, step.args, what, options)) continue;
+      const ended = await this.attempt(target, step.args, what, options);
+      if (ended === 'done') continue;
       // Nothing ran, and the recovery would abort what somebody else started meanwhile.
-      if (check?.signal.aborted) return false;
+      if (ended === 'notStarted' && index === 0) return false;
 
       let next = plan.steps.length;
       for (const args of plan.recovery) {
@@ -1566,8 +1567,9 @@ export class RewriteOperations {
     if (confirmed !== what) return false;
     const move = moveCheckedOut(ref, base, to, gone);
     const check = guard(started.same);
-    if (!(await this.run(target, move.steps[0] as string[], what, { check }))) {
-      if (check.signal.aborted) return false;
+    const swapped = await this.attempt(target, move.steps[0] as string[], what, { check });
+    if (swapped !== 'done') {
+      if (swapped === 'notStarted') return false;
       // Name where the ref is now, and only call it moved if it did (a lock
       // refuses the swap too, and git's own reason has just been shown).
       const now = (await this.repositories.git.textOrNull(['rev-parse', '--verify', '--quiet', '--end-of-options', ref], { cwd: target.root }))?.trim() || null;
@@ -1761,12 +1763,17 @@ export class RewriteOperations {
     return out.trim();
   }
 
-  private async run(
+  private async run(...args: Parameters<RewriteOperations['attempt']>): Promise<boolean> {
+    return (await this.attempt(...args)) === 'done';
+  }
+
+  /** Runs one command. `notStarted`: a Cancel or its check came before git, so there is nothing of it to undo. */
+  private async attempt(
     target: Repository,
     args: string[],
     what: string,
     options: { stdin?: string; env?: Record<string, string>; review?: ReviewOption; quietOnConflict?: boolean; check?: ReturnType<typeof guard> } = {},
-  ): Promise<boolean> {
+  ): Promise<'done' | 'failed' | 'notStarted'> {
     const { quietOnConflict, check, ...gitOptions } = options;
     const result = await gitProgress(
       { title: what, cancellable: true },
@@ -1781,16 +1788,17 @@ export class RewriteOperations {
         }),
     );
     await this.repositories.rescan();
-    if (result.exitCode === 0) return true;
-    if (result.cancelled) return false;
+    if (result.exitCode === 0) return 'done';
+    if (result.notStarted) return 'notStarted';
+    if (result.cancelled) return 'failed';
     // A replay stopped on conflicts is the header's to say.
-    if (quietOnConflict && conflictedEntries((this.repositories.atRoot(target.root) ?? target).state.status).length > 0) return false;
+    if (quietOnConflict && conflictedEntries((this.repositories.atRoot(target.root) ?? target).state.status).length > 0) return 'failed';
 
     void safeWindow.showWarningMessage(vscode.l10n.t('{0} stopped: {1}.', what, gitReason(result)), 'Show Git Console')
       .then((picked) => {
         if (picked) void vscode.commands.executeCommand('gongjubao.showConsole');
       });
-    return false;
+    return 'failed';
   }
 }
 

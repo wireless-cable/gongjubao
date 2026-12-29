@@ -77,13 +77,14 @@ export interface RepositoryResult {
   pushed?: boolean;
   /** Not pushed, and no failure: why (Cancel came after git made the commit). */
   notPushed?: string;
-  /** Declined on the review page: nothing ran in this repository, and none after it was asked. */
+  /** Declined on the review page, or after one that was: nothing ran in this repository. */
   cancelled?: boolean;
 }
 
 /** One row per repository, as the `Notifications` mockup shows. */
 export function summariseRow(result: RepositoryResult): RepositoryOutcome {
   if (result.error !== undefined) return failedRow(result.label, result.error);
+  if (result.cancelled) return { repository: result.label, ok: true, summary: message('not committed: cancelled') };
   const hash = result.hash ?? '?';
   // Two patterns rather than an appended fragment: a push failure is a different sentence,
   // and the count agrees with itself through the choice form either way.
@@ -103,16 +104,26 @@ export function summariseRow(result: RepositoryResult): RepositoryOutcome {
  *
  * Never one per repository: that is the same information delivered N times, and the user
  * has to dismiss all of them.
+ *
+ * "Committed" counts only the repositories that have a commit. A push that failed does not change that: the
+ * commit was made, and its row says what became of the push.
  */
 export function summarise(
   results: readonly RepositoryResult[],
   actions: Notification['actions'] = [],
 ): Notification {
-  return aggregate({
-    operation: message('Committed'),
-    outcomes: results.map(summariseRow),
-    actions,
-  });
+  const refused = results.filter((result) => result.error !== undefined);
+  const made = results.filter((result) => result.error === undefined && !result.cancelled);
+  const cancelled = results.filter((result) => result.cancelled);
+  // The refused first: the balloon shows the first row only.
+  const notification = aggregate({ operation: message('Committed'), outcomes: [...refused, ...made, ...cancelled].map(summariseRow), actions });
+  if (made.length === results.length) return notification;
+  return {
+    ...notification,
+    message: made.length > 0 ? message('Committed in {0} of {1} repositories.', made.length, results.length)
+      : refused.length === 1 ? message('Could not commit in {0}.', refused[0]?.label ?? '')
+        : message('Could not commit in {0} repositories.', refused.length),
+  };
 }
 
 // --- Amend across repositories (REQ-CMT-074) -------------------------------------------

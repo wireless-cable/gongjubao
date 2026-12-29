@@ -132,9 +132,9 @@ export async function runPush(git: GitExecutor, args: readonly string[], options
   const result = await git.run(args, {
     ...options,
     // What git is about to send: the branch can move on while the push runs.
-    onStart: async () => {
-      await options.onStart?.();
-      local = await resolveRef(git, cwd, refspec.slice(0, colon));
+    onStart: async (seen, signal) => {
+      await options.onStart?.(seen, signal);
+      local = await resolveRef(git, cwd, refspec.slice(0, colon), options.signal);
     },
     onStderr: (text) => {
       sent ||= PACK_SENT.test(text);
@@ -195,8 +195,8 @@ export async function listBranchRefs(git: GitExecutor, cwd: string): Promise<Bra
   return parseBranchRefs(listed.records);
 }
 
-export async function resolveRef(git: GitExecutor, cwd: string, ref: string): Promise<string> {
-  const out = await git.text(['rev-parse', '--verify', '--end-of-options', ref], { cwd });
+export async function resolveRef(git: GitExecutor, cwd: string, ref: string, signal?: AbortSignal): Promise<string> {
+  const out = await git.text(['rev-parse', '--verify', '--end-of-options', ref], { cwd, ...(signal ? { signal } : {}) });
   return out.trim();
 }
 

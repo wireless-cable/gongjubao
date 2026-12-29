@@ -124,8 +124,9 @@ type Reads = Pick<GitExecutor, 'textOrNull'>;
  */
 export type Now = Readonly<Record<string, string>>;
 
-/** Whether a state is still the same. With `seen`, a change that the review page named and the user continued with counts as the same. */
-export type Same = (seen?: Seen) => Promise<boolean>;
+/** Whether a state is still the same. With `seen`, a change that the review page named and the user continued with counts as the same.
+ * `signal`: aborted when the command ended at Cancel while this still ran; the answer is then for nobody, and it says nothing. */
+export type Same = (seen?: Seen, signal?: AbortSignal) => Promise<boolean>;
 
 /**
  * What a question over a page is about in one repository, to compare after its answer: another value when HEAD, its branch,
@@ -179,9 +180,9 @@ export async function remotesNow(git: Reads, root: string, refs: readonly string
  * the run's own job, after a review page, so that no command of ours in the queue of the same folder runs between them. The other
  * worktrees of the repository have queues of their own.
  */
-export function guard(same: Same): { signal: AbortSignal; onStart: (seen?: Seen) => Promise<void> } {
+export function guard(same: Same): { signal: AbortSignal; onStart: (seen?: Seen, signal?: AbortSignal) => Promise<void> } {
   const stop = new AbortController();
-  return { signal: stop.signal, onStart: async (seen) => { if (!(await same(seen))) stop.abort(); } };
+  return { signal: stop.signal, onStart: async (seen, signal) => { if (!(await same(seen, signal))) stop.abort(); } };
 }
 
 /** Runs `args` when `same` holds, as `guard` does, else nothing: null then. */

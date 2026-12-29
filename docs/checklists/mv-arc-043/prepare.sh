@@ -1,10 +1,10 @@
 #!/bin/sh
 # MV-ARC-043, step 1: everything the manual acceptance test needs, in one new directory.
 #
-#   sh docs/checklists/mv-arc-043/prepare.sh [DIRECTORY]     (default: $HOME/mv-arc-043)
+#   sh docs/checklists/mv-arc-043/prepare.sh [DIRECTORY [PACKAGE.vsix]]     (default: $HOME/mv-arc-043)
 #
 # Creates, and refuses to touch a directory that already exists:
-#   DIRECTORY/gongjubao.vsix  the package, built from this checkout
+#   DIRECTORY/gongjubao.vsix  PACKAGE.vsix, or the package built from this checkout
 #   DIRECTORY/fixture           the repository opened in the Dev Container: three commits and a
 #                               .devcontainer/ that mounts it, inside the container, at DIRECTORY/decoy;
 #                               it also holds the package and the verify scripts, untracked and
@@ -34,10 +34,14 @@ commit() { # repository, message
     commit -q --no-gpg-sign -m "$2"
 }
 
-echo "prepare: building the package"
-(cd "$ROOT" && npm run build > "$DIR/build.log" 2>&1 \
-  && npx vsce package --no-git-tag-version --no-update-package-json -o "$DIR/gongjubao.vsix" >> "$DIR/build.log" 2>&1) \
-  || { echo "prepare: the build failed; see $DIR/build.log" >&2; exit 1; }
+if [ -n "${2:-}" ]; then
+  cp "$2" "$DIR/gongjubao.vsix"
+else
+  echo "prepare: building the package"
+  (cd "$ROOT" && npm run build > "$DIR/build.log" 2>&1 \
+    && npx vsce package --no-git-tag-version --no-update-package-json -o "$DIR/gongjubao.vsix" >> "$DIR/build.log" 2>&1) \
+    || { echo "prepare: the build failed; see $DIR/build.log" >&2; exit 1; }
+fi
 
 echo "prepare: the fixture repository"
 git init -q -b main "$FIXTURE"
